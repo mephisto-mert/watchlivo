@@ -1,8 +1,8 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
-import { toast } from './ui.js?v=20261130_v241';
-import { state, isLeader } from './store.js?v=20261130_v241';
-import { applyStreamBoost, releaseStreamBoost, closeSharedAudioContext, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261130_v241';
-import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261130_v241';
+import { toast } from './ui.js?v=20261130_v242';
+import { state, isLeader } from './store.js?v=20261130_v242';
+import { applyStreamBoost, releaseStreamBoost, closeSharedAudioContext, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261130_v242';
+import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261130_v242';
 
 const ICE = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -13,6 +13,15 @@ const ICE = [
 const getIceServers = () => (typeof window !== 'undefined' && Array.isArray(window.WATCHLIVO_ICE_SERVERS) && window.WATCHLIVO_ICE_SERVERS.length)
   ? window.WATCHLIVO_ICE_SERVERS
   : ICE;
+
+const SCREEN_PROFILE_STORAGE_KEY = 'vortex_screen_profile_v1';
+
+export const SCREEN_SHARE_PROFILES = {
+  cinema: { id: 'cinema', label: 'Sinema', short: '1080p·30', desc: 'Yüksek netlik · Film & Dizi (4.5 Mbps)', width: 1920, height: 1080, fps: 30, maxBitrate: 4500000, contentHint: 'detail', degradationPreference: 'maintain-resolution' },
+  smooth: { id: 'smooth', label: 'Akıcı', short: '720p·60', desc: 'Akıcı hareket · Oyun & Spor (3.5 Mbps)', width: 1280, height: 720, fps: 60, maxBitrate: 3500000, contentHint: 'motion', degradationPreference: 'maintain-framerate' },
+  balanced: { id: 'balanced', label: 'Dengeli', short: '720p·30', desc: 'Düşük bant genişliği · Kararlı (2.0 Mbps)', width: 1280, height: 720, fps: 30, maxBitrate: 2000000, contentHint: 'detail', degradationPreference: 'balanced' },
+  ultra: { id: 'ultra', label: 'Yüksek', short: '1080p·60', desc: 'Maksimum kalite · Güçlü internet (6.0 Mbps)', width: 1920, height: 1080, fps: 60, maxBitrate: 6000000, contentHint: 'motion', degradationPreference: 'maintain-framerate' },
+};
 
 export class Voice {
   constructor({ send, getSelfId, getRoomId, getSelfProfile, getRoom, isLeader: isLeaderFn, onDuckChange, onMicLevel, onP2pData }) {
@@ -65,6 +74,19 @@ export class Voice {
     this._chimeCtxs = new Set();
     this._onStateChange = null;
     this.lastLocalVoiceAt = 0;
+    this._screenProfileId = 'cinema';
+    this._screenShareAudio = true;
+    try {
+      const savedProf = JSON.parse(localStorage.getItem(SCREEN_PROFILE_STORAGE_KEY) || 'null');
+      if (savedProf && typeof savedProf === 'object') {
+        if (savedProf.profileId && SCREEN_SHARE_PROFILES[savedProf.profileId]) {
+          this._screenProfileId = savedProf.profileId;
+        }
+        if (typeof savedProf.shareAudio === 'boolean') {
+          this._screenShareAudio = savedProf.shareAudio;
+        }
+      }
+    } catch (_) {}
     this._syncStoreVoice();
     this._unlockBound = () => {
       for (const st of this.peers.values()) {
@@ -92,6 +114,85 @@ export class Voice {
       this._syncStoreVoice();
       this._onStateChange?.();
     };
+  }
+
+  _saveScreenShareConfig() {
+    try {
+      localStorage.setItem(SCREEN_PROFILE_STORAGE_KEY, JSON.stringify({
+        profileId: this._screenProfileId,
+        shareAudio: Boolean(this._screenShareAudio),
+      }));
+    } catch (_) {}
+  }
+
+  getScreenShareConfig() {
+    const profile = SCREEN_SHARE_PROFILES[this._screenProfileId] || SCREEN_SHARE_PROFILES.cinema;
+    return {
+      profileId: profile.id,
+      shareAudio: Boolean(this._screenShareAudio),
+      profile,
+    };
+  }
+
+  async setScreenShareProfile(profileId, shareAudio) {
+    if (profileId && SCREEN_SHARE_PROFILES[profileId]) {
+      this._screenProfileId = profileId;
+    }
+    if (typeof shareAudio === 'boolean') {
+      this._screenShareAudio = shareAudio;
+    }
+    this._saveScreenShareConfig();
+    if (this.screenOn && this.screenStream) {
+      const prof = SCREEN_SHARE_PROFILES[this._screenProfileId] || SCREEN_SHARE_PROFILES.cinema;
+      const vTrack = this.screenStream.getVideoTracks?.()[0];
+      if (vTrack) {
+        try {
+          await vTrack.applyConstraints({
+            width: { ideal: prof.width },
+            height: { ideal: prof.height },
+            frameRate: { ideal: prof.fps },
+          });
+        } catch (_) {}
+        try {
+          if ('contentHint' in vTrack) vTrack.contentHint = prof.contentHint;
+        } catch (_) {}
+      }
+      for (const st of this.peers.values()) {
+        if (st?.videoSender) {
+          await this._applyVideoSenderParams(st.videoSender, true);
+        }
+      }
+      this.onStateChange?.();
+    }
+    return this.getScreenShareConfig();
+  }
+
+  async _applyVideoSenderParams(sender, isScreen = false) {
+    if (!sender || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') return;
+    const prof = SCREEN_SHARE_PROFILES[this._screenProfileId] || SCREEN_SHARE_PROFILES.cinema;
+    const maxBitrate = isScreen ? prof.maxBitrate : 600000;
+    const maxFramerate = isScreen ? prof.fps : 30;
+    const degradationPreference = isScreen ? prof.degradationPreference : 'balanced';
+    try {
+      const params = sender.getParameters() || {};
+      if (!Array.isArray(params.encodings) || !params.encodings.length) {
+        params.encodings = [{}];
+      }
+      params.encodings[0].maxBitrate = maxBitrate;
+      params.encodings[0].maxFramerate = maxFramerate;
+      params.degradationPreference = degradationPreference;
+      await sender.setParameters(params);
+    } catch (_) {
+      try {
+        const params = sender.getParameters() || {};
+        if (!Array.isArray(params.encodings) || !params.encodings.length) {
+          params.encodings = [{}];
+        }
+        params.encodings[0].maxBitrate = maxBitrate;
+        params.encodings[0].maxFramerate = maxFramerate;
+        await sender.setParameters(params);
+      } catch (_2) { /* ignore */ }
+    }
   }
 
   _emitVoiceState(stampLocal = true) {
@@ -697,6 +798,7 @@ export class Voice {
     const st = { pc, dc: null, makingOffer: false, ignoreOffer: false, needsNegotiation: false, iceRestartPending: false, _recovering: false, _applyingSignal: false, iceQueue: [], sigChain: Promise.resolve(), audio, audioSender: null, videoSender: null, audioTransceiver: null, videoTransceiver: null };
     this.peers.set(id, st);
     const activeVid = this.screenStream || this.camStream;
+    const isScreenVid = Boolean(this.screenStream && activeVid === this.screenStream);
     const vTrackInit = activeVid?.getVideoTracks?.()[0] || null;
     if (!forOffer) {
       try {
@@ -717,11 +819,14 @@ export class Voice {
         st.videoTransceiver = pc.addTransceiver('video', { direction: vTrackInit ? 'sendrecv' : 'recvonly' });
         st.videoSender = st.videoTransceiver.sender;
         if (vTrackInit) {
-          st.videoSender.replaceTrack(vTrackInit).catch(() => {});
+          st.videoSender.replaceTrack(vTrackInit)
+            .then(() => this._applyVideoSenderParams(st.videoSender, isScreenVid))
+            .catch(() => {});
         }
       } catch (e) {
         if (vTrackInit && activeVid) {
           st.videoSender = pc.addTrack(vTrackInit, activeVid);
+          this._applyVideoSenderParams(st.videoSender, isScreenVid).catch(() => {});
         }
       }
     }
@@ -879,12 +984,16 @@ export class Voice {
                 }
               }
               const activeLocalVid = this.screenStream || this.camStream;
+              const isScreenVid = Boolean(this.screenStream && activeLocalVid === this.screenStream);
               const vTrack = activeLocalVid?.getVideoTracks?.()[0] || null;
               if (vTr) {
                 const wantVDir = vTrack ? 'sendrecv' : 'recvonly';
                 if (vTr.direction !== wantVDir) vTr.direction = wantVDir;
                 if (vTrack && vTr.sender.track !== vTrack) {
                   try { await vTr.sender.replaceTrack(vTrack); } catch (_) {}
+                }
+                if (vTrack) {
+                  await this._applyVideoSenderParams(vTr.sender, isScreenVid);
                 }
               }
               const answer = await pc.createAnswer();
@@ -895,6 +1004,7 @@ export class Voice {
                   st.videoTransceiver = pc.addTransceiver('video', { direction: 'sendrecv' });
                   st.videoSender = st.videoTransceiver.sender;
                   await st.videoSender.replaceTrack(vTrack);
+                  await this._applyVideoSenderParams(st.videoSender, isScreenVid);
                   st.needsNegotiation = true;
                 } catch (_) {}
               }
@@ -1057,6 +1167,7 @@ export class Voice {
 
   async _attachOrReplaceVideoTrack(stream) {
     const vTrack = stream?.getVideoTracks?.()[0] || null;
+    const isScreen = Boolean(this.screenStream && stream === this.screenStream);
     for (const p of this._orderedPeerTargets()) this.peer(p.id);
     for (const [id, st] of this.peers.entries()) {
       try {
@@ -1071,6 +1182,7 @@ export class Voice {
           const needsDirNegotiation = vTr.currentDirection !== wantDir;
           if (vTr.direction !== wantDir) vTr.direction = wantDir;
           if (vTr.sender.track !== vTrack) await vTr.sender.replaceTrack(vTrack);
+          if (vTrack) await this._applyVideoSenderParams(vTr.sender, isScreen);
           if (needsDirNegotiation) await this._negotiate(id, st);
         } else if (vTrack) {
           if (!st.audioSender && !st.audioTransceiver) {
@@ -1084,6 +1196,7 @@ export class Voice {
           st.videoTransceiver = st.pc.addTransceiver('video', { direction: 'sendrecv' });
           st.videoSender = st.videoTransceiver.sender;
           await st.videoSender.replaceTrack(vTrack);
+          await this._applyVideoSenderParams(st.videoSender, isScreen);
           await this._negotiate(id, st);
         }
       } catch (e) { /* ignore */ }
@@ -1225,7 +1338,7 @@ export class Voice {
     }
   }
 
-  async toggleScreenShare() {
+  async toggleScreenShare(opts = null) {
     if (this.screenPending) return this.screenOn;
     this.screenPending = true;
     try {
@@ -1243,10 +1356,43 @@ export class Voice {
         return false;
       }
       if (!this._canActivateVoip('screen')) return false;
+      if (opts && typeof opts === 'object') {
+        if (opts.profileId && SCREEN_SHARE_PROFILES[opts.profileId]) {
+          this._screenProfileId = opts.profileId;
+        }
+        if (typeof opts.shareAudio === 'boolean') {
+          this._screenShareAudio = opts.shareAudio;
+        }
+        this._saveScreenShareConfig();
+      }
+      const prof = SCREEN_SHARE_PROFILES[this._screenProfileId] || SCREEN_SHARE_PROFILES.cinema;
+      const shareAudio = Boolean(this._screenShareAudio);
       const callSeq = this._callSessionSeq;
       try {
         if (navigator.mediaDevices?.getDisplayMedia && !navigator.webdriver) {
-          const freshScreen = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30, max: 60 } }, audio: true });
+          let freshScreen;
+          try {
+            freshScreen = await navigator.mediaDevices.getDisplayMedia({
+              video: {
+                width: { ideal: prof.width, max: prof.width },
+                height: { ideal: prof.height, max: prof.height },
+                frameRate: { ideal: prof.fps, max: prof.fps },
+              },
+              audio: shareAudio
+                ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false }
+                : false,
+              systemAudio: shareAudio ? 'include' : 'exclude',
+            });
+          } catch (constraintErr) {
+            if (constraintErr?.name === 'OverconstrainedError' || constraintErr?.name === 'TypeError') {
+              freshScreen = await navigator.mediaDevices.getDisplayMedia({
+                video: { frameRate: { ideal: prof.fps } },
+                audio: shareAudio,
+              });
+            } else {
+              throw constraintErr;
+            }
+          }
           if (this.destroyed || this._callSessionSeq !== callSeq) { freshScreen?.getTracks?.().forEach((t) => t.stop()); return false; }
           if (this.screenStream && this.screenStream !== freshScreen) {
             this.screenStream.getTracks().forEach((t) => t.stop());
@@ -1269,16 +1415,22 @@ export class Voice {
         toast('⚠️ Ekran paylaşımı başlatılamadı');
         return false;
       }
+      const screenVideoTrack = this.screenStream.getVideoTracks?.()[0];
+      if (screenVideoTrack) {
+        try {
+          if ('contentHint' in screenVideoTrack) screenVideoTrack.contentHint = prof.contentHint;
+        } catch (_) {}
+      }
       this.screenOn = true;
       this.inCall = true;
       this.lastLocalVoiceAt = Date.now();
       this._activateCallAudio();
-      this._attachVideoBubble('self-screen', this.screenStream, `🖥️ ${this.getSelfProfile().name || 'Sen'} · Ekran Yayını`, true);
-      this.screenStream.getVideoTracks()[0]?.addEventListener('ended', () => { if (this.screenOn) this.toggleScreenShare(); });
+      this._attachVideoBubble('self-screen', this.screenStream, `🖥️ ${this.getSelfProfile().name || 'Sen'} · Ekran (${prof.short})`, true);
+      screenVideoTrack?.addEventListener('ended', () => { if (this.screenOn) this.toggleScreenShare(); });
       await this._attachOrReplaceVideoTrack(this.screenStream);
       this._emitVoiceState(true);
       this.onStateChange?.();
-      toast('🖥️ Ekran yansıtma başlatıldı — odadaki herkes ekranını görebilir');
+      toast(`🖥️ Ekran yansıtma başlatıldı (${prof.label} · ${prof.short}) — odadaki herkes ekranını görebilir`);
       return true;
     } finally {
       this.screenPending = false;

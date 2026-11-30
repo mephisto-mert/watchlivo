@@ -1,12 +1,12 @@
 // Watchlivo Auth, Account & Profile System (Supabase Auth + Watchlivo Cloud — Zero Guest Mode).
-import { h, icons, popup, confirmPopup, toast } from './ui.js?v=20261130_v241';
-import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261130_v241';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261130_v241';
+import { h, icons, popup, confirmPopup, toast } from './ui.js?v=20261130_v242';
+import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261130_v242';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261130_v242';
 import {
   state, set, setUiPref, getFriends, isFriend, getWatchHistory,
   syncCloudUserMedia, resetCloudSyncState, pushYtPrefsAction, invalidateYtFeedCache,
   syncSocialState, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
-} from './store.js?v=20261130_v241';
+} from './store.js?v=20261130_v242';
 
 const KEY = 'vortex_profile_v2';
 const VAULT_KEY = 'watchlivo_accounts_vault';
@@ -1555,39 +1555,153 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
             }),
             h('span', {}, '🔔 Bildirim Sesini (Chime) Aç')),
           (() => {
-            const getPushState = () => {
-              const perm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
-              const off = (() => { try { return localStorage.getItem('vortex_push_enabled') === 'off'; } catch (_) { return false; } })();
-              if (perm === 'unsupported') return { label: '🔕 Bu Tarayıcı Masaüstü Bildirimini Desteklemiyor', disabled: true, active: false };
-              if (perm === 'denied') return { label: '🚫 Bildirim İzni Tarayıcıdan Engelli', disabled: true, active: false };
-              if (perm === 'granted' && !off) return { label: '🔔 Masaüstü & Arka Plan Bildirimleri: Açık (Kapatmak için tıkla)', disabled: false, active: true };
-              return { label: '🔔 Masaüstü & Arka Plan Bildirimlerini Aç', disabled: false, active: false };
-            };
-            const st = getPushState();
-            const pushBtn = h('button', {
+            const statusBadge = h('span', {
+              id: 'wl-webpush-status',
+              style: {
+                fontSize: '.72rem',
+                fontWeight: '700',
+                padding: '2px 8px',
+                borderRadius: '999px',
+                background: 'rgba(148,163,184,0.16)',
+                color: '#cbd5e1',
+              },
+            }, 'Kontrol ediliyor...');
+
+            const toggleBtn = h('button', {
               type: 'button',
               id: 'wl-push-perm-btn',
-              class: `btn sm ${st.active ? 'primary' : ''}`,
-              disabled: st.disabled ? 'disabled' : null,
+              class: 'btn sm',
+              style: { minWidth: '68px' },
+            }, 'Aç');
+
+            const testBtn = h('button', {
+              type: 'button',
+              id: 'wl-push-test-btn',
+              class: 'btn sm ghost',
+              style: { display: 'none' },
               onclick: async () => {
-                const perm = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
-                const off = (() => { try { return localStorage.getItem('vortex_push_enabled') === 'off'; } catch (_) { return false; } })();
-                if (perm === 'granted' && !off) {
-                  try { localStorage.setItem('vortex_push_enabled', 'off'); } catch (_) {}
-                  toast('🔕 Masaüstü bildirimleri duraklatıldı');
-                } else if (perm === 'granted' && off) {
-                  try { localStorage.setItem('vortex_push_enabled', 'on'); } catch (_) {}
-                  toast('🔔 Masaüstü bildirimleri yeniden açıldı');
-                } else {
-                  await window.vortexRequestPushPermission?.();
+                if (!window.watchlivoPush?.sendTest) return;
+                testBtn.disabled = true;
+                const origTxt = testBtn.textContent;
+                testBtn.textContent = '...';
+                try {
+                  const res = await window.watchlivoPush.sendTest();
+                  if (res?.ok && Number(res.sent || 0) > 0) {
+                    toast('🔔 Test arka plan bildirimi gönderildi!');
+                  } else if (res?.ok) {
+                    toast('⚠️ Kayıtlı aktif push aboneliği bulunamadı. Önce Kapat/Aç dene.');
+                  } else {
+                    toast(`⚠️ ${res?.error || 'Test bildirimi gönderilemedi.'}`);
+                  }
+                } catch (err) {
+                  toast(`⚠️ ${humanApiError(err, 'Test bildirimi gönderilemedi.')}`);
+                } finally {
+                  testBtn.disabled = false;
+                  testBtn.textContent = origTxt;
                 }
-                const ns = getPushState();
-                pushBtn.textContent = ns.label;
-                pushBtn.className = `btn sm ${ns.active ? 'primary' : ''}`;
-                pushBtn.disabled = Boolean(ns.disabled);
               },
-            }, st.label);
-            return pushBtn;
+            }, 'Test');
+
+            let currentStatus = { supported: false, permission: 'default', active: false };
+            const applyStatusUi = (st) => {
+              currentStatus = st || { supported: false, permission: 'unsupported', active: false };
+              if (!currentStatus.supported) {
+                statusBadge.textContent = 'Desteklenmiyor';
+                statusBadge.style.background = 'rgba(148,163,184,0.16)';
+                statusBadge.style.color = '#94a3b8';
+                toggleBtn.textContent = 'Kapalı';
+                toggleBtn.className = 'btn sm';
+                toggleBtn.disabled = true;
+                testBtn.style.display = 'none';
+                return;
+              }
+              if (currentStatus.permission === 'denied') {
+                statusBadge.textContent = 'Engelli';
+                statusBadge.style.background = 'rgba(244,63,94,0.18)';
+                statusBadge.style.color = '#fda4af';
+                toggleBtn.textContent = 'Kapalı';
+                toggleBtn.className = 'btn sm';
+                toggleBtn.disabled = true;
+                testBtn.style.display = 'none';
+                return;
+              }
+              if (currentStatus.active) {
+                statusBadge.textContent = 'Açık';
+                statusBadge.style.background = 'rgba(39,220,200,0.18)';
+                statusBadge.style.color = '#27dcc8';
+                toggleBtn.textContent = 'Kapat';
+                toggleBtn.className = 'btn sm primary';
+                toggleBtn.disabled = false;
+                testBtn.style.display = '';
+              } else {
+                statusBadge.textContent = 'Kapalı';
+                statusBadge.style.background = 'rgba(148,163,184,0.16)';
+                statusBadge.style.color = '#cbd5e1';
+                toggleBtn.textContent = 'Aç';
+                toggleBtn.className = 'btn sm';
+                toggleBtn.disabled = false;
+                testBtn.style.display = 'none';
+              }
+            };
+
+            const refreshStatus = async () => {
+              if (!window.watchlivoPush?.getStatus) {
+                applyStatusUi({ supported: false, permission: 'unsupported', active: false });
+                return;
+              }
+              try {
+                const st = await window.watchlivoPush.getStatus();
+                applyStatusUi(st);
+              } catch (_) {
+                applyStatusUi({ supported: false, permission: 'unsupported', active: false });
+              }
+            };
+
+            toggleBtn.onclick = async () => {
+              if (!window.watchlivoPush) return;
+              toggleBtn.disabled = true;
+              try {
+                if (currentStatus.active) {
+                  await window.watchlivoPush.unsubscribe();
+                  toast('🔕 Arka plan Web Push bildirimleri kapatıldı.');
+                } else {
+                  const res = await window.watchlivoPush.subscribe({ silent: false });
+                  if (res?.ok) {
+                    toast('🔔 Arka plan Web Push bildirimleri açıldı!');
+                  } else {
+                    toast(`⚠️ ${res?.error || 'Arka plan bildirimleri açılamadı.'}`);
+                  }
+                }
+              } catch (err) {
+                toast(`⚠️ ${humanApiError(err, 'Bildirim ayarı güncellenemedi.')}`);
+              } finally {
+                await refreshStatus();
+              }
+            };
+
+            refreshStatus();
+
+            return h('div', {
+              id: 'wl-webpush-row',
+              style: {
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+                flexWrap: 'wrap',
+                paddingTop: '4px',
+                borderTop: '1px solid rgba(255,255,255,0.06)',
+              },
+            },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: '7px', flexWrap: 'wrap' } },
+                h('span', { style: { fontSize: '.8rem', color: '#f8fafc', fontWeight: '600' } }, '🔔 Arka Plan Bildirimleri (Web Push)'),
+                statusBadge
+              ),
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: '6px' } },
+                testBtn,
+                toggleBtn
+              )
+            );
           })()),
 
         h('label', { class: 'wl-field-label' }, '🎨 Profil Neon Rengi'),

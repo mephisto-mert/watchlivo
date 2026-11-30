@@ -1,4 +1,4 @@
-// Watchlivo Service Worker v20261130_v241
+// Watchlivo Service Worker v20261130_v242
 // Watchlivo Rave-Parity Service Worker (Zero-Cache Network-Only + Offline Fallback + Push & OS Notifications)
 const OFFLINE_HTML = `<!doctype html>
 <html lang="tr">

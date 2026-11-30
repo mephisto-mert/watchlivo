@@ -26,6 +26,13 @@ import {
   verifyRoomClientToken,
 } from "./edge_rooms.js";
 import { handleEdgeMusicRoute } from "./edge_music.js";
+import {
+  getOrCreateVapidKeys,
+  saveUserPushSubscription,
+  removeUserPushSubscription,
+  dispatchWebPushToUser,
+  validatePushSubscription,
+} from "./edge_webpush.js";
 
 let _bootCache = null;
 let _curatedMap = null;
@@ -612,7 +619,7 @@ async function getBootstrap(env) {
     } catch {}
   }
   _curatedMap = new Map(DEFAULT_CURATED_LIVE_ROOMS.map((rm) => [rm.id, rm]));
-  return { version: "20261130_v241", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
+  return { version: "20261130_v242", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
 }
 
 function makeNonce() {
@@ -2104,6 +2111,23 @@ async function queueSocialNotification(env, targetUid, notif) {
     active.push(item);
     await env.WATCHLIVO_KV.put(key, JSON.stringify(active.slice(-40)), { expirationTtl: 86400 }).catch(() => {});
   }
+  if (tUid !== "*" && tUid !== "guest_default" && env?.WATCHLIVO_KV) {
+    const pushPayload = {
+      title: item.title || "Watchlivo",
+      body: item.body || "Yeni bildirim",
+      url: item.url || (item.roomId ? `/#/mesh/${encodeURIComponent(item.roomId)}` : "/#/"),
+      roomId: item.roomId || "",
+      type: item.type || "room_invite",
+      tag: item.id,
+      fromName: item.fromName || "",
+    };
+    const pushTask = Promise.resolve()
+      .then(() => dispatchWebPushToUser(env, tUid, pushPayload))
+      .catch(() => {});
+    if (typeof env.__activeWaitUntil === "function") {
+      try { env.__activeWaitUntil(pushTask); } catch {}
+    }
+  }
   return item;
 }
 
@@ -2738,6 +2762,9 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
   if ((env?.ROOM_DO || env?.ROOMS_DB) && !env._durableWrapped) {
     env = { ...env, WATCHLIVO_KV: createDurableKvAdapter(env), _durableWrapped: true };
   }
+  if (ctx && typeof ctx.waitUntil === "function" && typeof env?.__activeWaitUntil !== "function") {
+    env = { ...env, __activeWaitUntil: (p) => { try { ctx.waitUntil(p); } catch {} } };
+  }
   const boot = await getBootstrap(env);
 
   // 1. Native WebSockets (/ws/<roomId>)
@@ -3007,7 +3034,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
 
   // 4. Health & Diagnostics
   if (safePath === "/health" || safePath === "/api/health" || safePath === "/api/rave/server-health") {
-    const resp = edgeJson({ ok: true, version: "20261130_v241", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
+    const resp = edgeJson({ ok: true, version: "20261130_v242", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
     return request.method === "HEAD" ? new Response(null, { status: 200, headers: resp.headers }) : resp;
   }
 
@@ -5378,6 +5405,68 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       mergedFriends,
       user: updatedUser,
     });
+  }
+
+  if (safePath === "/api/rave/push/vapid-key" && request.method === "GET") {
+    try {
+      const vapid = await getOrCreateVapidKeys(env);
+      return edgeJson({ ok: true, publicKey: vapid.publicKey });
+    } catch (err) {
+      return edgeJson({ ok: false, error: "vapid_unavailable" }, 503);
+    }
+  }
+
+  if (safePath === "/api/rave/push/subscribe" && request.method === "POST") {
+    const b = await request.json().catch(() => null);
+    if (!b || typeof b !== "object") return edgeJson({ ok: false, error: "Geçersiz JSON." }, 400);
+    const caller = await resolveSocialCaller(request, env, b?.uid || "", b);
+    if (caller.storageError) return edgeJson({ ok: false, error: "storage_unavailable", storageError: true }, 503);
+    if (caller.invalidToken) return edgeJson({ ok: false, error: "invalid_session", invalidToken: true }, 401);
+    if (!caller.authenticated || caller.uid === "guest_default") {
+      return edgeJson({ ok: false, error: "Oturum doğrulaması gerekli." }, 401);
+    }
+    const subObj = b?.subscription && typeof b.subscription === "object" ? b.subscription : b;
+    const valid = validatePushSubscription(subObj);
+    if (!valid.ok) {
+      return edgeJson({ ok: false, error: valid.error }, 400);
+    }
+    const ua = cleanStr(b?.ua || request.headers.get("User-Agent") || "", 180);
+    const saved = await saveUserPushSubscription(env, caller.uid, valid.subscription, ua);
+    if (!saved.ok) {
+      return edgeJson({ ok: false, error: saved.error || "Abonelik kaydedilemedi." }, saved.error === "storage_unavailable" ? 503 : 400);
+    }
+    return edgeJson({ ok: true, subscribed: true, count: saved.count, uid: caller.uid.toLowerCase() });
+  }
+
+  if (safePath === "/api/rave/push/unsubscribe" && request.method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    const caller = await resolveSocialCaller(request, env, b?.uid || "", b);
+    if (caller.storageError) return edgeJson({ ok: false, error: "storage_unavailable", storageError: true }, 503);
+    if (caller.invalidToken) return edgeJson({ ok: false, error: "invalid_session", invalidToken: true }, 401);
+    if (!caller.authenticated || caller.uid === "guest_default") {
+      return edgeJson({ ok: false, error: "Oturum doğrulaması gerekli." }, 401);
+    }
+    const endpoint = String(b?.endpoint || b?.subscription?.endpoint || "").trim();
+    const res = await removeUserPushSubscription(env, caller.uid, endpoint);
+    return edgeJson({ ok: true, unsubscribed: true, removed: res.removed, remaining: res.remaining });
+  }
+
+  if (safePath === "/api/rave/push/test" && request.method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    const caller = await resolveSocialCaller(request, env, b?.uid || "", b);
+    if (caller.storageError) return edgeJson({ ok: false, error: "storage_unavailable", storageError: true }, 503);
+    if (caller.invalidToken) return edgeJson({ ok: false, error: "invalid_session", invalidToken: true }, 401);
+    if (!caller.authenticated || caller.uid === "guest_default") {
+      return edgeJson({ ok: false, error: "Oturum doğrulaması gerekli." }, 401);
+    }
+    const res = await dispatchWebPushToUser(env, caller.uid, {
+      title: "Watchlivo",
+      body: "Arka plan bildirimleri aktif!",
+      url: "/#/",
+      type: "system",
+      tag: `wl-test-${Date.now()}`,
+    });
+    return edgeJson({ ok: true, sent: res.sent, failed: res.failed, total: res.total });
   }
 
   if (safePath === "/api/rave/notifications/poll") {

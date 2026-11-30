@@ -1,13 +1,13 @@
 // Watchlivo entry: profile bootstrap + hash router (#/ home, #/mesh/:id) — Rave home ⇄ mesh navigation parity.
-import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261130_v241';
-import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261130_v241';
-import { renderHome, destroyHome } from './views/home.js?v=20261130_v241';
-import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261130_v241';
-import { api, humanApiError } from './api.js?v=20261130_v241';
-import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261130_v241';
+import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261130_v242';
+import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261130_v242';
+import { renderHome, destroyHome } from './views/home.js?v=20261130_v242';
+import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261130_v242';
+import { api, humanApiError } from './api.js?v=20261130_v242';
+import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261130_v242';
 
 const MODULE_VER = (() => {
-  try { return new URL(import.meta.url).searchParams.get('v') || '20261130_v241'; } catch (_) { return '20261130_v241'; }
+  try { return new URL(import.meta.url).searchParams.get('v') || '20261130_v242'; } catch (_) { return '20261130_v242'; }
 })();
 
 let _meshMod = null;
@@ -16,7 +16,7 @@ let _meshModPromise = null;
 function loadMeshModule() {
   if (_meshMod) return Promise.resolve(_meshMod);
   if (!_meshModPromise) {
-    _meshModPromise = import('./views/mesh.js?v=20261130_v241')
+    _meshModPromise = import('./views/mesh.js?v=20261130_v242')
       .then((mod) => {
         _meshMod = mod;
         return mod;
@@ -678,6 +678,7 @@ function initRaveNotifications() {
     });
     navigator.serviceWorker.register(`/sw.js?v=${encodeURIComponent(MODULE_VER)}`, { updateViaCache: 'none' }).then((reg) => {
       swReg = reg;
+      setTimeout(() => { window.watchlivoPush?.syncIfGranted?.().catch(() => {}); }, 800);
     }).catch(() => {});
     navigator.serviceWorker.addEventListener('message', (ev) => {
       const d = ev.data || {};
@@ -848,10 +849,163 @@ function initRaveNotifications() {
     }
   };
 
+  let _cachedVapidPublicKey = '';
+  const urlBase64ToUint8Array = (base64String) => {
+    const clean = String(base64String || '').trim().replace(/-/g, '+').replace(/_/g, '/');
+    const pad = clean.length % 4 === 0 ? '' : '='.repeat(4 - (clean.length % 4));
+    const raw = atob(clean + pad);
+    const out = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i += 1) out[i] = raw.charCodeAt(i);
+    return out;
+  };
+  const getSwReg = async () => {
+    if (swReg) return swReg;
+    if (!('serviceWorker' in navigator)) return null;
+    try {
+      const ready = await navigator.serviceWorker.ready;
+      if (ready) swReg = ready;
+      return ready || null;
+    } catch (_) {
+      return null;
+    }
+  };
+  const hasPushAuthSession = () => Boolean(
+    (state.self && !state.self.isGuest && state.self.authToken) ||
+    (state.self && state.self.isGuest && state.self.guestToken)
+  );
+  const fetchVapidPublicKey = async () => {
+    if (_cachedVapidPublicKey) return _cachedVapidPublicKey;
+    const res = await api('/api/rave/push/vapid-key', { method: 'GET', timeout: 8000 });
+    if (!res?.ok || !res.publicKey) throw new Error(res?.error || 'VAPID anahtarı alınamadı.');
+    _cachedVapidPublicKey = String(res.publicKey).trim();
+    return _cachedVapidPublicKey;
+  };
+
+  window.watchlivoPush = {
+    isSupported() {
+      return Boolean(
+        typeof window !== 'undefined' &&
+        'serviceWorker' in navigator &&
+        'PushManager' in window &&
+        typeof Notification !== 'undefined' &&
+        !window.isWatchlivoNativeIOS &&
+        !window.Android
+      );
+    },
+    async getStatus() {
+      const supported = this.isSupported();
+      const permission = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+      const optOut = (() => { try { return localStorage.getItem('vortex_push_enabled') === 'off'; } catch (_) { return false; } })();
+      if (!supported) {
+        return { supported: false, permission, subscribed: false, optOut, active: false };
+      }
+      let sub = null;
+      try {
+        const reg = await getSwReg();
+        sub = await reg?.pushManager?.getSubscription?.();
+      } catch (_) {}
+      const subscribed = Boolean(sub);
+      const active = Boolean(permission === 'granted' && subscribed && !optOut);
+      return { supported: true, permission, subscribed, optOut, active, endpoint: sub?.endpoint || '' };
+    },
+    async subscribe({ silent = false } = {}) {
+      if (!this.isSupported()) {
+        return { ok: false, error: 'Bu tarayıcı arka plan Web Push bildirimlerini desteklemiyor.' };
+      }
+      let perm = Notification.permission;
+      if (perm !== 'granted') {
+        if (silent) return { ok: false, permission: perm, error: 'permission_not_granted' };
+        try { perm = await Notification.requestPermission(); } catch (_) {}
+      }
+      if (perm !== 'granted') {
+        return { ok: false, permission: perm, error: 'Bildirim izni verilmedi.' };
+      }
+      const reg = await getSwReg();
+      if (!reg?.pushManager) {
+        return { ok: false, error: 'Service Worker hazır değil.' };
+      }
+      const publicKey = await fetchVapidPublicKey();
+      let sub = await reg.pushManager.getSubscription().catch(() => null);
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(publicKey),
+        });
+      }
+      const subJson = typeof sub.toJSON === 'function' ? sub.toJSON() : sub;
+      try { localStorage.setItem('vortex_push_enabled', 'on'); } catch (_) {}
+      if (hasPushAuthSession()) {
+        const res = await api('/api/rave/push/subscribe', {
+          method: 'POST',
+          body: { subscription: subJson, ua: navigator.userAgent || '' },
+        });
+        if (!res?.ok) {
+          return { ok: false, error: res?.error || 'Abonelik sunucuya kaydedilemedi.' };
+        }
+      }
+      return { ok: true, subscription: subJson };
+    },
+    async unsubscribe() {
+      try { localStorage.setItem('vortex_push_enabled', 'off'); } catch (_) {}
+      let endpoint = '';
+      try {
+        const reg = await getSwReg();
+        const sub = await reg?.pushManager?.getSubscription?.();
+        if (sub) {
+          endpoint = sub.endpoint || '';
+          if (hasPushAuthSession()) {
+            await api('/api/rave/push/unsubscribe', {
+              method: 'POST',
+              body: { endpoint },
+            }).catch(() => {});
+          }
+          await sub.unsubscribe().catch(() => {});
+        }
+      } catch (_) {}
+      return { ok: true, endpoint };
+    },
+    async syncIfGranted() {
+      if (!this.isSupported()) return { ok: false, skipped: true };
+      if (Notification.permission !== 'granted') return { ok: false, skipped: true };
+      const optOut = (() => { try { return localStorage.getItem('vortex_push_enabled') === 'off'; } catch (_) { return false; } })();
+      if (optOut || !hasPushAuthSession()) return { ok: false, skipped: true };
+      try {
+        return await this.subscribe({ silent: true });
+      } catch (_) {
+        return { ok: false, skipped: true };
+      }
+    },
+    async sendTest() {
+      if (!hasPushAuthSession()) {
+        return { ok: false, error: 'Test bildirimi için oturum açık olmalı.' };
+      }
+      return await api('/api/rave/push/test', { method: 'POST', body: {} });
+    },
+  };
+
   window.vortexRequestPushPermission = async () => {
     if (typeof Notification === 'undefined') {
       toast('Bu tarayıcı bildirimleri desteklemiyor.');
       return false;
+    }
+    if (window.watchlivoPush?.isSupported?.()) {
+      try {
+        const res = await window.watchlivoPush.subscribe({ silent: false });
+        if (res?.ok) {
+          toast('🔔 Arka plan ve masaüstü bildirimleri açıldı!');
+          window.vortexShowNotificationCard?.({
+            title: '🔔 Bildirimler Aktif',
+            body: 'Arkadaşların oda açtığında veya davet gönderdiğinde anında bildirim alacaksın.',
+            forceOsNotification: true,
+          });
+          return true;
+        }
+        toast(`⚠️ ${res?.error || 'Bildirim izni verilmedi. Tarayıcı adres çubuğundan izin verebilirsin.'}`);
+        return false;
+      } catch (err) {
+        toast(`⚠️ ${humanApiError(err, 'Arka plan bildirimleri açılamadı.')}`);
+        return false;
+      }
     }
     let perm = Notification.permission;
     if (perm !== 'granted') {
@@ -859,25 +1013,7 @@ function initRaveNotifications() {
     }
     if (perm === 'granted') {
       try { localStorage.setItem('vortex_push_enabled', 'on'); } catch (e) { /* ignore */ }
-      let sub = null;
-      try {
-        const reg = swReg || (await navigator.serviceWorker?.ready);
-        sub = await reg?.pushManager?.getSubscription?.();
-      } catch (_) {}
-      await api('/api/rave/notifications/subscribe', {
-        method: 'POST',
-        body: {
-          uid: state.self?.uid || state.self?.id || state.clientId,
-          name: state.self?.name || 'İzleyici',
-          subscription: sub ? sub.toJSON() : { granted: true, ts: Date.now() },
-        },
-      }).catch(() => {});
-      toast('🔔 Arka plan ve masaüstü bildirimleri açıldı!');
-      window.vortexShowNotificationCard?.({
-        title: '🔔 Bildirimler Aktif',
-        body: 'Arkadaşların oda açtığında veya davet gönderdiğinde anında bildirim alacaksın.',
-        forceOsNotification: true,
-      });
+      toast('🔔 Masaüstü bildirimleri açıldı!');
       return true;
     }
     toast('⚠️ Bildirim izni verilmedi. Tarayıcı adres çubuğundan izin verebilirsin.');

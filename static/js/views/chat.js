@@ -1,11 +1,12 @@
 // Chat panel (Rave Chat/Message/ChatBar + onboarding chat cards: invite, quick search, select privacy).
-import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261130_v241';
-import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261130_v241';
-import { avatar } from '../profile.js?v=20261130_v241';
-import { api, qs, humanApiError } from '../api.js?v=20261130_v241';
-import { resolveMusicItem } from './selection-kinds.js?v=20261130_v241';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261130_v241';
-import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261130_v241';
+import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261130_v242';
+import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261130_v242';
+import { avatar } from '../profile.js?v=20261130_v242';
+import { api, qs, humanApiError } from '../api.js?v=20261130_v242';
+import { resolveMusicItem } from './selection-kinds.js?v=20261130_v242';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261130_v242';
+import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261130_v242';
+import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261130_v242';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
 const SOUNDBOARD = [
@@ -924,7 +925,8 @@ export function buildChat(ctx) {
     const inCall = Boolean(v?.inCall || micOn || camOn || screenOn);
     const stageOn = Boolean(v?.stageGridMode);
     const stripOn = Boolean(v?.stripMode);
-    const btnSig = `${inCall ? 1 : 0}|${micOn ? 1 : 0}|${camOn ? 1 : 0}|${screenOn ? 1 : 0}|${deafened ? 1 : 0}|${stageOn ? 1 : 0}|${stripOn ? 1 : 0}`;
+    const screenProf = v?.getScreenShareConfig?.()?.profile || SCREEN_SHARE_PROFILES.cinema;
+    const btnSig = `${inCall ? 1 : 0}|${micOn ? 1 : 0}|${camOn ? 1 : 0}|${screenOn ? 1 : 0}|${screenOn ? screenProf.id : ''}|${deafened ? 1 : 0}|${stageOn ? 1 : 0}|${stripOn ? 1 : 0}`;
     if (btnSig !== lastVoiceBtnSig) {
       lastVoiceBtnSig = btnSig;
       discordCallBar.classList.toggle('in-call', inCall);
@@ -958,7 +960,11 @@ export function buildChat(ctx) {
       dHeadCamBtn.replaceChildren(h('span', { class: 'd-btn-ico', html: camOn ? icons.camera : icons.cameraOff, style: { display: 'inline-flex', width: '13px', height: '13px', marginRight: '3px' } }), h('span', { class: 'd-btn-lbl' }, camOn ? 'Kamera Açık' : 'Kamera'));
       dCamPill.replaceChildren(h('span', { html: camOn ? icons.camera : icons.cameraOff, style: { display: 'inline-flex', width: '13px', height: '13px', marginRight: '3px' } }), 'Kamera');
       dScreenPill.classList.toggle('on', screenOn);
-      dScreenPill.replaceChildren(h('span', { html: icons.screenShare, style: { display: 'inline-flex', width: '13px', height: '13px', marginRight: '3px' } }), screenOn ? 'Durdur' : 'Ekran');
+      if (screenOn) {
+        dScreenPill.replaceChildren(`🖥️ Ekran (${screenProf.short})`);
+      } else {
+        dScreenPill.replaceChildren(h('span', { html: icons.screenShare, style: { display: 'inline-flex', width: '13px', height: '13px', marginRight: '3px' } }), 'Ekran');
+      }
     }
 
     const rawParts = state.mesh?.participants || [];
@@ -1135,9 +1141,89 @@ export function buildChat(ctx) {
   }
 
   async function toggleScreen() {
-    if (!ctx.voice?.screenOn && !canActivateVoip('screen')) return;
-    await ctx.voice?.toggleScreenShare?.();
-    syncVoiceUi();
+    if (ctx.voice?.screenOn) {
+      await ctx.voice?.toggleScreenShare?.();
+      syncVoiceUi();
+      return;
+    }
+    if (!canActivateVoip('screen')) return;
+    const curCfg = ctx.voice?.getScreenShareConfig?.() || { profileId: 'cinema', shareAudio: true };
+    let selectedProfileId = SCREEN_SHARE_PROFILES[curCfg.profileId] ? curCfg.profileId : 'cinema';
+    let shareAudio = curCfg.shareAudio !== false;
+
+    const cardEls = new Map();
+    const profiles = Object.values(SCREEN_SHARE_PROFILES);
+    const updateCards = () => {
+      for (const [pid, el] of cardEls.entries()) {
+        const active = pid === selectedProfileId;
+        el.classList.toggle('is-selected', active);
+        el.setAttribute('aria-pressed', String(active));
+      }
+    };
+
+    const grid = h(
+      'div',
+      { class: 'screen-profile-grid', role: 'group', 'aria-label': 'Ekran paylaşımı profilleri' },
+      ...profiles.map((prof) => {
+        const card = h(
+          'button',
+          {
+            type: 'button',
+            class: `screen-profile-card ${prof.id === selectedProfileId ? 'is-selected' : ''}`.trim(),
+            'data-profile-id': prof.id,
+            'aria-pressed': String(prof.id === selectedProfileId),
+            onclick: () => {
+              selectedProfileId = prof.id;
+              updateCards();
+            },
+          },
+          h(
+            'div',
+            { class: 'screen-profile-card-head' },
+            h('span', { class: 'screen-profile-card-title' }, prof.label),
+            h('span', { class: 'screen-profile-card-badge' }, prof.short),
+          ),
+          h('div', { class: 'screen-profile-card-desc' }, prof.desc),
+        );
+        cardEls.set(prof.id, card);
+        return card;
+      }),
+    );
+
+    const audioChk = h('input', {
+      type: 'checkbox',
+      id: 'wl-screen-share-audio',
+      checked: shareAudio ? 'checked' : null,
+      onchange: (e) => {
+        shareAudio = Boolean(e.target.checked);
+      },
+    });
+    audioChk.checked = shareAudio;
+
+    const audioRow = h(
+      'label',
+      { class: 'screen-profile-audio-row', for: 'wl-screen-share-audio' },
+      audioChk,
+      h('span', {}, '🔊 Sistem / Sekme Sesini Paylaş'),
+    );
+
+    const content = h('div', { class: 'screen-profile-picker' }, grid, audioRow);
+
+    popup({
+      title: '🖥️ Ekran Paylaşımı Profili',
+      content,
+      options: [
+        {
+          label: 'Paylaşımı Başlat',
+          primary: true,
+          onClick: async () => {
+            await ctx.voice?.toggleScreenShare?.({ profileId: selectedProfileId, shareAudio });
+            syncVoiceUi();
+          },
+        },
+        { label: 'Vazgeç' },
+      ],
+    });
   }
 
   let gifDebounceTimer = null;
