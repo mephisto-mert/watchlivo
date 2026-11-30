@@ -6,6 +6,7 @@ import {
   handleEdgePoster,
   isPublicHttpUrl,
   signProxySig,
+  signStreamUrlIfNeeded,
   normalizeSubLang,
   formatSubLabel,
   detectSubtitleTextLang,
@@ -21,6 +22,7 @@ import {
   handleEdgeRoomVoiceRelay,
   handleEdgeRoomWs,
   listGlobalPublicRooms,
+  saveGlobalPublicRooms,
   verifyRoomClientToken,
 } from "./edge_rooms.js";
 import { handleEdgeMusicRoute } from "./edge_music.js";
@@ -182,7 +184,7 @@ function createDurableKvAdapter(env) {
     return strVal;
   };
 
-  const edgeCacheUrl = (key) => `https://cache.watchlivo.internal/ephemeral/${encodeURIComponent(String(key))}`;
+  const edgeCacheUrl = (key) => `https://watchlivo.online/__wl_edge_cache__/ephemeral/${encodeURIComponent(String(key))}`;
   const isDirectRoomStoreKey = (k) => k.startsWith("room:") || k.startsWith("room_closed:") || k === "rooms:public_index";
 
   return {
@@ -226,8 +228,19 @@ function createDurableKvAdapter(env) {
         return { value: null, storageError: false };
       }
 
-      // Persistent Auth / Profile / Social / VoiceRelay keys: DO SQLite primary -> Global D1 SQLite -> rawKv -> isolate cache
+      // Persistent Auth / Profile / Social / VoiceRelay keys: Global D1 SQLite primary -> DO SQLite -> rawKv -> isolate cache
       let anyBackendSucceeded = false;
+      if (d1Db) {
+        const d1Res = await d1KvGet(d1Db, k);
+        if (!d1Res.error) {
+          anyBackendSucceeded = true;
+          if (d1Res.found) {
+            if (d1Res.deleted || d1Res.value === null || d1Res.value === undefined) return { value: null, storageError: false };
+            memStoreSet(_memPersistFallback, k, d1Res.value, 600, false, 600);
+            return { value: parseOut(d1Res.value, wantJson), storageError: false };
+          }
+        }
+      }
       if (roomDo && Date.now() >= _authDoQuotaUntil) {
         try {
           const res = await callDoKv({ op: "get", key: k, ephemeral: false });
@@ -239,17 +252,6 @@ function createDurableKvAdapter(env) {
           }
         } catch (err) {
           noteAuthDoErr(err);
-        }
-      }
-      if (d1Db) {
-        const d1Res = await d1KvGet(d1Db, k);
-        if (!d1Res.error) {
-          anyBackendSucceeded = true;
-          if (d1Res.found) {
-            if (d1Res.deleted || d1Res.value === null || d1Res.value === undefined) return { value: null, storageError: false };
-            memStoreSet(_memPersistFallback, k, d1Res.value, 600, false, 600);
-            return { value: parseOut(d1Res.value, wantJson), storageError: false };
-          }
         }
       }
       let rawOk = false;
@@ -301,16 +303,16 @@ function createDurableKvAdapter(env) {
 
       memStoreSet(_memPersistFallback, k, strVal, ttl > 0 ? Math.min(ttl, 3600) : 1800, false, 600);
       let persisted = false;
-      if (roomDo && Date.now() >= _authDoQuotaUntil) {
+      if (d1Db) {
+        persisted = await d1KvPut(d1Db, k, strVal, ttl);
+      }
+      if (!persisted && roomDo && Date.now() >= _authDoQuotaUntil) {
         try {
           await callDoKv({ op: "put", key: k, value: strVal, ttl, ephemeral: false });
           persisted = true;
         } catch (err) {
           noteAuthDoErr(err);
         }
-      }
-      if (!persisted && d1Db) {
-        persisted = await d1KvPut(d1Db, k, strVal, ttl);
       }
       if (!persisted && rawKv && typeof rawKv.put === "function") {
         await rawKv.put(k, strVal, opts).catch(() => {});
@@ -610,7 +612,7 @@ async function getBootstrap(env) {
     } catch {}
   }
   _curatedMap = new Map(DEFAULT_CURATED_LIVE_ROOMS.map((rm) => [rm.id, rm]));
-  return { version: "20261124_v240", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
+  return { version: "20261130_v241", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
 }
 
 function makeNonce() {
@@ -3005,7 +3007,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
 
   // 4. Health & Diagnostics
   if (safePath === "/health" || safePath === "/api/health" || safePath === "/api/rave/server-health") {
-    const resp = edgeJson({ ok: true, version: "20261124_v240", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
+    const resp = edgeJson({ ok: true, version: "20261130_v241", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
     return request.method === "HEAD" ? new Response(null, { status: 200, headers: resp.headers }) : resp;
   }
 
@@ -3058,12 +3060,12 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
   if (safePath === "/api/rave/catalog") {
     const prov = (url.searchParams.get("provider") || "").trim().toLowerCase();
     if (prov === "livetv" || prov === "radio") {
-      const liveItems = (boot.curatedRooms || DEFAULT_CURATED_LIVE_ROOMS).map((rm) => ({
+      const liveItems = (await Promise.all((boot.curatedRooms || DEFAULT_CURATED_LIVE_ROOMS).map(async (rm) => ({
         id: rm.id,
         roomId: rm.id,
         title: rm.media?.title || rm.name,
         poster: rm.media?.thumbnail || "/static/watchlivo-poster.svg",
-        url: rm.media?.url || "",
+        url: await signStreamUrlIfNeeded(rm.media?.url || "", env),
         altUrls: rm.media?.altUrls || [],
         streamType: rm.media?.streamType || "hls",
         mediaType: rm.media?.mediaType || "live",
@@ -3071,7 +3073,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
         live: true,
         curated: true,
         categories: [rm.media?.isMusic ? "radio" : "livetv"],
-      })).filter((it) => prov === "livetv" || it.provider === "radio");
+      })))).filter((it) => prov === "livetv" || it.provider === "radio");
       if (liveItems.length) {
         return edgeJson({ provider: prov, query: "", page: 1, total: liveItems.length, totalAvailable: liveItems.length, items: liveItems, hasMore: false });
       }
@@ -3661,7 +3663,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     return await handleEdgeStreamProxy(request, url, env, ctx);
   }
   if (safePath === "/api/rave/subtitle.vtt") {
-    return await handleEdgeSubtitle(url, env);
+    return await handleEdgeSubtitle(url, env, ctx);
   }
   if (safePath === "/api/rave/subtitles") {
     const rawTidParam = (url.searchParams.get("tmdbId") || url.searchParams.get("tmdb_id") || url.searchParams.get("tid") || url.searchParams.get("id") || "").trim().slice(0, 48);
@@ -4162,13 +4164,16 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
         pub.push(r);
       }
     }
-    if (cleanedIdx.length !== rawPub.length && env?.WATCHLIVO_KV) {
-      await env.WATCHLIVO_KV.put("rooms:public_index", JSON.stringify(cleanedIdx), { expirationTtl: 21600 }).catch(() => {});
+    if (cleanedIdx.length !== rawPub.length) {
+      await saveGlobalPublicRooms(env, cleanedIdx).catch(() => {});
     }
-    const curatedWithCounts = curatedBase.map((rm) => {
+    const curatedWithCounts = await Promise.all(curatedBase.map(async (rm) => {
       const c = curatedCounts.get(rm.id);
-      return c !== undefined ? { ...rm, participantCount: c, count: c } : rm;
-    });
+      const signedUrl = rm.media?.url ? await signStreamUrlIfNeeded(rm.media.url, env) : "";
+      const nextMedia = rm.media && signedUrl && signedUrl !== rm.media.url ? { ...rm.media, url: signedUrl } : rm.media;
+      const base = nextMedia !== rm.media ? { ...rm, media: nextMedia } : rm;
+      return c !== undefined ? { ...base, participantCount: c, count: c } : base;
+    }));
     const merged = [...pub, ...curatedWithCounts];
     return edgeJson({ rooms: merged });
   }
@@ -4781,9 +4786,17 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       if (!user) {
         const uid = `u_${(await sha256Hex(email)).slice(0, 14)}`;
         const name = email.split("@")[0].slice(0, 24) || "Kullanıcı";
-        const h = normalizeHandle("", name);
+        let h = normalizeHandle("", name);
+        if (env?.WATCHLIVO_KV) {
+          const existingOwner = await env.WATCHLIVO_KV.get(`acct_handle:${h}`).catch(() => null);
+          if (existingOwner && String(existingOwner).trim().toLowerCase() !== email) {
+            const suffix = uid.slice(-4);
+            h = `${h.slice(0, Math.max(1, 20 - suffix.length))}${suffix}`;
+          }
+        }
         user = normalizeMemberUserObj({ id: uid, uid, email, name, handle: h, authProvider: "email", verified: true, passwordSet: false, isGuest: false }, email);
         if (env?.WATCHLIVO_KV) {
+          await env.WATCHLIVO_KV.delete(`deleted_acct:${email}`).catch(() => {});
           await env.WATCHLIVO_KV.put(`acct:${email}`, JSON.stringify({ user, passHash: "" })).catch(() => {});
           await env.WATCHLIVO_KV.put(`acct_handle:${h}`, email).catch(() => {});
         }
@@ -5437,6 +5450,41 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     const roomTitle = cleanStr(b?.roomTitle || "Sinema Odası", 120);
     const targetUid = cleanStr(b?.targetUid, 64).toLowerCase();
     if (!targetUid) return edgeJson({ ok: false, error: "Geçerli bir hedef kullanıcı belirtilmelidir." }, 400);
+    const senderUidLow = senderUid.toLowerCase();
+    if (targetUid === senderUidLow) {
+      return edgeJson({ ok: false, error: "Kendinize bildirim gönderemezsiniz." }, 400);
+    }
+    const ntfType = cleanStr(b?.type || "room_invite", 32);
+    if (ntfType === "room_invite") {
+      if (!roomId) {
+        return edgeJson({ ok: false, error: "Oda kimliği (roomId) gerekli." }, 400);
+      }
+      const infoHdrs = new Headers();
+      const authH = request.headers.get("Authorization");
+      const cookieH = request.headers.get("Cookie");
+      if (authH) infoHdrs.set("Authorization", authH);
+      if (cookieH) infoHdrs.set("Cookie", cookieH);
+      const cIdQ = cleanStr(b?.clientId, 64);
+      const cTokQ = String(b?.clientToken || "").trim();
+      const infoU = new URL(`https://watchlivo.online/api/rooms/${encodeURIComponent(roomId)}`);
+      if (cIdQ) infoU.searchParams.set("clientId", cIdQ);
+      if (cTokQ) infoU.searchParams.set("clientToken", cTokQ);
+      const infoResp = await handleEdgeRoomInfo(roomId, new Request(infoU.toString(), { headers: infoHdrs }), env, (d, s = 200) => ({ status: s, data: d }), _curatedMap);
+      if (infoResp.status !== 200 || !infoResp.data?.room) {
+        return edgeJson({ ok: false, error: "Bu oda için davet gönderme yetkiniz yok." }, 403);
+      }
+      const rmCheck = infoResp.data.room;
+      if (!rmCheck.curated && rmCheck.privacy !== "friends") {
+        const parts = Array.isArray(rmCheck.participants) ? rmCheck.participants : [];
+        const isPart = parts.some((p) => {
+          const pUid = String(p?.verifiedUid || p?.uid || "").trim().toLowerCase();
+          return (pUid && pUid === senderUidLow) || (cIdQ && p?.id === cIdQ);
+        });
+        if (!isPart) {
+          return edgeJson({ ok: false, error: "Bu oda için davet gönderme yetkiniz yok." }, 403);
+        }
+      }
+    }
     const rawUrl = String(b?.url || "").trim().slice(0, 16000);
     const ntfUrl = (rawUrl.startsWith("/#/") || rawUrl === "/") ? rawUrl : (roomId ? `/#/mesh/${encodeURIComponent(roomId)}` : "/#/");
     const title = cleanStr(b?.title || `🎬 ${fromName} seni odaya çağırıyor!`, 120);
@@ -5447,9 +5495,9 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       let delivered = 0;
       for (const fr of (senderU.friends || []).slice(0, 50)) {
         const fUid = cleanStr(fr?.uid || fr, 64).toLowerCase();
-        if (fUid && fUid !== senderUid.toLowerCase()) {
+        if (fUid && fUid !== senderUidLow) {
           await queueSocialNotification(env, fUid, {
-            type: cleanStr(b?.type || "room_invite", 32),
+            type: ntfType,
             title,
             body: msgBody,
             fromUid: senderUid,
@@ -5463,17 +5511,12 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       }
       return edgeJson({ ok: true, broadcast: true, sentCount: delivered });
     }
-    if (targetUid.startsWith("u_")) {
-      if (!caller.authenticated || senderUid === "guest_default") {
-        return edgeJson({ ok: false, error: "Oturum doğrulaması gerekli." }, 401);
-      }
-      const senderU = await ensureUserSocial(env, senderUid, { name: fromName }, false);
-      if (getFriendshipState(senderU, targetUid) !== "FRIENDS") {
-        return edgeJson({ ok: false, error: "Yalnızca arkadaşlarınıza bildirim gönderebilirsiniz." }, 403);
-      }
+    const senderU = await ensureUserSocial(env, senderUid, { name: fromName }, false);
+    if (getFriendshipState(senderU, targetUid) !== "FRIENDS") {
+      return edgeJson({ ok: false, error: "Yalnızca arkadaşlarınıza bildirim gönderebilirsiniz." }, 403);
     }
     const item = await queueSocialNotification(env, targetUid, {
-      type: cleanStr(b?.type || "room_invite", 32),
+      type: ntfType,
       title,
       body: msgBody,
       fromUid: senderUid,
@@ -5939,6 +5982,22 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     }
     const roomId = cleanStr(b?.roomId, 80);
     if (!roomId) return edgeJson({ ok: false, error: "Oda kimliği (roomId) gerekli." }, 400);
+    {
+      const invInfoHdrs = new Headers();
+      const authH = request.headers.get("Authorization");
+      const cookieH = request.headers.get("Cookie");
+      if (authH) invInfoHdrs.set("Authorization", authH);
+      if (cookieH) invInfoHdrs.set("Cookie", cookieH);
+      const invInfoU = new URL(`https://watchlivo.online/api/rooms/${encodeURIComponent(roomId)}`);
+      const cIdInv = cleanStr(b?.clientId, 64);
+      const cTokInv = String(b?.clientToken || "").trim();
+      if (cIdInv) invInfoU.searchParams.set("clientId", cIdInv);
+      if (cTokInv) invInfoU.searchParams.set("clientToken", cTokInv);
+      const invInfoResp = await handleEdgeRoomInfo(roomId, new Request(invInfoU.toString(), { headers: invInfoHdrs }), env, (d, s = 200) => ({ status: s, data: d }), _curatedMap);
+      if (invInfoResp.status === 403) {
+        return edgeJson({ ok: false, error: "Bu oda için davet gönderme yetkiniz yok." }, 403);
+      }
+    }
     const roomName = cleanStr(b?.roomName || b?.roomTitle || "Watchlivo Odası", 100);
     const mediaTitle = cleanStr(b?.mediaTitle, 140);
     const mediaPoster = cleanStr(b?.mediaPoster, 800);
@@ -6874,7 +6933,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     if (!roomId) return edgeJson({ ok: false, error: "Geçersiz oda" }, 400);
     const relayHdrs = { "Access-Control-Allow-Origin": "*" };
     if (env?.ROOM_DO) {
-      const doRelay = await handleEdgeRoomVoiceRelay(roomId, request, env, edgeJson, _curatedMap, relayHdrs);
+      const doRelay = await handleEdgeRoomVoiceRelay(roomId, request.clone(), env, edgeJson, _curatedMap, relayHdrs);
       if (doRelay) return doRelay;
     }
     const b = request.method === "POST" ? await request.json().catch(() => null) : null;
@@ -6889,20 +6948,38 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     if (!tokOk) return edgeJson({ ok: false, error: "Yetkisiz istemci" }, 403, relayHdrs);
     // Verify room exists & participant via handleEdgeRoomInfo
     let roomInfo = null;
-    const infoResp = await handleEdgeRoomInfo(roomId, new Request(`https://watchlivo.online/api/rooms/${encodeURIComponent(roomId)}?clientId=${encodeURIComponent(cid)}&clientToken=${encodeURIComponent(ctok)}`), env, (d, s = 200) => ({ status: s, data: d }), _curatedMap);
+    const infoHdrs = new Headers();
+    const authH = request.headers.get("Authorization");
+    const cookieH = request.headers.get("Cookie");
+    if (authH) infoHdrs.set("Authorization", authH);
+    if (cookieH) infoHdrs.set("Cookie", cookieH);
+    const infoResp = await handleEdgeRoomInfo(roomId, new Request(`https://watchlivo.online/api/rooms/${encodeURIComponent(roomId)}?clientId=${encodeURIComponent(cid)}&clientToken=${encodeURIComponent(ctok)}`, { headers: infoHdrs }), env, (d, s = 200) => ({ status: s, data: d }), _curatedMap);
     if (infoResp.status !== 200 || !infoResp.data?.room) {
-      return edgeJson({ ok: false, error: "Oda bulunamadı" }, 404, relayHdrs);
+      return edgeJson({ ok: false, error: "Oda bulunamadı" }, infoResp.status === 403 || infoResp.status === 410 ? infoResp.status : 404, relayHdrs);
     }
     roomInfo = infoResp.data.room;
-    if (String(roomInfo.voipMode || "all") === "off") {
+    const vMode = String(roomInfo.voipMode || "all");
+    if (vMode === "off") {
       if (request.method === "GET") return edgeJson({ ok: true, serverTime: Date.now() / 1000, packets: [] }, 200, relayHdrs);
       return edgeJson({ ok: false, error: "Ses kanalı kapalı" }, 403, relayHdrs);
+    }
+    const partObj = Array.isArray(roomInfo.participants) ? roomInfo.participants.find((p) => p && p.id === cid) : null;
+    if (!partObj) {
+      return edgeJson({ ok: false, error: "Oda katılımcısı değilsiniz" }, 403, relayHdrs);
     }
     const nowSec = Date.now() / 1000;
     const kvKey = `vrelay:${roomId}`;
     let buf = _voiceRelayMem.get(roomId) || (env?.WATCHLIVO_KV ? await env.WATCHLIVO_KV.get(kvKey, "json").catch(() => null) : null) || [];
     buf = (Array.isArray(buf) ? buf : []).filter((p) => p && (nowSec - Number(p.ts || 0)) < 10.0);
     if (request.method === "POST") {
+      const isPriv = Boolean(partObj.isHost || partObj.isCoHost || partObj.isCreator);
+      const isStageSpeaker = Array.isArray(roomInfo.stage_speakers) && roomInfo.stage_speakers.includes(cid);
+      if (vMode === "leader" && !isPriv) {
+        return edgeJson({ ok: false, error: "Bu modda ses gönderme yetkiniz yok" }, 403, relayHdrs);
+      }
+      if (vMode === "stage" && !isPriv && !isStageSpeaker) {
+        return edgeJson({ ok: false, error: "Bu modda ses gönderme yetkiniz yok" }, 403, relayHdrs);
+      }
       const b64 = String(b.b64 || "").replace(/\s+/g, "");
       if (!b64 || b64.length > 80000) return edgeJson({ ok: false, error: "Geçersiz ses paketi" }, 400, relayHdrs);
       const seq = Math.max(0, Math.min(999999999, Number(b.seq || 0) || 0));

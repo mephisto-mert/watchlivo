@@ -369,6 +369,10 @@ async function fetchPublicWithRedirects(initialUrl, headers, maxHops = 4, timeou
           resolve(winner);
         };
         const onOutcome = (res, isPrimary) => {
+          if (resolved) {
+            res?.r?.body?.cancel?.();
+            return;
+          }
           pending -= 1;
           if (res?.ok) {
             if (!isPrimary && !p0Settled) {
@@ -525,6 +529,57 @@ async function buildSignedProxyPath(targetUrl, ref, ext, env, signCtx = null) {
   const extEnc = encodeURIComponent(ext || ".ts");
   const refPart = cleanRef ? `&referer=${encodeURIComponent(cleanRef)}` : "";
   return `${base}/api/rave/stream-proxy?url=${encodeURIComponent(targetUrl)}&sig=${sig}&ext=${extEnc}${refPart}`;
+}
+
+export async function buildSignedStreamPath(targetUrl, ref, extraParams = {}, env = null, signCtx = null) {
+  const cleanRef = String(ref || "").trim();
+  let sig = "";
+  if (signCtx?.key) {
+    sig = await signProxySigWithKey(targetUrl, cleanRef, signCtx.key, signCtx.exp);
+  } else {
+    sig = await signProxySig(targetUrl, cleanRef, env);
+  }
+  const qp = [];
+  if (extraParams && typeof extraParams === "object") {
+    for (const [k, v] of Object.entries(extraParams)) {
+      if (k === "proxy_segs" || k === "ext") continue;
+      if (v !== undefined && v !== null && v !== "") {
+        qp.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`);
+      }
+    }
+  }
+  qp.push(`sid=${b64UrlEncode(targetUrl)}`);
+  if (cleanRef) qp.push(`ref=${b64UrlEncode(cleanRef)}`);
+  if (sig) qp.push(`sig=${sig}`);
+  if (extraParams?.proxy_segs) qp.push(`proxy_segs=${encodeURIComponent(String(extraParams.proxy_segs))}`);
+  qp.push(`ext=${encodeURIComponent(String(extraParams?.ext || ".m3u8"))}`);
+  return `/api/rave/stream?${qp.join("&")}`;
+}
+
+export async function signStreamUrlIfNeeded(rawUrl, env) {
+  const s = String(rawUrl || "").trim();
+  if (!s.startsWith("/api/rave/stream?") && !s.startsWith("/api/rave/hls-proxy?")) return s;
+  try {
+    const u = new URL(`https://watchlivo.online${s}`);
+    if (u.searchParams.get("sig")) return s;
+    let target = (u.searchParams.get("url") || u.searchParams.get("u") || "").trim();
+    const sid = (u.searchParams.get("sid") || "").trim();
+    if (!target && sid) target = b64UrlDecode(sid);
+    if (!target) return s;
+    let explicitRef = "";
+    const rawRef = (u.searchParams.get("ref") || u.searchParams.get("referer") || "").trim();
+    if (rawRef) {
+      try {
+        const decRef = rawRef.startsWith("https://") ? rawRef : b64UrlDecode(rawRef).trim();
+        if (decRef.startsWith("https://")) explicitRef = decRef;
+      } catch {}
+    }
+    const sig = await signProxySig(target, explicitRef, env);
+    if (!sig) return s;
+    return `${s}&sig=${sig}`;
+  } catch {
+    return s;
+  }
 }
 
 async function lookupVaultStream(keys, env, expectedType = "") {
@@ -1000,7 +1055,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
         const cRef = cItem.referer || inferStreamReferer(rawC);
         const cProxied = cIsMp4
           ? await buildSignedProxyPath(rawC, cRef, ".mp4", env)
-          : `/api/rave/stream?tmdbId=${encodeURIComponent(tmdbId || id)}&mtype=${encodeURIComponent(mtype)}&sid=${b64UrlEncode(rawC)}${cRef ? `&ref=${b64UrlEncode(cRef)}` : ""}&proxy_segs=1&ext=.m3u8`;
+          : await buildSignedStreamPath(rawC, cRef, { tmdbId: tmdbId || id, mtype, proxy_segs: "1", ext: ".m3u8" }, env);
         if (!trUrls.includes(cProxied)) {
           trUrls.push(cProxied);
           trServers.push({
@@ -1108,7 +1163,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
     const isMp4 = kind.includes("mp4") || /\.mp4(\?|$)/i.test(rawU) || rawU.includes("hakunaymatata.com") || rawU.includes("/file/tau-video/");
     const proxied = isMp4
       ? await buildSignedProxyPath(rawU, inferStreamReferer(rawU), ".mp4", env)
-      : `/api/rave/stream?tmdbId=${encodeURIComponent(tmdbId || id)}&mtype=${encodeURIComponent(mtype)}&sid=${b64UrlEncode(rawU)}&ext=.m3u8`;
+      : await buildSignedStreamPath(rawU, "", { tmdbId: tmdbId || id, mtype, ext: ".m3u8" }, env);
     urls.push({ url: proxied, streamType: isMp4 ? "mp4" : "hls", label: `📡 Sunucu ${i + 1} · Edge Direct (${isMp4 ? "MP4 HD" : "1080p HLS"})`, rawUrl: rawU });
     servers.push({ id: `srv-${i + 1}`, label: `📡 Sunucu ${i + 1} · Cloudflare 7/24 (${isMp4 ? "MP4 HD" : "1080p HLS"})`, url: proxied, streamType: isMp4 ? "mp4" : "hls", _rawUrl: rawU });
   }
@@ -1216,15 +1271,21 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
   if (!isDirectEmbed && !isPublicHttpUrl(target)) {
     return new Response("Blocked target URL", { status: 403, headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
   }
-  let ref = "";
-  const rawRefParam = (url.searchParams.get("ref") || "").trim();
+  let explicitRef = "";
+  const rawRefParam = (url.searchParams.get("ref") || url.searchParams.get("referer") || "").trim();
   if (rawRefParam) {
     try {
       const decRef = rawRefParam.startsWith("https://") ? rawRefParam : b64UrlDecode(rawRefParam).trim();
-      if (decRef.startsWith("https://") && isPublicHttpUrl(decRef)) ref = decRef;
+      if (decRef.startsWith("https://") && isPublicHttpUrl(decRef)) explicitRef = decRef;
     } catch {}
   }
-  if (!ref) ref = inferStreamReferer(target);
+  let ref = explicitRef || inferStreamReferer(target);
+  const sig = (url.searchParams.get("sig") || "").trim();
+  const sigOk = (await verifyProxySig(target, explicitRef, sig, env))
+    || (!explicitRef && ref ? await verifyProxySig(target, ref, sig, env) : false);
+  if (!sigOk) {
+    return new Response("Invalid or expired stream signature", { status: 403, headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
+  }
   const maxHeightParam = Math.max(0, Math.min(2160, Number(url.searchParams.get("max_h") || 0) || 0));
   const abrLowStart = url.searchParams.get("abr_low") === "1";
   const audParam = (url.searchParams.get("aud") || "").trim().toLowerCase();
@@ -1324,7 +1385,7 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
     if (!isPublicHttpUrl(abs)) { out.push("# blocked-non-public-uri"); continue; }
     if (isAdSegmentOrPlaylistUrl(abs)) { out.push("# filtered-ad-uri"); continue; }
     if (isMaster || /\.m3u8(\?|$)/i.test(abs)) {
-      out.push(`/api/rave/stream?sid=${b64UrlEncode(abs)}${ref ? `&ref=${b64UrlEncode(ref)}` : ""}&proxy_segs=1&ext=.m3u8`);
+      out.push(await buildSignedStreamPath(abs, ref, { proxy_segs: "1", ext: ".m3u8" }, env, signCtx));
       continue;
     }
     const ext = /\.m4s(\?|$)/i.test(abs)
@@ -1566,7 +1627,7 @@ async function replaceAsyncUri(line, base, ref, env, isMediaPlaylist, signCtx = 
   }
   const isKeyLine = line.includes("#EXT-X-KEY") || line.includes("#EXT-X-SESSION-KEY");
   const rew = (!isKeyLine && (isMediaPlaylist || /\.m3u8(\?|$)/i.test(abs)))
-    ? `/api/rave/stream?sid=${b64UrlEncode(abs)}${ref ? `&ref=${b64UrlEncode(ref)}` : ""}&proxy_segs=1&ext=.m3u8`
+    ? await buildSignedStreamPath(abs, ref, { proxy_segs: "1", ext: ".m3u8" }, env, signCtx)
     : await buildSignedProxyPath(abs, ref, isKeyLine ? ".key" : ".mp4", env, signCtx);
   return line.replace(m[0], `URI="${rew}"`);
 }

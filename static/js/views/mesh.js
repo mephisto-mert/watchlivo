@@ -1,17 +1,17 @@
 // Mesh controller: connection, server messages, playback actions, play-mode rules (Rave Mesh parity).
-import { h, popup, toast, setBackground } from '../ui.js?v=20261124_v240';
-import { api } from '../api.js?v=20261124_v240';
-import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261124_v240';
-import { resolveMusicItem } from './selection-kinds.js?v=20261124_v240';
-import { MeshConnection } from '../realtime.js?v=20261124_v240';
-import { PlayerHost, mediaKey } from '../players/host.js?v=20261124_v240';
-import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261124_v240';
-import { buildLayout } from './mesh-layout.js?v=20261124_v240';
-import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261124_v240';
-import { Voice } from '../voice.js?v=20261124_v240';
-import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261124_v240';
-import { ensureHlsJs } from '../players/hls-loader.js?v=20261124_v240';
-import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261124_v240';
+import { h, popup, toast, setBackground } from '../ui.js?v=20261130_v241';
+import { api } from '../api.js?v=20261130_v241';
+import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261130_v241';
+import { resolveMusicItem } from './selection-kinds.js?v=20261130_v241';
+import { MeshConnection } from '../realtime.js?v=20261130_v241';
+import { PlayerHost, mediaKey } from '../players/host.js?v=20261130_v241';
+import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261130_v241';
+import { buildLayout } from './mesh-layout.js?v=20261130_v241';
+import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261130_v241';
+import { Voice } from '../voice.js?v=20261130_v241';
+import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261130_v241';
+import { ensureHlsJs } from '../players/hls-loader.js?v=20261130_v241';
+import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261130_v241';
 
 let ctx = null;
 
@@ -831,7 +831,7 @@ function onMessage(data) {
         if (ctx?.sync) {
           ctx.sync.kick(isExplicitAction && data.action !== 'seek' && data.action !== 'pause');
         }
-        ctx.layout.update();
+        ctx?.layout?.update?.();
       }
       break;
     }
@@ -844,8 +844,8 @@ function onMessage(data) {
         set({ mesh: updatedRoom });
         if (ctx?.conn) ctx.conn.lastRoom = updatedRoom;
         saveChat(updatedRoom);
-        ctx.layout.chatAppended(data.message);
-        if (!data.message.system) ctx.layout.danmaku?.(data.message);
+        ctx?.layout?.chatAppended?.(data.message);
+        if (!data.message.system) ctx?.layout?.danmaku?.(data.message);
       }
       break;
     case 'chat_cleared':
@@ -855,8 +855,8 @@ function onMessage(data) {
           if (data.chatClearedAt) ctx.lastSrvClearedSec = toSec(data.chatClearedAt);
         }
         clearSavedChat(room.id);
-        ctx.seenChatIds?.clear();
-        ctx.layout?.clearChatDom?.();
+        ctx?.seenChatIds?.clear();
+        ctx?.layout?.clearChatDom?.();
         const clearedRoom = {
           ...room,
           chat: [],
@@ -865,7 +865,7 @@ function onMessage(data) {
         };
         set({ mesh: clearedRoom });
         if (ctx?.conn) ctx.conn.lastRoom = clearedRoom;
-        ctx.layout.update();
+        ctx?.layout?.update?.();
       }
       break;
     case 'msg_deleted':
@@ -915,27 +915,27 @@ function onMessage(data) {
       if (room) {
         const polls = Array.isArray(data.polls) ? data.polls : (room.polls || []);
         set({ mesh: { ...room, polls } });
-        ctx.layout.pollsUpdated?.();
+        ctx?.layout?.pollsUpdated?.();
       }
       break;
     case 'msg_reacted':
       if (room && data.msgId) {
         const chatList = (room.chat || []).map((m) => (m.id === data.msgId ? { ...m, reactions: data.reactions || {} } : m));
         set({ mesh: { ...room, chat: chatList } });
-        ctx.layout.reactionsUpdated?.();
+        ctx?.layout?.reactionsUpdated?.();
         if (data.added !== false && data.emoji && data.cid && data.cid !== state.clientId && !ctx?.voice?.deafened) {
           playEmojiSfx(data.emoji);
         }
       }
       break;
-    case 'typing': ctx?.layout.showTyping(data.user); break;
+    case 'typing': ctx?.layout?.showTyping?.(data.user); break;
     case 'reaction':
       if (!ctx?.voice?.deafened) playEmojiSfx(data.emoji);
-      ctx?.layout.floatEmoji(data.emoji, data.user);
+      ctx?.layout?.floatEmoji?.(data.emoji, data.user);
       break;
     case 'soundfx':
       if (!ctx?.voice?.deafened) playRoomSfx(data.sfx);
-      ctx?.layout.floatEmoji(data.sfx === 'clap' ? '👏' : data.sfx === 'laugh' ? '😂' : data.sfx === 'suspense' ? '🥁' : '🎉', data.user);
+      ctx?.layout?.floatEmoji?.(data.sfx === 'clap' ? '👏' : data.sfx === 'laugh' ? '😂' : data.sfx === 'suspense' ? '🥁' : '🎉', data.user);
       break;
     case 'break_request': {
       if (ctx) {
@@ -958,8 +958,8 @@ function onMessage(data) {
       }
       break;
     }
-    case 'queue_updated': case 'vote_updated': if (room) { set({ mesh: { ...room, queue: data.queue, voteEndsAt: data.voteEndsAt ?? room.voteEndsAt } }); ctx.layout.update(); } break;
-    case 'skip_votes': if (room) { set({ mesh: { ...room, skip_votes: data.votes, skipNeeded: data.needed } }); ctx.layout.update(); } break;
+    case 'queue_updated': case 'vote_updated': if (room) { set({ mesh: { ...room, queue: data.queue, voteEndsAt: data.voteEndsAt ?? room.voteEndsAt } }); ctx?.layout?.update?.(); } break;
+    case 'skip_votes': if (room) { set({ mesh: { ...room, skip_votes: data.votes, skipNeeded: data.needed } }); ctx?.layout?.update?.(); } break;
     case 'hand_raised': {
       const isRaised = Boolean(data.raised);
       if (room && data.cid) {
@@ -967,7 +967,7 @@ function onMessage(data) {
         const nextRoom = { ...room, participants: nextParts };
         set({ mesh: nextRoom });
         if (ctx?.conn) ctx.conn.lastRoom = nextRoom;
-        ctx.layout.update();
+        ctx?.layout?.update?.();
       }
       const canGrant = isHostOnly() || (room?.co_hosts || []).includes(state.clientId) || Boolean((room?.participants || []).find((p) => p && p.id === state.clientId)?.isCoHost);
       if (isRaised && data.cid && data.cid !== state.clientId && canGrant) {
@@ -985,8 +985,8 @@ function onMessage(data) {
         const nextRoom = { ...room, participants: pList, participantCount: pList.length, count: pList.length };
         set({ mesh: nextRoom });
         reconcileSelfVoiceState(nextRoom);
-        ctx.layout.update();
-        ctx.voice?.syncPeers(data.participants);
+        ctx?.layout?.update?.();
+        ctx?.voice?.syncPeers?.(data.participants);
       }
       break;
     case 'voice_state':
@@ -1006,8 +1006,8 @@ function onMessage(data) {
         const nextRoom = { ...room, participants: nextParts };
         set({ mesh: nextRoom });
         if (ctx?.conn) ctx.conn.lastRoom = nextRoom;
-        ctx.layout.update();
-        ctx.voice?.syncPeers(nextParts);
+        ctx?.layout?.update?.();
+        ctx?.voice?.syncPeers?.(nextParts);
       }
       break;
     case 'host_action':
@@ -1107,6 +1107,7 @@ function askPassword() {
 
 // Optimistic local mesh-state update, then broadcast (Rave sends meshState* to the mesh server).
 function localState(patch) {
+  if (!ctx || !ctx.conn) return;
   const m = state.mesh?.media;
   if (!m) return;
   const status = patch.meshStateStatus || m.meshStateStatus || (m.playing !== false ? 'PLAYING' : 'PAUSED');
@@ -1117,13 +1118,13 @@ function localState(patch) {
   const updatedRoom = { ...state.mesh, media };
   set({ mesh: updatedRoom });
   if (ctx?.conn) ctx.conn.lastRoom = updatedRoom;
-  ctx.sync.kick();
-  ctx.layout.update();
+  ctx.sync?.kick?.();
+  ctx.layout?.update?.();
 }
 
 const actions = {
   heartbeat(explicitTime, forceAnchor = false) {
-    if (!ctx || !isTimeKeeper()) return;
+    if (!ctx || !ctx.conn || !isTimeKeeper()) return;
     const ad = ctx.host?.adapter;
     if (!ad || ctx.host.loading || ad.isBuffering?.() || ad.video?.seeking) return;
     if (ad.video && ad.video.readyState < 2) return;
@@ -1160,7 +1161,7 @@ const actions = {
     });
   },
   play() {
-    if (!ctx) return;
+    if (!ctx || !ctx.conn) return;
     if (!isLeader()) {
       ctx.host.adapter?.play?.();
       ctx.sync?.kick();
@@ -1175,7 +1176,7 @@ const actions = {
     ctx.conn.send('play', { currentTime: t, atTime: clock.now() });
   },
   pause() {
-    if (!ctx) return;
+    if (!ctx || !ctx.conn) return;
     if (!isLeader()) {
       toast('Videoyu yalnızca oda lideri duraklatabilir');
       return;
@@ -1189,6 +1190,7 @@ const actions = {
     ctx.conn.send('pause', { currentTime: t, atTime: clock.now() });
   },
   toggle() {
+    if (!ctx || !ctx.conn) return;
     if (!isLeader()) {
       toast('Videoyu yalnızca oda başkanı duraklatabilir veya başlatabilir');
       return;
@@ -1199,7 +1201,7 @@ const actions = {
     isCurrentlyPlaying ? actions.pause() : actions.play();
   },
   seek(t) {
-    if (!ctx) return;
+    if (!ctx || !ctx.conn) return;
     if (state.mesh?.curated) { toast('7/24 canlı yayın akışı ileri/geri sarılamaz'); return; }
     if (!isLeader()) { toast('Videoyu yalnızca oda başkanı sarabilir'); return; }
     const d = Number(ctx.host.adapter?.getDuration?.() || state.mesh?.media?.duration || 0);
@@ -1218,7 +1220,7 @@ const actions = {
     ctx.host.adapter?.seek?.(target);
   },
   setRate(r) {
-    if (!ctx) return;
+    if (!ctx || !ctx.conn) return;
     if (!isLeader()) { toast('Oynatma hızını yalnızca oda lideri değiştirebilir'); return; }
     const t = ctx.host.adapter?.getTime() ?? 0;
     if (isActiveTimeKeeper()) ctx.lastLeaderActionAt = Date.now();
@@ -1226,16 +1228,16 @@ const actions = {
     localState({ meshStatePlaybackSpeed: r, meshStatePosition: t });
     ctx.conn.send('rate', { rate: r, currentTime: t, atTime: clock.now() });
   },
-  skip() { ctx.conn.send('vote_skip'); },
+  skip() { if (!ctx || !ctx.conn) return; ctx.conn.send('vote_skip'); },
   // Rave play-mode rules for a selection made inside the mesh.
   pickMedia(media) {
-    if (!ctx || !media) return;
+    if (!ctx || !ctx.conn || !media) return;
     const mode = state.mesh?.playMode || 'leader';
     if (mode === 'leader' && !isLeader()) {
       ctx.conn.send('queue_add', { item: media });
       toast(`${media.title || 'Video'} sıraya önerildi — oda lideri başlatabilir`);
       set({ view: { ...state.view, left: 'Collapsed' } });
-      ctx.layout.update();
+      ctx.layout?.update?.();
       return;
     }
     if (isLeader() || mode === 'leader' || mode === 'cohost' || mode === 'quickplay' || !state.mesh?.media?.url) {
@@ -1254,28 +1256,29 @@ const actions = {
       loadMedia(nextMedia);
       ctx.conn.send('change_media', { ...media, currentTime: startPos });
       set({ view: { ...state.view, left: 'Collapsed' } });
-      ctx.layout.update();
+      ctx.layout?.update?.();
       return;
     }
     ctx.conn.send('queue_add', { item: media });
     toast(`${media.title} ${mode === 'vote' ? 'oylamaya' : 'sıraya'} eklendi`);
   },
   queueMusic(media) {
-    if (!ctx || !media) return;
+    if (!ctx || !ctx.conn || !media) return;
     ctx.conn.send('queue_add', { item: media });
     toast(`🎵 Sıraya eklendi: ${media.songTitle || media.title}`);
   },
   queueBatch(items) {
-    if (!ctx || !Array.isArray(items) || !items.length) return;
+    if (!ctx || !ctx.conn || !Array.isArray(items) || !items.length) return;
     ctx.conn.send('queue_add_batch', { items });
   },
-  voteQueue(index, id = state.mesh?.queue?.[index]?.id) { ctx.conn.send('queue_vote', { index, id }); },
-  removeQueue(index, id = state.mesh?.queue?.[index]?.id) { ctx.conn.send('queue_remove', { index, id }); },
-  playQueue(index, id = state.mesh?.queue?.[index]?.id) { ctx.conn.send('queue_play', { index, id }); },
-  voteVideo(index, id = state.mesh?.queue?.[index]?.id) { ctx.conn.send('vote_video', { index, id }); },
-  playQueueIndex(index, id = state.mesh?.queue?.[index]?.id) { ctx.conn.send('queue_play_index', { index, id }); },
-  removeQueueItem(index, id = state.mesh?.queue?.[index]?.id) { ctx.conn.send('queue_remove', { index, id }); },
+  voteQueue(index, id = state.mesh?.queue?.[index]?.id) { if (!ctx || !ctx.conn) return; ctx.conn.send('queue_vote', { index, id }); },
+  removeQueue(index, id = state.mesh?.queue?.[index]?.id) { if (!ctx || !ctx.conn) return; ctx.conn.send('queue_remove', { index, id }); },
+  playQueue(index, id = state.mesh?.queue?.[index]?.id) { if (!ctx || !ctx.conn) return; ctx.conn.send('queue_play', { index, id }); },
+  voteVideo(index, id = state.mesh?.queue?.[index]?.id) { if (!ctx || !ctx.conn) return; ctx.conn.send('vote_video', { index, id }); },
+  playQueueIndex(index, id = state.mesh?.queue?.[index]?.id) { if (!ctx || !ctx.conn) return; ctx.conn.send('queue_play_index', { index, id }); },
+  removeQueueItem(index, id = state.mesh?.queue?.[index]?.id) { if (!ctx || !ctx.conn) return; ctx.conn.send('queue_remove', { index, id }); },
   sendChat(text, extra = {}) {
+    if (!ctx || !ctx.conn) return;
     const cleanText = String(text || '').trim().slice(0, 1000);
     if (!cleanText && !extra.gif && !extra.snapshot && !extra.audioNote) return;
     const msgId = extra.id || ('m_' + Math.random().toString(36).slice(2, 10));
@@ -1314,7 +1317,7 @@ const actions = {
     ctx.conn.send('chat', { id: msgId, clientMsgId: msgId, text: cleanText, ...extra });
   },
   deleteMsg(msgId) {
-    if (!ctx || !msgId) return;
+    if (!ctx || !ctx.conn || !msgId) return;
     const room = state.mesh;
     const targetId = String(msgId);
     ctx.deletedMsgIds?.add(targetId);
@@ -1350,7 +1353,7 @@ const actions = {
     ctx.conn.send('profile_update', payload);
   },
   clearChat() {
-    if (!ctx) return;
+    if (!ctx || !ctx.conn) return;
     const coHosts = state.mesh?.co_hosts || state.mesh?.coHosts || [];
     const meP = (state.mesh?.participants || []).find((p) => p && p.id === state.clientId);
     const myUid = state.self?.uid || state.self?.id;
@@ -1370,11 +1373,11 @@ const actions = {
     ctx.conn.send('clear_chat');
   },
   createPoll(question, options) {
-    if (!question || !Array.isArray(options) || options.length < 2) return;
+    if (!ctx || !ctx.conn || !question || !Array.isArray(options) || options.length < 2) return;
     ctx.conn.send('poll_create', { question: String(question).trim().slice(0, 140), options: options.map((o) => String(o).trim().slice(0, 80)).filter(Boolean) });
   },
   votePoll(pollId, optionIndex) {
-    if (!pollId || typeof optionIndex !== 'number') return;
+    if (!ctx || !ctx.conn || !pollId || typeof optionIndex !== 'number') return;
     const room = state.mesh;
     const myName = state.self?.name || 'Misafir';
     const myVoteKey = `${myName}#${String(state.clientId || '').slice(-4)}`;
@@ -1398,7 +1401,7 @@ const actions = {
     ctx?.conn?.send('poll_vote', { pollId, optionIndex });
   },
   reactMessage(msgId, emoji) {
-    if (!msgId || !emoji) return;
+    if (!ctx || !ctx.conn || !msgId || !emoji) return;
     const room = state.mesh;
     const myName = state.self?.name || 'Misafir';
     const myBaseName = String(myName).replace(/\s*#[a-z0-9_-]{3,8}$/i, '').trim();
@@ -1426,15 +1429,15 @@ const actions = {
         return { ...m, reactions: reacts };
       });
       set({ mesh: { ...room, chat: chatList } });
-      ctx?.layout.reactionsUpdated?.();
+      ctx?.layout?.reactionsUpdated?.();
     }
     ctx.conn.send('msg_react', { msgId, emoji });
   },
-  typing() { ctx.conn.send('typing', { user: state.self.name }); },
-  reaction(emoji) { playEmojiSfx(emoji); ctx.layout.floatEmoji(emoji, state.self?.name); ctx.conn.send('reaction', { emoji }); },
-  soundfx(sfx) { playRoomSfx(sfx); ctx.layout.floatEmoji(sfx === 'clap' ? '👏' : sfx === 'laugh' ? '😂' : sfx === 'suspense' ? '🥁' : '🎉', state.self?.name); ctx.conn.send('soundfx', { sfx }); },
+  typing() { if (!ctx || !ctx.conn) return; ctx.conn.send('typing', { user: state.self.name }); },
+  reaction(emoji) { if (!ctx || !ctx.conn) return; playEmojiSfx(emoji); ctx.layout?.floatEmoji?.(emoji, state.self?.name); ctx.conn.send('reaction', { emoji }); },
+  soundfx(sfx) { if (!ctx || !ctx.conn) return; playRoomSfx(sfx); ctx.layout?.floatEmoji?.(sfx === 'clap' ? '👏' : sfx === 'laugh' ? '😂' : sfx === 'suspense' ? '🥁' : '🎉', state.self?.name); ctx.conn.send('soundfx', { sfx }); },
   requestBreak() {
-    if (!ctx) return;
+    if (!ctx || !ctx.conn) return;
     const nowMs = Date.now();
     if (ctx.lastBreakReqAt && nowMs - ctx.lastBreakReqAt < 350) return;
     if (ctx.lastBreakReqAt && nowMs - ctx.lastBreakReqAt < 2000) {
@@ -1457,6 +1460,7 @@ const actions = {
     ctx.conn.send('break_request', { actionId: actId, videoTime: curPos });
   },
   hostAction(action, extra = {}) {
+    if (!ctx || !ctx.conn) return;
     const cleanExtra = { ...extra };
     if (action === 'set_privacy' && state.mesh) {
       if (!isHostOnly()) {
@@ -1501,6 +1505,7 @@ const actions = {
     ctx.conn.send('host_action', { action, ...cleanExtra });
   },
   toggleStageMode() {
+    if (!ctx || !ctx.conn) return;
     const meP = (state.mesh?.participants || []).find((p) => p && p.id === state.clientId);
     const canStage = isHostOnly() || (state.mesh?.co_hosts || []).includes(state.clientId) || Boolean(meP?.isCoHost);
     if (!canStage) {
@@ -1510,36 +1515,36 @@ const actions = {
     const nextMode = state.mesh?.voipMode === 'stage' ? 'all' : 'stage';
     if (state.mesh) {
       set({ mesh: { ...state.mesh, voipMode: nextMode } });
-      ctx?.layout?.update();
+      ctx?.layout?.update?.();
     }
     ctx?.conn?.send('host_action', { action: 'toggle_stage_mode' });
     toast(nextMode === 'stage' ? "🎤 Sahne Modu açıldı — dinleyiciler '✋ Söz İste' ile mikrofon alabilir" : '🎙️ Serbest Ses Modu açıldı');
   },
   raiseHand() {
-    if (!ctx?.conn) return;
+    if (!ctx || !ctx.conn) return;
     const myId = state.clientId;
     const meP = (state.mesh?.participants || []).find((p) => p.id === myId);
     const nextRaised = !Boolean(meP?.handRaised);
     if (state.mesh) {
       const nextParts = (state.mesh.participants || []).map((p) => (p.id === myId ? { ...p, handRaised: nextRaised } : p));
       set({ mesh: { ...state.mesh, participants: nextParts } });
-      ctx?.layout?.update();
+      ctx?.layout?.update?.();
     }
     ctx.conn.send('hand_raise', { raised: nextRaised });
     toast(nextRaised ? '✋ Söz isteğin oda liderine gönderildi!' : '✋ Söz isteğin geri çekildi');
   },
   toggleStageSpeaker(targetId) {
+    if (!ctx || !ctx.conn) return;
     const meP = (state.mesh?.participants || []).find((p) => p && p.id === state.clientId);
     const canStage = isHostOnly() || (state.mesh?.co_hosts || []).includes(state.clientId) || Boolean(meP?.isCoHost);
     if (!targetId || !canStage) return;
     ctx?.conn?.send('host_action', { action: 'toggle_stage_speaker', targetId });
   },
   async ended() {
+    if (!ctx || !ctx.conn) return;
     const m = state.mesh?.media;
     if (!m) return;
-    if (ctx) {
-      ctx.userPaused = true;
-    }
+    ctx.userPaused = true;
     localState({ meshStateStatus: 'PAUSED', meshStatePosition: Number(m.duration || ctx?.host?.adapter?.getDuration?.() || 0) });
     const q = state.mesh?.queue || [];
     if (q.length > 0) {
@@ -1558,9 +1563,11 @@ const actions = {
         try {
           const qs = new URLSearchParams({ artist: m.artist || '', title: m.songTitle || m.title || '' });
           const d = await api(`/api/rave/music-similar?${qs}`, { timeout: 8000 });
+          if (!ctx || !ctx.conn) return;
           if (Array.isArray(d?.items) && d.items.length) simPool = d.items;
         } catch (e) { /* ignore */ }
       }
+      if (!ctx || !ctx.conn) return;
       if (simPool.length) {
         const curNorm = `${(m.artist || '').toLowerCase()}|${(m.songTitle || m.title || '').toLowerCase()}`;
         const histKeys = new Set([
@@ -1573,6 +1580,7 @@ const actions = {
         if (nextCand) {
           toast(`⏭️ Sıradaki Şarkı Başlıyor: ${nextCand.artist || ''} — ${nextCand.songTitle || nextCand.title}`);
           const resolved = await resolveMusicItem(nextCand);
+          if (!ctx || !ctx.conn) return;
           if (resolved) {
             actions.pickMedia(resolved);
             return;
@@ -1580,6 +1588,7 @@ const actions = {
         }
       }
     }
+    if (!ctx || !ctx.conn) return;
     ctx.conn.send('video_ended', { key: mediaKey(m) });
   },
   async leave(closeForAll = false) {

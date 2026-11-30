@@ -1,12 +1,12 @@
 // Watchlivo Auth, Account & Profile System (Supabase Auth + Watchlivo Cloud — Zero Guest Mode).
-import { h, icons, popup, confirmPopup, toast } from './ui.js?v=20261124_v240';
-import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261124_v240';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261124_v240';
+import { h, icons, popup, confirmPopup, toast } from './ui.js?v=20261130_v241';
+import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261130_v241';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261130_v241';
 import {
   state, set, setUiPref, getFriends, isFriend, getWatchHistory,
   syncCloudUserMedia, resetCloudSyncState, pushYtPrefsAction, invalidateYtFeedCache,
   syncSocialState, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
-} from './store.js?v=20261124_v240';
+} from './store.js?v=20261130_v241';
 
 const KEY = 'vortex_profile_v2';
 const VAULT_KEY = 'watchlivo_accounts_vault';
@@ -737,6 +737,65 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
       const cleanPw = String(password || '');
       const rawHintEmail = String(expectedEmail || email || '').trim().toLowerCase();
       const loginHint = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(rawHintEmail) ? rawHintEmail : '';
+
+      if (window.vortexDesktop?.isElectron && typeof window.vortexDesktop.startDesktopOAuth === 'function') {
+        toast('Google ile giriş için varsayılan tarayıcınız açılıyor...');
+        let unsub = null;
+        let timeoutId = null;
+        const cleanupOAuth = () => {
+          if (timeoutId) { clearTimeout(timeoutId); timeoutId = null; }
+          if (typeof unsub === 'function') {
+            try { unsub(); } catch (_) {}
+            unsub = null;
+          }
+        };
+        try {
+          const oauthResultPromise = new Promise((resolve, reject) => {
+            if (typeof window.vortexDesktop.onOAuthResult === 'function') {
+              unsub = window.vortexDesktop.onOAuthResult((payload) => {
+                cleanupOAuth();
+                resolve(payload || {});
+              });
+            }
+            timeoutId = setTimeout(() => {
+              cleanupOAuth();
+              reject(new Error('Zaman aşımı'));
+            }, 5 * 60 * 1000);
+          });
+          const started = await window.vortexDesktop.startDesktopOAuth(loginHint);
+          if (!started?.ok) {
+            cleanupOAuth();
+            showErr('Masaüstü giriş oturumu başlatılamadı. E-posta ile giriş yapabilirsiniz.');
+            return;
+          }
+          armMobileTabReturnRelease();
+          const res = await oauthResultPromise;
+          if (res?.user && res?.authToken) {
+            const prof = saveProfile({ ...res.user, authToken: res.authToken, isGuest: false, verified: true });
+            finish(prof, '✓ ' + prof.name + ' (@' + prof.handle + ') olarak Google ile giriş yapıldı');
+            return;
+          }
+          if (res?.authToken) {
+            const meRes = await api('/api/auth/me', {
+              headers: { Authorization: `Bearer ${res.authToken}` },
+            });
+            if (meRes?.authenticated === true && meRes.user) {
+              const prof = saveProfile({ ...meRes.user, authToken: res.authToken, isGuest: false, verified: true });
+              finish(prof, '✓ ' + prof.name + ' (@' + prof.handle + ') olarak Google ile giriş yapıldı');
+              return;
+            }
+          }
+          showErr('Google oturumu doğrulanamadı. Lütfen tekrar deneyin.');
+        } catch (e) {
+          cleanupOAuth();
+          const msg = String(e?.message || '');
+          if (msg && !/iptal|timeout|Zaman aşımı/i.test(msg)) {
+            console.warn('Electron desktop OAuth error:', e);
+            showErr('Giriş tamamlanamadı: ' + msg);
+          }
+        }
+        return;
+      }
 
       if (window.isWatchlivoDesktop && window.pywebview?.api?.start_google_login) {
         toast('Google ile giriş için varsayılan tarayıcınız açılıyor...');
@@ -1987,16 +2046,19 @@ export async function openDmModal(initialPeerId = null) {
     try { localStorage.setItem('vortex_dm_muted_v1', JSON.stringify(Array.from(s))); } catch (_) {}
     return muted;
   };
+  const applyDmSearchFilter = () => {
+    msgListEl.querySelectorAll('.wl-dm-bubble').forEach((rowEl) => {
+      const txt = String(rowEl.textContent || '').toLowerCase();
+      rowEl.style.display = (!dmSearchQuery || txt.includes(dmSearchQuery)) ? '' : 'none';
+    });
+  };
   const dmSearchInp = h('input', {
     class: 'input',
     placeholder: '🔍 Mesajlarda ara...',
     style: { width: '150px', height: '36px', fontSize: '.8rem' },
     oninput: () => {
       dmSearchQuery = dmSearchInp.value.trim().toLowerCase();
-      msgListEl.querySelectorAll('.wl-dm-bubble-row, .wl-dm-msg').forEach((rowEl) => {
-        const txt = String(rowEl.textContent || '').toLowerCase();
-        rowEl.style.display = (!dmSearchQuery || txt.includes(dmSearchQuery)) ? '' : 'none';
-      });
+      applyDmSearchFilter();
     },
   });
   const openHubBtn = h('button', {
@@ -2465,6 +2527,8 @@ export async function openDmModal(initialPeerId = null) {
     }) : [
       h('div', { class: 'wl-dm-empty-placeholder' }, `${activePeer.name} ile sohbet başlat veya bir odaya davet gönder 💬`),
     ]));
+
+    if (dmSearchQuery) applyDmSearchFilter();
 
     if (forceScroll) {
       setTimeout(() => { msgListEl.scrollTop = msgListEl.scrollHeight; }, 20);

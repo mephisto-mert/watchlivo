@@ -1,7 +1,7 @@
 // Rave Account Login, In-App WebSelection Auth & TV Season/Episode Selector.
-import { h, toast, popup, proxyPosterUrl, healPosterError } from './ui.js?v=20261124_v240';
-import { api, qs } from './api.js?v=20261124_v240';
-import { state, set, setView, findSavedProgress } from './store.js?v=20261124_v240';
+import { h, toast, popup, proxyPosterUrl, healPosterError } from './ui.js?v=20261130_v241';
+import { api, qs } from './api.js?v=20261130_v241';
+import { state, set, setView, findSavedProgress } from './store.js?v=20261130_v241';
 
 const LS_KEY = 'vortex_accounts_v7';
 
@@ -1287,13 +1287,15 @@ export function openMaxLoginModal(p, onReload, onOpenBrowser) {
 
 export function openProviderLoginModal(p, onReload, onOpenBrowser) {
   const pid = (typeof p === 'string') ? p : p?.id;
+  if (!pid) return;
+  const acct = getAccount(pid);
+  p = (typeof p === 'string') ? { id: pid, name: acct.name || pid } : { ...p, id: pid, name: p.name || acct.name || pid };
   if (pid === 'netflix') {
     return openNetflixLoginModal(p, onReload, onOpenBrowser);
   }
   if (pid === 'max') {
     return openMaxLoginModal(p, onReload, onOpenBrowser);
   }
-  const acct = getAccount(p.id);
   let officialOpenedAt = 0;
   const emailInp = h('input', {
     class: 'input',
@@ -1470,7 +1472,7 @@ export async function renderSeriesPicker(item, prov, container, onBack, onPick, 
         title: item.title || '',
         mediaType: mtype,
         season: sNum,
-        v: '20261124_v240',
+        v: '20261130_v241',
       })}`, { timeout: 10000 });
     } catch (e) { /* fallback */ }
     if (mySeq !== seasonReqSeq) return;

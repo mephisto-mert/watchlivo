@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   WatchlivoRoomDO,
   handleEdgeRoomCreate,
+  handleEdgeRoomInfo,
   handleEdgeRoomSync,
   handleEdgeRoomVoiceRelay,
 } from "../workers/ha-gateway/edge_rooms.js";
@@ -1017,4 +1018,107 @@ test("v239 M2 edge_rooms security & sync: malformed JSON 400, transfer_host revo
     username: "HostAli",
   });
   assert.equal(oldHostKickRes.status, 403, "Former host must NOT be able to kick new host after transfer_host");
+});
+
+test("v240 worker audit regressions: forged room_invite blocked on friends room, voice-relay enforces kick/participant, and _closeRoom marks D1 closed", async () => {
+  let d1ClosedIds = [];
+  const env = makeMemEnv();
+  env.ROOMS_DB = {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            async first() { return null; },
+            async run() {
+              if (/UPDATE edge_rooms SET closed = 1|INSERT INTO edge_rooms .*VALUES \(\?, '\{\}', 1/i.test(sql) && args[0]) {
+                d1ClosedIds.push(args[0]);
+              }
+              return { success: true };
+            },
+          };
+        },
+        async run() { return { success: true }; },
+      };
+    },
+  };
+
+  // Seed creator & outsider accounts in WATCHLIVO_KV for session-based resolveRoomCallerUid
+  await env.WATCHLIVO_KV.put("session:tok_creator_1234567890", JSON.stringify({ uid: "u_creator1" }));
+  await env.WATCHLIVO_KV.put("session:tok_outsider_123456789", JSON.stringify({ uid: "u_outsider1" }));
+  await env.WATCHLIVO_KV.put("session:tok_friend_12345678901", JSON.stringify({ uid: "u_friend1" }));
+  await env.WATCHLIVO_KV.put("soc:u:u_creator1", JSON.stringify({ uid: "u_creator1", friends: [{ uid: "u_friend1" }] }));
+
+  const created = await (await handleEdgeRoomCreate(
+    new Request("https://watchlivo.online/api/rooms", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer tok_creator_1234567890" },
+      body: JSON.stringify({ name: "Friends Vault", username: "Creator", clientId: "h_fhost", privacy: "friends" }),
+    }),
+    env,
+    jsonResp
+  )).json();
+  const roomId = created.room.id;
+  const hostCid = created.clientId;
+  const hostTok = created.clientToken;
+
+  // 1. Forged room_invite from outsider (not creator, not participant, not creator's friend) must NOT grant access
+  await env.WATCHLIVO_KV.put("soc:ntf:u_outsider1", JSON.stringify([
+    { type: "room_invite", roomId, fromUid: "u_random_attacker", expiresAt: Math.floor(Date.now() / 1000) + 1800 },
+  ]));
+  const forgedInfo = await handleEdgeRoomInfo(
+    roomId,
+    new Request(`https://watchlivo.online/api/rooms/${roomId}`, {
+      headers: { Authorization: "Bearer tok_outsider_123456789" },
+    }),
+    env,
+    jsonResp
+  );
+  assert.equal(forgedInfo.status, 403, "Forged room_invite from unauthorized sender must be rejected");
+
+  // 2. Legitimate room_invite from creator's friend grants access
+  await env.WATCHLIVO_KV.put("soc:ntf:u_outsider1", JSON.stringify([
+    { type: "room_invite", roomId, fromUid: "u_friend1", expiresAt: Math.floor(Date.now() / 1000) + 1800 },
+  ]));
+  const legitInfo = await handleEdgeRoomInfo(
+    roomId,
+    new Request(`https://watchlivo.online/api/rooms/${roomId}`, {
+      headers: { Authorization: "Bearer tok_outsider_123456789" },
+    }),
+    env,
+    jsonResp
+  );
+  assert.equal(legitInfo.status, 200, "Valid room_invite from creator's friend must grant access");
+
+  // 3. Voice relay rejects kicked participant with 410
+  const p2Resp = await handleEdgeRoomSync(
+    roomId,
+    new Request(`https://watchlivo.online/api/rooms/${roomId}/sync`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer tok_friend_12345678901" },
+      body: JSON.stringify({ type: "init", clientId: "h_vrpeer", username: "VRPeer", uid: "u_friend1" }),
+    }),
+    env,
+    jsonResp
+  );
+  assert.equal(p2Resp.status, 200);
+  const p2 = await p2Resp.json();
+  const p2Cid = p2.clientId;
+  const p2Tok = p2.clientToken;
+  await syncPost(env, roomId, { type: "host_action", subAction: "kick", targetId: p2Cid, clientId: hostCid, clientToken: hostTok });
+  const kickedVr = await handleEdgeRoomVoiceRelay(
+    roomId,
+    new Request(`https://watchlivo.online/api/rave/voice-relay/${roomId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer tok_friend_12345678901" },
+      body: JSON.stringify({ clientId: p2Cid, clientToken: p2Tok, seq: 1, mime: "audio/wav", b64: "UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=" }),
+    }),
+    env,
+    jsonResp
+  );
+  assert.equal(kickedVr.status, 410, "Kicked client must be rejected from DO /voice-relay with 410");
+
+  // 4. Closing room calls d1MarkRoomClosed
+  const closeRes = await syncPost(env, roomId, { type: "close_room", clientId: hostCid, clientToken: hostTok });
+  assert.equal(closeRes.status, 200);
+  assert.ok(d1ClosedIds.includes(roomId), "WatchlivoRoomDO._closeRoom must mark room closed in D1 ROOMS_DB");
 });

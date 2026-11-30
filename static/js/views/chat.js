@@ -1,11 +1,11 @@
 // Chat panel (Rave Chat/Message/ChatBar + onboarding chat cards: invite, quick search, select privacy).
-import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261124_v240';
-import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261124_v240';
-import { avatar } from '../profile.js?v=20261124_v240';
-import { api, qs, humanApiError } from '../api.js?v=20261124_v240';
-import { resolveMusicItem } from './selection-kinds.js?v=20261124_v240';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261124_v240';
-import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261124_v240';
+import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261130_v241';
+import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261130_v241';
+import { avatar } from '../profile.js?v=20261130_v241';
+import { api, qs, humanApiError } from '../api.js?v=20261130_v241';
+import { resolveMusicItem } from './selection-kinds.js?v=20261130_v241';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261130_v241';
+import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261130_v241';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
 const SOUNDBOARD = [
@@ -733,6 +733,7 @@ export function buildChat(ctx) {
           timerLbl.textContent = `🔴 0:${String(elapsed).padStart(2, '0')}`;
         },
         onFinish: (audioNote) => {
+          if (destroyed) return;
           voiceRecState = null;
           restoreLiveCallMicAfterVoiceNote();
           voiceRecBtn.classList.remove('recording');
@@ -811,7 +812,14 @@ export function buildChat(ctx) {
         return;
       }
       if (cmd === '/mola' || cmd === '/break') {
-        actions.requestBreak?.();
+        if (state.mesh?.curated) {
+          toast('7/24 canlı TV yayını duraklatılamaz');
+        } else if (isLeader()) {
+          actions.pause?.();
+          toast('☕ Mola verildi — video duraklatıldı');
+        } else {
+          actions.requestBreak?.();
+        }
         input.value = '';
         syncInputHeight();
         return;
@@ -826,7 +834,9 @@ export function buildChat(ctx) {
         const rateVal = Number(argParts[0]);
         if (Number.isFinite(rateVal) && rateVal >= 0.25 && rateVal <= 3) {
           actions.setRate?.(rateVal);
-          toast(`⚡ Oynatma hızı: ${rateVal}x`);
+          if (isLeader()) {
+            toast(`⚡ Oynatma hızı: ${rateVal}x`);
+          }
         } else {
           toast('Kullanım: /hiz 1.25 (0.25 – 3.0 arası)');
         }
@@ -880,14 +890,22 @@ export function buildChat(ctx) {
     }
     try { window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; } catch (e) { /* ignore */ }
     setTimeout(() => {
+      if (destroyed) return;
       try { window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; } catch (e) { /* ignore */ }
       if (typeof onVisualViewportResize === 'function') onVisualViewportResize();
       list.scrollTop = list.scrollHeight;
-    }, 60);
+    }, 80);
+    setTimeout(() => {
+      if (destroyed) return;
+      if (typeof onVisualViewportResize === 'function') onVisualViewportResize();
+    }, 260);
   });
   input.addEventListener('blur', () => {
     document.body.classList.remove('kb-open', 'kb-chat-focus', 'kb-portrait');
+    document.documentElement.style.setProperty('--vvh', '100%');
+    document.documentElement.style.setProperty('--vv-top', '0px');
     setTimeout(() => {
+      if (destroyed) return;
       if (typeof onVisualViewportResize === 'function') onVisualViewportResize();
       try {
         document.documentElement.scrollLeft = 0;
@@ -2050,16 +2068,6 @@ export function buildChat(ctx) {
     onVisualViewportResize();
     [60, 200, 500].forEach((ms) => setTimeout(onVisualViewportResize, ms));
   };
-  input.addEventListener('focus', () => {
-    setTimeout(onVisualViewportResize, 80);
-    setTimeout(onVisualViewportResize, 260);
-  });
-  input.addEventListener('blur', () => {
-    document.body.classList.remove('kb-open');
-    document.documentElement.style.setProperty('--vvh', '100%');
-    document.documentElement.style.setProperty('--vv-top', '0px');
-    setTimeout(onVisualViewportResize, 80);
-  });
   window.addEventListener('resize', onWindowOrientationOrResize);
   window.addEventListener('orientationchange', onWindowOrientationOrResize);
   if (window.visualViewport) {
@@ -2069,7 +2077,7 @@ export function buildChat(ctx) {
   onVisualViewportResize();
 
   let typingTimer = null;
-  setTimeout(() => { syncVoiceUi(); syncMusicSimilarUi(true); }, 0);
+  setTimeout(() => { if (!destroyed) { syncVoiceUi(); syncMusicSimilarUi(true); } }, 0);
   return {
     el,
     append,

@@ -1,11 +1,11 @@
 // Rave Selection parity: provider grid + SuperSearch → provider selection view → onPick(media).
-import { h, icons, popup, toast, fill, proxyPosterUrl, healPosterError } from '../ui.js?v=20261124_v240';
-import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsable } from '../providers.js?v=20261124_v240';
-import { api, qs, humanApiError } from '../api.js?v=20261124_v240';
-import { renderSearchKind, renderLinkKind, renderUploadKind, renderDesktopKind, renderCatalogKind, resolveCatalogItem, renderMusicKind, resolveMusicItem, renderDriveKind, renderRaveDjKind, openVizyonModal, openTvSeriesModal as openCatalogTvSeriesModal } from './selection-kinds.js?v=20261124_v240';
-import { fetchAccounts, getAccount, openProviderLoginModal, openNetflixLoginModal, renderSeriesPicker } from '../accounts.js?v=20261124_v240';
-import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261124_v240';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261124_v240';
+import { h, icons, popup, toast, fill, proxyPosterUrl, healPosterError } from '../ui.js?v=20261130_v241';
+import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsable } from '../providers.js?v=20261130_v241';
+import { api, qs, humanApiError } from '../api.js?v=20261130_v241';
+import { renderSearchKind, renderLinkKind, renderUploadKind, renderDesktopKind, renderCatalogKind, resolveCatalogItem, renderMusicKind, resolveMusicItem, renderDriveKind, renderRaveDjKind, openVizyonModal, openTvSeriesModal as openCatalogTvSeriesModal } from './selection-kinds.js?v=20261130_v241';
+import { fetchAccounts, getAccount, openProviderLoginModal, openNetflixLoginModal, renderSeriesPicker } from '../accounts.js?v=20261130_v241';
+import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261130_v241';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261130_v241';
 import {
   state, subscribe, isCloudAuthenticated, syncCloudUserMedia,
   getWatchHistory, getContinueWatching, clearWatchHistory, removeWatchProgress, saveWatchProgress,
@@ -13,7 +13,7 @@ import {
   getMusicHistory, clearMusicHistory, getAccountStorageScope,
   getYtPrefs, isYtChannelFollowed, toggleYtChannelFollow, isYtVideoLiked, toggleYtVideoLike,
   dismissYtVideo, undoDismissYtVideo, blockYtChannel, fetchPersonalizedYtFeed, invalidateYtFeedCache,
-} from '../store.js?v=20261124_v240';
+} from '../store.js?v=20261130_v241';
 
 function checkProviderAuthGate(itemOrProv, defaultProv) {
   return true;
@@ -658,11 +658,11 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
   let _unsubCloudMedia = null;
   if (!compact) {
     _activeHomePick = pickSafe;
-    let lastSyncedStamp = state.cloudMediaSynced || 0;
+    let lastSyncedStamp = state.cloudSyncedAt || 0;
     _unsubCloudMedia = subscribe((s) => {
       if (!root.isConnected) { _unsubCloudMedia(); return; }
-      if ((s.cloudMediaSynced || 0) !== lastSyncedStamp) {
-        lastSyncedStamp = s.cloudMediaSynced || 0;
+      if ((s.cloudSyncedAt || 0) !== lastSyncedStamp) {
+        lastSyncedStamp = s.cloudSyncedAt || 0;
         const activeInp = root.querySelector('input');
         if (!provider && !superQuery && !(activeInp && document.activeElement === activeInp)) {
           renderGrid();

@@ -1,13 +1,13 @@
 // Watchlivo entry: profile bootstrap + hash router (#/ home, #/mesh/:id) — Rave home ⇄ mesh navigation parity.
-import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261124_v240';
-import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261124_v240';
-import { renderHome, destroyHome } from './views/home.js?v=20261124_v240';
-import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261124_v240';
-import { api, humanApiError } from './api.js?v=20261124_v240';
-import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261124_v240';
+import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261130_v241';
+import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261130_v241';
+import { renderHome, destroyHome } from './views/home.js?v=20261130_v241';
+import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261130_v241';
+import { api, humanApiError } from './api.js?v=20261130_v241';
+import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261130_v241';
 
 const MODULE_VER = (() => {
-  try { return new URL(import.meta.url).searchParams.get('v') || '20261124_v240'; } catch (_) { return '20261124_v240'; }
+  try { return new URL(import.meta.url).searchParams.get('v') || '20261130_v241'; } catch (_) { return '20261130_v241'; }
 })();
 
 let _meshMod = null;
@@ -16,7 +16,7 @@ let _meshModPromise = null;
 function loadMeshModule() {
   if (_meshMod) return Promise.resolve(_meshMod);
   if (!_meshModPromise) {
-    _meshModPromise = import('./views/mesh.js?v=20261124_v240')
+    _meshModPromise = import('./views/mesh.js?v=20261130_v241')
       .then((mod) => {
         _meshMod = mod;
         return mod;
@@ -837,7 +837,10 @@ function initRaveNotifications() {
             window.focus();
             if (roomId) navigate(`/mesh/${encodeURIComponent(roomId)}`);
             else if (payload.fromUid) openDmModal(payload.fromUid);
-            else if (notifPayload.url) window.vortexNavigate?.(notifPayload.url);
+            else if (notifPayload.url) {
+              const cleanHash = String(notifPayload.url).replace(/^https?:\/\/[^/]+/i, '').replace(/^\/?#/, '');
+              if (cleanHash) window.vortexNavigate?.(cleanHash);
+            }
             n.close();
           };
         } catch (e) { /* ignore */ }
@@ -990,6 +993,11 @@ function initRaveNotifications() {
             }
             if (item.type === 'invite_cancelled') continue;
             if (item.type === 'dm' && document.querySelector('.wl-dm-root')) continue;
+            if (item.type === 'dm' && item.fromUid) {
+              let mutedPeers = [];
+              try { mutedPeers = JSON.parse(localStorage.getItem('vortex_dm_muted_v1') || '[]'); } catch (_) {}
+              if (Array.isArray(mutedPeers) && mutedPeers.includes(String(item.fromUid))) continue;
+            }
             if (item.roomId && item.roomId === state.mesh?.id && item.type === 'room_invite') continue;
             window.vortexShowNotificationCard?.({ ...item });
           }

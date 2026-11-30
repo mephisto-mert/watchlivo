@@ -964,7 +964,7 @@ test('v239 M1 platform/catalog/search/episodes/seasons/subtitles: version routes
   assert.ok(plistXml.includes('<string>online.watchlivo.app</string>'));
 
   const healthJson = await (await handleAutonomousEdge(new Request('https://watchlivo.online/api/health'), new URL('https://watchlivo.online/api/health'), '/api/health', env)).json();
-  assert.equal(healthJson.version, '20261124_v240');
+  assert.equal(healthJson.version, '20261130_v241');
 
   // 2. Mocked fetch for TMDB / YouTube / AnimeciX
   const seenDiscoverUrls = [];
@@ -1407,4 +1407,121 @@ test('v239 M1 Iteration 2 regressions: multi-isolate soc:gclaim persistence & cl
   } finally {
     globalThis.fetch = origFetch;
   }
+});
+
+test('v240 worker audit regressions: notifications/send rejects self & non-friend non-u_ & unauthorized room_invite, and D1 primary avoids DO split-brain', async () => {
+  const kvTable = new Map();
+  const mockD1 = {
+    prepare(sql) {
+      return {
+        bind(...args) {
+          return {
+            async first() {
+              if (/FROM edge_kv WHERE k = \?/i.test(sql)) {
+                return kvTable.get(args[0]) || null;
+              }
+              return null;
+            },
+            async run() {
+              if (/INSERT INTO edge_kv/i.test(sql)) {
+                if (/deleted = 1/i.test(sql)) {
+                  kvTable.set(args[0], { k: args[0], v: null, exp: 0, deleted: 1 });
+                } else {
+                  kvTable.set(args[0], { k: args[0], v: args[1], exp: args[2] || 0, deleted: 0 });
+                }
+              }
+              return { success: true };
+            },
+          };
+        },
+        async run() { return { success: true }; },
+      };
+    },
+  };
+  const env = {
+    WATCHLIVO_KV: createQuotaExhaustedKv(),
+    ROOMS_DB: mockD1,
+    PROXY_SECRET: 'test_secret_key_for_wl2_hmac_signing_123456',
+  };
+  env.ROOM_DO = createMockRoomDoNamespace(env);
+
+  // Register user A
+  const regA = await (await handleAutonomousEdge(
+    new Request('https://watchlivo.online/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'notifA@example.com', password: 'StrongPassword123!', name: 'NotifA' }),
+    }),
+    new URL('https://watchlivo.online/api/auth/register'),
+    '/api/auth/register',
+    env,
+  )).json();
+  assert.equal(regA.ok, true);
+
+  // 1. Self-notification rejected with 400
+  const selfRes = await handleAutonomousEdge(
+    new Request('https://watchlivo.online/api/rave/notifications/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${regA.authToken}` },
+      body: JSON.stringify({ targetUid: regA.user.uid, type: 'poke', title: 'hi' }),
+    }),
+    new URL('https://watchlivo.online/api/rave/notifications/send'),
+    '/api/rave/notifications/send',
+    env,
+  );
+  assert.equal(selfRes.status, 400, 'Self-notification must be rejected with 400');
+
+  // 2. Non-friend targetUid that does NOT start with u_ must still be rejected with 403
+  const nonFriendGuest = await handleAutonomousEdge(
+    new Request('https://watchlivo.online/api/rave/notifications/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${regA.authToken}` },
+      body: JSON.stringify({ targetUid: 'g_stranger_999', type: 'poke', title: 'hi' }),
+    }),
+    new URL('https://watchlivo.online/api/rave/notifications/send'),
+    '/api/rave/notifications/send',
+    env,
+  );
+  assert.equal(nonFriendGuest.status, 403, 'Non-friend non-u_ targetUid must be rejected with 403');
+
+  // 3. Unauthorized room_invite for non-existent / unowned room rejected with 403
+  const badInvite = await handleAutonomousEdge(
+    new Request('https://watchlivo.online/api/rave/notifications/send', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${regA.authToken}` },
+      body: JSON.stringify({ targetUid: 'g_stranger_999', type: 'room_invite', roomId: 'nonexistent-room-xyz' }),
+    }),
+    new URL('https://watchlivo.online/api/rave/notifications/send'),
+    '/api/rave/notifications/send',
+    env,
+  );
+  assert.equal(badInvite.status, 403, 'Unauthorized room_invite must be rejected with 403');
+
+  // 4. D1 primary eliminates split-brain: even if DO has a stale acct record, D1's newer sv wins
+  const authStub = env.ROOM_DO.get(env.ROOM_DO.idFromName('__watchlivo_auth_store_v1__'));
+  await authStub.fetch(new Request('https://do.local/__kv', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ op: 'put', key: 'acct:notifa@example.com', value: JSON.stringify({ user: regA.user, sv: 0 }), ttl: 0, ephemeral: false }),
+  }));
+  // Logout revokes token in D1 (primary) -> /api/auth/me MUST return 401 and NOT read stale DO
+  const lo = await handleAutonomousEdge(
+    new Request('https://watchlivo.online/api/auth/logout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${regA.authToken}` },
+    }),
+    new URL('https://watchlivo.online/api/auth/logout'),
+    '/api/auth/logout',
+    env,
+  );
+  assert.equal(lo.status, 200);
+  const meAfter = await handleAutonomousEdge(
+    new Request('https://watchlivo.online/api/auth/me', {
+      headers: { Authorization: `Bearer ${regA.authToken}` },
+    }),
+    new URL('https://watchlivo.online/api/auth/me'),
+    '/api/auth/me',
+    env,
+  );
+  assert.equal(meAfter.status, 401, 'D1 revocation must not be shadowed by stale DO state');
 });

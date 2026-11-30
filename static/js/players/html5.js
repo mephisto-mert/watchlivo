@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
-import { SubtitleDubController } from './subtitles.js?v=20261124_v240';
-import { api } from '../api.js?v=20261124_v240';
-import { expectedPosition } from '../sync.js?v=20261124_v240';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261124_v240';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261124_v240';
-import { ensureHlsJs } from './hls-loader.js?v=20261124_v240';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261124_v240';
+import { SubtitleDubController } from './subtitles.js?v=20261130_v241';
+import { api } from '../api.js?v=20261130_v241';
+import { expectedPosition } from '../sync.js?v=20261130_v241';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261130_v241';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261130_v241';
+import { ensureHlsJs } from './hls-loader.js?v=20261130_v241';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261130_v241';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;
@@ -133,7 +133,10 @@ export class Html5Adapter {
     this.isMusic = Boolean(media?.isMusic);
     const isAudioOnlyUrl = (u) => /\.(m4a|mp3|aac|ogg|wav)(\?|$)/i.test(String(u || '')) || /kind=audio|audio-ssl\.itunes\.apple\.com|p\.scdn\.co\/mp3-preview|soundcloud\.cloud|sndcdn\.com/i.test(String(u || ''));
     if (this.isMusic) {
-      const cover = media.poster || media.thumbnail || '/static/watchlivo-poster.svg';
+      const rawCover = String(media.poster || media.thumbnail || '/static/watchlivo-poster.svg').trim();
+      const safeCover = /^(?:https?:\/\/|\/(?!\/))/i.test(rawCover)
+        ? rawCover.replace(/["'()\\\r\n]/g, '')
+        : '/static/watchlivo-poster.svg';
       const esc = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
       const platName = esc(media.musicPlatformLabel || media.channel || 'Müzik & Klip');
       const vBadge = esc(media.versionBadge || '✅ Orijinal');
@@ -143,10 +146,10 @@ export class Html5Adapter {
       vinylStage.className = 'music-vinyl-stage';
       vinylStage.style.display = 'none';
       vinylStage.innerHTML = `
-        <div class="music-vinyl-bg" style="background-image:url('${esc(cover)}')"></div>
+        <div class="music-vinyl-bg"></div>
         <div class="music-vinyl-card">
           <div class="music-vinyl-disc" id="music-vinyl-disc">
-            <img src="${esc(cover)}" alt="" />
+            <img alt="" />
             <span class="music-vinyl-hole"></span>
           </div>
           <div class="music-vinyl-meta">
@@ -157,6 +160,10 @@ export class Html5Adapter {
           </div>
         </div>
       `;
+      const bgEl = vinylStage.querySelector('.music-vinyl-bg');
+      if (bgEl) bgEl.style.backgroundImage = `url("${safeCover}")`;
+      const discImg = vinylStage.querySelector('.music-vinyl-disc img');
+      if (discImg) discImg.src = safeCover;
       const toggleBtn = document.createElement('button');
       toggleBtn.type = 'button';
       toggleBtn.id = 'btn-toggle-vinyl-mode';
@@ -1739,7 +1746,11 @@ export class Html5Adapter {
   }
 
   canControlVolume() {
-    return canControlElementVolume(this.video, Boolean(this._currentIsDirectProxy));
+    return canControlElementVolume(this.video, {
+      isDirectProxy: Boolean(this._currentIsDirectProxy),
+      useNativeHls: Boolean(this.useNativeHls),
+      retriedNoCors: Boolean(this.video?._retriedNoCors),
+    });
   }
 
   play() {

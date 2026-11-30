@@ -1,7 +1,7 @@
 // YouTube Ad-Free Direct HTML5/HLS/fMP4 Engine + Music Vinyl Visualizer (with youtube-nocookie.com fallback).
-import { SubtitleDubController } from './subtitles.js?v=20261124_v240';
-import { applyElementVolume, ensureIosPlaybackAudioSession, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext } from './audio-gain.js?v=20261124_v240';
-import { ensureHlsJs } from './hls-loader.js?v=20261124_v240';
+import { SubtitleDubController } from './subtitles.js?v=20261130_v241';
+import { applyElementVolume, ensureIosPlaybackAudioSession, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext } from './audio-gain.js?v=20261130_v241';
+import { ensureHlsJs } from './hls-loader.js?v=20261130_v241';
 
 let apiPromise = null;
 let _cfEdgePromise = null;
@@ -117,6 +117,7 @@ export class YouTubeAdapter {
 
     if (media?.isMusic) this._mountVinylOverlay(media);
     this.subs.initForMedia({ ...this.media, videoId, provider: this.media.provider || 'youtube' }).then(() => {
+      if (this._destroyed) return;
       if (media?.isMusic && this.subs.subtitleTracks?.length) {
         this.subs.setSubtitleTrack(this.subs.subtitleTracks[0].id);
       }
@@ -578,17 +579,20 @@ export class YouTubeAdapter {
 
   _mountVinylOverlay(media) {
     const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-    const cover = esc(media.poster || media.thumbnail || '/static/watchlivo-poster.svg');
+    const rawCover = String(media.poster || media.thumbnail || '/static/watchlivo-poster.svg').trim();
+    const safeCover = /^(?:https?:\/\/|\/(?!\/))/i.test(rawCover)
+      ? rawCover.replace(/["'()\\\r\n]/g, '')
+      : '/static/watchlivo-poster.svg';
     const title = esc((media.songTitle || media.title || 'Müzik & Klip').replace(/^🎵\s*/, ''));
     const artist = esc(media.artist || media.channel || 'Sanatçı');
     const wrap = document.createElement('div');
     wrap.className = 'music-vinyl-stage';
     wrap.style.display = 'none';
     wrap.innerHTML = `
-      <div class="music-vinyl-bg" style="background-image:url('${cover}')"></div>
+      <div class="music-vinyl-bg"></div>
       <div class="music-vinyl-card">
         <div class="music-vinyl-disc">
-          <img src="${cover}" alt="" />
+          <img alt="" />
           <span class="music-vinyl-hole"></span>
         </div>
         <div class="music-vinyl-meta">
@@ -599,6 +603,10 @@ export class YouTubeAdapter {
         </div>
       </div>
     `;
+    const bgEl = wrap.querySelector('.music-vinyl-bg');
+    if (bgEl) bgEl.style.backgroundImage = `url("${safeCover}")`;
+    const discImg = wrap.querySelector('.music-vinyl-disc img');
+    if (discImg) discImg.src = safeCover;
     const toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
     toggleBtn.id = 'btn-toggle-vinyl-mode';

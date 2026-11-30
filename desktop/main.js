@@ -5,7 +5,6 @@ const http = require('http');
 const crypto = require('crypto');
 
 const SERVER_URL = process.env.VORTEX_URL || 'https://watchlivo.online';
-const OAUTH_LOOPBACK_PORT = 49223;
 let oauthServer = null;
 let oauthStateNonce = '';
 let oauthTimeoutTimer = null;
@@ -39,6 +38,7 @@ function startDesktopOAuthFlow(loginHint = '') {
       res.setHeader('Access-Control-Allow-Origin', allowOrigin);
       res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+      res.setHeader('Access-Control-Allow-Private-Network', 'true');
       if (req.method === 'OPTIONS') {
         res.writeHead(204);
         res.end();
@@ -83,14 +83,21 @@ function startDesktopOAuthFlow(loginHint = '') {
       stopDesktopOAuthServer();
       reject(err);
     });
-    srv.listen(OAUTH_LOOPBACK_PORT, '127.0.0.1', () => {
+    srv.listen(0, '127.0.0.1', () => {
+      const addr = srv.address();
+      const boundPort = (addr && typeof addr === 'object' && addr.port) ? addr.port : 0;
+      if (!boundPort) {
+        stopDesktopOAuthServer();
+        reject(new Error('OAuth loopback portu ayrilamadi'));
+        return;
+      }
       oauthServer = srv;
       oauthTimeoutTimer = setTimeout(stopDesktopOAuthServer, 5 * 60 * 1000);
-      const q = new URLSearchParams({ port: String(OAUTH_LOOPBACK_PORT), state });
+      const q = new URLSearchParams({ port: String(boundPort), state });
       if (loginHint) q.set('login_hint', String(loginHint).trim());
       const authUrl = `${appOrigin}/static/desktop-auth.html?${q.toString()}`;
       shell.openExternal(authUrl).catch(() => {});
-      resolve({ ok: true, port: OAUTH_LOOPBACK_PORT, state });
+      resolve({ ok: true, port: boundPort, state });
     });
   });
 }

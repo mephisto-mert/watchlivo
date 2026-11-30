@@ -1,3 +1,5 @@
+import { signStreamUrlIfNeeded } from "./edge_streams.js";
+
 export function buildCuratedLiveTvRooms() {
   const wrapUrl = (u) => ["ercdn.net", "daioncdn.net", "radyotvonline."].some((d) => u.includes(d))
     ? `/api/rave/stream?u=${encodeURIComponent(u)}&proxy_segs=1&ext=.m3u8`
@@ -511,6 +513,9 @@ async function serializeEdgeRoom(rm, viewerCid = "", env = null) {
     });
   }
   const mediaOut = buildMediaOut(rm);
+  if (env && mediaOut?.url && (mediaOut.url.startsWith("/api/rave/stream?") || mediaOut.url.startsWith("/api/rave/hls-proxy?"))) {
+    mediaOut.url = await signStreamUrlIfNeeded(mediaOut.url, env);
+  }
   const syncObj = {
     id: rm.id,
     name: rm.name,
@@ -747,6 +752,22 @@ async function readRoomAuthKv(env, key, wantJson = false) {
     } catch {}
   }
   let anySucceeded = false;
+  if (env?.ROOMS_DB) {
+    try {
+      const row = await env.ROOMS_DB.prepare("SELECT v, exp, deleted FROM edge_kv WHERE k = ?").bind(k).first();
+      anySucceeded = true;
+      if (row) {
+        const nowS = Math.floor(nowSec());
+        if (Number(row.exp || 0) > 0 && Number(row.exp) < nowS) {
+          return { value: null, storageError: false };
+        }
+        if (Number(row.deleted || 0) === 1 || row.v === null || row.v === undefined) {
+          return { value: null, storageError: false };
+        }
+        return { value: parseVal(row.v), storageError: false };
+      }
+    } catch {}
+  }
   if (env?.ROOM_DO && Date.now() >= _doQuotaExhaustedUntil) {
     try {
       const authStub = env.ROOM_DO.get(env.ROOM_DO.idFromName("__watchlivo_auth_store_v1__"));
@@ -764,22 +785,6 @@ async function readRoomAuthKv(env, key, wantJson = false) {
           }
           return { value: parseVal(res.value), storageError: false };
         }
-      }
-    } catch {}
-  }
-  if (env?.ROOMS_DB) {
-    try {
-      const row = await env.ROOMS_DB.prepare("SELECT v, exp, deleted FROM edge_kv WHERE k = ?").bind(k).first();
-      anySucceeded = true;
-      if (row) {
-        const nowS = Math.floor(nowSec());
-        if (Number(row.exp || 0) > 0 && Number(row.exp) < nowS) {
-          return { value: null, storageError: false };
-        }
-        if (Number(row.deleted || 0) === 1 || row.v === null || row.v === undefined) {
-          return { value: null, storageError: false };
-        }
-        return { value: parseVal(row.v), storageError: false };
       }
     } catch {}
   }
@@ -854,13 +859,13 @@ async function resolveRoomCallerUid(request, env, body = null, url = null) {
             email ? readRoomAuthKv(env, `deleted_acct:${email}`, false) : Promise.resolve({ value: null, storageError: false }),
             email ? readRoomAuthKv(env, `acct:${email}`, true) : Promise.resolve({ value: null, storageError: false }),
           ]);
-          if (revRes.storageError || delRes.storageError) return "";
+          if (revRes.storageError || delRes.storageError || acctRes.storageError) return "";
           if (revRes.value) return "";
           if (email) {
             const delAt = Number(delRes.value || 0) || 0;
             const issuedAt = Number(claims.exp || 0) - 2592000;
             if (delAt > 0 && delAt >= issuedAt) return "";
-            if (acctRes.value && typeof acctRes.value === "object" && Number(acctRes.value.sv || 0) !== Number(claims.sv || 0)) {
+            if (!acctRes.value || typeof acctRes.value !== "object" || Number(acctRes.value.sv || 0) !== Number(claims.sv || 0)) {
               return "";
             }
           }
@@ -932,11 +937,15 @@ async function hasFriendsRoomAccess(rm, { cid, tokenVerified, verifiedUid, valid
   if (Array.isArray(rm.invitedUids) && rm.invitedUids.some((u) => String(u || "").trim().toLowerCase() === vLow)) return true;
   if (Array.isArray(rm.friendsPreview) && rm.friendsPreview.some((f) => String(f?.uid || f?.id || "").trim().toLowerCase() === vLow)) return true;
   if (env?.WATCHLIVO_KV || env?.ROOM_DO || env?.ROOMS_DB) {
+    let creatorFriends = null;
     if (rm.creatorUid) {
       const socRes = await readRoomAuthKv(env, `soc:u:${rm.creatorUid}`, true);
       const soc = socRes.value;
-      if (Array.isArray(soc?.friends) && soc.friends.some((f) => String(f?.uid || f?.id || f || "").trim().toLowerCase() === vLow)) {
-        return true;
+      if (Array.isArray(soc?.friends)) {
+        creatorFriends = soc.friends;
+        if (soc.friends.some((f) => String(f?.uid || f?.id || f || "").trim().toLowerCase() === vLow)) {
+          return true;
+        }
       }
     }
     const rawVuid = String(verifiedUid || "").trim();
@@ -946,11 +955,29 @@ async function hasFriendsRoomAccess(rm, { cid, tokenVerified, verifiedUid, valid
     }
     const ntfs = ntfsRes.value;
     const tNow = nowSec();
+    const creatorUidLow = String(rm.creatorUid || "").trim().toLowerCase();
+    const activeParticipantUids = new Set();
+    for (const p of Object.values(rm.participants || {})) {
+      const pVuid = String(p?.verifiedUid || "").trim().toLowerCase();
+      if (pVuid) activeParticipantUids.add(pVuid);
+    }
+    const creatorFriendUids = new Set(
+      (Array.isArray(creatorFriends) ? creatorFriends : [])
+        .map((f) => String(f?.uid || f?.id || f || "").trim().toLowerCase())
+        .filter(Boolean)
+    );
     if (Array.isArray(ntfs) && ntfs.some((n) => {
       if (!n || n.type !== "room_invite" || n.roomId !== rm.id) return false;
       const expRaw = Number(n.expiresAt ?? n.exp ?? 0);
       const expSec = expRaw > 1e12 ? expRaw / 1000 : expRaw;
-      return !expSec || expSec >= tNow;
+      if (expSec && expSec < tNow) return false;
+      const fromLow = String(n.fromUid || "").trim().toLowerCase();
+      if (!fromLow) return false;
+      return (
+        (creatorUidLow && fromLow === creatorUidLow) ||
+        activeParticipantUids.has(fromLow) ||
+        creatorFriendUids.has(fromLow)
+      );
     })) {
       return true;
     }
@@ -1948,9 +1975,12 @@ function applyRoomAction(rm, cid, body, opts = {}) {
   return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError, rateLimitedError, pendingPassword };
 }
 
-function serializeRoomInfo(rm, tokenVerified = false) {
+async function serializeRoomInfo(rm, tokenVerified = false, env = null) {
   const isCur = Boolean(rm.curated);
   const mediaOut = buildMediaOut(rm);
+  if (env && mediaOut?.url && (mediaOut.url.startsWith("/api/rave/stream?") || mediaOut.url.startsWith("/api/rave/hls-proxy?"))) {
+    mediaOut.url = await signStreamUrlIfNeeded(mediaOut.url, env);
+  }
   const hasPw = Boolean(!isCur && (rm.passwordHash || rm.password));
   const shouldMask = !isCur && (rm.privacy === "private" || rm.privacy === "friends" || hasPw) && !tokenVerified;
   const parts = Object.values(rm.participants || {});
@@ -1975,6 +2005,7 @@ function serializeRoomInfo(rm, tokenVerified = false) {
     privacy: rm.privacy || "public",
     playMode: rm.playMode || "leader",
     voipMode: rm.voipMode || "all",
+    stage_speakers: shouldMask ? [] : (Array.isArray(rm.stage_speakers) ? [...rm.stage_speakers] : []),
     isMature: Boolean(rm.isMature),
     locked: Boolean(!isCur && rm.locked),
     hideWatching: Boolean(!isCur && rm.hideWatching),
@@ -2164,9 +2195,9 @@ export class WatchlivoRoomDO {
           const healed = reconcileCuratedRoom(this.room, curatedSeed);
           const pruned = pruneStaleParticipants(this.room, this._activeWsCids());
           if (healed || pruned) await this._save();
-          return Response.json({ ok: true, room: serializeRoomInfo(this.room, true) });
+          return Response.json({ ok: true, room: await serializeRoomInfo(this.room, true, this.env) });
         }
-        return Response.json({ ok: true, room: serializeRoomInfo(makeRoomSkeleton(roomId, curatedSeed), true) });
+        return Response.json({ ok: true, room: await serializeRoomInfo(makeRoomSkeleton(roomId, curatedSeed), true, this.env) });
       }
       const closedMark = await this.state.storage.get("closed");
       if (closedMark) {
@@ -2196,7 +2227,7 @@ export class WatchlivoRoomDO {
           return Response.json({ ok: false, error: "friends_only", message: "Bu oda yalnızca arkadaşlara açıktır." }, { status: 403 });
         }
       }
-      return Response.json({ ok: true, room: serializeRoomInfo(this.room, tokVerified) });
+      return Response.json({ ok: true, room: await serializeRoomInfo(this.room, tokVerified, this.env) });
     }
 
     if (u.pathname === "/voice-relay") {
@@ -2217,6 +2248,20 @@ export class WatchlivoRoomDO {
       const ctok = String((request.method === "POST" ? b?.clientToken : u.searchParams.get("clientToken")) || "").trim();
       if (!cid || !ctok || !(await verifyRoomClientToken(ctok, roomId, cid, this.env))) {
         return Response.json({ ok: false, error: "Yetkisiz istemci" }, { status: 403 });
+      }
+      const verifiedUid = await resolveRoomCallerUid(request, this.env, b, u);
+      const partObj = rmInfo.participants?.[cid];
+      const blockUid = verifiedUid || partObj?.verifiedUid || partObj?.uid || "";
+      const kb = getKickBanStatus(rmInfo, cid, blockUid);
+      if (kb.banned) {
+        return Response.json({ ok: false, error: "kicked", banned: true, message: "Bu odadan yasaklandınız." }, { status: 403 });
+      }
+      if (kb.kicked) {
+        return Response.json({ ok: false, error: "kicked" }, { status: 410 });
+      }
+      const isMember = Boolean(partObj || isHostOrCreator(rmInfo, cid) || (rmInfo.co_hosts || []).includes(cid));
+      if (!isMember) {
+        return Response.json({ ok: false, error: "Oda katılımcısı değilsiniz" }, { status: 403 });
       }
       const tNow = nowSec();
       if (String(rmInfo.voipMode || "all") === "off") {
@@ -2427,6 +2472,7 @@ export class WatchlivoRoomDO {
       });
       server.addEventListener("close", async () => {
         this.sockets.delete(server);
+        if (this._activeWsCids().has(cid)) return;
         const closedMark = await this.state.storage.get("closed").catch(() => false);
         if (closedMark || !this.room) return;
         const res = applyRoomAction(rm, cid, { type: "leave" }, { tokenVerified: true, verifiedUid });
@@ -2615,6 +2661,7 @@ export class WatchlivoRoomDO {
       await this.env.WATCHLIVO_KV.put(`room_closed:${roomId}`, "1", { expirationTtl: 3600 }).catch(() => {});
       await removePublicRoomIndex(roomId, this.env);
     }
+    await d1MarkRoomClosed(this.env, roomId);
     return true;
   }
 }
@@ -2706,7 +2753,7 @@ export async function listGlobalPublicRooms(env) {
   return [];
 }
 
-async function saveGlobalPublicRooms(env, list) {
+export async function saveGlobalPublicRooms(env, list) {
   if (env?.ROOMS_DB) {
     await d1PutRoom(env, "__public_index__", list);
   }
@@ -3160,9 +3207,9 @@ export async function handleEdgeRoomInfo(roomId, request, env, jsonResp, curated
           await env.WATCHLIVO_KV.put(`room:${roomId}`, JSON.stringify(rm), { expirationTtl: 43200 }).catch(() => {});
         }
       }
-      return jsonResp({ ok: true, room: serializeRoomInfo(rm, true) }, 200);
+      return jsonResp({ ok: true, room: await serializeRoomInfo(rm, true, env) }, 200);
     }
-    return jsonResp({ ok: true, room: serializeRoomInfo(makeRoomSkeleton(roomId, seed), true) }, 200);
+    return jsonResp({ ok: true, room: await serializeRoomInfo(makeRoomSkeleton(roomId, seed), true, env) }, 200);
   }
   if (!rm) {
     return jsonResp({ ok: false, error: "Bu oda artık mevcut değil" }, 404);
@@ -3191,7 +3238,7 @@ export async function handleEdgeRoomInfo(roomId, request, env, jsonResp, curated
       return jsonResp({ ok: false, error: "friends_only", message: "Bu oda yalnızca arkadaşlara açıktır." }, 403);
     }
   }
-  return jsonResp({ ok: true, room: serializeRoomInfo(rm, tokVerified) }, 200);
+  return jsonResp({ ok: true, room: await serializeRoomInfo(rm, tokVerified, env) }, 200);
 }
 
 export async function handleEdgeRoomWs(roomId, request, url, env, curatedMap = null) {
@@ -3240,12 +3287,17 @@ export async function handleEdgeRoomVoiceRelay(roomId, request, env, jsonResp, c
     srcUrl.searchParams.forEach((v, k) => doUrl.searchParams.set(k, v));
     doUrl.searchParams.set("roomId", roomId);
     const seed = getCuratedSeed(roomId, curatedMap);
-    const hdrs = new Headers();
-    if (seed) hdrs.set("x-watchlivo-curated-seed", b64EncodeUtf8(JSON.stringify(seed)));
+    const verifiedUid = await resolveRoomCallerUid(request, env, null, srcUrl);
+    const hdrs = await forwardEdgeAuthHeaders(
+      request,
+      verifiedUid,
+      env,
+      seed ? { "x-watchlivo-curated-seed": b64EncodeUtf8(JSON.stringify(seed)) } : null
+    );
     const init = { method: request.method, headers: hdrs };
     if (request.method === "POST") {
       hdrs.set("Content-Type", "application/json");
-      init.body = await request.text();
+      init.body = await request.clone().text();
     }
     const r = await stub.fetch(new Request(doUrl.toString(), init));
     const data = await r.json().catch(() => ({ ok: false, error: "Ses rölesi yanıt veremedi" }));

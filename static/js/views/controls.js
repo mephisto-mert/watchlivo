@@ -1,16 +1,16 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261124_v240';
-import { api, qs as buildQs } from '../api.js?v=20261124_v240';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261124_v240';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261124_v240';
-import { getProvider } from '../providers.js?v=20261124_v240';
-import { expectedPosition } from '../sync.js?v=20261124_v240';
-import { thumbFor } from './lobby.js?v=20261124_v240';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261124_v240';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261124_v240';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261124_v240';
-import { avatar } from '../profile.js?v=20261124_v240';
-import { unlockSfxAudio } from './chat.js?v=20261124_v240';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261130_v241';
+import { api, qs as buildQs } from '../api.js?v=20261130_v241';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261130_v241';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261130_v241';
+import { getProvider } from '../providers.js?v=20261130_v241';
+import { expectedPosition } from '../sync.js?v=20261130_v241';
+import { thumbFor } from './lobby.js?v=20261130_v241';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261130_v241';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261130_v241';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261130_v241';
+import { avatar } from '../profile.js?v=20261130_v241';
+import { unlockSfxAudio } from './chat.js?v=20261130_v241';
 
 const VIDEO_FILTERS = {
   normal: { label: '🎬 Standart (Orijinal)', css: 'none' },
@@ -83,6 +83,8 @@ export function buildControls(frame, ctx) {
   }
   applySubPrefsStyle();
 
+  let destroyed = false;
+  let refreshSourcesSeq = 0;
   let uiTimer = null;
   let lastUiRevealAt = 0;
   let lastMouseX = -1;
@@ -229,7 +231,8 @@ export function buildControls(frame, ctx) {
         img.src = `/api/rave/poster?tid=${encodeURIComponent(String(mNow.tmdbId))}&mt=${encodeURIComponent(mNow.mediaType === 'tv' ? 'tv' : 'movie')}`;
         return;
       }
-      img.onerror = null;
+      if (step >= 2 || img.getAttribute('src') === '/static/watchlivo-poster.svg') return;
+      img.dataset.errStep = '2';
       img.src = '/static/watchlivo-poster.svg';
     },
   });
@@ -731,9 +734,9 @@ export function buildControls(frame, ctx) {
       return null;
     }
   }
-  window.vortexCaptureSceneToChat = (caption = '') => takeVideoSnapshot({ shareToChat: true, caption });
-  window.vortexGetVideoPosition = () => Math.max(0, Math.round(position()));
-  window.vortexSeekToTimestamp = (sec) => {
+  const onCaptureSceneToChat = (caption = '') => takeVideoSnapshot({ shareToChat: true, caption });
+  const onGetVideoPosition = () => Math.max(0, Math.round(position()));
+  const onSeekToTimestamp = (sec) => {
     const target = Math.max(0, Number(sec) || 0);
     if (!isLeader()) {
       toast(`⏱️ ${fmtTime(target)} sahnesi (Videoyu yalnızca oda başkanı sarabilir)`);
@@ -743,6 +746,9 @@ export function buildControls(frame, ctx) {
     showOverlay(`⏱️ ${fmtTime(target)} sahnesine gidildi`, 1800);
     revealControls(2600);
   };
+  window.vortexCaptureSceneToChat = onCaptureSceneToChat;
+  window.vortexGetVideoPosition = onGetVideoPosition;
+  window.vortexSeekToTimestamp = onSeekToTimestamp;
 
   const seasonMetaCache = new Map();
   const seasonMetaInflight = new Set();
@@ -1651,10 +1657,11 @@ export function buildControls(frame, ctx) {
     const curSub = host.adapter?.getSelectedSubtitleId?.() || 'off';
     if (inSubPreview) {
       subOverlay.classList.remove('hidden');
-    } else if (curSub === 'off' || !subCue.textContent) {
+    } else if (curSub === 'off' || !(subCue.textContent || dualCue.textContent)) {
       if (curSub === 'off') {
         subCue.textContent = '';
         dualCue.textContent = '';
+        dualCue.classList.add('hidden');
       }
       subOverlay.classList.add('hidden');
     } else {
@@ -1834,6 +1841,8 @@ export function buildControls(frame, ctx) {
   async function refreshCurrentStreamSources() {
     const m = state.mesh?.media;
     if (!m || (!m.tmdbId && !m.imdbId && !m.title && !m.url && !m.videoId)) return;
+    const myRefreshSeq = ++refreshSourcesSeq;
+    const isStale = () => destroyed || myRefreshSeq !== refreshSourcesSeq || state.mesh?.media !== m;
     closeMenu();
     errorBox.classList.add('hidden');
     loading.classList.remove('hidden');
@@ -1861,6 +1870,7 @@ export function buildControls(frame, ctx) {
       const wasPlaying = Boolean(!host.adapter?.isPaused?.() && isRoomMediaPlaying(m));
       if (!state.mesh?.curated && !m.live) {
         const fresh = await api(`/api/rave/resolve-catalog?${qs.toString()}`, { timeout: 12000 });
+        if (isStale()) return;
         if (fresh && fresh.url) {
           m.url = fresh.url;
           if (Array.isArray(fresh.altUrls)) m.altUrls = fresh.altUrls;
@@ -1872,6 +1882,7 @@ export function buildControls(frame, ctx) {
           host.key = '';
           host.loadedUrl = '';
           await host.setMedia(m, curPos, wasPlaying);
+          if (isStale()) return;
           if (isLeader()) {
             ctx.conn?.send('resolve_media', { ...m, currentTime: curPos, playing: wasPlaying });
           }
@@ -1882,11 +1893,13 @@ export function buildControls(frame, ctx) {
         }
       }
     } catch (e) { /* ignore */ }
+    if (isStale()) return;
     if (m.url || m.videoId) {
       const wasPlaying = Boolean(!host.adapter?.isPaused?.() && isRoomMediaPlaying(m));
       host.key = '';
       host.loadedUrl = '';
       await host.setMedia(m, curPos, wasPlaying);
+      if (isStale()) return;
       loading.classList.add('hidden');
       showOverlay('✅ Yayın kaynağı yeniden başlatıldı', 2200);
       update();
@@ -3046,7 +3059,7 @@ export function buildControls(frame, ctx) {
             title: String(m.seriesTitle || m.originalTitle || m.title || '').replace(/\s*[—–-]\s*\d+\.\s*Sezon.*$/i, '').trim(),
             mediaType: 'tv',
             season: String(sNum),
-            v: '20261124_v240',
+            v: '20261130_v241',
           });
           api(`/api/rave/seasons?${q.toString()}`, { timeout: 8000 })
             .then((inf) => {
@@ -3280,6 +3293,8 @@ export function buildControls(frame, ctx) {
       }, 12000);
     },
     destroy: () => {
+      destroyed = true;
+      refreshSourcesSeq += 1;
       if (state.mesh?.media && !state.mesh?.curated && !state.mesh.media.isMusic && !state.mesh.media.live && !(host.adapter?.initialSeekPending > 3) && smoothPos > 12) {
         saveWatchProgress({ ...state.mesh.media, poster: state.mesh.media.poster || thumbFor(state.mesh.media) || state.mesh.media.thumbnail || '' }, smoothPos, duration(), { forceCloud: true });
       }
@@ -3328,6 +3343,9 @@ export function buildControls(frame, ctx) {
       document.body.classList.remove('vortex-fs');
       if (typeof window !== 'undefined') {
         if (window.__vortexCloseControlsMenu === closeMenu) window.__vortexCloseControlsMenu = null;
+        if (window.vortexCaptureSceneToChat === onCaptureSceneToChat) window.vortexCaptureSceneToChat = null;
+        if (window.vortexGetVideoPosition === onGetVideoPosition) window.vortexGetVideoPosition = null;
+        if (window.vortexSeekToTimestamp === onSeekToTimestamp) window.vortexSeekToTimestamp = null;
         window.__wlSyncViewport?.();
       }
     },
@@ -3380,10 +3398,11 @@ export function buildControls(frame, ctx) {
       if (ev === 'subtitle-cue') {
         const curSub = host.adapter?.getSelectedSubtitleId?.() || 'off';
         const primaryTxt = curSub === 'off' ? '' : (typeof arg === 'object' ? (arg?.primary || '') : (arg || ''));
+        const secondaryTxt = curSub === 'off' ? '' : (typeof arg === 'object' ? (arg?.secondary || '') : '');
         subCue.textContent = primaryTxt;
-        dualCue.textContent = '';
-        dualCue.classList.add('hidden');
-        subOverlay.classList.toggle('hidden', !primaryTxt || curSub === 'off');
+        dualCue.textContent = secondaryTxt;
+        dualCue.classList.toggle('hidden', !secondaryTxt);
+        subOverlay.classList.toggle('hidden', !(primaryTxt || secondaryTxt) || curSub === 'off');
         return;
       }
       if (ev === 'pip-change') {

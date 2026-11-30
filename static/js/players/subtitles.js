@@ -1,5 +1,5 @@
 // Rave VideoPlayerControlsFC Subtitle (selectTextTrack / VTTCue) & Studio Multi-Audio HLS (audioTracks) Engine.
-import { applyElementVolume, isIosWebKit, releaseMediaBoost } from './audio-gain.js?v=20261124_v240';
+import { applyElementVolume, isIosWebKit, releaseMediaBoost } from './audio-gain.js?v=20261130_v241';
 
 const DEFAULT_PREFS = {
   color: 'white',       // 'white' | 'yellow' | 'cyan' | 'green' | 'pink'
@@ -386,6 +386,7 @@ export class SubtitleDubController {
     this._healingInFlight = false;
     this._emptyReloadCount = 0;
     this._mediaSeq = 0;
+    this._audioTrackSeq = 0;
     this._loadingSubTrack = false;
     this.ttsDubActive = false;
     this.ttsLang = 'tr';
@@ -913,7 +914,7 @@ export class SubtitleDubController {
         season: String(effSeason),
         episode: String(effEpisode),
         duration: String(Math.round(Number(this.adapter?.getDuration?.() || media.duration || 0)) || ''),
-        _v: '20261124v240',
+        _v: '20261130v241',
       };
       if (!rawTidExtracted && baseUrl) queryParams.url = baseUrl;
       const qs = new URLSearchParams(queryParams);
@@ -1749,7 +1750,13 @@ export class SubtitleDubController {
       this._lastFastCueStart = 0;
       this._lastFastCueEnd = 0;
       if (!this.intro) this.intro = this._detectIntroFromCues(cues);
-      this.secondaryCues = [];
+      if (this.dualSubEnabled) {
+        await this._syncSecondaryDualTrack();
+        if (this._destroyed || this._mediaSeq !== seq || this._subTrackSeq !== myTrackSeq) return null;
+        if (!this.secondaryCues.length) this.dualSubEnabled = false;
+      } else {
+        this.secondaryCues = [];
+      }
       this._attachNativeTrack(track);
       this.adapter?._syncYtNativeCaptions?.();
       this.onTimeUpdate(this.adapter.getTime(), true);
@@ -1827,6 +1834,7 @@ export class SubtitleDubController {
       this.secondaryCues = [];
       return;
     }
+    const seq = this._mediaSeq;
     const primary = this.subtitleTracks.find((t) => t && t.id === this.selectedSubId);
     const primLang = String(primary?.lang || '').toLowerCase();
     const wantLang = primLang === 'tr' ? 'en' : 'tr';
@@ -1837,10 +1845,12 @@ export class SubtitleDubController {
       return;
     }
     try {
-      const r = await fetch(secTrack.url);
-      if (!r.ok) { this.secondaryCues = []; return; }
-      const txt = await r.text();
-      this.secondaryCues = parseVtt(txt) || [];
+      const cues = await this._loadCuesForTrack(secTrack);
+      if (this._destroyed || this._mediaSeq !== seq || !this.dualSubEnabled) {
+        this.secondaryCues = [];
+        return;
+      }
+      this.secondaryCues = Array.isArray(cues) ? cues : [];
     } catch (_) {
       this.secondaryCues = [];
     }
@@ -1860,6 +1870,9 @@ export class SubtitleDubController {
   }
 
   async setAudioTrack(id, isInit = false) {
+    const seq = this._mediaSeq;
+    const myAudSeq = (this._audioTrackSeq = (this._audioTrackSeq || 0) + 1);
+    const prevAudioId = this.selectedAudioId;
     const normId = (id === 'tr' || id === 'tur' || id === 'turkish') ? 'tr-dub' : (id || 'orig');
     const cleanId = normId;
     this.selectedAudioId = cleanId;
@@ -1899,6 +1912,7 @@ export class SubtitleDubController {
       if (savedSub !== 'off' && this.selectedSubId && this.selectedSubId !== 'off' && this._isTrSubId(this.selectedSubId)) {
         this._prevSubBeforeDub = this.selectedSubId;
         await this.setSubtitleTrack('off', true);
+        if (this._destroyed || this._mediaSeq !== seq || this._audioTrackSeq !== myAudSeq) return null;
       }
     } else if (!isInit && this.media?.origLang !== 'tr' && (track.id === 'orig' || (track.lang !== 'tr' && track.audioLang !== 'tr'))) {
       let savedSub = '';
@@ -1907,7 +1921,10 @@ export class SubtitleDubController {
         const trFallback = this.subtitleTracks.find((t) => normalizeClientSubLang(t.lang, t.label) === 'tr' || String(t.lang || t.id || '').toLowerCase().startsWith('tr'));
         const restoreId = this._prevSubBeforeDub || trFallback?.id || '';
         this._prevSubBeforeDub = null;
-        if (restoreId) await this.setSubtitleTrack(restoreId, true);
+        if (restoreId) {
+          await this.setSubtitleTrack(restoreId, true);
+          if (this._destroyed || this._mediaSeq !== seq || this._audioTrackSeq !== myAudSeq) return null;
+        }
       }
     }
 
@@ -1916,7 +1933,12 @@ export class SubtitleDubController {
       if (!isAnime) {
         this.ttsDubActive = false;
         this.stopDubAudio();
-        return track;
+        const nonTts = this.audioTracks.find((t) => t && t.id === prevAudioId && t.mode !== 'tts' && t.id !== 'tr-ai-dub' && t.id !== 'en-ai-dub')
+          || this.audioTracks.find((t) => t && t.mode !== 'tts' && t.id !== 'tr-ai-dub' && t.id !== 'en-ai-dub')
+          || null;
+        this.selectedAudioId = nonTts?.id || 'orig';
+        this.adapter?.events?.onTracksChanged?.();
+        return nonTts;
       }
       this.ttsDubActive = true;
       this._lastTtsText = '';
@@ -1926,15 +1948,18 @@ export class SubtitleDubController {
         || this.subtitleTracks[0];
       if (dubSub) {
         let cuesForDub = await this._loadCuesForTrack(dubSub);
+        if (this._destroyed || this._mediaSeq !== seq || this._audioTrackSeq !== myAudSeq) return null;
         const subLangLow = String(dubSub.lang || '').toLowerCase();
         if (this.ttsLang === 'tr' && !subLangLow.startsWith('tr') && String(dubSub.url || '').includes('/api/rave/subtitle.vtt') && !String(dubSub.url || '').includes('translate=tr')) {
           const trUrl = `${dubSub.url}${dubSub.url.includes('?') ? '&' : '?'}translate=tr`;
           const trCues = await this._loadCuesForTrack({ ...dubSub, url: trUrl });
+          if (this._destroyed || this._mediaSeq !== seq || this._audioTrackSeq !== myAudSeq) return null;
           if (trCues && trCues.length) cuesForDub = trCues;
         }
         this.dubCues = cuesForDub;
         if (!this.selectedSubId || this.selectedSubId === 'off') {
           await this.setSubtitleTrack(dubSub.id, true);
+          if (this._destroyed || this._mediaSeq !== seq || this._audioTrackSeq !== myAudSeq) return null;
         }
       }
       this.syncVideoVolume();
@@ -1965,6 +1990,7 @@ export class SubtitleDubController {
       this._applyNativeAudioSelection();
     } else if (!(isInit && this._skipInitStreamSwitch) && track.mode === 'stream' && track.url && urlsDiffer) {
       await this.adapter.switchStreamSource(track.url);
+      if (this._destroyed || this._mediaSeq !== seq || this._audioTrackSeq !== myAudSeq) return null;
     } else {
       if (isInit && this._skipInitStreamSwitch && track.mode === 'stream' && track.url && urlsDiffer) {
         this.adapter?._pushFallbackAlt?.(track.url);

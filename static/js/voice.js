@@ -1,8 +1,8 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
-import { toast } from './ui.js?v=20261124_v240';
-import { state, isLeader } from './store.js?v=20261124_v240';
-import { applyStreamBoost, releaseStreamBoost, closeSharedAudioContext, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261124_v240';
-import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261124_v240';
+import { toast } from './ui.js?v=20261130_v241';
+import { state, isLeader } from './store.js?v=20261130_v241';
+import { applyStreamBoost, releaseStreamBoost, closeSharedAudioContext, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261130_v241';
+import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261130_v241';
 
 const ICE = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -41,6 +41,7 @@ export class Voice {
     this.screenPending = false;
     this.inCall = false;
     this.destroyed = false;
+    this._callSessionSeq = 0;
     this.deafened = false;
     this._mutedByDeafen = false;
     if (typeof window !== 'undefined') window.__vortexVoiceDeafened = false;
@@ -170,9 +171,11 @@ export class Voice {
       if (st?.audio) {
         const volPct = this.getPeerVolume(id);
         const effVol = (!this.inCall || this.deafened) ? 0 : volPct;
-        applyStreamBoost(st.audio, st.audio.srcObject, effVol);
-        st.audio.muted = !this.inCall || this.deafened || effVol === 0 || effVol > 100;
-        if (effVol <= 100) st.audio.volume = Math.min(1.0, Math.max(0, effVol / 100));
+        const boosted = effVol > 100
+          ? Boolean(applyStreamBoost(st.audio, st.audio.srcObject, effVol))
+          : (applyStreamBoost(st.audio, st.audio.srcObject, effVol), false);
+        st.audio.muted = !this.inCall || this.deafened || effVol === 0 || boosted;
+        if (!boosted) st.audio.volume = Math.min(1.0, Math.max(0, effVol / 100));
       }
     }
     this._updateDuckState();
@@ -314,9 +317,11 @@ export class Voice {
         applyStreamBoost(st.audio, st.audio.srcObject, 0);
         st.audio.muted = true;
       } else {
-        applyStreamBoost(st.audio, st.audio.srcObject, val);
-        st.audio.muted = val === 0 || val > 100;
-        if (val <= 100) {
+        const boosted = val > 100
+          ? Boolean(applyStreamBoost(st.audio, st.audio.srcObject, val))
+          : (applyStreamBoost(st.audio, st.audio.srcObject, val), false);
+        st.audio.muted = val === 0 || boosted;
+        if (!boosted) {
           st.audio.volume = Math.min(1.0, Math.max(0, val / 100));
         }
       }
@@ -754,8 +759,9 @@ export class Voice {
         const volPct = this.getPeerVolume(id);
         const effVol = (!this.inCall || this.deafened) ? 0 : volPct;
         if (effVol > 100) {
-          audio.muted = true;
-          applyStreamBoost(audio, aStream, effVol);
+          const boosted = Boolean(applyStreamBoost(audio, aStream, effVol));
+          audio.muted = !this.inCall || Boolean(this.deafened) || boosted;
+          if (!boosted) audio.volume = 1.0;
         } else {
           releaseStreamBoost(audio);
           audio.muted = !this.inCall || Boolean(this.deafened) || effVol === 0;
@@ -1182,16 +1188,18 @@ export class Voice {
         return false;
       }
       if (!this._canActivateVoip('cam')) return false;
+      const callSeq = this._callSessionSeq;
       try {
         this._isAvatarCam = false;
         const freshCam = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 320 }, height: { ideal: 240 }, facingMode: 'user' }, audio: false });
-        if (this.destroyed) { freshCam.getTracks().forEach((t) => t.stop()); return false; }
+        if (this.destroyed || this._callSessionSeq !== callSeq) { freshCam.getTracks().forEach((t) => t.stop()); return false; }
         if (this.camStream && this.camStream !== freshCam) {
           this.camStream.getTracks().forEach((t) => t.stop());
         }
         this.camStream = freshCam;
         toast('📷 Kamera açıldı');
       } catch (e) {
+        if (this.destroyed || this._callSessionSeq !== callSeq) return false;
         this._isAvatarCam = true;
         if (this.camStream) {
           this.camStream.getTracks().forEach((t) => t.stop());
@@ -1235,10 +1243,11 @@ export class Voice {
         return false;
       }
       if (!this._canActivateVoip('screen')) return false;
+      const callSeq = this._callSessionSeq;
       try {
         if (navigator.mediaDevices?.getDisplayMedia && !navigator.webdriver) {
           const freshScreen = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30, max: 60 } }, audio: true });
-          if (this.destroyed) { freshScreen?.getTracks?.().forEach((t) => t.stop()); return false; }
+          if (this.destroyed || this._callSessionSeq !== callSeq) { freshScreen?.getTracks?.().forEach((t) => t.stop()); return false; }
           if (this.screenStream && this.screenStream !== freshScreen) {
             this.screenStream.getTracks().forEach((t) => t.stop());
           }
@@ -1309,6 +1318,9 @@ export class Voice {
         this.analyser = null;
         this.audioCtx?.close?.().catch(() => {});
         this.audioCtx = null;
+        for (const st of this.peers.values()) {
+          st.audioSender?.replaceTrack?.(null).catch(() => {});
+        }
         this.stream?.getAudioTracks?.().forEach((t) => { try { t.stop(); } catch (_) {} });
         this.stream = null;
         try { if (navigator.audioSession && !window.isWatchlivoNativeIOS) navigator.audioSession.type = 'playback'; } catch (_) {}
@@ -1326,6 +1338,7 @@ export class Voice {
       return false;
     }
     if (!this._canActivateVoip('mic')) return false;
+    const callSeq = this._callSessionSeq;
     try {
       const hasLiveTrack = Boolean(this.stream?.getAudioTracks?.().some((t) => t.readyState === 'live'));
       let realMicAcquired = Boolean(this.stream && !this._usingSynthStream && hasLiveTrack);
@@ -1335,7 +1348,7 @@ export class Voice {
         try {
           const timeoutPromise = new Promise((_, rej) => setTimeout(() => rej(new Error('gum-timeout')), 9000));
           const freshStream = await Promise.race([acquireMicStreamSafe(), timeoutPromise]);
-          if (this.destroyed) { freshStream?.getTracks?.().forEach((t) => t.stop()); return false; }
+          if (this.destroyed || this._callSessionSeq !== callSeq) { freshStream?.getTracks?.().forEach((t) => t.stop()); return false; }
           if (this.stream && this.stream !== freshStream) {
             this.stream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });
           }
@@ -1360,6 +1373,7 @@ export class Voice {
           this.micPending = false;
         }
       }
+      if (this.destroyed || this._callSessionSeq !== callSeq) return false;
       if (!realMicAcquired) {
         this.micOn = false;
         this.selfSpeaking = false;
@@ -1384,9 +1398,11 @@ export class Voice {
         for (const [id, st] of this.peers.entries()) {
           if (st?.audio) {
             const volPct = this.getPeerVolume(id);
-            applyStreamBoost(st.audio, st.audio.srcObject, volPct);
-            st.audio.muted = volPct === 0 || volPct > 100;
-            if (volPct <= 100) st.audio.volume = Math.min(1.0, Math.max(0, volPct / 100));
+            const boosted = volPct > 100
+              ? Boolean(applyStreamBoost(st.audio, st.audio.srcObject, volPct))
+              : (applyStreamBoost(st.audio, st.audio.srcObject, volPct), false);
+            st.audio.muted = volPct === 0 || boosted;
+            if (!boosted) st.audio.volume = Math.min(1.0, Math.max(0, volPct / 100));
           }
         }
         this._updateDuckState();
@@ -1444,13 +1460,14 @@ export class Voice {
       if (st?.audio) {
         const volPct = this.getPeerVolume(id);
         const effVol = this.deafened ? 0 : volPct;
-        st.audio.muted = Boolean(this.deafened) || volPct === 0 || effVol > 100;
-        if (effVol <= 100) {
-          st.audio.volume = Math.min(1.0, Math.max(0, effVol / 100));
-        }
+        let boosted = false;
         if (st.audio.srcObject) {
-          applyStreamBoost(st.audio, st.audio.srcObject, effVol);
+          boosted = Boolean(applyStreamBoost(st.audio, st.audio.srcObject, effVol));
           st.audio.play?.().catch(() => {});
+        }
+        st.audio.muted = Boolean(this.deafened) || volPct === 0 || boosted;
+        if (!boosted) {
+          st.audio.volume = Math.min(1.0, Math.max(0, effVol / 100));
         }
       }
     }
@@ -1480,6 +1497,7 @@ export class Voice {
   }
 
   async leaveCall() {
+    this._callSessionSeq += 1;
     this.micPending = false;
     if (this.micOn) await this.toggleMic();
     if (this.camOn) await this.toggleCamera();
@@ -1758,6 +1776,7 @@ export class Voice {
 
   destroy() {
     this.destroyed = true;
+    this._callSessionSeq += 1;
     this.inCall = false;
     this.micOn = false;
     this.camOn = false;

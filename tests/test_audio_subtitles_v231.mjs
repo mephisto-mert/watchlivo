@@ -988,7 +988,8 @@ test("v237 edge VOD manifest cache: caches VOD playlists with #EXT-X-ENDLIST & q
       return new Response("Not Found", { status: 404 });
     };
 
-    const vodReqUrl = new URL(`https://watchlivo.online/api/rave/stream?url=${encodeURIComponent(vodUrl)}&proxy_segs=1&ext=.m3u8`);
+    const vodSig = await signProxySig(vodUrl, "", TEST_ENV);
+    const vodReqUrl = new URL(`https://watchlivo.online/api/rave/stream?url=${encodeURIComponent(vodUrl)}&sig=${vodSig}&proxy_segs=1&ext=.m3u8`);
     const r1 = await handleEdgeHlsManifest(vodReqUrl, TEST_ENV, ctx);
     assert.equal(r1.status, 200);
     assert.equal(r1.headers.get("X-Watchlivo-Man-Cache"), "MISS");
@@ -1003,7 +1004,8 @@ test("v237 edge VOD manifest cache: caches VOD playlists with #EXT-X-ENDLIST & q
     assert.equal(vodHits, 1, "Second VOD manifest fetch must hit edge cache without re-running HMAC signing");
 
     // Live playlist lacking #EXT-X-ENDLIST must NOT be cached
-    const liveReqUrl = new URL(`https://watchlivo.online/api/rave/stream?url=${encodeURIComponent(liveUrl)}&proxy_segs=1&ext=.m3u8`);
+    const liveSig = await signProxySig(liveUrl, "", TEST_ENV);
+    const liveReqUrl = new URL(`https://watchlivo.online/api/rave/stream?url=${encodeURIComponent(liveUrl)}&sig=${liveSig}&proxy_segs=1&ext=.m3u8`);
     const l1 = await handleEdgeHlsManifest(liveReqUrl, TEST_ENV, ctx);
     assert.equal(l1.headers.get("X-Watchlivo-Man-Cache"), "BYPASS");
     const l2 = await handleEdgeHlsManifest(liveReqUrl, TEST_ENV, ctx);
@@ -1133,9 +1135,16 @@ test("v238 prefix-scoped HMAC (p1.): rewrites 5000-segment playlist in 1 HMAC op
       return new Response("Not Found", { status: 404 });
     };
 
+    const unsignedRes = await handleEdgeHlsManifest(
+      new URL(`https://watchlivo.online/api/rave/stream?url=${encodeURIComponent(mediaUrl)}&ref=${encodeURIComponent("https://player.filmizle.in/")}&proxy_segs=1&ext=.m3u8`),
+      TEST_ENV
+    );
+    assert.equal(unsignedRes.status, 403, "Unsigned /api/rave/stream must be rejected with 403");
+
+    const mediaSig = await signProxySig(mediaUrl, "https://player.filmizle.in/", TEST_ENV);
     const t0 = Date.now();
     const res = await handleEdgeHlsManifest(
-      new URL(`https://watchlivo.online/api/rave/stream?url=${encodeURIComponent(mediaUrl)}&ref=${encodeURIComponent("https://player.filmizle.in/")}&proxy_segs=1&ext=.m3u8`),
+      new URL(`https://watchlivo.online/api/rave/stream?url=${encodeURIComponent(mediaUrl)}&ref=${encodeURIComponent("https://player.filmizle.in/")}&sig=${mediaSig}&proxy_segs=1&ext=.m3u8`),
       TEST_ENV
     );
     const elapsedMs = Date.now() - t0;

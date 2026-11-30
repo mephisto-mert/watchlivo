@@ -93,7 +93,7 @@ export function canControlElementVolume(el, rawOpts = {}) {
   if (!isIosWebKit()) return true;
   if (typeof window !== 'undefined' && window.webkit?.messageHandlers?.watchlivoVolume) return true;
   if (!el) return false;
-  if (el.tagName === 'VIDEO') return true;
+  if (el.tagName === 'VIDEO') return false;
   if (_mediaNodes.has(el)) return true;
   const opts = (rawOpts && typeof rawOpts === 'object') ? rawOpts : { isDirectProxy: Boolean(rawOpts) };
   return isCorsSafeMediaElement(el, opts);
@@ -237,19 +237,19 @@ export function releaseStreamBoost(audioEl) {
 }
 
 export function applyStreamBoost(audioEl, stream, pct = 100) {
-  if (!audioEl) return;
+  if (!audioEl) return false;
   const clamped = Math.max(0, Math.min(200, Number(pct) || 0));
   if (clamped <= 100) {
     if (_streamNodes.has(audioEl)) {
       releaseStreamBoost(audioEl);
     }
     try { audioEl.volume = Math.max(0, Math.min(1, clamped / 100)); } catch (e) { /* ignore */ }
-    return;
+    return false;
   }
   const activeStream = stream || audioEl.srcObject;
   if (!activeStream) {
     try { audioEl.volume = Math.max(0, Math.min(1, clamped / 100)); } catch (e) { /* ignore */ }
-    return;
+    return false;
   }
   let node = _streamNodes.get(audioEl);
   if (node && node.stream !== activeStream) {
@@ -261,7 +261,7 @@ export function applyStreamBoost(audioEl, stream, pct = 100) {
   }
   if (!node) {
     const ctx = resumeSharedAudioContext();
-    if (!ctx) return;
+    if (!ctx) return false;
     try {
       const source = ctx.createMediaStreamSource(activeStream);
       const gain = ctx.createGain();
@@ -278,7 +278,7 @@ export function applyStreamBoost(audioEl, stream, pct = 100) {
       node = { ctx, source, gain, limiter, stream: activeStream };
       _streamNodes.set(audioEl, node);
     } catch (e) {
-      return;
+      return false;
     }
   }
   if (node) {
@@ -287,5 +287,7 @@ export function applyStreamBoost(audioEl, stream, pct = 100) {
       node.ctx.resume().catch(() => {});
     }
     node.gain.gain.value = Math.max(0, Math.min(2.0, clamped / 100));
+    return true;
   }
+  return false;
 }

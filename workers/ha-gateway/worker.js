@@ -441,8 +441,8 @@ async function safeFetchSecondary(
   }
   const ua = request.headers.get("user-agent") || "";
   const isBotUa = BOT_UA_RE.test(ua);
-  const rootCacheKey = isIdempotent && safePath === "/" && !isBotUa ? new Request("https://edge-cache-v223.watchlivo.internal/__root_shell__", { method: "GET" }) : null;
-  const staticCacheKey = isIdempotent && isStaticCacheablePath(safePath) && !request.headers.get("range") ? new Request(`https://edge-cache-v223.watchlivo.internal${safePath}${url.search}`, { method: "GET" }) : null;
+  const rootCacheKey = isIdempotent && safePath === "/" && !isBotUa ? new Request("https://watchlivo.online/__wl_edge_cache__/v223/__root_shell__", { method: "GET" }) : null;
+  const staticCacheKey = isIdempotent && isStaticCacheablePath(safePath) && !request.headers.get("range") ? new Request(`https://watchlivo.online/__wl_edge_cache__/v223/static${safePath}${url.search}`, { method: "GET" }) : null;
 
   let sawExplicitSuspension = false;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -582,7 +582,7 @@ export default {
       const edgeCache = getEdgeCache();
       if (edgeCache && (request.method === "GET" || request.method === "HEAD") && !request.headers.get("range") && isStaticCacheablePath(safePath)) {
         try {
-          const staticKey = new Request(`https://edge-cache-v223.watchlivo.internal${safePath}${url.search}`, { method: "GET" });
+          const staticKey = new Request(`https://watchlivo.online/__wl_edge_cache__/v223/static${safePath}${url.search}`, { method: "GET" });
           const cachedStatic = await edgeCache.match(staticKey);
           if (cachedStatic) {
             const h = new Headers(cachedStatic.headers);
@@ -875,6 +875,13 @@ export default {
         safePath === "/api/app/version" ||
         safePath === "/api/ios/version" ||
         safePath === "/api/ios/manifest.plist";
+      // Mirror auth logout to stateful secondary origin so in-memory token caches evict immediately across origins
+      if (request.method === "POST" && safePath === "/api/auth/logout" && Date.now() >= secondaryCircuitOpenUntil) {
+        ctx?.waitUntil?.(
+          fetchSecondary(request, url, bodyBuf, env, "render-eu-logout-mirror").catch(() => null)
+        );
+      }
+
       if (hasAutonomousEdge(env) && (edgeOnlyHttp || isDirectEdgeAuthRoute || Date.now() < tunnelOfflineUntil)) {
         return await runAutonomousFallback(request, url, safePath, bodyBuf, env, ctx);
       }
@@ -912,13 +919,6 @@ export default {
             secondaryCircuitOpenUntil = Date.now() + 15_000;
           }
         }
-      }
-
-      // Mirror auth logout to stateful secondary origin so in-memory token caches evict immediately across origins
-      if (request.method === "POST" && safePath === "/api/auth/logout" && Date.now() >= secondaryCircuitOpenUntil) {
-        ctx?.waitUntil?.(
-          fetchSecondary(request, url, bodyBuf, env, "render-eu-logout-mirror").catch(() => null)
-        );
       }
 
       if (

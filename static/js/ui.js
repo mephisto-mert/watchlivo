@@ -1,5 +1,5 @@
 // VORTEX UI core: element helper, icons, popups (Rave PopUp parity), toasts, and Dark Theme/Schema studio.
-import { state, setUiPref, transitionTheme, THEME_SCHEMAS } from './store.js?v=20261124_v240';
+import { state, setUiPref, transitionTheme, THEME_SCHEMAS } from './store.js?v=20261130_v241';
 
 const SVG = (d, extra = '') => `<svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" ${extra}>${d}</svg>`;
 
@@ -327,13 +327,12 @@ export function popup({ title, message, options = [], content = null, dismissabl
       const cx = e.clientX;
       const cy = e.clientY;
       const appEl = document.getElementById('app');
-      const prevInert = appEl?.inert;
       close();
       if (Number.isFinite(cx) && Number.isFinite(cy) && (cx !== 0 || cy !== 0)) {
         back.style.pointerEvents = 'none';
         if (appEl) appEl.inert = false;
         const hit = document.elementFromPoint(cx, cy)?.closest?.('.dock-btn, .dock-quick-btn');
-        if (appEl && prevInert && !hit) appEl.inert = true;
+        syncAppInert();
         if (hit && hit.dataset?.view !== kind) {
           setTimeout(() => hit.click(), 0);
         }

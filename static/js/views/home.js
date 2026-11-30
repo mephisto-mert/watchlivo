@@ -1,17 +1,17 @@
 // Home (Rave Home: NavBar · Selection (provider grid + SuperSearch) · Lobby sections).
-import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261124_v240';
+import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261130_v241';
 import {
   state, set, subscribe, getFriends, getWatchHistory,
   THEME_SCHEMAS, setUiPref, transitionTheme,
   syncCloudUserMedia, syncSocialState,
   getRecentRoomsKey,
-} from '../store.js?v=20261124_v240';
-import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261124_v240';
-import { api } from '../api.js?v=20261124_v240';
-import { createSelection, openWatchHistoryModal } from './selection.js?v=20261124_v240';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261124_v240';
-import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261124_v240';
-import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261124_v240';
+} from '../store.js?v=20261130_v241';
+import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261130_v241';
+import { api } from '../api.js?v=20261130_v241';
+import { createSelection, openWatchHistoryModal } from './selection.js?v=20261130_v241';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261130_v241';
+import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261130_v241';
+import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261130_v241';
 
 let refreshTimer = null;
 let homeDrawTimer = null;
@@ -62,7 +62,7 @@ export function logo() {
       }
     },
   },
-    h('img', { src: '/static/watchlivo-logo.svg?v=20261124_v240', alt: 'Watchlivo', width: '28', height: '28' }),
+    h('img', { src: '/static/watchlivo-logo.svg?v=20261130_v241', alt: 'Watchlivo', width: '28', height: '28' }),
     h('span', { class: 'logo-wordmark' }, 'WATCHLIVO'));
 }
 
@@ -775,8 +775,9 @@ function joinByCode() {
           const v = input.value.trim();
           const m = v.match(/\/(?:r|join)\/([^/?#]+)/i) || v.match(/mesh\/([^/?#]+)/i) || v.match(/[?&]room=([^&#]+)/i);
           const pwdMatch = v.match(/[?&]pwd=([^&#]+)/i);
-          const parsedPwd = pwdMatch ? decodeURIComponent(pwdMatch[1]) : '';
-          let id = m ? decodeURIComponent(m[1]) : v.replace(/^#/, '').replace(/[^a-z0-9-]/gi, '').toLowerCase();
+          const safeDecode = (s) => { try { return decodeURIComponent(s); } catch (_) { return s; } };
+          const parsedPwd = pwdMatch ? safeDecode(pwdMatch[1]) : '';
+          let id = m ? safeDecode(m[1]) : v.replace(/^#/, '').replace(/[^a-z0-9-]/gi, '').toLowerCase();
           if (!m && id && !id.includes('-') && (/^#/.test(v) || /^[a-f0-9]{8,16}$/i.test(id))) {
             id = `wl-${id}`;
           }

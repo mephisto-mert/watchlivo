@@ -362,8 +362,8 @@ export class AdaptiveQualityController {
       this.fastEwmaBps = Math.max(250_000, this.fastEwmaBps * (isSevere ? 0.55 : 0.72));
     }
 
-    if (nextPos >= this.capPos && curPos <= 0) {
-      return { changed: false, alreadyLowest: true, capHlsIndex: this.ladder[0].hlsIndex };
+    if (this.capPos >= 0 && nextPos >= this.capPos) {
+      return { changed: false, alreadyLowest: this.capPos <= 0, capHlsIndex: this.ladder[this.capPos].hlsIndex };
     }
 
     this.capPos = Math.min(this.capPos >= 0 ? this.capPos : nextPos, nextPos);
@@ -396,7 +396,10 @@ export class AdaptiveQualityController {
     // 1. Proactive downshift BEFORE hitting empty buffer when buffer is draining & speed < current tier bitrate.
     if (curPos > 0 && bufAheadSec < 4.2 && curLevel && estBps > 0 && estBps < curLevel.effBitrate * 1.05 && now - this.lastSwitchAt > 5000) {
       const nextPos = Math.max(0, curPos - 1);
-      this.capPos = Math.min(this.capPos, nextPos);
+      if (this.capPos >= 0 && nextPos >= this.capPos) {
+        return { changed: false };
+      }
+      this.capPos = Math.min(this.capPos >= 0 ? this.capPos : nextPos, nextPos);
       this.lastSwitchAt = now;
       this.smoothSince = now;
       this.cooldownUntil = Math.max(this.cooldownUntil, now + 18_000);

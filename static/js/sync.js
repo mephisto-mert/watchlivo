@@ -1,6 +1,6 @@
 // Port of Rave's VideoPlayerSync (common.deobf.js @587800/@730900), adapter-agnostic.
 // Mesh state is authoritative: {meshStateStatus, meshStatePosition, meshStateTime, meshStatePlaybackSpeed}.
-import { isRoomMediaPlaying } from './store.js?v=20261124_v240';
+import { isRoomMediaPlaying } from './store.js?v=20261130_v241';
 
 const CYCLE_MS = 1000;
 const JUMP_DELTA = 5.2;
@@ -143,8 +143,10 @@ export class SyncEngine {
   }
 
   loop() {
+    if (!this.enabled) return;
     let next = CYCLE_MS;
     try { next = this.step(); } catch (e) { console.warn('[sync]', e); }
+    if (!this.enabled) return;
     this.timer = setTimeout(() => this.loop(), next);
   }
 

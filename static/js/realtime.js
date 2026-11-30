@@ -1,8 +1,8 @@
 // Realtime transport: WebSocket first (Rave mesh socket parity), HTTP polling fallback + P2P DataChannel/BroadcastChannel bridge.
-import { clock } from './sync.js?v=20261124_v240';
-import { api } from './api.js?v=20261124_v240';
-import { state } from './store.js?v=20261124_v240';
-import { isRoomMediaPlaying, normalizeRoomMediaState } from './store.js?v=20261124_v240';
+import { clock } from './sync.js?v=20261130_v241';
+import { api } from './api.js?v=20261130_v241';
+import { state } from './store.js?v=20261130_v241';
+import { isRoomMediaPlaying, normalizeRoomMediaState } from './store.js?v=20261130_v241';
 
 const COUNTRY = ((navigator.language || '').split('-')[1] || '').toUpperCase().slice(0, 2);
 
@@ -36,6 +36,7 @@ export class MeshConnection {
     this.instanceId = 'inst_' + Math.random().toString(36).slice(2, 10);
     this.outQueue = [];
     this.flushing = false;
+    this._inFlightCount = 0;
     this.lastRev = 0;
     this.p2pBroadcast = null;
     this.bc = null;
@@ -75,6 +76,10 @@ export class MeshConnection {
         }
       }
     } catch (e) { /* ignore */ }
+  }
+
+  get inFlight() {
+    return this._inFlightCount > 0;
   }
 
   _addBounded(set, val, max = 600) {
@@ -406,7 +411,7 @@ export class MeshConnection {
     const isPoll = payload.type === 'poll';
     if (isPoll && (this.inFlight || this.flushing)) return true;
     const reqSeq = this.actionSeq || 0;
-    this.inFlight = true;
+    this._inFlightCount += 1;
     const t0 = Date.now() / 1000;
     try {
       const curMedia = this.lastRoom?.media;
@@ -702,7 +707,7 @@ export class MeshConnection {
       }
       return false;
     } finally {
-      this.inFlight = false;
+      this._inFlightCount = Math.max(0, this._inFlightCount - 1);
     }
   }
 

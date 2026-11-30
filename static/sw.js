@@ -1,4 +1,4 @@
-// Watchlivo Service Worker v20261124_v240
+// Watchlivo Service Worker v20261130_v241
 // Watchlivo Rave-Parity Service Worker (Zero-Cache Network-Only + Offline Fallback + Push & OS Notifications)
 const OFFLINE_HTML = `<!doctype html>
 <html lang="tr">
@@ -119,11 +119,7 @@ self.addEventListener('notificationclick', (event) => {
       for (const client of clientList) {
         if ('focus' in client) {
           try { await client.focus(); } catch (_) {}
-          if ('navigate' in client && targetUrl) {
-            try { await client.navigate(targetUrl); } catch (_) {}
-          }
           client.postMessage({ type: 'VORTEX_NAVIGATE', url: targetUrl });
-          client.postMessage({ type: 'WATCHLIVO_NOTIFICATION_CLICK', url: targetUrl });
           return;
         }
       }
