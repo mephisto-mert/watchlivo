@@ -880,10 +880,17 @@ export function buildChat(ctx) {
     }
     if ((e.key === 'Enter' || e.keyCode === 13) && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
+      e.stopPropagation();
       send();
     }
   });
   input.addEventListener('input', () => {
+    if (input.value === '\n' || input.value === '\r\n') {
+      input.value = '';
+      input.style.height = '';
+      syncInputHeight();
+      return;
+    }
     syncInputHeight();
     if (Date.now() - lastTyping > 2000) { lastTyping = Date.now(); actions.typing(); }
   });
