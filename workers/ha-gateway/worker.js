@@ -676,7 +676,7 @@ export default {
           return await safeFetchSecondary(request, url, null, env, "tunnel-stream-proxy", ctx, false);
         }
         if (bypassWorker) {
-          if (hasAutonomousEdge(env) && (Date.now() < tunnelOfflineUntil || env.FORCE_SECONDARY === "1")) {
+          if (hasAutonomousEdge(env) && (env.EDGE_PRIMARY === "1" || Date.now() < tunnelOfflineUntil || env.FORCE_SECONDARY === "1")) {
             return await runAutonomousFallback(request, url, safePath, null, env, ctx);
           }
           return await safeFetchSecondary(request, url, null, env, "tunnel-stream-proxy", ctx, false);
