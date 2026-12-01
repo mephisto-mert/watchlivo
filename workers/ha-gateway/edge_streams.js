@@ -331,8 +331,8 @@ async function fetchPublicWithRedirects(initialUrl, headers, maxHops = 4, timeou
       : null;
     let resp;
     if (greekCands && greekCands.length > 1) {
-      const perAttemptMs = Math.min(timeoutMs, 2600);
-      const DEAD_TTL_MS = 600_000;
+      const perAttemptMs = Math.min(timeoutMs, 6000);
+      const DEAD_TTL_MS = 60_000;
       const tryCand = async (cand) => {
         const r = await fetchOneAttempt(cand.url, curHeaders, perAttemptMs, cfOpts, headersOnlyTimeout, method);
         if (r.status < 500 && r.status !== 404) {
@@ -1163,7 +1163,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
     const isMp4 = kind.includes("mp4") || /\.mp4(\?|$)/i.test(rawU) || rawU.includes("hakunaymatata.com") || rawU.includes("/file/tau-video/");
     const proxied = isMp4
       ? await buildSignedProxyPath(rawU, inferStreamReferer(rawU), ".mp4", env)
-      : await buildSignedStreamPath(rawU, "", { tmdbId: tmdbId || id, mtype, ext: ".m3u8" }, env);
+      : await buildSignedStreamPath(rawU, "", { tmdbId: tmdbId || id, mtype, proxy_segs: "1", ext: ".m3u8" }, env);
     urls.push({ url: proxied, streamType: isMp4 ? "mp4" : "hls", label: `📡 Sunucu ${i + 1} · Edge Direct (${isMp4 ? "MP4 HD" : "1080p HLS"})`, rawUrl: rawU });
     servers.push({ id: `srv-${i + 1}`, label: `📡 Sunucu ${i + 1} · Cloudflare 7/24 (${isMp4 ? "MP4 HD" : "1080p HLS"})`, url: proxied, streamType: isMp4 ? "mp4" : "hls", _rawUrl: rawU });
   }
@@ -1565,9 +1565,9 @@ export function adaptMasterM3u8Variants(rewrittenLines, { maxHeight = 0, lowStar
     }
   }
 
-  if (lowStart && selected.length > 1) {
-    // Put lowest variant FIRST so Apple AVPlayer (iOS Safari / IPA) starts instantly with zero stall
-    // and naturally scales up to higher variants listed right below when bandwidth allows.
+  if (selected.length > 1) {
+    // Always sort variants ascending (lowest -> highest) so hls.js level indices and autoLevelCapping/startLevel: 0
+    // are never inverted, and Apple AVPlayer (iOS Safari / IPA) starts cleanly from the lowest variant.
     selected = sortAsc(selected);
   }
 
@@ -1646,8 +1646,8 @@ function resolveFallbackContentType(extHint, target) {
   return "video/mp2t";
 }
 
-function detectCloakedMediaMime(buf, extHint = "", hasRange = false) {
-  if (!buf || buf.length < 2) return "";
+export function detectCloakedMediaInfo(buf, extHint = "", hasRange = false) {
+  if (!buf || buf.length < 2) return { mime: "", stripOffset: 0 };
   const sampleLen = Math.min(buf.length, 64);
   let hasBin = false;
   let binCount = 0;
@@ -1658,41 +1658,81 @@ function detectCloakedMediaMime(buf, extHint = "", hasRange = false) {
       binCount++;
     }
   }
-  if (buf[0] === 0x47 && ((buf.length >= 189 && buf[188] === 0x47) || hasBin)) return "video/mp2t";
-  if (buf.length >= 3 && buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) return "video/mp2t";
-  if (buf[0] === 0xff && (buf[1] & 0xf0) === 0xf0 && hasBin) return "audio/aac";
-  if (buf.length >= 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return "video/webm";
+  if (buf[0] === 0x47 && ((buf.length >= 189 && buf[188] === 0x47) || hasBin)) {
+    return { mime: "video/mp2t", stripOffset: 0 };
+  }
+  if (buf.length >= 3 && buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) {
+    return { mime: "video/mp2t", stripOffset: 0 };
+  }
+  if (buf[0] === 0xff && (buf[1] & 0xf0) === 0xf0 && hasBin) {
+    return { mime: "audio/aac", stripOffset: 0 };
+  }
+  if (buf.length >= 4 && buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+    return { mime: "video/webm", stripOffset: 0 };
+  }
   if (buf.length >= 8) {
     const box = String.fromCharCode(buf[4], buf[5], buf[6], buf[7]);
     if (box === "ftyp" || box === "moof" || box === "styp" || box === "sidx" || box === "mdat") {
-      return String(extHint || "").toLowerCase() === ".m4s" ? "video/iso.segment" : "video/mp4";
+      return {
+        mime: String(extHint || "").toLowerCase() === ".m4s" ? "video/iso.segment" : "video/mp4",
+        stripOffset: 0,
+      };
     }
   }
-  // Scan first 1024 bytes for prepended fake image/PNG header before MPEG-TS 0x47 sync bytes
+  // Scan first 1024 bytes for prepended fake image/PNG/CSS header before MPEG-TS 0x47 sync bytes
   const scanMax = Math.min(buf.length - 189, 1024);
   for (let i = 1; i <= scanMax; i++) {
-    if (buf[i] === 0x47 && buf[i + 188] === 0x47) return "video/mp2t";
+    if (buf[i] === 0x47 && buf[i + 188] === 0x47) {
+      return { mime: "video/mp2t", stripOffset: i };
+    }
   }
   // Allow encrypted AES-128 HLS segments/keys or audio/mid-file Range MP4 chunks if clearly binary and NOT HTML/JS/SVG
   const lowExt = String(extHint || "").toLowerCase();
   const headTxt = new TextDecoder("utf-8", { fatal: false }).decode(buf.subarray(0, Math.min(buf.length, 96))).trimStart();
   const isMarkupOrJs = /^(?:<!doctype|<html|<script|<svg|function\s|\(function|var\s|const\s|let\s|\{")/i.test(headTxt);
   if (lowExt === ".key" && buf.length >= 8 && buf.length <= 256 && !isMarkupOrJs) {
-    return "application/octet-stream";
+    return { mime: "application/octet-stream", stripOffset: 0 };
   }
   if ((lowExt === ".ts" || lowExt === ".m4s" || lowExt === ".mp4" || lowExt === ".aac" || lowExt === ".m4a" || lowExt === ".mp3") && (binCount >= 6 || (hasRange && hasBin)) && !isMarkupOrJs) {
-    return resolveFallbackContentType(lowExt, "");
+    return { mime: resolveFallbackContentType(lowExt, ""), stripOffset: 0 };
   }
-  return "";
+  return { mime: "", stripOffset: 0 };
+}
+
+export function detectCloakedMediaMime(buf, extHint = "", hasRange = false) {
+  return detectCloakedMediaInfo(buf, extHint, hasRange).mime;
 }
 
 async function readNonEmptyHeadChunk(reader) {
+  let first = null;
   for (let i = 0; i < 4; i++) {
     const { done, value } = await reader.read();
-    if (value && value.length > 0) return value;
+    if (value && value.length > 0) {
+      first = value;
+      break;
+    }
     if (done) return null;
   }
-  return null;
+  if (!first || first.length >= 512) return first;
+  // First chunk is small (< 512B); accumulate up to ~1216 bytes so cloaked PNG/CSS headers before 0x47 can be sniffed cleanly
+  const chunks = [first];
+  let total = first.length;
+  for (let i = 0; i < 8 && total < 1216; i++) {
+    const { done, value } = await reader.read();
+    if (value && value.length > 0) {
+      chunks.push(value);
+      total += value.length;
+    }
+    if (done) break;
+  }
+  if (chunks.length === 1) return first;
+  const merged = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    merged.set(c, off);
+    off += c.length;
+  }
+  return merged;
 }
 
 export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
@@ -1785,6 +1825,7 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
     }
     let outBody = up.body;
     let cloakedMime = "";
+    let stripOffset = 0;
     const needsCloakSniff =
       upCt.includes("text/html") ||
       upCt.includes("text/css") ||
@@ -1803,10 +1844,12 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
         cloakedMime = resolveFallbackContentType(extHint, target);
       } else if (up.body) {
         const reader = up.body.getReader();
-        const headChunk = await readNonEmptyHeadChunk(reader);
-        cloakedMime = detectCloakedMediaMime(headChunk, extHint, Boolean(rangeHdr));
-        const headAscii = headChunk
-          ? new TextDecoder("utf-8", { fatal: false }).decode(headChunk.subarray(0, Math.min(headChunk.length, 64))).replace(/^\ufeff/, "").trimStart()
+        const headBuf = await readNonEmptyHeadChunk(reader);
+        const sniff = detectCloakedMediaInfo(headBuf, extHint, Boolean(rangeHdr));
+        cloakedMime = sniff.mime;
+        stripOffset = sniff.stripOffset || 0;
+        const headAscii = headBuf
+          ? new TextDecoder("utf-8", { fatal: false }).decode(headBuf.subarray(0, Math.min(headBuf.length, 64))).replace(/^\ufeff/, "").trimStart()
           : "";
         const isValidTextMedia = upCt.includes("text/plain") && /^(?:#extm3u|webvtt|\d+\r?\n\d{2}:\d{2})/i.test(headAscii);
         if (!cloakedMime && !isValidTextMedia) {
@@ -1816,9 +1859,10 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
         if (isValidTextMedia && !cloakedMime) {
           cloakedMime = resolveFallbackContentType(extHint, target);
         }
+        const firstOutChunk = headBuf ? (stripOffset > 0 ? headBuf.subarray(stripOffset) : headBuf) : null;
         outBody = new ReadableStream({
           start(controller) {
-            if (headChunk) controller.enqueue(headChunk);
+            if (firstOutChunk && firstOutChunk.length > 0) controller.enqueue(firstOutChunk);
           },
           async pull(controller) {
             try {
@@ -1840,6 +1884,9 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
     for (const k of ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"]) {
       const v = up.headers.get(k);
       if (v) outHdrs.set(k, v);
+    }
+    if (stripOffset > 0) {
+      outHdrs.delete("Content-Length");
     }
     const rawOutCt = (outHdrs.get("Content-Type") || "").toLowerCase();
     if (cloakedMime) {
@@ -1870,7 +1917,7 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
     }
     const rawCl = up.headers.get("Content-Length");
     const clBytes = rawCl !== null ? Number(rawCl) : NaN;
-    const sizeOkForEdgeCache = Number.isFinite(clBytes) ? (clBytes > 0 && clBytes <= 25 * 1024 * 1024) : isHlsMediaSeg;
+    const sizeOkForEdgeCache = Number.isFinite(clBytes) ? (clBytes > 0 && clBytes <= 8 * 1024 * 1024) : isHlsMediaSeg;
     if (segCacheKey && up.status === 200 && outBody && sizeOkForEdgeCache && typeof outBody.tee === "function") {
       const [bodyClient, bodyCache] = outBody.tee();
       const cacheHdrs = new Headers(outHdrs);

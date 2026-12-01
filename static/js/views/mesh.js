@@ -1,17 +1,17 @@
 // Mesh controller: connection, server messages, playback actions, play-mode rules (Rave Mesh parity).
-import { h, popup, toast, setBackground } from '../ui.js?v=20261201_v243';
-import { api } from '../api.js?v=20261201_v243';
-import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261201_v243';
-import { resolveMusicItem } from './selection-kinds.js?v=20261201_v243';
-import { MeshConnection } from '../realtime.js?v=20261201_v243';
-import { PlayerHost, mediaKey } from '../players/host.js?v=20261201_v243';
-import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261201_v243';
-import { buildLayout } from './mesh-layout.js?v=20261201_v243';
-import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261201_v243';
-import { Voice } from '../voice.js?v=20261201_v243';
-import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261201_v243';
-import { ensureHlsJs } from '../players/hls-loader.js?v=20261201_v243';
-import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261201_v243';
+import { h, popup, toast, setBackground } from '../ui.js?v=20261201_v244';
+import { api } from '../api.js?v=20261201_v244';
+import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261201_v244';
+import { resolveMusicItem } from './selection-kinds.js?v=20261201_v244';
+import { MeshConnection } from '../realtime.js?v=20261201_v244';
+import { PlayerHost, mediaKey } from '../players/host.js?v=20261201_v244';
+import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261201_v244';
+import { buildLayout } from './mesh-layout.js?v=20261201_v244';
+import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261201_v244';
+import { Voice } from '../voice.js?v=20261201_v244';
+import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261201_v244';
+import { ensureHlsJs } from '../players/hls-loader.js?v=20261201_v244';
+import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261201_v244';
 
 let ctx = null;
 
@@ -307,7 +307,8 @@ function applyRoom(room, { reload = false, viaPoll = false, fromInit = false } =
     const srvChat = (Array.isArray(room.chat) ? room.chat : []).filter((m) =>
       m &&
       (!m.system || (nowSec - toSec(m.ts) <= 1800)) &&
-      (!deletedSet || !deletedSet.has(m.id))
+      (!deletedSet || !deletedSet.has(m.id)) &&
+      (effectiveClearedSec <= 0 || toSec(m.ts) > effectiveClearedSec)
     );
     const mergedMap = new Map();
     for (const m of [...saved, ...localCur, ...srvChat]) {
@@ -837,7 +838,21 @@ function onMessage(data) {
     }
     case 'chat':
       if (room && data.message) {
-        if (data.message.id && ctx?.seenChatIds?.has(data.message.id)) break;
+        if (data.message.id && ctx?.seenChatIds?.has(data.message.id)) {
+          const curChat = room.chat || [];
+          const idx = curChat.findIndex((c) => c && c.id === data.message.id);
+          if (idx >= 0) {
+            const existing = curChat[idx];
+            const patched = { ...existing, ...data.message, reactions: data.message.reactions || existing.reactions };
+            const patchedChat = curChat.slice();
+            patchedChat[idx] = patched;
+            const patchedRoom = { ...room, chat: patchedChat };
+            set({ mesh: patchedRoom });
+            if (ctx?.conn) ctx.conn.lastRoom = patchedRoom;
+            saveChat(patchedRoom);
+          }
+          break;
+        }
         if (data.message.id) ctx?.seenChatIds?.add(data.message.id);
         const updatedChat = [...(room.chat || []).filter((c) => c && c.id !== data.message.id), data.message].slice(-200);
         const updatedRoom = { ...room, chat: updatedChat };
@@ -1055,7 +1070,21 @@ function onMessage(data) {
       break;
     }
     case 'webrtc_offer': case 'webrtc_answer': case 'webrtc_ice': ctx?.voice?.onSignal(data); break;
-    case 'error': toast(data.message || data.error || 'İşlem reddedildi'); break;
+    case 'error': {
+      const failedMsgId = String(data.clientMsgId || '');
+      if (failedMsgId && room) {
+        ctx?.seenChatIds?.delete(failedMsgId);
+        removeSavedChatMsg(room.id, failedMsgId);
+        const updatedChat = (room.chat || []).filter((m) => m && m.id !== failedMsgId);
+        const updatedRoom = { ...room, chat: updatedChat };
+        set({ mesh: updatedRoom });
+        if (ctx?.conn) ctx.conn.lastRoom = updatedRoom;
+        ctx?.layout?.msgDeleted?.(failedMsgId);
+        ctx?.layout?.update?.();
+      }
+      toast(data.message || data.error || 'İşlem reddedildi');
+      break;
+    }
     default: break;
   }
 }
@@ -1354,6 +1383,10 @@ const actions = {
   },
   clearChat() {
     if (!ctx || !ctx.conn) return;
+    if (state.mesh?.curated) {
+      toast('7/24 canlı yayın odalarında sohbet temizlenemez');
+      return;
+    }
     const coHosts = state.mesh?.co_hosts || state.mesh?.coHosts || [];
     const meP = (state.mesh?.participants || []).find((p) => p && p.id === state.clientId);
     const myUid = state.self?.uid || state.self?.id;
@@ -1380,8 +1413,9 @@ const actions = {
     if (!ctx || !ctx.conn || !pollId || typeof optionIndex !== 'number') return;
     const room = state.mesh;
     const myName = state.self?.name || 'Misafir';
-    const myVoteKey = `${myName}#${String(state.clientId || '').slice(-4)}`;
-    const isMyVote = (u) => u === myVoteKey || u === myName || (!state.clientId && String(u).startsWith(`${myName}#`));
+    const myBase = String(myName).split('#')[0].trim() || 'Misafir';
+    const myVoteKey = `${myBase}#${String(state.clientId || '').slice(-4)}`;
+    const isMyVote = (u) => u === myVoteKey || u === myBase || u === myName || (!state.clientId && String(u).startsWith(`${myBase}#`));
     if (room && Array.isArray(room.polls)) {
       const nextPolls = room.polls.map((p) => {
         if (!p || p.id !== pollId) return p;

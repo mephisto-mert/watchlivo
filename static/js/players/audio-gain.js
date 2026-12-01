@@ -3,7 +3,45 @@
 let _audioCtx = null;
 const _mediaNodes = new WeakMap();
 const _streamNodes = new WeakMap();
+const _activeMediaEls = new Set();
+let _visResumeBound = false;
 const _NATIVE_CREATE_GAIN = (typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext)?.prototype?.createGain) || null;
+
+function _hasActivePlayingMedia() {
+  for (const el of _activeMediaEls) {
+    if (el && !el.paused && !el.ended) return true;
+  }
+  if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+    try {
+      const els = document.querySelectorAll('video, audio');
+      for (const el of els) {
+        if (el && !el.paused && !el.ended) return true;
+      }
+    } catch (_) {}
+  }
+  return false;
+}
+
+function _bindAudioCtxAutoResume(ctx) {
+  if (!ctx || ctx._wlAutoResumeBound) return;
+  ctx._wlAutoResumeBound = true;
+  const tryAutoResume = () => {
+    if (!ctx || ctx.state === 'closed') return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if ((ctx.state === 'interrupted' || ctx.state === 'suspended') && _hasActivePlayingMedia()) {
+      try { ctx.resume().catch(() => {}); } catch (_) {}
+    }
+  };
+  try {
+    ctx.addEventListener?.('statechange', tryAutoResume);
+  } catch (_) {}
+  if (!_visResumeBound && typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    _visResumeBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) tryAutoResume();
+    });
+  }
+}
 
 export function isIosWebKit() {
   if (typeof navigator === 'undefined') return false;
@@ -35,6 +73,7 @@ export function getSharedAudioContext(createIfMissing = false) {
   if (!Ctor) return null;
   try {
     _audioCtx = new Ctor();
+    _bindAudioCtxAutoResume(_audioCtx);
   } catch (e) {
     _audioCtx = null;
   }
@@ -131,7 +170,15 @@ function _attachElementGraph(el, opts = {}, initialGain = 1.0) {
     eqLow.connect(gain);
     gain.connect(limiter);
     limiter.connect(ctx.destination);
-    const entry = { ctx, source, eqLow, gain, limiter, _createGainRef: ctx.constructor?.prototype?.createGain };
+    const onPlaying = () => {
+      if (ctx.state === 'suspended' || ctx.state === 'interrupted') {
+        if (typeof document !== 'undefined' && document.hidden) return;
+        try { ctx.resume().catch(() => {}); } catch (_) {}
+      }
+    };
+    try { el.addEventListener?.('playing', onPlaying); } catch (_) {}
+    _activeMediaEls.add(el);
+    const entry = { ctx, source, eqLow, gain, limiter, onPlaying, _createGainRef: ctx.constructor?.prototype?.createGain };
     _mediaNodes.set(el, entry);
     return entry;
   } catch (e) {
@@ -217,8 +264,12 @@ export function applyElementVolume(el, effectivePct, muted = false, opts = {}) {
 
 export function releaseMediaBoost(el) {
   if (!el) return;
+  _activeMediaEls.delete(el);
   const entry = _mediaNodes.get(el);
   if (!entry) return;
+  if (entry.onPlaying) {
+    try { el.removeEventListener?.('playing', entry.onPlaying); } catch (_) {}
+  }
   try { entry.source?.disconnect(); } catch (_) {}
   try { entry.eqLow?.disconnect(); } catch (_) {}
   try { entry.gain?.disconnect(); } catch (_) {}

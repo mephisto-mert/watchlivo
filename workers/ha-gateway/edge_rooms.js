@@ -1185,6 +1185,8 @@ function applyRoomAction(rm, cid, body, opts = {}) {
       activeMedia: body.activeMedia,
     };
     let lastRateErr = "";
+    let lastRateClientMsgId = "";
+    const batchErrors = [];
     let nonSignalCount = 0;
     for (const item of body.items.slice(0, 80)) {
       if (!item || typeof item !== "object") continue;
@@ -1197,6 +1199,13 @@ function applyRoomAction(rm, cid, body, opts = {}) {
       const sub = applyRoomAction(rm, cid, { ...sharedMeta, ...item }, opts);
       if (sub.rateLimitedError) {
         lastRateErr = sub.rateLimitedError;
+        const itemClientMsgId = String(item.clientMsgId || "").trim();
+        lastRateClientMsgId = itemClientMsgId;
+        batchErrors.push({
+          error: "rate_limited",
+          message: sub.rateLimitedError,
+          clientMsgId: itemClientMsgId,
+        });
         continue;
       }
       dirty = dirty || sub.dirty;
@@ -1207,10 +1216,23 @@ function applyRoomAction(rm, cid, body, opts = {}) {
       if (sub.forbiddenError) forbiddenError = sub.forbiddenError;
       if (sub.pendingPassword !== undefined) pendingPassword = sub.pendingPassword;
     }
+    let rateLimitedClientMsgId = "";
     if (!dirty && pushedEvents.length === 0 && privateSignals.length === 0 && lastRateErr) {
       rateLimitedError = lastRateErr;
+      rateLimitedClientMsgId = lastRateClientMsgId;
     }
-    return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError, rateLimitedError, pendingPassword };
+    return {
+      dirty,
+      pushedEvents,
+      privateSignals,
+      kickedTargets,
+      roomClosed,
+      forbiddenError,
+      rateLimitedError,
+      rateLimitedClientMsgId,
+      batchErrors,
+      pendingPassword,
+    };
   }
 
   const tokenVerified = Boolean(opts.tokenVerified);
@@ -2463,8 +2485,23 @@ export class WatchlivoRoomDO {
           return;
         }
         if (res.rateLimitedError) {
-          server.send(JSON.stringify({ type: "error", error: "rate_limited", message: res.rateLimitedError }));
+          server.send(JSON.stringify({
+            type: "error",
+            error: "rate_limited",
+            message: res.rateLimitedError,
+            clientMsgId: String(res.rateLimitedClientMsgId || msg?.clientMsgId || ""),
+          }));
           return;
+        }
+        if (Array.isArray(res.batchErrors) && res.batchErrors.length) {
+          for (const be of res.batchErrors) {
+            server.send(JSON.stringify({
+              type: "error",
+              error: be.error || "rate_limited",
+              message: be.message || "",
+              clientMsgId: String(be.clientMsgId || ""),
+            }));
+          }
         }
         if (msg.type === "leave" || msg.type === "host_action" || pr) {
           await syncPublicRoomIndex(roomId, await serializeEdgeRoom(rm, "", this.env), this.env);
@@ -2628,7 +2665,12 @@ export class WatchlivoRoomDO {
       return Response.json({ ok: false, error: res.forbiddenError, message: res.forbiddenError }, { status: 403 });
     }
     if (res.rateLimitedError) {
-      return Response.json({ ok: false, error: "rate_limited", message: res.rateLimitedError }, { status: 429 });
+      return Response.json({
+        ok: false,
+        error: "rate_limited",
+        message: res.rateLimitedError,
+        clientMsgId: String(res.rateLimitedClientMsgId || body?.clientMsgId || ""),
+      }, { status: 429 });
     }
     for (const item of res.pushedEvents) {
       await this._broadcastRoomEvent(rm, item, null);
@@ -2643,7 +2685,11 @@ export class WatchlivoRoomDO {
       idxNeedsRefresh = true;
     }
     const clientToken = tokenVerified ? suppliedTok : await signRoomClientToken(roomId, cid, this.env);
-    return Response.json({ ok: true, clientId: cid, clientToken, pruned: Boolean(pruned), idxNeedsRefresh, serverTime: tSyncNow, room: await serializeEdgeRoom(rm, cid, this.env) });
+    const syncPayload = { ok: true, clientId: cid, clientToken, pruned: Boolean(pruned), idxNeedsRefresh, serverTime: tSyncNow, room: await serializeEdgeRoom(rm, cid, this.env) };
+    if (Array.isArray(res.batchErrors) && res.batchErrors.length) {
+      syncPayload.errors = res.batchErrors;
+    }
+    return Response.json(syncPayload);
   }
 
   _activeWsCids() {
@@ -3117,7 +3163,14 @@ export async function handleEdgeRoomSync(roomId, request, env, jsonResp, curated
   const pruned = pruneStaleParticipants(rm);
   const res = applyRoomAction(rm, cid, body, { tokenVerified, verifiedUid });
   if (res.forbiddenError) return jsonResp({ ok: false, error: res.forbiddenError, message: res.forbiddenError }, 403);
-  if (res.rateLimitedError) return jsonResp({ ok: false, error: "rate_limited", message: res.rateLimitedError }, 429);
+  if (res.rateLimitedError) {
+    return jsonResp({
+      ok: false,
+      error: "rate_limited",
+      message: res.rateLimitedError,
+      clientMsgId: String(res.rateLimitedClientMsgId || body?.clientMsgId || ""),
+    }, 429);
+  }
   if (res.pendingPassword !== undefined) {
     await setRoomPassword(rm, res.pendingPassword);
   }
@@ -3152,7 +3205,11 @@ export async function handleEdgeRoomSync(roomId, request, env, jsonResp, curated
     }
   }
   const nextTok = tokenVerified ? suppliedTok : await signRoomClientToken(roomId, cid, env);
-  return jsonResp({ ok: true, clientId: cid, clientToken: nextTok, serverTime: nowSec(), room: serialized });
+  const syncPayload = { ok: true, clientId: cid, clientToken: nextTok, serverTime: nowSec(), room: serialized };
+  if (Array.isArray(res.batchErrors) && res.batchErrors.length) {
+    syncPayload.errors = res.batchErrors;
+  }
+  return jsonResp(syncPayload);
 }
 
 export async function handleEdgeRoomInfo(roomId, request, env, jsonResp, curatedMap = null) {

@@ -59,6 +59,7 @@ export function filterM3u8AdDiscontinuities(playlistText) {
       }
       if (inAdBlock) {
         inAdBlock = false;
+        out.push(ln);
         continue;
       }
     }

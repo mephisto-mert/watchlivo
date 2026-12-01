@@ -160,7 +160,7 @@ export function buildHlsAbrConfig({ isMobileScreen = false, isAndroidWebView = f
     maxAudioFramesDrift: 2,
     stretchShortVideoTrack: true,
     forceKeyFrameOnDiscontinuity: true,
-    progressive: true,
+    progressive: false,
     highBufferWatchdogPeriod: 2,
     maxFragLookUpTolerance: 0.35,
     nudgeOffset: 0.25,

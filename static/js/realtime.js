@@ -1,8 +1,8 @@
 // Realtime transport: WebSocket first (Rave mesh socket parity), HTTP polling fallback + P2P DataChannel/BroadcastChannel bridge.
-import { clock } from './sync.js?v=20261201_v243';
-import { api } from './api.js?v=20261201_v243';
-import { state } from './store.js?v=20261201_v243';
-import { isRoomMediaPlaying, normalizeRoomMediaState } from './store.js?v=20261201_v243';
+import { clock } from './sync.js?v=20261201_v244';
+import { api } from './api.js?v=20261201_v244';
+import { state } from './store.js?v=20261201_v244';
+import { isRoomMediaPlaying, normalizeRoomMediaState } from './store.js?v=20261201_v244';
 
 const COUNTRY = ((navigator.language || '').split('-')[1] || '').toUpperCase().slice(0, 2);
 
@@ -307,7 +307,7 @@ export class MeshConnection {
       this.clientId = savedCid || ('h_' + Math.random().toString(36).slice(2, 10));
       try { sessionStorage.setItem('vortex_cid', this.clientId); } catch (e) { /* ignore */ }
     }
-    this.inFlight = false;
+    this._inFlightCount = 0;
     this.actionSeq = 0;
     this.participantCount = 1;
     this.httpSend({ type: 'init' }, true);
@@ -699,9 +699,17 @@ export class MeshConnection {
           this.onMessage?.({ type: 'error', message: String(e.data.message || e.data.error) });
           return true;
         }
+      } else if (e.status === 429) {
+        this.onMessage?.({
+          type: 'error',
+          error: 'rate_limited',
+          clientMsgId: payload?.clientMsgId || '',
+          message: String(e.data?.message || 'Çok hızlı işlem yapıyorsunuz, lütfen bekleyin.'),
+        });
+        return true;
       } else {
         this.httpFailCount = (this.httpFailCount || 0) + 1;
-        if (e.status !== 429 && (!this.lastRoom || this.httpFailCount >= 5)) {
+        if (!this.lastRoom || this.httpFailCount >= 5) {
           this.emitStatus('connecting');
         }
       }

@@ -6,6 +6,8 @@ import {
   buildEdgeAudioTracks,
   applyMasterAudioPreference,
   adaptMasterM3u8Variants,
+  detectCloakedMediaInfo,
+  detectCloakedMediaMime,
   handleEdgeHlsManifest,
   handleEdgeStreamProxy,
   handleEdgeSubtitle,
@@ -19,6 +21,7 @@ import {
 import {
   detectM3u8AudioLangs,
   extractDiziyouNet,
+  filterM3u8AdDiscontinuities,
   mergeResolvedResults,
   resolveTurkishCatalogStream,
 } from "../workers/ha-gateway/edge_extractors.js";
@@ -1173,7 +1176,7 @@ test("v238 prefix-scoped HMAC (p1.): rewrites 5000-segment playlist in 1 HMAC op
   }
 });
 
-test("v238 FileMoon sprintcdn transient 404 retry + 25 MiB segment edge cache + standard Access-Control-Expose-Headers", async () => {
+test("v238 FileMoon sprintcdn transient 404 retry + 8 MiB segment edge cache cap + standard Access-Control-Expose-Headers", async () => {
   const origFetch = globalThis.fetch;
   const origCaches = globalThis.caches;
   const mockCache = createMockEdgeCache();
@@ -1183,11 +1186,13 @@ test("v238 FileMoon sprintcdn transient 404 retry + 25 MiB segment edge cache + 
   try {
     const fmSeg = "https://edge1-madrid-sprintcdn.r66nv9ed.com/hls/godfather/seg-3-v1-a1.ts";
     const bigSeg = "https://s1.newmoviescenas1.shop/hls/matrix/seg_0001.ts";
+    const hugeSeg = "https://s1.newmoviescenas1.shop/hls/matrix/seg_huge.ts";
     const tsBytes = new Uint8Array(376);
     tsBytes[0] = 0x47;
     tsBytes[188] = 0x47;
     let fmAttempts = 0;
     let bigAttempts = 0;
+    let hugeAttempts = 0;
     globalThis.fetch = async (input) => {
       const u = typeof input === "string" ? input : input.url;
       if (u === fmSeg) {
@@ -1197,7 +1202,12 @@ test("v238 FileMoon sprintcdn transient 404 retry + 25 MiB segment edge cache + 
       }
       if (u === bigSeg) {
         bigAttempts += 1;
-        // Declare Content-Length = 20,000,000 bytes (19.07 MiB — above old 15 MiB cap, within new 25 MiB cap!)
+        // Declare Content-Length = 7,000,000 bytes (6.68 MiB — within 8 MiB tee() RAM cap!)
+        return new Response(tsBytes, { status: 200, headers: { "Content-Type": "video/mp2t", "Content-Length": "7000000" } });
+      }
+      if (u === hugeSeg) {
+        hugeAttempts += 1;
+        // Declare Content-Length = 20,000,000 bytes (19.07 MiB — exceeds 8 MiB tee() RAM cap, must bypass tee())
         return new Response(tsBytes, { status: 200, headers: { "Content-Type": "video/mp2t", "Content-Length": "20000000" } });
       }
       return new Response("Not Found", { status: 404 });
@@ -1213,7 +1223,7 @@ test("v238 FileMoon sprintcdn transient 404 retry + 25 MiB segment edge cache + 
     assert.equal(resFm.headers.get("Access-Control-Allow-Expose-Headers"), null, "Must not emit typo header Access-Control-Allow-Expose-Headers");
     await resFm.arrayBuffer();
 
-    // 2. 19.07 MiB segment (like The Matrix seg[1]) now gets edge-cached (MISS -> HIT)!
+    // 2. 6.68 MiB segment (within 8 MiB cap) gets edge-cached (MISS -> HIT)!
     const sigBig = await signProxySig(bigSeg, "https://player.filmizle.in/", TEST_ENV);
     const reqBig = new Request(`https://watchlivo.online/api/rave/stream-proxy?url=${encodeURIComponent(bigSeg)}&sig=${sigBig}&ext=.ts&referer=${encodeURIComponent("https://player.filmizle.in/")}`);
     const rBig1 = await handleEdgeStreamProxy(reqBig, new URL(reqBig.url), TEST_ENV, ctx);
@@ -1225,7 +1235,16 @@ test("v238 FileMoon sprintcdn transient 404 retry + 25 MiB segment edge cache + 
     const rBig2 = await handleEdgeStreamProxy(reqBig, new URL(reqBig.url), TEST_ENV, ctx);
     assert.equal(rBig2.status, 200);
     assert.equal(rBig2.headers.get("X-Watchlivo-Seg-Cache"), "HIT");
-    assert.equal(bigAttempts, 1, "19.07 MiB segment must be served from edge cache on 2nd viewer");
+    assert.equal(bigAttempts, 1, "6.68 MiB segment must be served from edge cache on 2nd viewer");
+
+    // 3. 19.07 MiB segment (> 8 MiB cap) safely bypasses outBody.tee() to protect Worker RAM
+    const sigHuge = await signProxySig(hugeSeg, "https://player.filmizle.in/", TEST_ENV);
+    const reqHuge = new Request(`https://watchlivo.online/api/rave/stream-proxy?url=${encodeURIComponent(hugeSeg)}&sig=${sigHuge}&ext=.ts&referer=${encodeURIComponent("https://player.filmizle.in/")}`);
+    const rHuge1 = await handleEdgeStreamProxy(reqHuge, new URL(reqHuge.url), TEST_ENV, ctx);
+    assert.equal(rHuge1.status, 200);
+    assert.equal(rHuge1.headers.get("X-Watchlivo-Seg-Cache"), null, ">8 MiB segment must bypass tee() edge cache");
+    await rHuge1.arrayBuffer();
+    assert.equal(hugeAttempts, 1);
   } finally {
     globalThis.fetch = origFetch;
     globalThis.caches = origCaches;
@@ -1287,4 +1306,85 @@ test("v238 CDN ranking: storage.diziyou.love deterministically outranks ksdpictu
   assert.equal(merged.streams[1].source, "diziyou_love");
   assert.equal(merged.streams[2].source, "diziyou_net", "ksdpictures.site must remain #2 ahead of slow dl_embed");
   assert.equal(merged.streams[3].source, "dl_embed");
+});
+
+test("cloaked PNG/CSS prefix stripped before MPEG-TS 0x47, closing ad #EXT-X-DISCONTINUITY preserved, and master variants always sorted ascending", async () => {
+  // 1. Cloaked PNG header before 0x47 sync bytes across small (<512B) chunks
+  const fakePngLen = 96;
+  const tsLen = 376;
+  const full = new Uint8Array(fakePngLen + tsLen);
+  full.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  full[fakePngLen] = 0x47;
+  full[fakePngLen + 1] = 0x40;
+  full[fakePngLen + 188] = 0x47;
+  full[fakePngLen + 189] = 0x11;
+
+  const info = detectCloakedMediaInfo(full, ".ts", false);
+  assert.equal(info.mime, "video/mp2t");
+  assert.equal(info.stripOffset, fakePngLen);
+  assert.equal(detectCloakedMediaMime(full, ".ts", false), "video/mp2t");
+
+  const origFetch = globalThis.fetch;
+  try {
+    const segUrl = "https://cdn.example.com/hls/cloaked_seg.png";
+    globalThis.fetch = async (input) => {
+      const u = typeof input === "string" ? input : input.url;
+      if (u === segUrl) {
+        // Emit in small 64-byte chunks (<512B) to exercise multi-chunk sniff accumulation
+        const stream = new ReadableStream({
+          start(controller) {
+            for (let off = 0; off < full.length; off += 64) {
+              controller.enqueue(full.subarray(off, Math.min(off + 64, full.length)));
+            }
+            controller.close();
+          },
+        });
+        return new Response(stream, {
+          status: 200,
+          headers: { "Content-Type": "image/png", "Content-Length": String(full.length) },
+        });
+      }
+      return new Response("Not Found", { status: 404 });
+    };
+    const sig = await signProxySig(segUrl, "", TEST_ENV);
+    const req = new Request(`https://watchlivo.online/api/rave/stream-proxy?url=${encodeURIComponent(segUrl)}&sig=${sig}&ext=.ts`);
+    const res = await handleEdgeStreamProxy(req, new URL(req.url), TEST_ENV);
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get("Content-Type"), "video/mp2t");
+    assert.equal(res.headers.get("Content-Length"), null, "Content-Length must be deleted when cloaked prefix bytes are stripped");
+    const out = new Uint8Array(await res.arrayBuffer());
+    assert.equal(out.byteLength, tsLen);
+    assert.equal(out[0], 0x47);
+    assert.equal(out[188], 0x47);
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+
+  // 2. filterM3u8AdDiscontinuities preserves closing #EXT-X-DISCONTINUITY after ad removal
+  const adPlaylist = [
+    "#EXTM3U",
+    "#EXTINF:4.0,",
+    "seg_movie_1.ts",
+    "#EXT-X-DISCONTINUITY",
+    "#EXTINF:5.0,",
+    "https://cdn.example.com/ads/betting_promo_0.ts",
+    "#EXT-X-DISCONTINUITY",
+    "#EXTINF:4.0,",
+    "seg_movie_2.ts",
+    "#EXT-X-ENDLIST",
+  ].join("\n");
+  const cleaned = filterM3u8AdDiscontinuities(adPlaylist);
+  assert.equal(cleaned.includes("betting_promo_0.ts"), false);
+  assert.ok(cleaned.includes("#EXT-X-DISCONTINUITY\n#EXTINF:4.0,\nseg_movie_2.ts"), "Closing #EXT-X-DISCONTINUITY must be preserved");
+
+  // 3. adaptMasterM3u8Variants always sorts ascending even when lowStart is false
+  const descMaster = [
+    "#EXTM3U",
+    "#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080",
+    "1080.m3u8",
+    "#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=854x480",
+    "480.m3u8",
+  ];
+  const sorted = adaptMasterM3u8Variants(descMaster, { maxHeight: 0, lowStart: false });
+  assert.ok(sorted.body.indexOf("480.m3u8") < sorted.body.indexOf("1080.m3u8"));
 });

@@ -1,6 +1,6 @@
 // Port of Rave's VideoPlayerSync (common.deobf.js @587800/@730900), adapter-agnostic.
 // Mesh state is authoritative: {meshStateStatus, meshStatePosition, meshStateTime, meshStatePlaybackSpeed}.
-import { isRoomMediaPlaying } from './store.js?v=20261201_v243';
+import { isRoomMediaPlaying } from './store.js?v=20261201_v244';
 
 const CYCLE_MS = 1000;
 const JUMP_DELTA = 5.2;
@@ -381,7 +381,24 @@ export class SyncEngine {
         this.onStatus({ mode: 'inSync', delta: 0, curr, expected: curr, rate: base });
         return 1200;
       }
+      const fwdBuf = (Number(ad.getBuffered?.() || 0)) - curr;
+      if (!stateChanged && delta < 0 && abs < 12.0 && fwdBuf > 6.0 && ad.caps?.rate !== false) {
+        this.deferStartedAt = 0;
+        this.isRateNudging = true;
+        const targetRate = Number((base * 0.96).toFixed(3));
+        if (Math.abs(ad.getRate() - targetRate) >= 0.01) {
+          ad.setRate(targetRate);
+        }
+        this.mode = 'rateNudge';
+        this.onStatus({ mode: 'rateNudge', delta, curr, expected, rate: targetRate });
+        return 1200;
+      }
       const inBuf = buffered(expected);
+      if (!stateChanged && delta > 0 && !inBuf && ad.isBuffering?.()) {
+        this.mode = 'buffering';
+        this.onStatus({ mode: 'buffering', delta, curr, expected, rate: base });
+        return 1200;
+      }
       const behindAct = (this.didInitialSync && delta > 0 && delta < 18.0 && !stateChanged)
         ? this.decideBehindAction(ad, curr, expected, delta)
         : 'jump';

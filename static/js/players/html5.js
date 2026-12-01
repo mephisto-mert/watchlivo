@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
-import { SubtitleDubController } from './subtitles.js?v=20261201_v243';
-import { api } from '../api.js?v=20261201_v243';
-import { expectedPosition } from '../sync.js?v=20261201_v243';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261201_v243';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261201_v243';
-import { ensureHlsJs } from './hls-loader.js?v=20261201_v243';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261201_v243';
+import { SubtitleDubController } from './subtitles.js?v=20261201_v244';
+import { api } from '../api.js?v=20261201_v244';
+import { expectedPosition } from '../sync.js?v=20261201_v244';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261201_v244';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261201_v244';
+import { ensureHlsJs } from './hls-loader.js?v=20261201_v244';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261201_v244';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;
@@ -58,6 +58,11 @@ export class Html5Adapter {
     this.currentUrl = '';
     this.abr = null;
     this.abrGraceUntil = 0;
+    this._watchdogMediaRecovered = false;
+    this._lastVideoFreezeFrames = -1;
+    this._videoFreezeStartPos = -1;
+    this._videoFreezeNudged = false;
+    this._lastHlsAudioSig = '';
     this._abrTickTimer = null;
     this._abrRestoreAutoTimer = null;
     this._netChangeHandler = null;
@@ -93,6 +98,11 @@ export class Html5Adapter {
     clearTimeout(this._abrRestoreAutoTimer);
     this.abr = null;
     this.abrGraceUntil = 0;
+    this._watchdogMediaRecovered = false;
+    this._lastVideoFreezeFrames = -1;
+    this._videoFreezeStartPos = -1;
+    this._videoFreezeNudged = false;
+    this._lastHlsAudioSig = '';
     this._nativeAbrCapHeight = isLowBandwidthMode() ? 480 : 0;
     this._nativeAbrManualHeight = 0;
     this._nativeAbrStalls = [];
@@ -1053,9 +1063,14 @@ export class Html5Adapter {
         if (effStart >= 0.5 && v.readyState >= 1 && Math.abs((v.currentTime || 0) - effStart) > 1.2) {
           try { v.currentTime = effStart; } catch (err) { /* ignore */ }
         }
+        const getHlsAudioSig = (tracks) => {
+          if (!Array.isArray(tracks) || !tracks.length) return '';
+          return `${tracks.length}:${tracks.map((t, i) => `${t?.id ?? i}|${t?.groupId || ''}|${t?.lang || ''}|${t?.name || ''}`).join(',')}`;
+        };
         const liveHlsAuds = Array.isArray(this.hls.audioTracks) && this.hls.audioTracks.length
           ? this.hls.audioTracks
           : (data?.audioTracks || []);
+        this._lastHlsAudioSig = getHlsAudioSig(liveHlsAuds);
         this.subs.mergeHlsAudioTracks(liveHlsAuds);
         this.subs._applyHlsAudioSelection(false);
         if (this.wantPlaying) this.tryPlay();
@@ -1076,15 +1091,27 @@ export class Html5Adapter {
           this.abr.recordFragmentLoad({ bytes, durationMs: durMs });
         }
       });
+      const getHlsAudioTracksSig = (tracks) => {
+        if (!Array.isArray(tracks) || !tracks.length) return '';
+        return `${tracks.length}:${tracks.map((t, i) => `${t?.id ?? i}|${t?.groupId || ''}|${t?.lang || ''}|${t?.name || ''}`).join(',')}`;
+      };
       this.hls.on(window.Hls.Events.LEVEL_SWITCHED, () => {
         if (this.hls?.audioTracks?.length > 1) {
-          this.subs.mergeHlsAudioTracks(this.hls.audioTracks);
+          const sig = getHlsAudioTracksSig(this.hls.audioTracks);
+          if (sig !== this._lastHlsAudioSig) {
+            this._lastHlsAudioSig = sig;
+            this.subs?.mergeHlsAudioTracks(this.hls.audioTracks);
+          }
         }
         this.events.onTracksChanged?.();
       });
       this.hls.on(window.Hls.Events.AUDIO_TRACKS_UPDATED, () => {
         if (this.hls?.audioTracks?.length > 1) {
-          this.subs.mergeHlsAudioTracks(this.hls.audioTracks);
+          const sig = getHlsAudioTracksSig(this.hls.audioTracks);
+          if (sig !== this._lastHlsAudioSig) {
+            this._lastHlsAudioSig = sig;
+            this.subs?.mergeHlsAudioTracks(this.hls.audioTracks);
+          }
         }
       });
       let netRetries = 0;
@@ -1123,7 +1150,7 @@ export class Html5Adapter {
             if (isTransient5xx) transientAud5xx += 1;
             const curAudIdx = typeof this.hls?.audioTrack === 'number' ? this.hls.audioTrack : -1;
             const hlsTracks = Array.isArray(this.hls?.audioTracks) ? this.hls.audioTracks : [];
-            const shouldFailAudioNow = isPermUpstreamDead || transientAud5xx >= 2;
+            const shouldFailAudioNow = isPermUpstreamDead || transientAud5xx >= 4;
             if (shouldFailAudioNow && curAudIdx >= 0) failedAudioTrackIndices.add(curAudIdx);
             const altIdx = shouldFailAudioNow ? hlsTracks.findIndex((_t, idx) => idx !== curAudIdx && !failedAudioTrackIndices.has(idx)) : -1;
             if (altIdx >= 0) {
@@ -1169,14 +1196,6 @@ export class Html5Adapter {
             }
             handleExhaustedCandidates(srcUrl, doneCb);
             return;
-          }
-          if ((data?.details === 'fragLoadError' || data?.details === 'fragLoadTimeOut' || data?.details === 'levelLoadError') && String(srcUrl).includes('/api/rave/stream') && !String(srcUrl).includes('proxy_segs=1') && !this._switchedToProxySegs) {
-            this._switchedToProxySegs = true;
-            const proxied = withProxySegs(srcUrl);
-            if (proxied && proxied !== srcUrl) {
-              loadCandidateUrl(proxied, doneCb);
-              return;
-            }
           }
           if ((data?.details === 'bufferAppendError' || data?.details === 'fragParsingError' || data?.details === 'bufferIncompatibleCodecsError')) {
             totalMediaErrors += 1;
@@ -1255,14 +1274,6 @@ export class Html5Adapter {
             this.lastSeekAt = Date.now();
           }
           if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
-            if ((data?.details === 'fragLoadError' || data?.details === 'fragLoadTimeOut') && String(srcUrl).includes('/api/rave/stream') && !String(srcUrl).includes('proxy_segs=1') && !this._switchedToProxySegs) {
-              this._switchedToProxySegs = true;
-              const proxied = withProxySegs(srcUrl);
-              if (proxied && proxied !== srcUrl) {
-                loadCandidateUrl(proxied, doneCb);
-                return;
-              }
-            }
             netRetries += 1;
             if (!isHardUpstreamDead && netRetries <= (nativeAltIdx < alts.length ? 1 : 2)) {
               clearTimeout(this._hlsRetryTimer);
@@ -1572,11 +1583,33 @@ export class Html5Adapter {
         consecutiveMidStalls = 0;
         lastWatchdogPos = curT;
         clearBuf();
+        if (!this.isMusic && !(typeof document !== 'undefined' && document.hidden) && v.videoWidth > 0 && typeof v.getVideoPlaybackQuality === 'function') {
+          const totalFrames = Number(v.getVideoPlaybackQuality()?.totalVideoFrames ?? -1);
+          if (totalFrames >= 0) {
+            if (this._lastVideoFreezeFrames < 0 || totalFrames !== this._lastVideoFreezeFrames) {
+              this._lastVideoFreezeFrames = totalFrames;
+              this._videoFreezeStartPos = curT;
+              this._videoFreezeNudged = false;
+            } else if (this._videoFreezeStartPos >= 0 && (curT - this._videoFreezeStartPos) > 3.5) {
+              if (!this._videoFreezeNudged) {
+                this._videoFreezeNudged = true;
+                try { v.currentTime = curT + 0.2; } catch (_) {}
+              } else {
+                this._videoFreezeNudged = false;
+                this._videoFreezeStartPos = curT;
+                try { this.hls?.recoverMediaError(); } catch (_) {}
+              }
+            }
+          }
+        }
         return;
       }
       if (!this.wantPlaying || v.seeking || document.hidden || this.isPiP() || (typeof window !== 'undefined' && window.__kinoxHost?._nativeIosPipActive)) {
         consecutiveMidStalls = 0;
         lastWatchdogPos = curT;
+        this._lastVideoFreezeFrames = -1;
+        this._videoFreezeStartPos = -1;
+        this._videoFreezeNudged = false;
         return;
       }
       const isStartupStall = v.readyState < 2 && Date.now() - (this.loadedAtMs || 0) > 8000;
@@ -1641,9 +1674,10 @@ export class Html5Adapter {
           consecutiveMidStalls = 0;
           if (nativeAltIdx < alts.length) {
             loadCandidateUrl(alts[nativeAltIdx++]);
-          } else if (this.hls) {
+          } else if (this.hls && !this._watchdogMediaRecovered) {
+            this._watchdogMediaRecovered = true;
             try { this.hls.recoverMediaError(); } catch (err) { /* ignore */ }
-            handleExhaustedCandidates(this.currentUrl);
+            return;
           } else {
             handleExhaustedCandidates(this.currentUrl);
           }
@@ -1728,6 +1762,10 @@ export class Html5Adapter {
       }
       if (e && e.name === 'NotAllowedError') {
         if (typeof document !== 'undefined' && document.hidden) return;
+        if (this.playingReported && this.audioUnlocked && !this.userExplicitMuted) {
+          this.events.onAutoplayBlocked?.();
+          return;
+        }
         v.muted = true;
         this.audioUnlocked = false;
         this.events.onAutoplayBlocked?.();
@@ -2105,11 +2143,13 @@ export class Html5Adapter {
       if (decision.direction === 'down') {
         this.abrGraceUntil = performance.now() + 9000;
         clearTimeout(this._abrRestoreAutoTimer);
-        if (decision.abortCurrent) {
-          // Immediately abort stuck high-bitrate fragment and switch to lower tier
+        const bufAhead = this._getBufferAheadSec();
+        if (decision.abortCurrent && bufAhead < 0.3) {
+          // Immediately abort stuck high-bitrate fragment only when buffer is empty
           this.hls.currentLevel = decision.targetHlsIndex;
         } else {
           this.hls.nextLevel = decision.targetHlsIndex;
+          this.hls.loadLevel = decision.targetHlsIndex;
           this.hls.nextAutoLevel = decision.targetHlsIndex;
         }
         this._abrRestoreAutoTimer = setTimeout(() => {
@@ -2669,6 +2709,11 @@ export class Html5Adapter {
     }
     this.abr = null;
     this.abrGraceUntil = 0;
+    this._watchdogMediaRecovered = false;
+    this._lastVideoFreezeFrames = -1;
+    this._videoFreezeStartPos = -1;
+    this._videoFreezeNudged = false;
+    this._lastHlsAudioSig = '';
     this._syncAndroidPipState(false);
     if (typeof window !== 'undefined' && window.isWatchlivoNativeIOS && !window.__kinoxHost?._nativeIosPipActive) {
       try { window.watchlivoNativePiP?.('stop', {}); } catch (_) {}

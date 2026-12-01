@@ -243,7 +243,7 @@ body.vortex-fs .panel-video {
 }
 .video-frame:has(.controls.ui-active) .rave-subtitle-overlay,
 .video-frame:has(.controls.show) .rave-subtitle-overlay {
-  bottom: calc(var(--margin) + var(--mesh-action-width) + 28px);
+  bottom: max(84px, calc(var(--margin) + var(--mesh-action-width) + 48px));
 }
 .video-frame.fullscreen:has(.controls.ui-active) .rave-subtitle-overlay,
 .video-frame.fullscreen:has(.controls.show) .rave-subtitle-overlay,
@@ -251,7 +251,7 @@ body.vortex-fs .panel-video {
 .video-frame:fullscreen:has(.controls.show) .rave-subtitle-overlay,
 .video-frame:-webkit-full-screen:has(.controls.ui-active) .rave-subtitle-overlay,
 .video-frame:-webkit-full-screen:has(.controls.show) .rave-subtitle-overlay {
-  bottom: max(68px, calc(var(--margin) + var(--mesh-action-width) + env(safe-area-inset-bottom, 0px) + 18px));
+  bottom: max(92px, calc(var(--margin) + var(--mesh-action-width) + env(safe-area-inset-bottom, 0px) + 44px));
 }
 @media (max-width: 960px) and (orientation: portrait) {
   .video-frame.fullscreen .rave-subtitle-overlay {
@@ -260,7 +260,7 @@ body.vortex-fs .panel-video {
   }
   .video-frame.fullscreen:has(.controls.ui-active) .rave-subtitle-overlay,
   .video-frame.fullscreen:has(.controls.show) .rave-subtitle-overlay {
-    bottom: 64px !important;
+    bottom: 84px !important;
   }
 }
 
@@ -659,7 +659,7 @@ body.vortex-fs .video-frame .ctl-fs-reactions { display: inline-flex; }
   }
   .video-frame:not(.fullscreen):has(.controls.ui-active) .rave-subtitle-overlay,
   .video-frame:not(.fullscreen):has(.controls.show) .rave-subtitle-overlay {
-    bottom: 48px;
+    bottom: 68px;
   }
   .video-frame:not(.fullscreen) .ctl-menu:not(.is-body-portal) {
     max-height: calc(100% - 64px) !important;
@@ -897,9 +897,9 @@ body.vortex-fs .video-frame .ctl-fs-reactions { display: inline-flex; }
 .msg.msg-highlight { background: rgba(99, 102, 241, .16) !important; box-shadow: inset 0 0 0 1px rgba(99, 102, 241, .45); }
 .msg-head-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 6px; min-height: 20px; }
 .msg-actions {
-  position: absolute; right: 0; top: 0;
-  display: inline-flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 3px;
-  max-width: 100%; overflow-x: auto; scrollbar-width: none;
+  position: absolute; right: 4px; top: -14px;
+  display: inline-flex; flex-wrap: nowrap; align-items: center; justify-content: flex-start; gap: 3px;
+  max-width: calc(100% - 8px); overflow-x: auto; scrollbar-width: none;
   padding: 3px 6px; border-radius: 12px;
   background: rgba(12, 15, 26, .96);
   border: 1px solid rgba(99, 102, 241, .32);
@@ -915,7 +915,8 @@ body.vortex-fs .video-frame .ctl-fs-reactions { display: inline-flex; }
 .msg-actions::-webkit-scrollbar { display: none; }
 @media (hover: hover) and (pointer: fine) {
   .msg:hover:not(.msg-closing) .msg-actions {
-    position: static; margin-left: auto; margin-top: 2px; margin-bottom: 2px;
+    position: absolute; right: 4px; top: -14px;
+    max-width: calc(100% - 8px); justify-content: flex-start;
     opacity: 1; visibility: visible; pointer-events: auto;
     transform: none;
   }
@@ -928,7 +929,8 @@ body.vortex-fs .video-frame .ctl-fs-reactions { display: inline-flex; }
 }
 .msg.msg-active:not(.msg-closing) .msg-actions,
 .msg:focus-within:not(.msg-closing) .msg-actions {
-  position: static; margin-left: auto; margin-top: 2px; margin-bottom: 2px;
+  position: absolute; right: 4px; top: -14px;
+  max-width: calc(100% - 8px); justify-content: flex-start;
   opacity: 1; visibility: visible; pointer-events: auto;
   transform: none;
 }
@@ -1404,7 +1406,7 @@ body.vortex-fs .video-frame .ctl-fs-reactions { display: inline-flex; }
   border: 1px solid hsla(0,0%,100%,.1); border-radius: 20px; box-shadow: 0 14px 40px rgba(0,0,0,.45), inset 0 1px 0 hsla(0,0%,100%,.06);
   overflow: hidden;
 }
-.chat-list { gap: 3px; padding: .75em .7em .4em; scroll-behavior: smooth; scrollbar-width: thin; scrollbar-color: hsla(0,0%,100%,.25) transparent; }
+.chat-list { gap: 3px; padding: 18px .7em .4em; scrollbar-width: thin; scrollbar-color: hsla(0,0%,100%,.25) transparent; }
 .chat-list::-webkit-scrollbar { width: 8px; }
 .chat-list::-webkit-scrollbar-thumb { background: hsla(0,0%,100%,.22); border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
 .msg { padding: .4em .55em; border-radius: 14px; animation: mac-rise .35s var(--mac-smooth, ease) backwards; transition: background .15s; }
@@ -2875,7 +2877,7 @@ body.mesh-minimized #mesh-root .mini-player-bar {
 
 /* 4D. Zone 3: Interactive Room Lounge Hub Card (.chat-welcome-hub) & Chat Messages */
 .chat-list {
-  padding: 6px 10px 8px !important;
+  padding: 18px 10px 8px !important;
   gap: 4px !important;
 }
 
