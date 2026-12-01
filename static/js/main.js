@@ -1,13 +1,13 @@
 // Watchlivo entry: profile bootstrap + hash router (#/ home, #/mesh/:id) — Rave home ⇄ mesh navigation parity.
-import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261202_v245';
-import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261202_v245';
-import { renderHome, destroyHome } from './views/home.js?v=20261202_v245';
-import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261202_v245';
-import { api, humanApiError } from './api.js?v=20261202_v245';
-import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261202_v245';
+import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261202_v246';
+import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261202_v246';
+import { renderHome, destroyHome } from './views/home.js?v=20261202_v246';
+import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261202_v246';
+import { api, humanApiError } from './api.js?v=20261202_v246';
+import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261202_v246';
 
 const MODULE_VER = (() => {
-  try { return new URL(import.meta.url).searchParams.get('v') || '20261202_v245'; } catch (_) { return '20261202_v245'; }
+  try { return new URL(import.meta.url).searchParams.get('v') || '20261202_v246'; } catch (_) { return '20261202_v246'; }
 })();
 
 let _meshMod = null;
@@ -16,7 +16,7 @@ let _meshModPromise = null;
 function loadMeshModule() {
   if (_meshMod) return Promise.resolve(_meshMod);
   if (!_meshModPromise) {
-    _meshModPromise = import('./views/mesh.js?v=20261202_v245')
+    _meshModPromise = import('./views/mesh.js?v=20261202_v246')
       .then((mod) => {
         _meshMod = mod;
         return mod;

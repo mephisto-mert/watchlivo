@@ -1,5 +1,5 @@
 // Rave VideoPlayerControlsFC Subtitle (selectTextTrack / VTTCue) & Studio Multi-Audio HLS (audioTracks) Engine.
-import { applyElementVolume, isIosWebKit, releaseMediaBoost } from './audio-gain.js?v=20261202_v245';
+import { applyElementVolume, isIosWebKit, releaseMediaBoost } from './audio-gain.js?v=20261202_v246';
 
 const DEFAULT_PREFS = {
   color: 'white',       // 'white' | 'yellow' | 'cyan' | 'green' | 'pink'
@@ -476,6 +476,17 @@ export class SubtitleDubController {
     try {
       const v = this.adapter?.video;
       const trEl = this._activeTrackEl || v?.querySelector?.('track[data-watchlivo-pip="1"]') || v?.querySelector?.('track');
+      if (trEl && this.subCues.length && this.selectedSubId !== 'off') {
+        const nextBlob = this._buildNativeVttBlobUrl();
+        if (nextBlob) {
+          trEl.src = nextBlob;
+          trEl.default = true;
+          if (trEl.track) {
+            trEl.track.mode = this._isNativeSubView(v) ? 'showing' : 'hidden';
+          }
+          return;
+        }
+      }
       const tt = trEl?.track;
       const CueCls = typeof window !== 'undefined' ? (window.VTTCue || window.TextTrackCue) : null;
       if (!tt || !CueCls) return;
@@ -914,7 +925,7 @@ export class SubtitleDubController {
         season: String(effSeason),
         episode: String(effEpisode),
         duration: String(Math.round(Number(this.adapter?.getDuration?.() || media.duration || 0)) || ''),
-        _v: '20261202v245',
+        _v: '20261202v246',
       };
       if (!rawTidExtracted && baseUrl) queryParams.url = baseUrl;
       const qs = new URLSearchParams(queryParams);
@@ -1471,11 +1482,48 @@ export class SubtitleDubController {
     }
   }
 
+  _fmtVttTs(sec) {
+    const s = Math.max(0, Number(sec) || 0);
+    const hh = Math.floor(s / 3600);
+    const mm = Math.floor((s % 3600) / 60);
+    const ss = Math.floor(s % 60);
+    const ms = Math.floor((s - Math.floor(s)) * 1000);
+    return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+  }
+
+  _buildNativeVttBlobUrl() {
+    if (typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return '';
+    if (!this.subCues?.length || this.selectedSubId === 'off') return '';
+    const scale = Number.isFinite(this.fpsScale) && this.fpsScale > 0.8 ? this.fpsScale : 1.0;
+    const off = this.offsetSec || 0;
+    const parts = ['WEBVTT\n\n'];
+    for (const c of this.subCues) {
+      if ((c.end + off) <= 0) continue;
+      const st = Math.max(0, (c.start + off) / scale);
+      const en = Math.max(st + 0.15, (c.end + off) / scale);
+      const txt = String(c.text || '').trim();
+      if (!txt) continue;
+      parts.push(`${this._fmtVttTs(st)} --> ${this._fmtVttTs(en)}\n${txt}\n\n`);
+    }
+    if (this._nativeVttBlobUrl) {
+      try { URL.revokeObjectURL(this._nativeVttBlobUrl); } catch (_) {}
+      this._nativeVttBlobUrl = '';
+    }
+    try {
+      this._nativeVttBlobUrl = URL.createObjectURL(new Blob(parts, { type: 'text/vtt;charset=utf-8' }));
+      return this._nativeVttBlobUrl;
+    } catch (_) {
+      return '';
+    }
+  }
+
   _isNativeSubView(v) {
     return Boolean(
       v && (
         v.webkitDisplayingFullscreen ||
+        v.webkitPresentationMode === 'fullscreen' ||
         v.webkitPresentationMode === 'picture-in-picture' ||
+        Date.now() < (this._nativeFsGraceUntil || 0) ||
         Boolean(v && v.ownerDocument && v.ownerDocument !== document) ||
         document.fullscreenElement === v ||
         document.webkitFullscreenElement === v ||
@@ -1503,10 +1551,21 @@ export class SubtitleDubController {
 
   syncNativeTrackToElement(targetVideo, forceShowing = false) {
     if (!targetVideo) return;
+    if (forceShowing) this._nativeFsGraceUntil = Date.now() + 2500;
     const isPrimary = targetVideo === this.adapter?.video;
+    if (!this.subCues?.length || this.selectedSubId === 'off') {
+      if (isPrimary && this._activeTrackEl?.track) {
+        try { this._activeTrackEl.track.mode = 'hidden'; } catch (_) {}
+      }
+      return;
+    }
+    const blobUrl = this._buildNativeVttBlobUrl();
     if (isPrimary && this._activeTrackEl?.track) {
       try {
-        if ((!this._activeTrackEl.track.cues || this._activeTrackEl.track.cues.length === 0) && this.subCues?.length) {
+        if (blobUrl && this._activeTrackEl.getAttribute('src') !== blobUrl) {
+          this._activeTrackEl.src = blobUrl;
+          this._activeTrackEl.default = true;
+        } else if ((!this._activeTrackEl.track.cues || this._activeTrackEl.track.cues.length === 0) && this.subCues?.length) {
           this._rebuildNativeTrackCues();
         }
         const showNow = (forceShowing || this._isNativeSubView(targetVideo)) && this.selectedSubId !== 'off' && Boolean(this.subCues?.length);
@@ -1515,25 +1574,29 @@ export class SubtitleDubController {
       return;
     }
     targetVideo.querySelectorAll('track').forEach((t) => t.remove());
-    if (!this.subCues?.length || this.selectedSubId === 'off') return;
-    const CueCtor = (typeof window !== 'undefined') ? (window.VTTCue || window.TextTrackCue) : null;
-    if (!CueCtor) return;
     const trEl = document.createElement('track');
     trEl.kind = 'subtitles';
     trEl.label = 'Altyazı';
     trEl.srclang = 'tr';
+    trEl.default = true;
     trEl.dataset.watchlivoPip = '1';
+    if (blobUrl) trEl.src = blobUrl;
     targetVideo.appendChild(trEl);
+    if (isPrimary) this._activeTrackEl = trEl;
     const tt = trEl.track;
     if (!tt) return;
     tt.mode = forceShowing ? 'showing' : 'hidden';
-    const scale = Number.isFinite(this.fpsScale) && this.fpsScale > 0.8 ? this.fpsScale : 1.0;
-    const off = this.offsetSec || 0;
-    for (const c of this.subCues) {
-      const st = Math.max(0, (c.start + off) / scale);
-      const en = (c.end + off) / scale;
-      if (en > st) {
-        try { tt.addCue(new CueCtor(st, en, c.text)); } catch (e) { /* ignore */ }
+    if (!blobUrl) {
+      const CueCtor = (typeof window !== 'undefined') ? (window.VTTCue || window.TextTrackCue) : null;
+      if (!CueCtor) return;
+      const scale = Number.isFinite(this.fpsScale) && this.fpsScale > 0.8 ? this.fpsScale : 1.0;
+      const off = this.offsetSec || 0;
+      for (const c of this.subCues) {
+        const st = Math.max(0, (c.start + off) / scale);
+        const en = (c.end + off) / scale;
+        if (en > st) {
+          try { tt.addCue(new CueCtor(st, en, c.text)); } catch (e) { /* ignore */ }
+        }
       }
     }
   }
@@ -1574,16 +1637,24 @@ export class SubtitleDubController {
       }
       trEl.label = track?.label || 'Türkçe';
       trEl.srclang = track?.lang || 'tr';
-      trEl.removeAttribute('src');
+      trEl.default = true;
+      const vttBlob = this._buildNativeVttBlobUrl();
+      if (vttBlob) trEl.src = vttBlob;
+      else trEl.removeAttribute('src');
       this._activeTrackEl = trEl;
-      this._rebuildNativeTrackCues();
+      if (!vttBlob) this._rebuildNativeTrackCues();
       const syncNativeMode = () => {
+        const inNative = this._isNativeSubView(v);
+        if (inNative && this.selectedSubId !== 'off' && this.subCues.length) {
+          const curBlob = this._nativeVttBlobUrl || this._buildNativeVttBlobUrl();
+          if (curBlob && trEl.getAttribute('src') !== curBlob) trEl.src = curBlob;
+        }
         this._disableAllNativeTextTracks();
-        if (trEl.track && (!trEl.track.cues || trEl.track.cues.length === 0) && this.subCues.length) {
+        if (!this._nativeVttBlobUrl && trEl.track && (!trEl.track.cues || trEl.track.cues.length === 0) && this.subCues.length) {
           this._rebuildNativeTrackCues();
         }
         if (trEl.track) {
-          trEl.track.mode = (this._isNativeSubView(v) && this.selectedSubId !== 'off' && this.subCues.length) ? 'showing' : 'hidden';
+          trEl.track.mode = (inNative && this.selectedSubId !== 'off' && this.subCues.length) ? 'showing' : 'hidden';
         }
         this.onTimeUpdate(this.adapter.getTime(), true);
       };
@@ -2115,7 +2186,12 @@ export class SubtitleDubController {
   onTimeUpdate(t, forceEmit = false) {
     if (!Number.isFinite(t) || this._destroyed) return;
     const v = this.adapter?.video;
-    if (v?.textTracks?.length) {
+    const nativeVideoFs = this._isNativeSubView(v);
+    if (nativeVideoFs && this.selectedSubId !== 'off' && this.subCues.length) {
+      if (this._activeTrackEl?.track && this._activeTrackEl.track.mode !== 'showing') {
+        try { this._activeTrackEl.track.mode = 'showing'; } catch (_) {}
+      }
+    } else if (v?.textTracks?.length) {
       for (let i = 0; i < v.textTracks.length; i += 1) {
         if (v.textTracks[i].mode === 'showing') {
           this._disableAllNativeTextTracks();
@@ -2123,7 +2199,6 @@ export class SubtitleDubController {
         }
       }
     }
-    const nativeVideoFs = this._isNativeSubView(v);
     const scale = Number.isFinite(this.fpsScale) && this.fpsScale > 0.8 ? this.fpsScale : 1.0;
     const adjT = (t * scale) - (this.offsetSec || 0);
     if (
@@ -2317,6 +2392,10 @@ export class SubtitleDubController {
       if (this.blobUrl) {
         try { URL.revokeObjectURL(this.blobUrl); } catch (e) { /* ignore */ }
         this.blobUrl = null;
+      }
+      if (this._nativeVttBlobUrl) {
+        try { URL.revokeObjectURL(this._nativeVttBlobUrl); } catch (e) { /* ignore */ }
+        this._nativeVttBlobUrl = '';
       }
       if (typeof window !== 'undefined' && window.__activeSubsController === this) {
         window.__activeSubsController = null;
