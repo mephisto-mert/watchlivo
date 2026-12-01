@@ -40,4 +40,5 @@ crons = ["*/10 * * * *"]
 [vars]
 SECONDARY_ORIGIN = "https://watchlivo-origin-eu.onrender.com"
 STREAM_PROXY_ORIGIN = "https://watchlivo.online"
-FORCE_SECONDARY = "1"
+FORCE_SECONDARY = "0"
+EDGE_PRIMARY = "1"

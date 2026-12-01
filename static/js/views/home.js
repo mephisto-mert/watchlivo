@@ -1,17 +1,17 @@
 // Home (Rave Home: NavBar · Selection (provider grid + SuperSearch) · Lobby sections).
-import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261130_v242';
+import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261201_v243';
 import {
   state, set, subscribe, getFriends, getWatchHistory,
   THEME_SCHEMAS, setUiPref, transitionTheme,
   syncCloudUserMedia, syncSocialState,
   getRecentRoomsKey,
-} from '../store.js?v=20261130_v242';
-import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261130_v242';
-import { api } from '../api.js?v=20261130_v242';
-import { createSelection, openWatchHistoryModal } from './selection.js?v=20261130_v242';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261130_v242';
-import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261130_v242';
-import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261130_v242';
+} from '../store.js?v=20261201_v243';
+import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261201_v243';
+import { api } from '../api.js?v=20261201_v243';
+import { createSelection, openWatchHistoryModal } from './selection.js?v=20261201_v243';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261201_v243';
+import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261201_v243';
+import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261201_v243';
 
 let refreshTimer = null;
 let homeDrawTimer = null;
@@ -62,7 +62,7 @@ export function logo() {
       }
     },
   },
-    h('img', { src: '/static/watchlivo-logo.svg?v=20261130_v242', alt: 'Watchlivo', width: '28', height: '28' }),
+    h('img', { src: '/static/watchlivo-logo.svg?v=20261201_v243', alt: 'Watchlivo', width: '28', height: '28' }),
     h('span', { class: 'logo-wordmark' }, 'WATCHLIVO'));
 }
 
@@ -775,8 +775,10 @@ function joinByCode() {
           const v = input.value.trim();
           const m = v.match(/\/(?:r|join|room)\/([^/?#]+)/i) || v.match(/mesh\/([^/?#]+)/i) || v.match(/[?&]room=([^&#]+)/i);
           const pwdMatch = v.match(/[?&]pwd=([^&#]+)/i);
+          const rtokMatch = v.match(/[?&](?:r_tok|syncToken)=([^&#]+)/i);
           const safeDecode = (s) => { try { return decodeURIComponent(s); } catch (_) { return s; } };
           const parsedPwd = pwdMatch ? safeDecode(pwdMatch[1]) : '';
+          const parsedRtok = rtokMatch ? safeDecode(rtokMatch[1]) : '';
           let id = m ? safeDecode(m[1]) : v.replace(/^#/, '').replace(/[^a-z0-9-]/gi, '').toLowerCase();
           if (!m && id && !id.includes('-') && (/^#/.test(v) || /^[a-f0-9]{8,16}$/i.test(id))) {
             id = `wl-${id}`;
@@ -789,14 +791,15 @@ function joinByCode() {
           }
           let infoRes = null;
           let infoErr = null;
+          const infoQ = parsedRtok ? `?syncToken=${encodeURIComponent(parsedRtok)}` : '';
           try {
-            infoRes = await api(`/api/rooms/${encodeURIComponent(id)}/info`);
+            infoRes = await api(`/api/rooms/${encodeURIComponent(id)}/info${infoQ}`);
           } catch (e) {
             infoErr = e;
             if (Number(e?.status) === 404 && !id.startsWith('wl-') && !id.startsWith('tv-') && !id.startsWith('radyo-') && !id.includes('-')) {
               try {
                 const wlId = `wl-${id}`;
-                infoRes = await api(`/api/rooms/${encodeURIComponent(wlId)}/info`);
+                infoRes = await api(`/api/rooms/${encodeURIComponent(wlId)}/info${infoQ}`);
                 id = wlId;
                 infoErr = null;
               } catch (e2) {
@@ -809,6 +812,9 @@ function joinByCode() {
             errEl.style.display = 'block';
             input.focus();
             return true;
+          }
+          if (parsedRtok) {
+            try { sessionStorage.setItem(`vortex_st_${infoRes.room.id}`, parsedRtok); } catch (_) {}
           }
           if (parsedPwd) {
             try { sessionStorage.setItem(`vortex_pwd_${infoRes.room.id}`, parsedPwd); } catch (_) {}

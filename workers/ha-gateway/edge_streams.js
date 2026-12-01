@@ -2660,7 +2660,10 @@ function isSafeRasterImageType(ct) {
 }
 
 export async function handleEdgePoster(url, env) {
-  const target = (url.searchParams.get("u") || url.searchParams.get("url") || "").trim();
+  let target = (url.searchParams.get("u") || url.searchParams.get("url") || "").trim();
+  if (target && /image\.tmdb\.org\/t\/p\/original\//i.test(target)) {
+    target = target.replace(/\/t\/p\/original\//i, "/t/p/w500/");
+  }
   if (target && isPublicHttpUrl(target)) {
     try {
       const ref = inferStreamReferer(target);

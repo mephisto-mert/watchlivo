@@ -1,5 +1,5 @@
 // Minimal reactive store (mirrors Rave's redux slices: self, view, mesh, selection, uiPrefs/theme schemas).
-import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261130_v242';
+import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261201_v243';
 const _STORE_SINGLETON = (typeof window !== 'undefined' && window.__wlStoreSingleton) || null;
 const listeners = _STORE_SINGLETON ? _STORE_SINGLETON.listeners : new Set();
 const UI_PREFS_KEY = 'vortex_ui_prefs_v1';
@@ -1469,9 +1469,11 @@ export async function sendRoomInvite(targetOrPayload = {}, actionArg = 'send') {
   const rid = payload.roomId || m?.id || state.route?.params?.id || '';
   let pwd = payload.password || state.route?.params?.pwd || '';
   let syncTok = payload.syncToken || m?.syncToken || '';
+  let cTok = '';
   try {
     if (!pwd && rid) pwd = sessionStorage.getItem('vortex_pwd_' + rid) || '';
     if (!syncTok && rid) syncTok = sessionStorage.getItem('vortex_st_' + rid) || '';
+    if (rid) cTok = sessionStorage.getItem('vortex_ct_' + rid) || '';
   } catch (_) {}
   try {
     const r = await fetch('/api/rave/social/invite', {
@@ -1483,6 +1485,8 @@ export async function sendRoomInvite(targetOrPayload = {}, actionArg = 'send') {
         uid: _socialUidParam(),
         fromName: s.name || 'İzleyici',
         roomId: rid,
+        clientId: state.clientId || '',
+        clientToken: cTok || undefined,
         roomName: payload.roomName || m?.name || 'Watchlivo Odası',
         mediaTitle: payload.mediaTitle || m?.media?.title || '',
         mediaPoster: payload.mediaPoster || m?.media?.poster || m?.media?.backdrop || m?.media?.thumbnail || '',

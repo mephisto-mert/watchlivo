@@ -1,12 +1,12 @@
 // Chat panel (Rave Chat/Message/ChatBar + onboarding chat cards: invite, quick search, select privacy).
-import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261130_v242';
-import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261130_v242';
-import { avatar } from '../profile.js?v=20261130_v242';
-import { api, qs, humanApiError } from '../api.js?v=20261130_v242';
-import { resolveMusicItem } from './selection-kinds.js?v=20261130_v242';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261130_v242';
-import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261130_v242';
-import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261130_v242';
+import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261201_v243';
+import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261201_v243';
+import { avatar } from '../profile.js?v=20261201_v243';
+import { api, qs, humanApiError } from '../api.js?v=20261201_v243';
+import { resolveMusicItem } from './selection-kinds.js?v=20261201_v243';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261201_v243';
+import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261201_v243';
+import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261201_v243';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
 const SOUNDBOARD = [
@@ -285,10 +285,15 @@ export const inviteUrl = ({ includePwd = false } = {}) => {
   const rid = state.mesh?.id || state.route.params.id || '';
   const qp = new URLSearchParams();
   let pwd = state.route?.params?.pwd || '';
-  if (!pwd && rid) {
-    try { pwd = sessionStorage.getItem('vortex_pwd_' + rid) || ''; } catch (_) {}
+  let rtok = state.mesh?.syncToken || state.route?.params?.r_tok || '';
+  if (rid) {
+    try {
+      if (!pwd) pwd = sessionStorage.getItem('vortex_pwd_' + rid) || '';
+      if (!rtok) rtok = sessionStorage.getItem('vortex_st_' + rid) || '';
+    } catch (_) {}
   }
   if (includePwd && pwd) qp.set('pwd', pwd);
+  if (rtok && rtok.length < 1800) qp.set('r_tok', rtok);
   const m = state.mesh?.media;
   if (m?.title) qp.set('t', m.title);
   if (m?.tmdbId) qp.set('tmdbId', String(m.tmdbId));

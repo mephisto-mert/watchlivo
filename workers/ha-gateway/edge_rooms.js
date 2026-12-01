@@ -939,7 +939,10 @@ async function hasFriendsRoomAccess(rm, { cid, tokenVerified, verifiedUid, valid
   if (env?.WATCHLIVO_KV || env?.ROOM_DO || env?.ROOMS_DB) {
     let creatorFriends = null;
     if (rm.creatorUid) {
-      const socRes = await readRoomAuthKv(env, `soc:u:${rm.creatorUid}`, true);
+      let socRes = await readRoomAuthKv(env, `soc:u:${rm.creatorUid}`, true);
+      if (!socRes.value && rm.creatorUid !== rm.creatorUid.toLowerCase()) {
+        socRes = await readRoomAuthKv(env, `soc:u:${rm.creatorUid.toLowerCase()}`, true);
+      }
       const soc = socRes.value;
       if (Array.isArray(soc?.friends)) {
         creatorFriends = soc.friends;
@@ -2215,11 +2218,13 @@ export class WatchlivoRoomDO {
       const tokVerified = Boolean(cid && suppliedTok && (await verifyRoomClientToken(suppliedTok, roomId, cid, this.env)));
       if (this.room.privacy === "friends") {
         const verifiedUid = await resolveRoomCallerUid(request, this.env, null, u);
+        const infoSyncTok = String(u.searchParams.get("syncToken") || u.searchParams.get("r_tok") || "").trim();
+        const validSyncTok = Boolean(infoSyncTok && (await tryRestoreSyncToken(roomId, infoSyncTok, this.env)));
         const allowed = await hasFriendsRoomAccess(this.room, {
           cid,
           tokenVerified: tokVerified,
           verifiedUid,
-          validSyncToken: false,
+          validSyncToken: validSyncTok,
           env: this.env,
           isInfo: true,
         });
@@ -2349,11 +2354,13 @@ export class WatchlivoRoomDO {
         return new Response("Kicked", { status: 410 });
       }
       if (!rm.curated && rm.privacy === "friends") {
+        const wsSyncTok = String(u.searchParams.get("syncToken") || u.searchParams.get("r_tok") || "").trim();
+        const validSyncTok = Boolean(restoredSeed || (wsSyncTok && (await tryRestoreSyncToken(roomId, wsSyncTok, this.env))));
         const allowed = await hasFriendsRoomAccess(rm, {
           cid,
           tokenVerified: tokVerified,
           verifiedUid,
-          validSyncToken: Boolean(restoredSeed),
+          validSyncToken: validSyncTok,
           env: this.env,
           isInfo: false,
         });
@@ -2570,11 +2577,13 @@ export class WatchlivoRoomDO {
       return Response.json({ ok: false, error: "kicked" }, { status: 410 });
     }
     if (!rm.curated && rm.privacy === "friends") {
+      const syncTokStr = String(body.syncToken || body.r_tok || u.searchParams.get("syncToken") || u.searchParams.get("r_tok") || "").trim();
+      const validSyncTok = Boolean(restoredSeed || (syncTokStr && (await tryRestoreSyncToken(roomId, syncTokStr, this.env))));
       const allowed = await hasFriendsRoomAccess(rm, {
         cid,
         tokenVerified,
         verifiedUid,
-        validSyncToken: Boolean(restoredSeed),
+        validSyncToken: validSyncTok,
         env: this.env,
         isInfo: false,
       });
@@ -3062,11 +3071,13 @@ export async function handleEdgeRoomSync(roomId, request, env, jsonResp, curated
     return jsonResp({ ok: false, error: "kicked" }, 410);
   }
   if (!seed && !rm.curated && rm.privacy === "friends") {
+    const syncTokStr = String(body.syncToken || body.r_tok || "").trim();
+    const validSyncTok = Boolean(restoredSeed || (syncTokStr && (await tryRestoreSyncToken(roomId, syncTokStr, env))));
     const allowed = await hasFriendsRoomAccess(rm, {
       cid,
       tokenVerified,
       verifiedUid,
-      validSyncToken: Boolean(restoredSeed),
+      validSyncToken: validSyncTok,
       env,
       isInfo: false,
     });
@@ -3166,7 +3177,7 @@ export async function handleEdgeRoomInfo(roomId, request, env, jsonResp, curated
       doUrl.searchParams.set("roomId", roomId);
       const cid = url.searchParams.get("clientId") || "";
       const ctok = url.searchParams.get("clientToken") || "";
-      const syncTok = url.searchParams.get("syncToken") || "";
+      const syncTok = url.searchParams.get("syncToken") || url.searchParams.get("r_tok") || "";
       if (cid) doUrl.searchParams.set("clientId", cid);
       if (ctok) doUrl.searchParams.set("clientToken", ctok);
       if (syncTok) doUrl.searchParams.set("syncToken", syncTok);
@@ -3226,11 +3237,13 @@ export async function handleEdgeRoomInfo(roomId, request, env, jsonResp, curated
   const ctok = String(url.searchParams.get("clientToken") || "").trim();
   const tokVerified = Boolean(cid && ctok && (await verifyRoomClientToken(ctok, roomId, cid, env)));
   if (rm.privacy === "friends") {
+    const infoSyncTok = String(url.searchParams.get("syncToken") || url.searchParams.get("r_tok") || "").trim();
+    const validSyncTok = Boolean(infoSyncTok && (await tryRestoreSyncToken(roomId, infoSyncTok, env)));
     const allowed = await hasFriendsRoomAccess(rm, {
       cid,
       tokenVerified: tokVerified,
       verifiedUid,
-      validSyncToken: false,
+      validSyncToken: validSyncTok,
       env,
       isInfo: true,
     });

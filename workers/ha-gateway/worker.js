@@ -693,7 +693,7 @@ export default {
           });
         }
         const edgeOnlyWs = isAdminEdge(request, env) && url.searchParams.get("__edge_only") === "1";
-        if (hasAutonomousEdge(env) && (edgeOnlyWs || Date.now() < tunnelOfflineUntil)) {
+        if (hasAutonomousEdge(env) && (env.EDGE_PRIMARY === "1" || edgeOnlyWs || Date.now() < tunnelOfflineUntil)) {
           return await handleAutonomousEdge(request, url, safePath, env);
         }
         if (env.FORCE_SECONDARY !== "1" && Date.now() < secondaryCircuitOpenUntil) {
@@ -882,7 +882,8 @@ export default {
         );
       }
 
-      if (hasAutonomousEdge(env) && (edgeOnlyHttp || isDirectEdgeAuthRoute || Date.now() < tunnelOfflineUntil)) {
+      const isLargeUploadPath = safePath === "/api/upload" || safePath.startsWith("/uploads/");
+      if (hasAutonomousEdge(env) && (edgeOnlyHttp || isDirectEdgeAuthRoute || (env.EDGE_PRIMARY === "1" && !isLargeUploadPath) || Date.now() < tunnelOfflineUntil)) {
         return await runAutonomousFallback(request, url, safePath, bodyBuf, env, ctx);
       }
 
