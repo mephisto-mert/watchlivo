@@ -1,5 +1,5 @@
 // Rave VideoPlayerControlsFC Subtitle (selectTextTrack / VTTCue) & Studio Multi-Audio HLS (audioTracks) Engine.
-import { applyElementVolume, isIosWebKit, releaseMediaBoost } from './audio-gain.js?v=20261202_v246';
+import { applyElementVolume, isIosWebKit, releaseMediaBoost } from './audio-gain.js?v=20261202_v247';
 
 const DEFAULT_PREFS = {
   color: 'white',       // 'white' | 'yellow' | 'cyan' | 'green' | 'pink'
@@ -1188,7 +1188,11 @@ export class SubtitleDubController {
 
   _applyNativeAudioSelection() {
     const nativeTracks = this.adapter?.video?.audioTracks;
-    if (!nativeTracks || nativeTracks.length <= 1) return;
+    if (!nativeTracks || nativeTracks.length === 0) return;
+    if (nativeTracks.length === 1) {
+      try { if (!nativeTracks[0].enabled) nativeTracks[0].enabled = true; } catch (e) { /* ignore */ }
+      return;
+    }
     const track = this.audioTracks.find((t) => t.id === this.selectedAudioId) || this.audioTracks[0];
     let targetIdx = typeof track?.nativeIndex === 'number' ? track.nativeIndex : -1;
     if (targetIdx < 0) {
@@ -1335,7 +1339,13 @@ export class SubtitleDubController {
     this._clearAudioSwitchWatch();
     const hls = this.adapter?.hls;
     const hlsTracks = hls?.audioTracks;
-    if (!hls || !Array.isArray(hlsTracks) || hlsTracks.length <= 1) return;
+    if (!hls || !Array.isArray(hlsTracks) || hlsTracks.length === 0) return;
+    if (hlsTracks.length === 1) {
+      if (hls.audioTrack !== 0) {
+        try { hls.audioTrack = 0; } catch (_) {}
+      }
+      return;
+    }
     const track = this.audioTracks.find((t) => t.id === this.selectedAudioId) || this.audioTracks[0];
     if (!track) return;
 

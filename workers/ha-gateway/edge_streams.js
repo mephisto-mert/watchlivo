@@ -1481,7 +1481,15 @@ export function applyMasterAudioPreference(lines, audParam = "") {
   if (!groups.size) return lines;
   const out = [...lines];
   for (const entries of groups.values()) {
-    if (entries.length <= 1) continue;
+    if (entries.length === 0) continue;
+    if (entries.length === 1) {
+      if (!entries[0].isDefault) {
+        let nextLn = setHlsMediaAttr(entries[0].line, "DEFAULT", "YES");
+        nextLn = setHlsMediaAttr(nextLn, "AUTOSELECT", "YES");
+        out[entries[0].idx] = nextLn;
+      }
+      continue;
+    }
     let targetEntry = null;
     if (wantTr) {
       targetEntry = entries.find((e) => e.isTr) || null;

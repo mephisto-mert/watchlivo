@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
-import { SubtitleDubController } from './subtitles.js?v=20261202_v246';
-import { api } from '../api.js?v=20261202_v246';
-import { expectedPosition } from '../sync.js?v=20261202_v246';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v246';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v246';
-import { ensureHlsJs } from './hls-loader.js?v=20261202_v246';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v246';
+import { SubtitleDubController } from './subtitles.js?v=20261202_v247';
+import { api } from '../api.js?v=20261202_v247';
+import { expectedPosition } from '../sync.js?v=20261202_v247';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v247';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v247';
+import { ensureHlsJs } from './hls-loader.js?v=20261202_v247';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v247';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;
@@ -1174,11 +1174,13 @@ export class Html5Adapter {
         const isTransient5xx = [500, 502, 503, 504, 520, 522, 524].includes(errCode);
         const isHardUpstreamDead = isPermUpstreamDead || isTransient5xx;
         if (!data?.fatal) {
-          if (data?.frag?.type === 'audio' && (data?.details === 'fragLoadError' || data?.details === 'fragLoadTimeOut')) {
+          if (data?.frag?.type === 'audio' && (data?.details === 'fragLoadError' || data?.details === 'fragLoadTimeOut' || data?.details === 'bufferAppendError' || data?.details === 'fragParsingError')) {
             consecutiveAudioFragErrors += 1;
-            if (consecutiveAudioFragErrors >= 3) {
+            const curAudT = Number(v.currentTime || 0);
+            if (data?.details === 'bufferAppendError' || data?.details === 'fragParsingError' || consecutiveAudioFragErrors >= 2) {
               consecutiveAudioFragErrors = 0;
-              try { this.hls?.startLoad?.(Number(v.currentTime || 0)); } catch (_) {}
+              try { this.hls?.audioStreamController?.startLoad?.(curAudT); } catch (_) {}
+              try { this.hls?.startLoad?.(curAudT); } catch (_) {}
             }
           }
           if (data?.details === 'audioTrackLoadError' || data?.details === 'audioTrackLoadTimeOut' || data?.details === 'audioTrackLoadTimeout') {
@@ -1625,27 +1627,80 @@ export class Html5Adapter {
               resumeSharedAudioContext();
             }
           }
-          if (typeof v.webkitAudioDecodedByteCount === 'number' && !(typeof document !== 'undefined' && document.hidden)) {
+          // Native HLS (iOS Safari): ensure separate audio track never stays silently deselected after fullscreen/seek/DEFAULT=NO.
+          if (v.audioTracks && v.audioTracks.length > 0) {
+            let anyEnabled = false;
+            for (let ai = 0; ai < v.audioTracks.length; ai += 1) {
+              if (v.audioTracks[ai]?.enabled) { anyEnabled = true; break; }
+            }
+            if (!anyEnabled) {
+              try {
+                this.subs?._applyNativeAudioSelection?.();
+                let stillNone = true;
+                for (let ai = 0; ai < v.audioTracks.length; ai += 1) {
+                  if (v.audioTracks[ai]?.enabled) { stillNone = false; break; }
+                }
+                if (stillNone) v.audioTracks[0].enabled = true;
+              } catch (_) {}
+            }
+          }
+          // HLS.js separate-audio track guard: ensure audioTrack is selected and audio SourceBuffer isn't starved behind video.
+          let hlsAudioStarved = false;
+          if (this.hls && Array.isArray(this.hls.audioTracks) && this.hls.audioTracks.length > 0) {
+            if (typeof this.hls.audioTrack !== 'number' || this.hls.audioTrack < 0) {
+              try { this.subs?._applyHlsAudioSelection?.(false); } catch (_) {}
+              if (typeof this.hls.audioTrack !== 'number' || this.hls.audioTrack < 0) {
+                try { this.hls.audioTrack = 0; } catch (_) {}
+              }
+            }
+            try {
+              const audSb = this.hls.bufferController?.sourceBuffer?.audio;
+              const audRanges = audSb?.buffered;
+              if (audRanges && audRanges.length >= 0 && curT > 1.5) {
+                let audCoversNow = false;
+                for (let bi = 0; bi < audRanges.length; bi += 1) {
+                  if (audRanges.start(bi) - 0.6 <= curT && audRanges.end(bi) + 0.6 >= curT) {
+                    audCoversNow = true;
+                    break;
+                  }
+                }
+                if (!audCoversNow) hlsAudioStarved = true;
+              }
+            } catch (_) {}
+          }
+          const triggerAudioRecovery = () => {
+            const nowMs = Date.now();
+            if (this._lastAudioRecoverAt && nowMs - this._lastAudioRecoverAt <= 10000) return;
+            this._lastAudioRecoverAt = nowMs;
+            this._audioFreezeStartPos = curT;
+            if (typeof v.webkitAudioDecodedByteCount === 'number') {
+              this._lastAudioDecodedBytes = v.webkitAudioDecodedByteCount;
+            }
+            if (this._audioFreezeStrikes === 0) {
+              this._audioFreezeStrikes = 1;
+              try { this.hls?.audioStreamController?.startLoad?.(curT); } catch (_) {}
+              try { this.hls?.startLoad?.(curT); } catch (_) {}
+              try { v.currentTime = curT + 0.06; } catch (_) {}
+            } else if (this._audioFreezeStrikes === 1) {
+              this._audioFreezeStrikes = 2;
+              try { this.hls?.recoverMediaError?.(); } catch (_) {}
+            } else {
+              this._audioFreezeStrikes = 0;
+              if (this.hls && this.currentUrl) {
+                try { loadCandidateUrl(this.currentUrl); } catch (_) {}
+              }
+            }
+          };
+          if (hlsAudioStarved && !(typeof document !== 'undefined' && document.hidden)) {
+            triggerAudioRecovery();
+          } else if (typeof v.webkitAudioDecodedByteCount === 'number' && !(typeof document !== 'undefined' && document.hidden)) {
             const audBytes = v.webkitAudioDecodedByteCount;
             if (this._lastAudioDecodedBytes < 0 || (audBytes - this._lastAudioDecodedBytes) >= 512 || curT < this._audioFreezeStartPos - 0.5) {
               this._lastAudioDecodedBytes = audBytes;
               this._audioFreezeStartPos = curT;
               this._audioFreezeStrikes = 0;
-            } else if (this._audioFreezeStartPos >= 0 && (curT - this._audioFreezeStartPos) > 4.5) {
-              const nowMs = Date.now();
-              if (!this._lastAudioRecoverAt || nowMs - this._lastAudioRecoverAt > 12000) {
-                this._lastAudioRecoverAt = nowMs;
-                this._audioFreezeStartPos = curT;
-                this._lastAudioDecodedBytes = audBytes;
-                if (this._audioFreezeStrikes === 0) {
-                  this._audioFreezeStrikes = 1;
-                  try { v.currentTime = curT + 0.08; } catch (_) {}
-                  try { this.hls?.startLoad?.(curT); } catch (_) {}
-                } else {
-                  this._audioFreezeStrikes = 0;
-                  try { this.hls?.recoverMediaError?.(); } catch (_) {}
-                }
-              }
+            } else if (this._audioFreezeStartPos >= 0 && (curT - this._audioFreezeStartPos) > 3.5) {
+              triggerAudioRecovery();
             }
           }
         } else {
