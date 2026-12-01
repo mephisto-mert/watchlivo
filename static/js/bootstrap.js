@@ -128,7 +128,6 @@
       }
     } else if (cmd === 'event' && target) {
       sendGaHit(window.__wlGaLoadedId || 'G-HQXSREQV3R', target, params);
-      sendGaHit('G-3EGLLTB9J0', target, params);
     }
   }
   window.gtag = gtag;

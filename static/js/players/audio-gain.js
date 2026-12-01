@@ -151,7 +151,7 @@ function _attachElementGraph(el, opts = {}, initialGain = 1.0) {
   if ((ctx.state === 'suspended' || ctx.state === 'interrupted') && !(typeof document !== 'undefined' && document.hidden)) {
     try { ctx.resume().catch(() => {}); } catch (e) { /* ignore */ }
   }
-  if (ctx.state === 'closed' || (isIosWebKit() && ctx.state !== 'running')) return null;
+  if (ctx.state !== 'running') return null;
   try {
     const source = ctx.createMediaElementSource(el);
     const eqLow = ctx.createBiquadFilter();

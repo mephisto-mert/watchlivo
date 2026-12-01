@@ -1662,7 +1662,7 @@ export function detectCloakedMediaInfo(buf, extHint = "", hasRange = false) {
     return { mime: "video/mp2t", stripOffset: 0 };
   }
   if (buf.length >= 3 && buf[0] === 0x49 && buf[1] === 0x44 && buf[2] === 0x33) {
-    return { mime: "video/mp2t", stripOffset: 0 };
+    return { mime: String(extHint || "").toLowerCase() === ".aac" ? "audio/aac" : "video/mp2t", stripOffset: 0 };
   }
   if (buf[0] === 0xff && (buf[1] & 0xf0) === 0xf0 && hasBin) {
     return { mime: "audio/aac", stripOffset: 0 };
@@ -1833,10 +1833,10 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
       upCt.includes("ecmascript") ||
       upCt.includes("text/plain") ||
       upCt.includes("font") ||
-      (upCt.startsWith("image/") && (extHint === ".ts" || extHint === ".m4s" || extHint === ".mp4"));
+      (upCt.startsWith("image/") && (extHint === ".ts" || extHint === ".m4s" || extHint === ".mp4" || extHint === ".aac" || extHint === ".m4a" || extHint === ".mp3"));
     if (needsCloakSniff) {
       if (request?.method === "HEAD") {
-        const isAllowedHeadExt = extHint === ".ts" || extHint === ".m4s" || extHint === ".mp4" || extHint === ".aac" || extHint === ".key";
+        const isAllowedHeadExt = extHint === ".ts" || extHint === ".m4s" || extHint === ".mp4" || extHint === ".aac" || extHint === ".m4a" || extHint === ".mp3" || extHint === ".key";
         if (!isAllowedHeadExt) {
           up.body?.cancel?.();
           return new Response("Disallowed upstream content type", { status: 502, headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });

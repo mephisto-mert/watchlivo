@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
-import { SubtitleDubController } from './subtitles.js?v=20261201_v244';
-import { api } from '../api.js?v=20261201_v244';
-import { expectedPosition } from '../sync.js?v=20261201_v244';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261201_v244';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261201_v244';
-import { ensureHlsJs } from './hls-loader.js?v=20261201_v244';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261201_v244';
+import { SubtitleDubController } from './subtitles.js?v=20261202_v245';
+import { api } from '../api.js?v=20261202_v245';
+import { expectedPosition } from '../sync.js?v=20261202_v245';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v245';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v245';
+import { ensureHlsJs } from './hls-loader.js?v=20261202_v245';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v245';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;
@@ -62,6 +62,11 @@ export class Html5Adapter {
     this._lastVideoFreezeFrames = -1;
     this._videoFreezeStartPos = -1;
     this._videoFreezeNudged = false;
+    this._lastAudioDecodedBytes = -1;
+    this._audioFreezeStartPos = -1;
+    this._audioFreezeStrikes = 0;
+    this._lastAudioRecoverAt = 0;
+    this._hlsStoppedForBg = false;
     this._lastHlsAudioSig = '';
     this._abrTickTimer = null;
     this._abrRestoreAutoTimer = null;
@@ -102,6 +107,11 @@ export class Html5Adapter {
     this._lastVideoFreezeFrames = -1;
     this._videoFreezeStartPos = -1;
     this._videoFreezeNudged = false;
+    this._lastAudioDecodedBytes = -1;
+    this._audioFreezeStartPos = -1;
+    this._audioFreezeStrikes = 0;
+    this._lastAudioRecoverAt = 0;
+    this._hlsStoppedForBg = false;
     this._lastHlsAudioSig = '';
     this._nativeAbrCapHeight = isLowBandwidthMode() ? 480 : 0;
     this._nativeAbrManualHeight = 0;
@@ -383,26 +393,40 @@ export class Html5Adapter {
       this._lastVisChangeAt = Date.now();
       if (typeof window !== 'undefined' && window.__kinoxHost?._nativeIosPipActive) return;
       const av = this._activeMediaEl();
+      const isMobileOrIos = isIosWebKit() || (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''));
       if (document.visibilityState === 'visible') {
+        if (this._hlsStoppedForBg && this.hls) {
+          this._hlsStoppedForBg = false;
+          try { this.hls.startLoad(Number.isFinite(v.currentTime) && v.currentTime > 0 ? v.currentTime : -1); } catch (_) {}
+        }
         if (this.wantPlaying && !this.hasEnded && !this.autoplayHardBlocked && !this._userPausedViaMediaSession && !this.isPiP()) {
           this._autoResumeCount = 0;
           this._requestWakeLock?.();
           if (av && av.paused && !av.ended) this.tryPlay();
         }
-      } else if (document.visibilityState === 'hidden' && this.wantPlaying && !this.hasEnded && !this._userPausedViaMediaSession) {
-        ensureIosPlaybackAudioSession();
-        if (isBgAudioAllowed() && av && av.paused && !av.ended) {
-          av.play?.().catch(() => {});
-        }
-        [140, 420].forEach((ms) => setTimeout(() => {
-          if (this._destroyed || this.video !== v || !this.wantPlaying || this.hasEnded || this._userPausedViaMediaSession) return;
-          const curAv = this._activeMediaEl();
-          if (isBgAudioAllowed() && curAv && curAv.paused && !curAv.ended) {
-            ensureIosPlaybackAudioSession();
-            curAv.play?.().catch(() => {});
+      } else if (document.visibilityState === 'hidden') {
+        const bgAudioActive = isBgAudioAllowed() && this.wantPlaying && !this.hasEnded && !this._userPausedViaMediaSession;
+        if (bgAudioActive) {
+          ensureIosPlaybackAudioSession();
+          if (av && av.paused && !av.ended) {
+            av.play?.().catch(() => {});
           }
-        }, ms));
-        this.enterAutoPiP?.('visibilitychange')?.catch?.(() => {});
+          [140, 420].forEach((ms) => setTimeout(() => {
+            if (this._destroyed || this.video !== v || !this.wantPlaying || this.hasEnded || this._userPausedViaMediaSession) return;
+            const curAv = this._activeMediaEl();
+            if (isBgAudioAllowed() && curAv && curAv.paused && !curAv.ended) {
+              ensureIosPlaybackAudioSession();
+              curAv.play?.().catch(() => {});
+            }
+          }, ms));
+          this.enterAutoPiP?.('visibilitychange')?.catch?.(() => {});
+        }
+        if (isMobileOrIos && this.hls && !this.isPiP() && (!bgAudioActive || (av && av.paused))) {
+          try {
+            this.hls.stopLoad?.();
+            this._hlsStoppedForBg = true;
+          } catch (_) {}
+        }
       }
     };
     this._pageHideHandler = () => {
@@ -1123,11 +1147,15 @@ export class Html5Adapter {
       let lastSingleStallAt = 0;
       let transientFrag5xx = 0;
       let transientAud5xx = 0;
+      let consecutiveAudioFragErrors = 0;
       const failedAudioTrackIndices = new Set();
       this.hls.on(window.Hls.Events.FRAG_BUFFERED, (_e, data) => {
         netRetries = 0;
         transientFrag5xx = 0;
-        if (data?.frag?.type === 'audio') transientAud5xx = 0;
+        if (data?.frag?.type === 'audio') {
+          transientAud5xx = 0;
+          consecutiveAudioFragErrors = 0;
+        }
         const curPos = Number(v.currentTime || 0);
         if (lastMediaErrPos >= 0 && curPos - lastMediaErrPos >= 2.0) {
           mediaRetries = 0;
@@ -1143,9 +1171,16 @@ export class Html5Adapter {
       this.hls.on(window.Hls.Events.ERROR, (_e, data) => {
         const errCode = Number(data?.response?.code || 0);
         const isPermUpstreamDead = [401, 403, 404, 410, 451].includes(errCode);
-        const isTransient5xx = [502, 503, 504].includes(errCode);
+        const isTransient5xx = [500, 502, 503, 504, 520, 522, 524].includes(errCode);
         const isHardUpstreamDead = isPermUpstreamDead || isTransient5xx;
         if (!data?.fatal) {
+          if (data?.frag?.type === 'audio' && (data?.details === 'fragLoadError' || data?.details === 'fragLoadTimeOut')) {
+            consecutiveAudioFragErrors += 1;
+            if (consecutiveAudioFragErrors >= 3) {
+              consecutiveAudioFragErrors = 0;
+              try { this.hls?.startLoad?.(Number(v.currentTime || 0)); } catch (_) {}
+            }
+          }
           if (data?.details === 'audioTrackLoadError' || data?.details === 'audioTrackLoadTimeOut' || data?.details === 'audioTrackLoadTimeout') {
             if (isTransient5xx) transientAud5xx += 1;
             const curAudIdx = typeof this.hls?.audioTrack === 'number' ? this.hls.audioTrack : -1;
@@ -1583,6 +1618,41 @@ export class Html5Adapter {
         consecutiveMidStalls = 0;
         lastWatchdogPos = curT;
         clearBuf();
+        if (!v.muted && v.volume > 0) {
+          if (hasWebAudioGraph(v)) {
+            const sharedCtx = getSharedAudioContext(false);
+            if (sharedCtx && sharedCtx.state !== 'running' && !(typeof document !== 'undefined' && document.hidden)) {
+              resumeSharedAudioContext();
+            }
+          }
+          if (typeof v.webkitAudioDecodedByteCount === 'number' && !(typeof document !== 'undefined' && document.hidden)) {
+            const audBytes = v.webkitAudioDecodedByteCount;
+            if (this._lastAudioDecodedBytes < 0 || (audBytes - this._lastAudioDecodedBytes) >= 512 || curT < this._audioFreezeStartPos - 0.5) {
+              this._lastAudioDecodedBytes = audBytes;
+              this._audioFreezeStartPos = curT;
+              this._audioFreezeStrikes = 0;
+            } else if (this._audioFreezeStartPos >= 0 && (curT - this._audioFreezeStartPos) > 4.5) {
+              const nowMs = Date.now();
+              if (!this._lastAudioRecoverAt || nowMs - this._lastAudioRecoverAt > 12000) {
+                this._lastAudioRecoverAt = nowMs;
+                this._audioFreezeStartPos = curT;
+                this._lastAudioDecodedBytes = audBytes;
+                if (this._audioFreezeStrikes === 0) {
+                  this._audioFreezeStrikes = 1;
+                  try { v.currentTime = curT + 0.08; } catch (_) {}
+                  try { this.hls?.startLoad?.(curT); } catch (_) {}
+                } else {
+                  this._audioFreezeStrikes = 0;
+                  try { this.hls?.recoverMediaError?.(); } catch (_) {}
+                }
+              }
+            }
+          }
+        } else {
+          this._lastAudioDecodedBytes = -1;
+          this._audioFreezeStartPos = -1;
+          this._audioFreezeStrikes = 0;
+        }
         if (!this.isMusic && !(typeof document !== 'undefined' && document.hidden) && v.videoWidth > 0 && typeof v.getVideoPlaybackQuality === 'function') {
           const totalFrames = Number(v.getVideoPlaybackQuality()?.totalVideoFrames ?? -1);
           if (totalFrames >= 0) {
@@ -1610,6 +1680,9 @@ export class Html5Adapter {
         this._lastVideoFreezeFrames = -1;
         this._videoFreezeStartPos = -1;
         this._videoFreezeNudged = false;
+        this._lastAudioDecodedBytes = -1;
+        this._audioFreezeStartPos = -1;
+        this._audioFreezeStrikes = 0;
         return;
       }
       const isStartupStall = v.readyState < 2 && Date.now() - (this.loadedAtMs || 0) > 8000;
@@ -2109,8 +2182,11 @@ export class Html5Adapter {
   getAudioTracks() { return this.subs.audioTracks; }
   getSelectedAudioId() { return this.subs.selectedAudioId; }
   setAudioTrack(id) { return this.subs.setAudioTrack(id); }
-  switchStreamSource(newUrl) {
+  switchStreamSource(newUrl, shouldPlay = null) {
     if (!newUrl || !this.video) return;
+    if (shouldPlay === true || (shouldPlay === null && (this.wantPlaying || !this.video.paused || isRoomMediaPlaying(state?.room?.media)))) {
+      this.wantPlaying = true;
+    }
     if (this.currentUrl && this.currentUrl !== newUrl) {
       this._pushFallbackAlt?.(this.currentUrl);
     }
@@ -2122,6 +2198,9 @@ export class Html5Adapter {
           if (trk) this.subs._attachNativeTrack(trk);
         }
         this.subs?.onTimeUpdate?.(this.getTime(), true);
+        if (this.wantPlaying && this.video && this.video.paused && !this.video.ended) {
+          this.tryPlay();
+        }
       });
     }
   }
@@ -2713,6 +2792,11 @@ export class Html5Adapter {
     this._lastVideoFreezeFrames = -1;
     this._videoFreezeStartPos = -1;
     this._videoFreezeNudged = false;
+    this._lastAudioDecodedBytes = -1;
+    this._audioFreezeStartPos = -1;
+    this._audioFreezeStrikes = 0;
+    this._lastAudioRecoverAt = 0;
+    this._hlsStoppedForBg = false;
     this._lastHlsAudioSig = '';
     this._syncAndroidPipState(false);
     if (typeof window !== 'undefined' && window.isWatchlivoNativeIOS && !window.__kinoxHost?._nativeIosPipActive) {

@@ -1,12 +1,12 @@
 // Chat panel (Rave Chat/Message/ChatBar + onboarding chat cards: invite, quick search, select privacy).
-import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261201_v244';
-import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261201_v244';
-import { avatar } from '../profile.js?v=20261201_v244';
-import { api, qs, humanApiError } from '../api.js?v=20261201_v244';
-import { resolveMusicItem } from './selection-kinds.js?v=20261201_v244';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261201_v244';
-import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261201_v244';
-import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261201_v244';
+import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261202_v245';
+import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261202_v245';
+import { avatar } from '../profile.js?v=20261202_v245';
+import { api, qs, humanApiError } from '../api.js?v=20261202_v245';
+import { resolveMusicItem } from './selection-kinds.js?v=20261202_v245';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261202_v245';
+import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v245';
+import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v245';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
 const SOUNDBOARD = [
@@ -335,10 +335,17 @@ export function buildChat(ctx) {
   const { actions } = ctx;
   const list = h('div', { class: 'chat-list', id: 'chat-list', role: 'log', 'aria-live': 'polite', 'aria-relevant': 'additions' });
   const typing = h('div', { class: 'typing', 'aria-live': 'polite' });
-  const input = h('textarea', { rows: '1', placeholder: 'Sohbete mesaj yazın...', maxlength: '1000', enterkeyhint: 'send', autocomplete: 'off', 'aria-label': 'Mesaj', id: 'chat-input' });
+  const input = h('textarea', { rows: '1', placeholder: 'Mesaj yaz...', maxlength: '1000', enterkeyhint: 'send', autocomplete: 'off', 'aria-label': 'Mesaj', id: 'chat-input' });
   const syncInputHeight = () => {
+    if (!input.value) {
+      input.style.height = '';
+      input.style.overflowY = 'hidden';
+      return;
+    }
     input.style.height = 'auto';
-    input.style.height = `${Math.min(92, Math.max(22, input.scrollHeight || 22))}px`;
+    const nextH = Math.min(92, Math.max(22, input.scrollHeight || 22));
+    input.style.height = `${nextH}px`;
+    input.style.overflowY = (input.scrollHeight || 0) > 92 ? 'auto' : 'hidden';
   };
   const gifBtn = h('button', { type: 'button', class: 'ctl-action', id: 'btn-chat-gif', 'aria-label': 'GIF', title: 'GIF Ara ve Gönder', onclick: () => toggleGif() }, h('span', { html: icons.gif, style: { display: 'contents' } }));
   const sendBtn = h('button', {
@@ -648,6 +655,7 @@ export function buildChat(ctx) {
     id: 'btn-chat-scroll-bottom',
     onclick: (e) => {
       e.stopPropagation();
+      wasAtBottom = true;
       list.scrollTop = list.scrollHeight;
       unseenInList = 0;
       newMsgPill.textContent = 'Yeni Mesajlar ↓';
@@ -677,8 +685,10 @@ export function buildChat(ctx) {
     || state.chatVisible === false
     || (typeof document !== 'undefined' && document.body?.classList?.contains('theater-mode'))
   );
+  let wasAtBottom = true;
   list.addEventListener('scroll', () => {
     const nearBot = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+    wasAtBottom = nearBot;
     if (nearBot) {
       unseenInList = 0;
       newMsgPill.textContent = 'Yeni Mesajlar ↓';
@@ -686,6 +696,16 @@ export function buildChat(ctx) {
       if (!isChatCollapsed() && (state.unseenChat || 0) > 0) set({ unseenChat: 0 });
     }
   }, { passive: true });
+  let listResizeObserver = null;
+  if (typeof ResizeObserver !== 'undefined') {
+    listResizeObserver = new ResizeObserver(() => {
+      if (destroyed) return;
+      if (wasAtBottom && list.scrollHeight > list.clientHeight) {
+        list.scrollTop = list.scrollHeight;
+      }
+    });
+    listResizeObserver.observe(list);
+  }
 
   function clearReply() {
     activeReply = null;
@@ -806,6 +826,18 @@ export function buildChat(ctx) {
   }
 
   let lastSendAt = 0;
+  const resetInputAfterSend = () => {
+    input.value = '';
+    input.style.height = '';
+    syncInputHeight();
+    queueMicrotask(() => {
+      if (input.value === '\n' || input.value === '\r\n') {
+        input.value = '';
+        input.style.height = '';
+        syncInputHeight();
+      }
+    });
+  };
   function send() {
     const nowMs = Date.now();
     if (nowMs - lastSendAt < 80) return;
@@ -818,9 +850,7 @@ export function buildChat(ctx) {
       const cmd = rawCmd.toLowerCase();
       if (cmd === '/yardim' || cmd === '/help') {
         toast('Komutlar: /mola · /temizle · /hiz 1.5 · @isim ile bahset');
-        input.value = '';
-        input.style.height = '';
-        syncInputHeight();
+        resetInputAfterSend();
         input.focus();
         return;
       }
@@ -833,17 +863,13 @@ export function buildChat(ctx) {
         } else {
           actions.requestBreak?.();
         }
-        input.value = '';
-        input.style.height = '';
-        syncInputHeight();
+        resetInputAfterSend();
         input.focus();
         return;
       }
       if (cmd === '/temizle' || cmd === '/clear') {
         actions.clearChat?.();
-        input.value = '';
-        input.style.height = '';
-        syncInputHeight();
+        resetInputAfterSend();
         input.focus();
         return;
       }
@@ -857,23 +883,27 @@ export function buildChat(ctx) {
         } else {
           toast('Kullanım: /hiz 1.25 (0.25 – 3.0 arası)');
         }
-        input.value = '';
-        input.style.height = '';
-        syncInputHeight();
+        resetInputAfterSend();
         input.focus();
         return;
       }
     }
     const extra = activeReply ? { replyTo: activeReply } : {};
     actions.sendChat(v, extra);
-    input.value = '';
-    input.style.height = '';
-    syncInputHeight();
+    resetInputAfterSend();
     clearReply();
     list.querySelectorAll('.sys-card').forEach((c) => c.remove());
   }
   let lastTyping = 0;
+  let shiftDown = false;
+  input.addEventListener('beforeinput', (e) => {
+    if (e.inputType === 'insertLineBreak' && !shiftDown) {
+      e.preventDefault();
+    }
+  });
   input.addEventListener('keydown', (e) => {
+    if (e.key === 'Shift') shiftDown = true;
+    else shiftDown = Boolean(e.shiftKey);
     if (e.key === 'ArrowUp' && input.value.length > 0) {
       e.stopPropagation();
       return;
@@ -883,6 +913,9 @@ export function buildChat(ctx) {
       e.stopPropagation();
       send();
     }
+  });
+  input.addEventListener('keyup', (e) => {
+    if (e.key === 'Shift' || !e.shiftKey) shiftDown = false;
   });
   input.addEventListener('input', () => {
     if (input.value === '\n' || input.value === '\r\n') {
@@ -926,6 +959,7 @@ export function buildChat(ctx) {
     }, 260);
   });
   input.addEventListener('blur', (e) => {
+    shiftDown = false;
     if (e.relatedTarget && el.contains(e.relatedTarget)) return;
     document.body.classList.remove('kb-open', 'kb-chat-focus', 'kb-portrait');
     document.documentElement.style.setProperty('--vvh', '100%');
@@ -1521,6 +1555,7 @@ export function buildChat(ctx) {
       class: 'msg-quote',
       style: { '--quote-color': obj.color || '#6366f1' },
       onclick: (e) => {
+        e.preventDefault();
         e.stopPropagation();
         if (!obj.id) return;
         const safeId = typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(String(obj.id)) : String(obj.id).replace(/["\\]/g, '\\$&');
@@ -1711,8 +1746,8 @@ export function buildChat(ctx) {
         type: 'button',
         class: 'msg-act-btn msg-act-copy',
         style: { '--i': String(++actIdx) },
-        title: 'Mesajı kopyala',
-        'aria-label': 'Mesajı kopyala',
+        title: 'Kopyala',
+        'aria-label': 'Kopyala',
         onclick: async (e) => {
           e.stopPropagation();
           e.currentTarget?.blur?.();
@@ -1737,15 +1772,15 @@ export function buildChat(ctx) {
             toast('Mesaj kopyalanamadı');
           }
         },
-      }, h('span', { html: icons.copy, style: { display: 'inline-flex', width: '12px', height: '12px' } }), 'Kopyala'));
+      }, '📋'));
     }
     if (canDeleteMsg) {
       extraMsgBtns.push(h('button', {
         type: 'button',
         class: 'msg-act-btn msg-act-delete',
         style: { '--i': String(++actIdx) },
-        title: 'Mesajı sil',
-        'aria-label': 'Mesajı sil',
+        title: 'Sil',
+        'aria-label': 'Sil',
         onclick: (e) => {
           e.stopPropagation();
           e.currentTarget?.blur?.();
@@ -1753,7 +1788,7 @@ export function buildChat(ctx) {
           if (activeReply?.id === m.id) clearReply();
           actions.deleteMsg?.(m.id);
         },
-      }, h('span', { html: icons.trash, style: { display: 'inline-flex', width: '12px', height: '12px' } }), 'Sil'));
+      }, '🗑️'));
     }
     if (!isSelfMsg && !isBotMsg) {
       extraMsgBtns.push(h('button', {
@@ -1761,7 +1796,7 @@ export function buildChat(ctx) {
         class: 'msg-act-btn msg-act-report',
         style: { '--i': String(++actIdx) },
         title: 'Mesajı şikayet et',
-        'aria-label': 'Mesajı şikayet et',
+        'aria-label': 'Şikayet',
         onclick: (e) => {
           e.stopPropagation();
           e.currentTarget?.blur?.();
@@ -1780,7 +1815,7 @@ export function buildChat(ctx) {
             toast('Şikayet penceresi şu an açılamadı');
           }
         },
-      }, '🚩 Şikayet'));
+      }, '🚩'));
     }
     const actionBar = h('div', { class: 'msg-actions' },
       ...MSG_QUICK_EMOJIS.map((em, idx) => h('button', {
@@ -1802,14 +1837,15 @@ export function buildChat(ctx) {
         type: 'button',
         class: 'msg-act-reply',
         style: { '--i': String(MSG_QUICK_EMOJIS.length) },
-        title: 'Bu mesajı yanıtla',
+        title: 'Yanıtla',
+        'aria-label': 'Yanıtla',
         onclick: (e) => {
           e.stopPropagation();
           e.currentTarget?.blur?.();
           closeAllMsgActions(row);
           setReplyTo(m);
         },
-      }, h('span', { html: icons.reply, style: { display: 'inline-flex', width: '12px', height: '12px' } }), 'Yanıtla'),
+      }, '↩'),
       ...extraMsgBtns);
 
     const hasStrongMsgIdentity = Boolean(m.uid || mHandle);
@@ -1875,11 +1911,11 @@ export function buildChat(ctx) {
       'data-ts': String(m.ts || (Date.now() / 1000)),
       onmouseleave: () => row.classList.remove('msg-closing'),
       ondblclick: (e) => {
-        if (e.target.closest('button, a, .chat-voice-note, .chat-poll-card')) return;
+        if (e.target.closest('button, a, .chat-voice-note, .chat-poll-card, .msg-quote')) return;
         setReplyTo(m);
       },
       onclick: (e) => {
-        if (e.target.closest('button, a, .chat-poll-card, .chat-snapshot-card, .chat-voice-note, .msg-actions, .msg-reactions')) return;
+        if (e.target.closest('button, a, .chat-poll-card, .chat-snapshot-card, .chat-voice-note, .msg-actions, .msg-reactions, .msg-quote')) return;
         const wasOpen = row.classList.contains('msg-active');
         list.querySelectorAll('.msg.msg-active').forEach((n) => n.classList.remove('msg-active'));
         row.classList.remove('msg-closing');
@@ -2305,6 +2341,8 @@ export function buildChat(ctx) {
     },
     destroy() {
       destroyed = true;
+      try { listResizeObserver?.disconnect(); } catch (_) {}
+      listResizeObserver = null;
       clearTimeout(gifDebounceTimer);
       stopVoiceRecorder(false);
       if (typeof window !== 'undefined') {

@@ -1,17 +1,17 @@
 // Mesh controller: connection, server messages, playback actions, play-mode rules (Rave Mesh parity).
-import { h, popup, toast, setBackground } from '../ui.js?v=20261201_v244';
-import { api } from '../api.js?v=20261201_v244';
-import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261201_v244';
-import { resolveMusicItem } from './selection-kinds.js?v=20261201_v244';
-import { MeshConnection } from '../realtime.js?v=20261201_v244';
-import { PlayerHost, mediaKey } from '../players/host.js?v=20261201_v244';
-import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261201_v244';
-import { buildLayout } from './mesh-layout.js?v=20261201_v244';
-import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261201_v244';
-import { Voice } from '../voice.js?v=20261201_v244';
-import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261201_v244';
-import { ensureHlsJs } from '../players/hls-loader.js?v=20261201_v244';
-import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261201_v244';
+import { h, popup, toast, setBackground } from '../ui.js?v=20261202_v245';
+import { api } from '../api.js?v=20261202_v245';
+import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261202_v245';
+import { resolveMusicItem } from './selection-kinds.js?v=20261202_v245';
+import { MeshConnection } from '../realtime.js?v=20261202_v245';
+import { PlayerHost, mediaKey } from '../players/host.js?v=20261202_v245';
+import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261202_v245';
+import { buildLayout } from './mesh-layout.js?v=20261202_v245';
+import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261202_v245';
+import { Voice } from '../voice.js?v=20261202_v245';
+import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261202_v245';
+import { ensureHlsJs } from '../players/hls-loader.js?v=20261202_v245';
+import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261202_v245';
 
 let ctx = null;
 
@@ -717,6 +717,7 @@ function onMessage(data) {
       set({ clientId: data.clientId });
       const needReload = !ctx?.host?.adapter || mediaKey(data.room?.media) !== mediaKey(room?.media);
       applyRoom(data.room, { reload: needReload, fromInit: true });
+      persistRejoinSnapshot(data.room?.id || state.route?.params?.id);
       break;
     }
     case 'room_state': case 'media_changed': case 'user_joined': case 'user_left':
@@ -1527,6 +1528,7 @@ const actions = {
         try {
           if (cleanPwd) sessionStorage.setItem(`vortex_pwd_${state.mesh.id}`, cleanPwd);
           else sessionStorage.removeItem(`vortex_pwd_${state.mesh.id}`);
+          persistRejoinSnapshot(state.mesh.id);
         } catch (_) {}
       }
       if (Object.keys(patch).length) {
@@ -1641,6 +1643,9 @@ const actions = {
     const leavingId = state.mesh?.id || state.route?.params?.id;
     const isCurated = Boolean(state.mesh?.curated);
     const shouldCloseRoom = Boolean(!isCurated && closeForAll && (isHostOnly() || isCreatorSelf() || ctx?.conn?.isCreator));
+    if (closeForAll && leavingId) {
+      try { localStorage.removeItem(`vortex_rejoin_${leavingId}`); } catch (_) {}
+    }
     if (shouldCloseRoom && leavingId && !isCurated) {
       forgetRoom(leavingId);
     }
@@ -1674,6 +1679,28 @@ const actions = {
   },
 };
 
+const REJOIN_SNAPSHOT_TTL_MS = 6 * 3600 * 1000;
+
+function persistRejoinSnapshot(roomId) {
+  if (!roomId) return;
+  try {
+    const cid = sessionStorage.getItem('vortex_cid') || state.clientId || ctx?.conn?.clientId || '';
+    const creator = sessionStorage.getItem(`vortex_creator_${roomId}`) || '';
+    const ct = sessionStorage.getItem(`vortex_ct_${roomId}`) || ctx?.conn?.clientToken || '';
+    const st = sessionStorage.getItem(`vortex_st_${roomId}`) || state.mesh?.syncToken || ctx?.conn?.syncToken || '';
+    const pwd = sessionStorage.getItem(`vortex_pwd_${roomId}`) || '';
+    if (!cid && !creator && !ct && !st && !pwd) return;
+    localStorage.setItem(`vortex_rejoin_${roomId}`, JSON.stringify({
+      ts: Date.now(),
+      cid,
+      creator,
+      ct,
+      st,
+      pwd,
+    }));
+  } catch (_) {}
+}
+
 export async function enterMesh(app, params) {
   if (typeof window !== 'undefined' && !window.Hls && !(typeof navigator !== 'undefined' && (/iP(hone|ad|od)/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)))) {
     ensureHlsJs().catch(() => {});
@@ -1684,6 +1711,29 @@ export async function enterMesh(app, params) {
   app = targetRoot;
   let initialCid = null;
   try {
+    if (params.id) {
+      try {
+        const rawRejoin = localStorage.getItem(`vortex_rejoin_${params.id}`);
+        if (rawRejoin) {
+          const snap = JSON.parse(rawRejoin);
+          const snapTs = Number(snap?.ts || snap?.savedAt || snap?.updatedAt || 0);
+          if (snap && snapTs > 0 && (Date.now() - snapTs) < REJOIN_SNAPSHOT_TTL_MS) {
+            const snapCid = snap.cid || snap.clientId || '';
+            const snapCreator = snap.creator || snap.creatorCid || snap[`vortex_creator_${params.id}`] || '';
+            const snapCt = snap.ct || snap.clientToken || snap[`vortex_ct_${params.id}`] || '';
+            const snapSt = snap.st || snap.syncToken || snap[`vortex_st_${params.id}`] || '';
+            const snapPwd = snap.pwd || snap.password || snap[`vortex_pwd_${params.id}`] || '';
+            if (snapCid && !sessionStorage.getItem('vortex_cid')) sessionStorage.setItem('vortex_cid', String(snapCid));
+            if (snapCreator && !sessionStorage.getItem(`vortex_creator_${params.id}`)) sessionStorage.setItem(`vortex_creator_${params.id}`, String(snapCreator));
+            if (snapCt && !sessionStorage.getItem(`vortex_ct_${params.id}`)) sessionStorage.setItem(`vortex_ct_${params.id}`, String(snapCt));
+            if (snapSt && !sessionStorage.getItem(`vortex_st_${params.id}`)) sessionStorage.setItem(`vortex_st_${params.id}`, String(snapSt));
+            if (snapPwd && !sessionStorage.getItem(`vortex_pwd_${params.id}`)) sessionStorage.setItem(`vortex_pwd_${params.id}`, String(snapPwd));
+          } else {
+            localStorage.removeItem(`vortex_rejoin_${params.id}`);
+          }
+        }
+      } catch (_) {}
+    }
     if (params.r_tok && params.id) {
       sessionStorage.setItem(`vortex_st_${params.id}`, String(params.r_tok));
     }
@@ -1705,6 +1755,7 @@ export async function enterMesh(app, params) {
       || sessionStorage.getItem('vortex_cid')
       || null;
     if (initialCid) sessionStorage.setItem('vortex_cid', initialCid);
+    if (params.id) persistRejoinSnapshot(params.id);
   } catch (e) { /* ignore */ }
   set({ mesh: null, clientId: initialCid, view: { left: 'Collapsed', right: 'Collapsed' }, connection: 'connecting', unseenChat: 0, chatVisible: true });
   const host = new PlayerHost(h('div'), { onEvent: (ev, arg) => onPlayerEvent(ev, arg) });

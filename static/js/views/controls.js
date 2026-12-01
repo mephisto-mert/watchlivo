@@ -1,16 +1,16 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261201_v244';
-import { api, qs as buildQs } from '../api.js?v=20261201_v244';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261201_v244';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261201_v244';
-import { getProvider } from '../providers.js?v=20261201_v244';
-import { expectedPosition } from '../sync.js?v=20261201_v244';
-import { thumbFor } from './lobby.js?v=20261201_v244';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261201_v244';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261201_v244';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261201_v244';
-import { avatar } from '../profile.js?v=20261201_v244';
-import { unlockSfxAudio } from './chat.js?v=20261201_v244';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v245';
+import { api, qs as buildQs } from '../api.js?v=20261202_v245';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v245';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v245';
+import { getProvider } from '../providers.js?v=20261202_v245';
+import { expectedPosition } from '../sync.js?v=20261202_v245';
+import { thumbFor } from './lobby.js?v=20261202_v245';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v245';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v245';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v245';
+import { avatar } from '../profile.js?v=20261202_v245';
+import { unlockSfxAudio } from './chat.js?v=20261202_v245';
 
 const VIDEO_FILTERS = {
   normal: { label: '🎬 Standart (Orijinal)', css: 'none' },
@@ -408,7 +408,7 @@ export function buildControls(frame, ctx) {
   const isIosDevice = typeof navigator !== 'undefined' && (/iPhone|iPad|iPod/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
   const isIosFixedVol = () => Boolean(isIosDevice && !host.canControlVolume?.());
   const volRange = h('input', { type: 'range', min: '0', max: '200', step: '1', value: String(Math.min(200, Math.max(0, Number(host.volume ?? 80)))), 'aria-label': 'Ses', oninput: (e) => { setRealVolume(e.target.value, { showHud: true }); } });
-  const volBtn = h('button', { class: 'ctl-action', id: 'ctl-vol', 'aria-label': 'Sessiz', ...tapProps(() => { if (isActuallyMuted()) doUnlockAudio(); else { host.setMuted(true, true); update(); } }) });
+  const volBtn = h('button', { class: 'ctl-action', id: 'ctl-vol', 'aria-label': 'Sesi Kapat', ...tapProps(() => { if (isActuallyMuted()) doUnlockAudio(); else { host.setMuted(true, true); update(); } }) });
   const skipBtn = h('button', { class: 'ctl-action', id: 'ctl-skip', 'data-tip': 'Atla oyu', 'aria-label': 'Atla', ...tapProps(() => actions.skip()) }, ico('skip'));
   const speedBtn = h('button', { class: 'ctl-action ctl-speed-btn', id: 'ctl-speed-btn', 'data-tip': 'Oynatma Hızı', 'aria-label': 'Oynatma Hızı', ...tapProps(() => toggleMenu('speed')) }, h('span', { style: { fontSize: '.72em', fontWeight: '800' } }, '1x'));
   const subBtn = h('button', { class: 'ctl-action ctl-labeled-pill', id: 'ctl-sub-btn', 'data-tip': 'Altyazı & Dublaj', 'aria-label': 'Altyazı ve Dublaj', ...tapProps(() => toggleMenu('subtitle')) }, ico('subtitles'), h('span', { class: 'ctl-btn-lbl' }, 'Altyazı & Ses'));
@@ -2211,14 +2211,16 @@ export function buildControls(frame, ctx) {
                   : `${nextSrvUrl}&aud=${audVal}`;
               }
             }
+            const shouldPlay = Boolean(isRoomMediaPlaying(m) || !host.adapter?.isPaused?.());
             m.url = nextSrvUrl;
             host.loadedUrl = nextSrvUrl;
+            if (host.adapter) host.adapter.wantPlaying = shouldPlay;
             host.adapter?.switchStreamSource?.(nextSrvUrl);
+            if (shouldPlay) host.adapter?.tryPlay?.();
             host.adapter?.subs?.onStreamFallbackUrl?.(nextSrvUrl);
             if (isLeader() && !state.mesh?.curated) {
               const curPos = Number(position() || m.currentTime || 0);
-              const playingNow = Boolean(!host.adapter?.isPaused?.() && isRoomMediaPlaying(m));
-              ctx.conn?.send('resolve_media', { ...m, url: nextSrvUrl, currentTime: curPos, playing: playingNow });
+              ctx.conn?.send('resolve_media', { ...m, url: nextSrvUrl, currentTime: curPos, playing: shouldPlay });
             }
             showOverlay(srv.label, 2200);
             closeMenu();
@@ -3059,7 +3061,7 @@ export function buildControls(frame, ctx) {
             title: String(m.seriesTitle || m.originalTitle || m.title || '').replace(/\s*[—–-]\s*\d+\.\s*Sezon.*$/i, '').trim(),
             mediaType: 'tv',
             season: String(sNum),
-            v: '20261201_v244',
+            v: '20261202_v245',
           });
           api(`/api/rave/seasons?${q.toString()}`, { timeout: 8000 })
             .then((inf) => {
@@ -3229,6 +3231,8 @@ export function buildControls(frame, ctx) {
     if (volBtn.dataset.sig !== volIconName) {
       volBtn.dataset.sig = volIconName;
       volBtn.replaceChildren(ico(volIconName));
+      volBtn.setAttribute('aria-label', volIconName === 'mute' ? 'Sesi Aç' : 'Sesi Kapat');
+      volBtn.setAttribute('aria-pressed', String(volIconName === 'mute'));
     }
     volWrap.classList.toggle('is-fixed-vol', isIosFixedVol());
     volRange.value = String(isActuallyMuted() ? 0 : Math.max(0, Math.min(200, Number(host.volume ?? 80))));

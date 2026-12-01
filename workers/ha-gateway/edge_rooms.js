@@ -454,7 +454,7 @@ function buildMediaOut(rm) {
 
 function pruneStaleParticipants(rm, activeCids = null) {
   const tNow = nowSec();
-  const cutoff = tNow - 45;
+  const cutoff = tNow - 180;
   let pruned = false;
   const prunedCids = new Set();
   for (const [pid, p] of Object.entries(rm.participants || {})) {
@@ -2519,12 +2519,12 @@ export class WatchlivoRoomDO {
         if (this._activeWsCids().has(cid)) return;
         const closedMark = await this.state.storage.get("closed").catch(() => false);
         if (closedMark || !this.room) return;
-        const res = applyRoomAction(rm, cid, { type: "leave" }, { tokenVerified: true, verifiedUid });
-        await this._save();
-        await syncPublicRoomIndex(roomId, await serializeEdgeRoom(rm, "", this.env), this.env);
-        await this._broadcastRoomEvent(rm, { attachRoom: true, ev: { type: "user_left", user: { id: cid, name: uname } } }, null);
-        for (const item of res?.pushedEvents || []) {
-          await this._broadcastRoomEvent(rm, item, null);
+        const p = rm.participants?.[cid];
+        if (p) {
+          const tClose = nowSec();
+          p.lastSeen = tClose - 140;
+          p.wsDisconnectedAt = tClose;
+          await this._save();
         }
       });
       return new Response(null, { status: 101, webSocket: client });

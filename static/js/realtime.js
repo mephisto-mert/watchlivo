@@ -1,8 +1,8 @@
 // Realtime transport: WebSocket first (Rave mesh socket parity), HTTP polling fallback + P2P DataChannel/BroadcastChannel bridge.
-import { clock } from './sync.js?v=20261201_v244';
-import { api } from './api.js?v=20261201_v244';
-import { state } from './store.js?v=20261201_v244';
-import { isRoomMediaPlaying, normalizeRoomMediaState } from './store.js?v=20261201_v244';
+import { clock } from './sync.js?v=20261202_v245';
+import { api } from './api.js?v=20261202_v245';
+import { state } from './store.js?v=20261202_v245';
+import { isRoomMediaPlaying, normalizeRoomMediaState } from './store.js?v=20261202_v245';
 
 const COUNTRY = ((navigator.language || '').split('-')[1] || '').toUpperCase().slice(0, 2);
 
@@ -18,16 +18,63 @@ export class MeshConnection {
     this.isCreator = false;
     this.needsMediaPush = false;
     try {
-      localStorage.removeItem(`vortex_st_${roomId}`);
-      localStorage.removeItem(`vortex_ct_${roomId}`);
-      localStorage.removeItem(`vortex_creator_${roomId}`);
-      localStorage.removeItem(`vortex_creator_flag_${roomId}`);
       this.syncToken = sessionStorage.getItem(`vortex_st_${roomId}`) || '';
       this.clientToken = sessionStorage.getItem(`vortex_ct_${roomId}`) || '';
       const creatorCid = sessionStorage.getItem(`vortex_creator_${roomId}`) || '';
+      const sessionCid = creatorCid || sessionStorage.getItem('vortex_cid') || '';
       const guestSeedCid = (profile?.isGuest && /^guest_[a-z0-9_-]{6,28}$/i.test(String(profile.id || ''))) ? String(profile.id) : null;
-      this.clientId = creatorCid || sessionStorage.getItem('vortex_cid') || guestSeedCid || null;
+      this.clientId = sessionCid || null;
       this.isCreator = Boolean(creatorCid && this.clientId === creatorCid);
+      const nowMs = Date.now();
+      const REJOIN_TTL_MS = 6 * 3600 * 1000;
+      const rejoinKey = `vortex_rejoin_${roomId}`;
+      const rejoinRaw = localStorage.getItem(rejoinKey);
+      if (rejoinRaw) {
+        try {
+          const snap = JSON.parse(rejoinRaw);
+          const ageMs = nowMs - Number(snap?.ts || 0);
+          if (snap && Number.isFinite(ageMs) && ageMs >= 0 && ageMs < REJOIN_TTL_MS) {
+            if (!this.clientId && snap.cid) {
+              this.clientId = String(snap.cid);
+              try { sessionStorage.setItem('vortex_cid', this.clientId); } catch (_) {}
+            }
+            if (!this.clientToken && snap.ct) {
+              this.clientToken = String(snap.ct);
+              try { sessionStorage.setItem(`vortex_ct_${roomId}`, this.clientToken); } catch (_) {}
+            }
+            if (!this.syncToken && snap.st) {
+              this.syncToken = String(snap.st);
+              try { sessionStorage.setItem(`vortex_st_${roomId}`, this.syncToken); } catch (_) {}
+            }
+            if (!this.password && snap.pwd) {
+              this.password = String(snap.pwd);
+              try { sessionStorage.setItem(`vortex_pwd_${roomId}`, this.password); } catch (_) {}
+            }
+            if (!this.isCreator && snap.creator && this.clientId && snap.cid === this.clientId) {
+              this.isCreator = true;
+              try { sessionStorage.setItem(`vortex_creator_${roomId}`, this.clientId); } catch (_) {}
+            }
+          } else {
+            localStorage.removeItem(rejoinKey);
+          }
+        } catch (_) {
+          localStorage.removeItem(rejoinKey);
+        }
+      }
+      if (!this.clientId && guestSeedCid) {
+        this.clientId = guestSeedCid;
+      }
+      for (const k of Object.keys(localStorage)) {
+        if (!k.startsWith('vortex_rejoin_') || k === rejoinKey) continue;
+        try {
+          const other = JSON.parse(localStorage.getItem(k) || 'null');
+          if (!other || !Number.isFinite(Number(other.ts)) || (nowMs - Number(other.ts) >= REJOIN_TTL_MS)) {
+            localStorage.removeItem(k);
+          }
+        } catch (_) {
+          localStorage.removeItem(k);
+        }
+      }
     } catch (e) { /* ignore */ }
     this.seenEventIds = new Set();
     this.seenSignalIds = new Set();
@@ -129,6 +176,20 @@ export class MeshConnection {
     }
   }
 
+  _persistRejoinSnapshot() {
+    if (!this.roomId) return;
+    try {
+      localStorage.setItem(`vortex_rejoin_${this.roomId}`, JSON.stringify({
+        cid: this.clientId || '',
+        ct: this.clientToken || '',
+        st: this.syncToken || '',
+        pwd: this.password || '',
+        creator: Boolean(this.isCreator),
+        ts: Date.now(),
+      }));
+    } catch (e) { /* ignore */ }
+  }
+
   _rememberToken(token, cid) {
     if (token) {
       this.clientToken = token;
@@ -138,6 +199,7 @@ export class MeshConnection {
       this.clientId = cid;
       try { sessionStorage.setItem('vortex_cid', cid); } catch (e) { /* ignore */ }
     }
+    if (token || cid) this._persistRejoinSnapshot();
   }
 
   start() {
@@ -163,8 +225,15 @@ export class MeshConnection {
       window.addEventListener('focus', this._visHandler);
     }
     if (!this._pageHideHandler && typeof window !== 'undefined') {
-      this._pageHideHandler = () => {
-        if (this.closed || !this.clientId || this.mode !== 'http') return;
+      this._pageHideHandler = (ev) => {
+        if (this.closed) return;
+        this._persistRejoinSnapshot();
+        const isMobileOrIos = typeof navigator !== 'undefined' && (
+          /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '')
+          || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+        );
+        if (ev?.persisted || isMobileOrIos) return;
+        if (!this.clientId || this.mode !== 'http') return;
         try {
           const leaveAuthTok = this.profile?.authToken || this.profile?.guestToken || state.self?.authToken || state.self?.guestToken || '';
           const leaveHeaders = { 'Content-Type': 'application/json', 'X-Watchlivo-Transport': 'http-poll' };
@@ -263,7 +332,12 @@ export class MeshConnection {
       if (data.type === 'init') {
         const initSrvNow = Number(data.serverTime || data.room?.serverNow || data.room?.media?.serverNow || 0);
         if (initSrvNow > 0) clock.seedServerNow(initSrvNow);
+        if (data.room?.syncToken) {
+          this.syncToken = data.room.syncToken;
+          try { sessionStorage.setItem(`vortex_st_${this.roomId}`, this.syncToken); } catch (e) { /* ignore */ }
+        }
         this._rememberToken(data.clientToken, data.clientId);
+        this._persistRejoinSnapshot();
         this._markRoomEventsSeen(data.room);
       }
       if (data.type === 'password_required') this.close();
@@ -504,6 +578,7 @@ export class MeshConnection {
         if (res.syncToken) {
           this.syncToken = res.syncToken;
           try { sessionStorage.setItem(`vortex_st_${this.roomId}`, this.syncToken); } catch (e) { /* ignore */ }
+          this._persistRejoinSnapshot();
         }
         this._dispatchHttpEvents(res, false);
         const newCnt = Number(res.participantCount || (Array.isArray(res.participants) ? res.participants.length : 0) || this.participantCount || 1);
@@ -631,6 +706,7 @@ export class MeshConnection {
         if (res.room.syncToken && res.room.syncToken !== this.syncToken) {
           this.syncToken = res.room.syncToken;
           try { sessionStorage.setItem(`vortex_st_${this.roomId}`, this.syncToken); } catch (e) { /* ignore */ }
+          this._persistRejoinSnapshot();
         }
         const chatArrRoom = Array.isArray(res.room.chat) ? res.room.chat : [];
         const srvLastChatId = chatArrRoom.length ? String(chatArrRoom[chatArrRoom.length - 1]?.id || '') : '';
@@ -819,6 +895,7 @@ export class MeshConnection {
           localStorage.removeItem(`vortex_st_${this.roomId}`);
           localStorage.removeItem(`vortex_room_${this.roomId}`);
           localStorage.removeItem(`vortex_creator_flag_${this.roomId}`);
+          localStorage.removeItem(`vortex_rejoin_${this.roomId}`);
           sessionStorage.removeItem(`vortex_st_${this.roomId}`);
           sessionStorage.removeItem(`vortex_room_${this.roomId}`);
           sessionStorage.removeItem(`vortex_creator_${this.roomId}`);

@@ -1,7 +1,7 @@
 // Rave Account Login, In-App WebSelection Auth & TV Season/Episode Selector.
-import { h, toast, popup, proxyPosterUrl, healPosterError } from './ui.js?v=20261201_v244';
-import { api, qs } from './api.js?v=20261201_v244';
-import { state, set, setView, findSavedProgress } from './store.js?v=20261201_v244';
+import { h, toast, popup, proxyPosterUrl, healPosterError } from './ui.js?v=20261202_v245';
+import { api, qs } from './api.js?v=20261202_v245';
+import { state, set, setView, findSavedProgress } from './store.js?v=20261202_v245';
 
 const LS_KEY = 'vortex_accounts_v7';
 
@@ -1472,7 +1472,7 @@ export async function renderSeriesPicker(item, prov, container, onBack, onPick, 
         title: item.title || '',
         mediaType: mtype,
         season: sNum,
-        v: '20261201_v244',
+        v: '20261202_v245',
       })}`, { timeout: 10000 });
     } catch (e) { /* fallback */ }
     if (mySeq !== seasonReqSeq) return;
@@ -1708,20 +1708,18 @@ export async function renderSeriesPicker(item, prov, container, onBack, onPick, 
             h('div', { class: 'episode-desc' }, cleanDesc)));
         }));
 
-      detail.append(
-        h('div', { class: 'section-head', style: { padding: '.8em 4px .3em', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } },
-          h('h2', {}, `📺 ${curSeason}. Sezon Bölümleri (${episodes.length} Bölüm)`),
-          seasons.length > 8 ? h('select', {
-            class: 'season-select-dropdown',
-            'aria-label': 'Sezon Seçin',
-            style: { background: 'rgba(15,23,42,.92)', color: '#f8fafc', border: '1px solid rgba(99,102,241,.55)', borderRadius: '10px', padding: '6px 12px', fontSize: '.82rem', fontWeight: '700', cursor: 'pointer' },
-            onchange: (ev) => switchSeason(ev.target.value),
-          }, ...seasons.map((s) => {
-            const epCnt = Number(s.episodeCount ?? s.count ?? 0);
-            return h('option', { value: String(s.season), selected: Number(s.season) === curSeason ? 'selected' : undefined }, `${s.name || `${s.season}. Sezon`}${epCnt > 0 ? ` (${epCnt} Bölüm)` : ''}`);
-          })) : h('span', { class: 'dim' }, `${seasons.length} sezon · ${episodes.length} bölüm`)),
-        seasons.length > 1 && seasons.length <= 8 ? seasonBar : null,
-        epGrid);
+      const headerEl = h('div', { class: 'section-head', style: { padding: '.8em 4px .3em', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } },
+        h('h2', {}, `📺 ${curSeason}. Sezon Bölümleri (${episodes.length} Bölüm)`),
+        seasons.length > 8 ? h('select', {
+          class: 'season-select-dropdown',
+          'aria-label': 'Sezon Seçin',
+          style: { background: 'rgba(15,23,42,.92)', color: '#f8fafc', border: '1px solid rgba(99,102,241,.55)', borderRadius: '10px', padding: '6px 12px', fontSize: '.82rem', fontWeight: '700', cursor: 'pointer' },
+          onchange: (ev) => switchSeason(ev.target.value),
+        }, ...seasons.map((s) => {
+          const epCnt = Number(s.episodeCount ?? s.count ?? 0);
+          return h('option', { value: String(s.season), selected: Number(s.season) === curSeason ? 'selected' : undefined }, `${s.name || `${s.season}. Sezon`}${epCnt > 0 ? ` (${epCnt} Bölüm)` : ''}`);
+        })) : h('span', { class: 'dim' }, `${seasons.length} sezon · ${episodes.length} bölüm`));
+      detail.append(...[headerEl, (seasons.length > 1 && seasons.length <= 8) ? seasonBar : null, epGrid].filter(Boolean));
     }
     container.replaceChildren(detail);
     try {

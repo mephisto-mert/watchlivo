@@ -1,6 +1,6 @@
 // Port of Rave's VideoPlayerSync (common.deobf.js @587800/@730900), adapter-agnostic.
 // Mesh state is authoritative: {meshStateStatus, meshStatePosition, meshStateTime, meshStatePlaybackSpeed}.
-import { isRoomMediaPlaying } from './store.js?v=20261201_v244';
+import { isRoomMediaPlaying } from './store.js?v=20261202_v245';
 
 const CYCLE_MS = 1000;
 const JUMP_DELTA = 5.2;
@@ -93,6 +93,7 @@ export class SyncEngine {
     this.lastLeaderBroadcast = 0;
     this.didAnchorPlay = false;
     this.isRateNudging = false;
+    this._lastRateNudgeAt = 0;
     this.mode = 'idle';
     this.enabled = true;
   }
@@ -386,11 +387,12 @@ export class SyncEngine {
         this.deferStartedAt = 0;
         this.isRateNudging = true;
         const targetRate = Number((base * 0.96).toFixed(3));
-        if (Math.abs(ad.getRate() - targetRate) >= 0.01) {
+        if (Math.abs(ad.getRate() - targetRate) >= 0.01 && (now - (this._lastRateNudgeAt || 0) >= 12000)) {
           ad.setRate(targetRate);
+          this._lastRateNudgeAt = now;
         }
         this.mode = 'rateNudge';
-        this.onStatus({ mode: 'rateNudge', delta, curr, expected, rate: targetRate });
+        this.onStatus({ mode: 'rateNudge', delta, curr, expected, rate: ad.getRate() });
         return 1200;
       }
       const inBuf = buffered(expected);
@@ -431,9 +433,9 @@ export class SyncEngine {
       this.deferStartedAt = 0;
       const fwdBuf = (Number(ad.getBuffered?.() || 0)) - curr;
       const isMob = isMobilePlaybackDevice();
-      const nudgeEnter = isMob ? 2.2 : 1.8;
-      const nudgeExit = isMob ? 0.8 : 0.6;
-      const shouldNudge = (abs > nudgeEnter || (this.isRateNudging && abs > nudgeExit))
+      const nudgeEnter = 3.5;
+      const rateCooldownOk = (now - (this._lastRateNudgeAt || 0)) >= 12000;
+      const shouldNudge = abs >= nudgeEnter
         && abs <= JUMP_DELTA
         && buffered(expected)
         && fwdBuf > 6.0
@@ -442,14 +444,16 @@ export class SyncEngine {
         this.isRateNudging = true;
         const nudgeStep = 0.03;
         const targetRate = Number((base + Math.sign(delta) * nudgeStep).toFixed(3));
-        if (Math.abs(ad.getRate() - targetRate) >= 0.02) {
+        if (Math.abs(ad.getRate() - targetRate) >= 0.02 && rateCooldownOk) {
           ad.setRate(targetRate);
+          this._lastRateNudgeAt = now;
         }
         timeout = isMob ? 2200 : 1800;
       } else {
         this.isRateNudging = false;
-        if (Math.abs(ad.getRate() - base) >= 0.005) {
+        if (Math.abs(ad.getRate() - base) >= 0.005 && rateCooldownOk) {
           ad.setRate(base);
+          this._lastRateNudgeAt = now;
         }
       }
       this.inSyncCount += 1;

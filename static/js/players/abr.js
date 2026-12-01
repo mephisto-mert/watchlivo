@@ -132,6 +132,7 @@ export function buildHlsAbrConfig({ isMobileScreen = false, isAndroidWebView = f
   }
 
   const startLow = Boolean(isMobileScreen || net.isSlow || net.isVerySlow || net.lowBwPref);
+  const isIosWk = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
 
   return {
     enableWorker: typeof Worker === 'function' && !isAndroidWebView,
@@ -152,12 +153,12 @@ export function buildHlsAbrConfig({ isMobileScreen = false, isAndroidWebView = f
     abrBandWidthUpFactor: net.isVerySlow ? 0.50 : (net.isSlow || isMobileScreen ? 0.58 : 0.66),
     abrMaxWithRealBitrate: true,
     autoLevelCapping: -1,
-    maxBufferLength: net.isVerySlow ? 24 : (isMobileScreen ? 36 : 60),
-    maxMaxBufferLength: net.isVerySlow ? 48 : (isMobileScreen ? 75 : 120),
-    backBufferLength: isMobileScreen ? 15 : 40,
-    maxBufferSize: (isMobileScreen ? 55 : 120) * 1000 * 1000,
+    maxBufferLength: isIosWk ? 18 : (net.isVerySlow ? 24 : (isMobileScreen ? 36 : 60)),
+    maxMaxBufferLength: isIosWk ? 30 : (net.isVerySlow ? 48 : (isMobileScreen ? 75 : 120)),
+    backBufferLength: isIosWk ? 6 : (isMobileScreen ? 15 : 40),
+    maxBufferSize: isIosWk ? 22_000_000 : ((isMobileScreen ? 55 : 120) * 1000 * 1000),
     maxBufferHole: 0.8,
-    maxAudioFramesDrift: 2,
+    maxAudioFramesDrift: 6,
     stretchShortVideoTrack: true,
     forceKeyFrameOnDiscontinuity: true,
     progressive: false,

@@ -1,18 +1,19 @@
 // Provider selection views by kind (Rave YouTubeSelection / WebSelection / Catalog / upload).
-import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261201_v244';
-import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261201_v244';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261201_v244';
-import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261201_v244';
-import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261201_v244';
-import { profileSetup } from '../profile.js?v=20261201_v244';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261201_v244';
+import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v245';
+import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261202_v245';
+import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v245';
+import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261202_v245';
+import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261202_v245';
+import { profileSetup } from '../profile.js?v=20261202_v245';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v245';
 import {
   getFavorites, isFavoriteMedia, toggleFavoriteMedia, getMusicHistory, saveMusicHistory, clearMusicHistory,
   getWatchHistory, clearWatchHistory, saveWatchProgress, findSavedProgress,
   getYtPrefs, recordYtSearchQuery, fetchPersonalizedYtFeed, subscribe, state,
-} from '../store.js?v=20261201_v244';
+} from '../store.js?v=20261202_v245';
 
 const _resolveMemCache = new Map();
+const _resolveInflight = new Map();
 
 function parseNonNegSeason(val, fallback = null) {
   if (val === undefined || val === null || val === '' || typeof val === 'boolean') return fallback;
@@ -41,127 +42,146 @@ export async function resolveCatalogItem(it, prov, season = 1, episode = 1, epNa
       return { ...cachedHit.data };
     }
   }
-  const query = qs({
-    id: it.id || '',
-    provider: provId,
-    title: it.originalTitle || it.title || prov?.name || provId,
-    originalTitle: it.originalTitle || '',
-    displayTitle: it.title || prov?.name || provId,
-    year: it.year || '',
-    tmdbId: rawTid,
-    imdbId: it.imdbId || '',
-    origLang: it.origLang || '',
-    aud: audPrefParam,
-    mediaType,
-    poster: it.backdrop || it.poster || '',
-    sourceUrl: it.officialUrl || it.sourceUrl || '',
-    streamUrl: it.streamUrl || '',
-    season: s,
-    episode: e,
-    accountEmail: acct?.accountEmail || '',
-    authSatisfied: acct?.loginSatisfied ? '1' : '0',
-    profileName: acct?.profileName || '',
-  });
-  let lastErrMsg = '';
-  let toastedErr = false;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      const qTry = attempt === 1 ? `${query}&refresh=1` : query;
-      const res = await api(`/api/rave/resolve-catalog?${qTry}`, { timeout: attempt === 0 ? 9500 : 7500 });
-      if (res?.authRequired || res?.status === 401) {
-        const targetProv = (provId === 'max' || it?.provider === 'max') ? (getProvider('max') || prov) : prov;
-        toast(res.error || (targetProv?.id === 'max' ? 'Max içeriklerini izlemek için önce Max hesabınızı bağlamalısınız.' : `${targetProv?.name || 'Sağlayıcı'} oturumu gerekli.`));
-        if (targetProv) openProviderLoginModal(targetProv);
-        return null;
-      }
-      if (res && (res.url || res.videoId)) {
-        const disp = it.title || res.title || prov.name;
-        if (mediaType === 'tv') {
-          res.title = epName ? `${disp} — S${s}:B${e} · ${epName}` : `${disp} — ${s}. Sezon ${e}. Bölüm`;
-          res.seriesTitle = it.seriesTitle || String(disp || '').split(' — ')[0].trim();
-        } else if (it.title) {
-          res.title = it.title;
-        }
-        res.poster = res.poster || it.poster || it.backdrop || '';
-        res.thumbnail = res.thumbnail || it.poster || it.backdrop || '';
-        res.backdrop = res.backdrop || it.backdrop || it.poster || '';
-        res.originalTitle = res.originalTitle || it.originalTitle || '';
-        res.tmdbId = res.tmdbId || rawTid || '';
-        res.imdbId = res.imdbId || it.imdbId || '';
-        res.origLang = res.origLang || it.origLang || '';
-        res.year = res.year || it.year || '';
-        res.mediaType = res.mediaType || mediaType;
-        if (mediaType === 'tv') {
-          const parsedResS = (res.season !== undefined && res.season !== null && res.season !== '' && typeof res.season !== 'boolean') ? Number(res.season) : NaN;
-          res.season = (Number.isFinite(parsedResS) && parsedResS >= 0) ? Math.floor(parsedResS) : s;
-          res.episode = res.episode || e;
-        }
-        res.catalogProvider = prov?.id || it.catalogProvider || it.provider || 'cinema';
-        if (it.streamUrl && !res.streamUrl) res.streamUrl = it.streamUrl;
-        _resolveMemCache.set(cacheKey, { ts: Date.now(), data: { ...res } });
-        if (opts?.applySavedResume !== false) {
-          const savedProg = findSavedProgress(
-            { tmdbId: rawTid || res.tmdbId, title: disp, originalTitle: res.originalTitle, seriesTitle: res.seriesTitle, mediaType },
-            mediaType === 'tv' ? s : null,
-            mediaType === 'tv' ? e : null
-          );
-          const savedSec = Number(savedProg?.currentTime ?? savedProg?.position ?? 0);
-          const savedPct = Number(savedProg?.percent || 0);
-          if (Number.isFinite(savedSec) && savedSec > 3 && savedPct < 96) {
-            const secFloor = Math.floor(savedSec);
-            res.currentTime = secFloor;
-            res.meshStatePosition = secFloor;
-          }
-        }
-        return res;
-      }
-      if (res?.error) lastErrMsg = String(res.error);
-      if (res?.ok === false && res?.error) break;
-    } catch (err) {
-      if (err.status === 401 || err.data?.authRequired) {
-        const targetProv = (provId === 'max' || it?.provider === 'max') ? (getProvider('max') || prov) : prov;
-        toast(err.data?.error || (targetProv?.id === 'max' ? 'Max içeriklerini izlemek için önce Max hesabınızı bağlamalısınız.' : `${targetProv?.name || 'Sağlayıcı'} oturumu gerekli.`));
-        if (targetProv) openProviderLoginModal(targetProv);
-        return null;
-      }
-      if (err.status === 404 || attempt === 1) {
-        if (!it.streamUrl && !opts?.silentErrors) {
-          toast(humanApiError(err, 'Bu bölüm şu an açılamadı, lütfen tekrar dene.'));
-          toastedErr = true;
-        }
-        break;
+  const applySavedResume = (resolved) => {
+    if (!resolved) return null;
+    const out = { ...resolved };
+    if (opts?.applySavedResume !== false) {
+      const disp = it.title || out.title || prov?.name || '';
+      const savedProg = findSavedProgress(
+        { tmdbId: rawTid || out.tmdbId, title: disp, originalTitle: out.originalTitle, seriesTitle: out.seriesTitle, mediaType },
+        mediaType === 'tv' ? s : null,
+        mediaType === 'tv' ? e : null
+      );
+      const savedSec = Number(savedProg?.currentTime ?? savedProg?.position ?? 0);
+      const savedPct = Number(savedProg?.percent || 0);
+      if (Number.isFinite(savedSec) && savedSec > 3 && savedPct < 96) {
+        const secFloor = Math.floor(savedSec);
+        out.currentTime = secFloor;
+        out.meshStatePosition = secFloor;
       }
     }
+    return out;
+  };
+  if (!opts?.forceRefresh && _resolveInflight.has(cacheKey)) {
+    const shared = await _resolveInflight.get(cacheKey);
+    return applySavedResume(shared);
   }
-  if (it.streamUrl && /^https?:\/\//i.test(String(it.streamUrl))) {
-    const isHls = /\.m3u8(\?|$)/i.test(String(it.streamUrl));
-    const disp = it.title || prov?.name || 'Sinema';
-    return {
-      provider: isHls ? 'hls' : 'direct',
-      catalogProvider: provId,
-      streamType: isHls ? 'hls' : 'mp4',
-      url: it.streamUrl,
-      streamUrl: it.streamUrl,
-      title: mediaType === 'tv'
-        ? (epName ? `${disp} — S${s}:B${e} · ${epName}` : `${disp} — ${s}. Sezon ${e}. Bölüm`)
-        : disp,
-      seriesTitle: mediaType === 'tv' ? (it.seriesTitle || String(disp || '').split(' — ')[0].trim()) : '',
+  const runResolve = (async () => {
+    const query = qs({
+      id: it.id || '',
+      provider: provId,
+      title: it.originalTitle || it.title || prov?.name || provId,
       originalTitle: it.originalTitle || '',
+      displayTitle: it.title || prov?.name || provId,
+      year: it.year || '',
       tmdbId: rawTid,
       imdbId: it.imdbId || '',
       origLang: it.origLang || '',
-      year: it.year || '',
-      poster: it.poster || it.backdrop || '/static/watchlivo-poster.svg',
-      backdrop: it.backdrop || it.poster || '/static/watchlivo-poster.svg',
+      aud: audPrefParam,
       mediaType,
+      poster: it.backdrop || it.poster || '',
+      sourceUrl: it.officialUrl || it.sourceUrl || '',
+      streamUrl: it.streamUrl || '',
       season: s,
       episode: e,
-    };
+      accountEmail: acct?.accountEmail || '',
+      authSatisfied: acct?.loginSatisfied ? '1' : '0',
+      profileName: acct?.profileName || '',
+    });
+    let lastErrMsg = '';
+    let toastedErr = false;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const qTry = attempt === 1 ? `${query}&refresh=1` : query;
+        const res = await api(`/api/rave/resolve-catalog?${qTry}`, { timeout: attempt === 0 ? 9500 : 7500 });
+        if (res?.authRequired || res?.status === 401) {
+          const targetProv = (provId === 'max' || it?.provider === 'max') ? (getProvider('max') || prov) : prov;
+          toast(res.error || (targetProv?.id === 'max' ? 'Max içeriklerini izlemek için önce Max hesabınızı bağlamalısınız.' : `${targetProv?.name || 'Sağlayıcı'} oturumu gerekli.`));
+          if (targetProv) openProviderLoginModal(targetProv);
+          return null;
+        }
+        if (res && (res.url || res.videoId)) {
+          const disp = it.title || res.title || prov.name;
+          if (mediaType === 'tv') {
+            res.title = epName ? `${disp} — S${s}:B${e} · ${epName}` : `${disp} — ${s}. Sezon ${e}. Bölüm`;
+            res.seriesTitle = it.seriesTitle || String(disp || '').split(' — ')[0].trim();
+          } else if (it.title) {
+            res.title = it.title;
+          }
+          res.poster = res.poster || it.poster || it.backdrop || '';
+          res.thumbnail = res.thumbnail || it.poster || it.backdrop || '';
+          res.backdrop = res.backdrop || it.backdrop || it.poster || '';
+          res.originalTitle = res.originalTitle || it.originalTitle || '';
+          res.tmdbId = res.tmdbId || rawTid || '';
+          res.imdbId = res.imdbId || it.imdbId || '';
+          res.origLang = res.origLang || it.origLang || '';
+          res.year = res.year || it.year || '';
+          res.mediaType = res.mediaType || mediaType;
+          if (mediaType === 'tv') {
+            const parsedResS = (res.season !== undefined && res.season !== null && res.season !== '' && typeof res.season !== 'boolean') ? Number(res.season) : NaN;
+            res.season = (Number.isFinite(parsedResS) && parsedResS >= 0) ? Math.floor(parsedResS) : s;
+            res.episode = res.episode || e;
+          }
+          res.catalogProvider = prov?.id || it.catalogProvider || it.provider || 'cinema';
+          if (it.streamUrl && !res.streamUrl) res.streamUrl = it.streamUrl;
+          _resolveMemCache.set(cacheKey, { ts: Date.now(), data: { ...res } });
+          return res;
+        }
+        if (res?.error) lastErrMsg = String(res.error);
+        if (res?.ok === false && res?.error) break;
+      } catch (err) {
+        if (err.status === 401 || err.data?.authRequired) {
+          const targetProv = (provId === 'max' || it?.provider === 'max') ? (getProvider('max') || prov) : prov;
+          toast(err.data?.error || (targetProv?.id === 'max' ? 'Max içeriklerini izlemek için önce Max hesabınızı bağlamalısınız.' : `${targetProv?.name || 'Sağlayıcı'} oturumu gerekli.`));
+          if (targetProv) openProviderLoginModal(targetProv);
+          return null;
+        }
+        if (err.status === 404 || attempt === 1) {
+          if (!it.streamUrl && !opts?.silentErrors) {
+            toast(humanApiError(err, 'Bu bölüm şu an açılamadı, lütfen tekrar dene.'));
+            toastedErr = true;
+          }
+          break;
+        }
+      }
+    }
+    if (it.streamUrl && /^https?:\/\//i.test(String(it.streamUrl))) {
+      const isHls = /\.m3u8(\?|$)/i.test(String(it.streamUrl));
+      const disp = it.title || prov?.name || 'Sinema';
+      return {
+        provider: isHls ? 'hls' : 'direct',
+        catalogProvider: provId,
+        streamType: isHls ? 'hls' : 'mp4',
+        url: it.streamUrl,
+        streamUrl: it.streamUrl,
+        title: mediaType === 'tv'
+          ? (epName ? `${disp} — S${s}:B${e} · ${epName}` : `${disp} — ${s}. Sezon ${e}. Bölüm`)
+          : disp,
+        seriesTitle: mediaType === 'tv' ? (it.seriesTitle || String(disp || '').split(' — ')[0].trim()) : '',
+        originalTitle: it.originalTitle || '',
+        tmdbId: rawTid,
+        imdbId: it.imdbId || '',
+        origLang: it.origLang || '',
+        year: it.year || '',
+        poster: it.poster || it.backdrop || '/static/watchlivo-poster.svg',
+        backdrop: it.backdrop || it.poster || '/static/watchlivo-poster.svg',
+        mediaType,
+        season: s,
+        episode: e,
+      };
+    }
+    if (!toastedErr) {
+      toast(lastErrMsg || 'Bu içerik şu an çözümlenemedi, lütfen tekrar dene.');
+    }
+    return null;
+  })();
+  if (!opts?.forceRefresh) _resolveInflight.set(cacheKey, runResolve);
+  try {
+    const resolved = await runResolve;
+    return applySavedResume(resolved);
+  } finally {
+    if (_resolveInflight.get(cacheKey) === runResolve) _resolveInflight.delete(cacheKey);
   }
-  if (!toastedErr) {
-    toast(lastErrMsg || 'Bu içerik şu an çözümlenemedi, lütfen tekrar dene.');
-  }
-  return null;
 }
 
 const spinner = () => h('div', { style: { display: 'flex', justifyContent: 'center', padding: '1.2em' } }, h('div', { class: 'spinner' }));
@@ -869,6 +889,7 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
             : proxyPosterUrl(it.poster || it.thumbnail || '', { ...it, mediaType: isTv ? 'tv' : 'movie' }),
           alt: it.title || '',
           loading: 'lazy',
+          decoding: 'async',
           onerror: (e) => {
             const el = e.currentTarget || e.target;
             if (isYt) {
@@ -881,7 +902,7 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
         }),
         it.sourceBadge
           ? h('span', { class: 'poster-source-pill' }, it.sourceBadge)
-          : (p?.logo ? h('span', { class: 'poster-prov-badge' }, h('img', { src: p.logo, alt: p.name })) : null),
+          : (p?.logo ? h('span', { class: 'poster-prov-badge' }, h('img', { src: p.logo, alt: p.name, loading: 'lazy', decoding: 'async' })) : null),
         favBtn),
       h('div', { class: 'pt' }, `${it.title}${it.year ? ` (${it.year})` : ''}`),
       h('div', { class: 'offers' },
@@ -1158,14 +1179,14 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
               class: 'cat-see-all',
               onclick: () => selectCategory(sh.id),
             }, `Tümünü Gör →`)),
-          h('div', { class: 'cat-shelf-row' }, ...list.slice(0, 24).map(makePoster))));
+          h('div', { class: 'cat-shelf-row' }, ...list.slice(0, 12).map(makePoster))));
     }
     const archiveTotal = Math.max(catalogTotals.totalAvailable || 0, currentItems.length);
     sections.push(
       h('section', { class: 'cat-section', 'data-shelf': 'full-archive' },
         h('div', { class: 'cat-sec-head' },
           h('h3', {}, archiveTotal > 0 ? `📚 Tüm ${p.name} Dizi ve Filmleri (${fmtCount(archiveTotal)} Arşiv)` : `📚 Tüm ${p.name} Dizi ve Filmleri`)),
-        h('div', { class: 'poster-grid', id: 'cat-archive-grid' }, ...currentItems.map(makePoster)),
+        h('div', { class: 'poster-grid', id: 'cat-archive-grid' }, ...currentItems.slice(0, 24).map(makePoster)),
         makeLoadMoreFooter()));
     contentArea.replaceChildren(...sections);
   };

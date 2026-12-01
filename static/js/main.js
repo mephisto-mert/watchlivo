@@ -1,13 +1,13 @@
 // Watchlivo entry: profile bootstrap + hash router (#/ home, #/mesh/:id) — Rave home ⇄ mesh navigation parity.
-import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261201_v244';
-import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261201_v244';
-import { renderHome, destroyHome } from './views/home.js?v=20261201_v244';
-import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261201_v244';
-import { api, humanApiError } from './api.js?v=20261201_v244';
-import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261201_v244';
+import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261202_v245';
+import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261202_v245';
+import { renderHome, destroyHome } from './views/home.js?v=20261202_v245';
+import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261202_v245';
+import { api, humanApiError } from './api.js?v=20261202_v245';
+import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261202_v245';
 
 const MODULE_VER = (() => {
-  try { return new URL(import.meta.url).searchParams.get('v') || '20261201_v244'; } catch (_) { return '20261201_v244'; }
+  try { return new URL(import.meta.url).searchParams.get('v') || '20261202_v245'; } catch (_) { return '20261202_v245'; }
 })();
 
 let _meshMod = null;
@@ -16,7 +16,7 @@ let _meshModPromise = null;
 function loadMeshModule() {
   if (_meshMod) return Promise.resolve(_meshMod);
   if (!_meshModPromise) {
-    _meshModPromise = import('./views/mesh.js?v=20261201_v244')
+    _meshModPromise = import('./views/mesh.js?v=20261202_v245')
       .then((mod) => {
         _meshMod = mod;
         return mod;
@@ -198,6 +198,7 @@ async function route() {
     document.body.classList.remove('mesh-minimized');
     closeNavPopups();
     if (current === 'home') destroyHome();
+    homeRoot?.replaceChildren?.();
     homeRoot.classList.add('hidden');
     meshRoot.classList.remove('hidden');
     const hasMeshDom = Boolean(meshRoot.querySelector('.mesh-layout'));
@@ -417,8 +418,21 @@ async function boot() {
     }
   });
   try {
+    const nowMs = Date.now();
+    const REJOIN_TTL_MS = 6 * 3600 * 1000;
     for (const k of Object.keys(localStorage)) {
-      if (k.startsWith('vortex_st_') || k.startsWith('vortex_room_')) localStorage.removeItem(k);
+      if (k.startsWith('vortex_st_') || k.startsWith('vortex_room_')) {
+        localStorage.removeItem(k);
+      } else if (k.startsWith('vortex_rejoin_')) {
+        try {
+          const snap = JSON.parse(localStorage.getItem(k) || 'null');
+          if (!snap || !Number.isFinite(Number(snap.ts)) || (nowMs - Number(snap.ts) >= REJOIN_TTL_MS)) {
+            localStorage.removeItem(k);
+          }
+        } catch (_) {
+          localStorage.removeItem(k);
+        }
+      }
     }
   } catch (e) { /* ignore */ }
   const sp = new URLSearchParams(location.search);
@@ -647,7 +661,8 @@ function initPresenceLifecycle() {
     }
   });
 
-  const markOffline = () => {
+  const markOffline = (ev) => {
+    if (ev?.persisted) return;
     const s = state.self;
     const uid = String(s?.uid || s?.id || '').trim();
     if (!uid) return;
@@ -672,7 +687,7 @@ function initRaveNotifications() {
     const hadSwController = Boolean(navigator.serviceWorker.controller);
     let swReloading = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!hadSwController || swReloading || /^#?\/mesh\//i.test(location.hash || '')) return;
+      if (!hadSwController || swReloading || /^#?\/mesh\//i.test(location.hash || '') || document.body.classList.contains('mesh-minimized') || state.mesh?.id) return;
       swReloading = true;
       window.location.reload();
     });
