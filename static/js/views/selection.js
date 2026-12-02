@@ -1,11 +1,11 @@
 // Rave Selection parity: provider grid + SuperSearch → provider selection view → onPick(media).
-import { h, icons, popup, toast, fill, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v247';
-import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsable } from '../providers.js?v=20261202_v247';
-import { api, qs, humanApiError } from '../api.js?v=20261202_v247';
-import { renderSearchKind, renderLinkKind, renderUploadKind, renderDesktopKind, renderCatalogKind, resolveCatalogItem, renderMusicKind, resolveMusicItem, renderDriveKind, renderRaveDjKind, openVizyonModal, openTvSeriesModal as openCatalogTvSeriesModal } from './selection-kinds.js?v=20261202_v247';
-import { fetchAccounts, getAccount, openProviderLoginModal, openNetflixLoginModal, renderSeriesPicker } from '../accounts.js?v=20261202_v247';
-import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261202_v247';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v247';
+import { h, icons, popup, toast, fill, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v248';
+import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsable } from '../providers.js?v=20261202_v248';
+import { api, qs, humanApiError } from '../api.js?v=20261202_v248';
+import { renderSearchKind, renderLinkKind, renderUploadKind, renderDesktopKind, renderCatalogKind, resolveCatalogItem, renderMusicKind, resolveMusicItem, renderDriveKind, renderRaveDjKind, openVizyonModal, openTvSeriesModal as openCatalogTvSeriesModal } from './selection-kinds.js?v=20261202_v248';
+import { fetchAccounts, getAccount, openProviderLoginModal, openNetflixLoginModal, renderSeriesPicker } from '../accounts.js?v=20261202_v248';
+import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261202_v248';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v248';
 import {
   state, subscribe, isCloudAuthenticated, syncCloudUserMedia,
   getWatchHistory, getContinueWatching, clearWatchHistory, removeWatchProgress, saveWatchProgress,
@@ -13,7 +13,7 @@ import {
   getMusicHistory, clearMusicHistory, getAccountStorageScope,
   getYtPrefs, isYtChannelFollowed, toggleYtChannelFollow, isYtVideoLiked, toggleYtVideoLike,
   dismissYtVideo, undoDismissYtVideo, blockYtChannel, fetchPersonalizedYtFeed, invalidateYtFeedCache,
-} from '../store.js?v=20261202_v247';
+} from '../store.js?v=20261202_v248';
 
 function checkProviderAuthGate(itemOrProv, defaultProv) {
   return true;
@@ -1011,7 +1011,7 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
           ? 'Vizyondaki Yeni Filmleri Gör veya Yeni Film / Dizi Ekle'
           : 'Vizyondaki Yeni Filmleri ve Yeni Bölümleri Gör',
         onclick: () => openVizyonModal(pickSafe),
-      }, (state.self && !state.self.isGuest && (state.self.isAdmin === true || state.self.role === 'admin')) ? '🍿 Vizyon & Yeni Ekle' : '🍿 Vizyon & Yeni Bölümler') : null,
+      }, (state.self && !state.self.isGuest && (state.self.isAdmin === true || state.self.role === 'admin')) ? 'Vizyon & Yeni Ekle' : 'Vizyon & Yeni Bölümler') : null,
       !compact ? h('button', {
         type: 'button',
         id: 'btn-trending-toggle',
@@ -1027,7 +1027,7 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
         id: 'btn-random-movie',
         class: 'provider-cat-pill random-pill',
         onclick: (e) => pickRandomMovie(e.currentTarget),
-      }, '🎲 Rastgele Film') : null);
+      }, 'Rastgele Film') : null);
     if (!root._catWheelBound) {
       root._catWheelBound = true;
       root.addEventListener('wheel', (e) => {
@@ -1059,7 +1059,7 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
 
     const trendingRail = !compact && showTrending && trendingItems.length ? h('div', { class: 'trending-strip' },
       h('div', { class: 'trending-strip-head' },
-        h('span', { class: 'trending-strip-title' }, '🔥 Arşivden Karışık Öneriler (Tek Tıkla Odaya Aç)'),
+        h('span', { class: 'trending-strip-title' }, 'Arşivden Öneriler'),
         h('div', { style: { display: 'flex', gap: '6px', alignItems: 'center' } },
           h('button', { type: 'button', class: 'btn sm', onclick: (e) => shuffleShowcaseUI(e.currentTarget) }, '🎲 Yenile & Karıştır'),
           h('button', { type: 'button', class: 'btn sm ghost', onclick: () => { showTrending = false; renderGrid(); } }, 'Kapat ×'))),
@@ -1100,7 +1100,7 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
     const historyRail = historyList.length ? h('section', { class: 'wl-continue-section', id: 'wl-continue-section' },
       h('div', { class: 'wl-continue-head' },
         h('div', { class: 'wl-continue-title-group' },
-          h('span', { class: 'wl-continue-heading' }, continueOnly.length ? '▶ Kaldığın Yerden Devam Et' : '🕒 Son İzlediklerim'),
+          h('span', { class: 'wl-continue-heading' }, continueOnly.length ? 'Kaldığın Yerden Devam Et' : 'Son İzlediklerim'),
           h('span', { class: 'wl-continue-cloud-pill' }, isCloudAuthenticated() ? '🔒 Bulut Senkron' : '📱 Cihaz Senkron')),
         h('div', { class: 'wl-continue-actions', style: { display: 'flex', gap: '6px', alignItems: 'center' } },
           h('button', {
@@ -1269,7 +1269,7 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
             type: 'button',
             class: 'btn sm ghost',
             onclick: () => openVizyonModal(pickSafe),
-          }, '🍿 Tüm Vizyon & Yeni Bölümler'))),
+          }, 'Tüm Vizyon & Yeni Bölümler'))),
       h('div', { class: 'wl-continue-strip' },
         ...latestEpsItems.slice(0, 14).map((epItem) => {
           const isMovie = epItem.mediaType === 'movie';
@@ -1501,7 +1501,7 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
                 provider = getProvider('cinema');
                 render();
               },
-            }, '🎬 Sinema+ Kataloğu Aç'),
+            }, 'Sinema+ Kataloğu Aç'),
             h('button', {
               type: 'button',
               id: 'btn-shuffle-hero',
@@ -1578,14 +1578,14 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
     const gridSection = h('div', { class: 'section-row rave-providers-section' },
       !compact ? h('div', { class: 'rave-providers-head' },
         h('div', { class: 'rave-providers-title-group' },
-          h('span', { class: 'rave-providers-title' }, '🎬 Yayın Platformları & Stüdyolar'),
+          h('span', { class: 'rave-providers-title' }, 'Yayın Platformları & Stüdyolar'),
           h('span', { class: 'rave-providers-badge' }, `${PROVIDERS.length} Platform · Film, Dizi & Anime`)),
         h('div', { class: 'rave-providers-actions' },
           h('button', {
             type: 'button',
             class: 'provider-head-btn primary',
             onclick: () => { provider = getProvider('cinema'); render(); },
-          }, '🍿 Sinema+ Ana Arşivi Aç'),
+          }, 'Sinema+ Ana Arşivi Aç'),
           catFilter === 'all' ? h('button', {
             type: 'button',
             id: 'provider-expand-btn',
@@ -1733,7 +1733,7 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
         class: 'provider-cat-pill random-pill',
         style: { marginLeft: 'auto' },
         onclick: (e) => pickRandomMovie(e.currentTarget),
-      }, '🎲 Rastgele Film') : null);
+      }, 'Rastgele Film') : null);
     const body = h('div', { class: 'sel-body' });
     root.replaceChildren(head, body);
     try { for (const sc of [root.closest('.panel-body'), root.closest('.home'), root.closest('.home-scroll'), document.scrollingElement, document.documentElement, document.body]) { if (sc) sc.scrollTop = 0; } window.scrollTo(0, 0); } catch (e) { /* ignore */ }

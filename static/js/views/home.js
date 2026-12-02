@@ -1,20 +1,21 @@
 // Home (Rave Home: NavBar · Selection (provider grid + SuperSearch) · Lobby sections).
-import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261202_v247';
+import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261202_v248';
 import {
   state, set, subscribe, getFriends, getWatchHistory,
   THEME_SCHEMAS, setUiPref, transitionTheme,
   syncCloudUserMedia, syncSocialState,
   getRecentRoomsKey,
-} from '../store.js?v=20261202_v247';
-import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v247';
-import { api } from '../api.js?v=20261202_v247';
-import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v247';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v247';
-import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261202_v247';
-import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261202_v247';
+} from '../store.js?v=20261202_v248';
+import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v248';
+import { api } from '../api.js?v=20261202_v248';
+import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v248';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v248';
+import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261202_v248';
+import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261202_v248';
 
 let refreshTimer = null;
 let homeDrawTimer = null;
+let heroRotateTimer = null;
 let unsubHomeStore = null;
 let activeSelection = null;
 let tubelightCleanups = [];
@@ -62,7 +63,7 @@ export function logo() {
       }
     },
   },
-    h('img', { src: '/static/watchlivo-logo.svg?v=20261202_v247', alt: 'Watchlivo', width: '28', height: '28' }),
+    h('img', { src: '/static/watchlivo-logo.svg?v=20261202_v248', alt: 'Watchlivo', width: '28', height: '28' }),
     h('span', { class: 'logo-wordmark' }, 'WATCHLIVO'));
 }
 
@@ -101,9 +102,9 @@ export function openCreateRoomModal(media = null, defaults = {}) {
 
   const privBtns = [];
   const privOpts = [
-    ['private', '🔒 Gizli Oda', 'Yalnızca kod & davet linki'],
-    ['friends', '👥 Arkadaşlar', 'Sadece onaylı arkadaşların'],
-    ['public', '🌐 Herkese Açık', 'Canlı odalar lobisinde görünür'],
+    ['private', 'Gizli Oda', 'Yalnızca kod & davet linki'],
+    ['friends', 'Arkadaşlar', 'Sadece onaylı arkadaşların'],
+    ['public', 'Herkese Açık', 'Canlı odalar lobisinde görünür'],
   ];
   const privSeg = h('div', { class: 'seg', id: 'wl-create-room-privacy' }, privOpts.map(([val, lbl, dsc]) => {
     const b = h('button', {
@@ -120,7 +121,7 @@ export function openCreateRoomModal(media = null, defaults = {}) {
   }));
 
   const content = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
-    cleanMedia?.title ? h('div', { class: 'dim', style: { fontSize: '.82rem' } }, `🎬 Seçilen içerik: ${cleanMedia.title}`) : null,
+    cleanMedia?.title ? h('div', { class: 'dim', style: { fontSize: '.82rem' } }, `Seçilen içerik: ${cleanMedia.title}`) : null,
     h('label', { for: 'wl-create-room-name', style: { fontSize: '.8rem', fontWeight: '700' } }, 'Oda Adı'),
     nameInp,
     h('label', { style: { fontSize: '.8rem', fontWeight: '700' } }, 'Oda Gizliliği'),
@@ -131,13 +132,13 @@ export function openCreateRoomModal(media = null, defaults = {}) {
   );
 
   return popup({
-    title: '🎬 Yeni İzleme Odası Oluştur',
+    title: 'Yeni İzleme Odası',
     kind: 'create-room',
     dismissable: true,
     content,
     options: [
       {
-        label: '🚀 Odayı Oluştur',
+        label: 'Odayı Oluştur',
         primary: true,
         onClick: async () => {
           errEl.style.display = 'none';
@@ -289,8 +290,8 @@ export function renderHome(app) {
         : (isConfGuest ? `${s.name} (Misafir) — Giriş Yap / Hesap Aç` : 'Watchlivo Giriş Yap / Misafir İzle'),
       uname: isMem ? s.name : (isConfGuest ? s.name : 'Giriş Yap / Misafir Gir'),
       utag: isMem
-        ? `✓ @${s.handle || 'uye'}`
-        : (isConfGuest ? '👤 Misafir · Hesap Aç' : '🔓 Kayıtsız İzle / Giriş'),
+        ? `@${s.handle || 'uye'}`
+        : (isConfGuest ? 'Misafir · Hesap Aç' : 'Kayıtsız İzle / Giriş'),
     };
   };
   const getSelfSig = (s) => JSON.stringify([
@@ -554,7 +555,7 @@ export function renderHome(app) {
             setTimeout(() => document.getElementById('btn-trending-toggle')?.click(), 30);
           }
         },
-      }, '🔥 Vitrin & Trendler'),
+      }, 'Trendler'),
       h('button', {
         type: 'button',
         class: 'dock-quick-btn random',
@@ -562,24 +563,24 @@ export function renderHome(app) {
           if (typeof selection.pickRandom === 'function') selection.pickRandom(e.currentTarget);
           else document.getElementById('btn-random-movie')?.click();
         },
-      }, '🎲 Rastgele Film'),
+      }, 'Rastgele Film'),
       h('button', {
         type: 'button',
         class: 'dock-quick-btn',
         onclick: () => openWatchHistoryModal('all', createRoomWithMedia),
-      }, '🕒 İzleme Geçmişim'),
+      }, 'İzleme Geçmişi'),
       h('button', {
         type: 'button',
         id: 'btn-dock-themes',
         class: 'dock-quick-btn theme-btn',
-        title: 'Sinema Temaları',
+        title: 'Görünüm Ayarları',
         onclick: () => openThemeModal(),
-      }, '🎨 Temalar'))
+      }, 'Görünüm'))
   );
   attachTubelight(dockEl, '.dock-btn', 'active');
 
   const themeStripEl = h('div', { class: 'wl-studio-theme-strip', id: 'wl-studio-theme-strip' },
-    h('span', { class: 'wl-theme-strip-label' }, '🎨 Tema:'),
+    h('span', { class: 'wl-theme-strip-label' }, 'Tema'),
     h('div', { class: 'wl-theme-strip-pills' },
       ...THEME_SCHEMAS.map((t) => h('button', {
         type: 'button',
@@ -593,7 +594,7 @@ export function renderHome(app) {
           if (parent) {
             parent.querySelectorAll('.wl-theme-pill').forEach((b) => b.classList.toggle('active', b.dataset.themePill === t.id));
           }
-          toast(`🎨 ${t.name} teması uygulandı!`);
+          toast(`${t.name} teması uygulandı`);
         },
       },
         h('span', { class: 'wl-theme-pill-dot', style: { background: t.accent } }),
@@ -602,7 +603,7 @@ export function renderHome(app) {
       type: 'button',
       class: 'wl-theme-strip-more',
       onclick: () => openThemeModal(),
-    }, '✨ Ambiyans'));
+    }, 'Tümü'));
 
   const friendsStripEl = renderHomeFriendsStrip(openRoom);
   try { document.title = 'Watchlivo — Birlikte Sinema, Dizi & Müzik Odaları'; } catch (_) {}
@@ -621,8 +622,106 @@ export function renderHome(app) {
     },
   });
 
+  const heroSectionEl = h('section', { class: 'wl-cinema-hero', id: 'wl-cinema-hero', style: { display: 'none' }, 'aria-label': 'Öne Çıkan Yapım' });
+  let heroItems = [];
+  let heroIdx = 0;
+  let heroPaused = false;
+  const toHeroBackdrop = (item) => {
+    const raw = String(item?.backdrop || item?.backdropUrl || item?.poster || item?.thumbnail || '').trim();
+    if (!raw) return '';
+    return raw.replace(/\/t\/p\/w(?:300|342|500|780)\//i, '/t/p/w1280/');
+  };
+  const renderHeroSlide = (idx) => {
+    if (!heroItems.length || !heroSectionEl.isConnected) return;
+    heroIdx = ((idx % heroItems.length) + heroItems.length) % heroItems.length;
+    const item = heroItems[heroIdx];
+    const bgUrl = toHeroBackdrop(item);
+    const isTv = item.mediaType === 'tv' || item.type === 'tv' || item.type === 'series' || String(item.id || '').includes('-tv-');
+    const ratingStr = Number(item.rating || item.voteAverage || 0) > 0 ? `IMDb ${Number(item.rating || item.voteAverage).toFixed(1)}` : '';
+    const yearStr = item.year || String(item.releaseDate || '').slice(0, 4) || '';
+    const metaParts = [yearStr, isTv ? 'Dizi' : 'Film', 'HD'].filter(Boolean);
+    const playSvg = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"/></svg>';
+
+    heroSectionEl.replaceChildren(
+      bgUrl ? h('img', { class: 'wl-cinema-hero-bg', src: bgUrl, alt: item.title || '', loading: 'eager', decoding: 'async' }) : null,
+      h('div', { class: 'wl-cinema-hero-scrim', 'aria-hidden': 'true' }),
+      h('div', { class: 'wl-cinema-hero-body' },
+        h('div', { class: 'wl-cinema-hero-eyebrow' },
+          h('span', { class: 'wl-cinema-hero-dot', 'aria-hidden': 'true' }),
+          h('span', {}, isTv ? 'ÖNE ÇIKAN DİZİ' : 'ÖNE ÇIKAN FİLM')),
+        h('h1', { class: 'wl-cinema-hero-title' }, item.title || 'Watchlivo Sinema'),
+        h('div', { class: 'wl-cinema-hero-meta' },
+          ratingStr ? h('span', { class: 'wl-cinema-hero-rating' }, ratingStr) : null,
+          h('span', {}, metaParts.join(' · '))),
+        item.overview ? h('p', { class: 'wl-cinema-hero-desc' }, item.overview) : null,
+        h('div', { class: 'wl-cinema-hero-actions' },
+          h('button', {
+            type: 'button',
+            class: 'wl-cinema-hero-cta',
+            onclick: () => {
+              if (typeof selection.openCatalogItem === 'function') {
+                selection.openCatalogItem(item);
+              } else {
+                const resolveQs = new URLSearchParams({
+                  id: String(item.id || ''),
+                  tmdbId: String(item.tmdbId || ''),
+                  title: String(item.title || ''),
+                  originalTitle: String(item.originalTitle || item.title || ''),
+                  year: String(yearStr || ''),
+                  mediaType: isTv ? 'tv' : 'movie',
+                  type: isTv ? 'tv' : 'movie',
+                  ...(isTv ? { season: '1', episode: '1' } : {}),
+                });
+                createRoomWithMedia({
+                  id: item.id,
+                  tmdbId: item.tmdbId,
+                  title: item.title,
+                  originalTitle: item.originalTitle || item.title,
+                  year: yearStr,
+                  mediaType: isTv ? 'tv' : 'movie',
+                  poster: item.poster || bgUrl,
+                  thumbnail: item.poster || bgUrl,
+                  url: `/api/rave/resolve-catalog?${resolveQs.toString()}`,
+                  provider: 'cinema',
+                });
+              }
+            },
+          }, h('span', { html: playSvg, style: { display: 'inline-flex' } }), 'Hemen İzle'),
+          h('button', {
+            type: 'button',
+            class: 'wl-cinema-hero-sec',
+            onclick: () => {
+              selection.setProvider(isTv ? 'series' : 'cinema');
+              homeScroll.scrollTo({ top: 0, behavior: 'smooth' });
+            },
+          }, 'Arşivi Keşfet'))),
+      heroItems.length > 1 ? h('div', { class: 'wl-cinema-hero-dots', role: 'tablist', 'aria-label': 'Öne Çıkan Slaytlar' },
+        ...heroItems.map((it, i) => h('button', {
+          type: 'button',
+          class: `wl-cinema-hero-dotbtn ${i === heroIdx ? 'active' : ''}`,
+          'aria-label': it.title || `Slayt ${i + 1}`,
+          'aria-selected': i === heroIdx ? 'true' : 'false',
+          onclick: () => renderHeroSlide(i),
+        }))) : null
+    );
+    heroSectionEl.style.display = 'flex';
+  };
+  heroSectionEl.addEventListener('mouseenter', () => { heroPaused = true; });
+  heroSectionEl.addEventListener('mouseleave', () => { heroPaused = false; });
+  api('/api/rave/catalog?provider=cinema&limit=12', { timeout: 9000 }).then((res) => {
+    const list = Array.isArray(res?.items) ? res.items : (Array.isArray(res?.results) ? res.results : []);
+    heroItems = list.filter((it) => it && it.title && (it.backdrop || it.backdropUrl || it.poster)).slice(0, 5);
+    if (!heroItems.length || !heroSectionEl.isConnected) return;
+    renderHeroSlide(0);
+    clearInterval(heroRotateTimer);
+    heroRotateTimer = setInterval(() => {
+      if (!heroPaused && heroSectionEl.isConnected && !document.hidden) renderHeroSlide(heroIdx + 1);
+    }, 8500);
+  }).catch(() => {});
+
   const glassWindow = h('div', { class: 'glass-main-window' },
     (!isNativeWatchlivoApp() && !isIosBrowser()) ? appBanner : null,
+    heroSectionEl,
     selection,
     friendsStripEl,
     h('div', { id: 'lobby-anchor', class: 'lobby-toolbar' },
@@ -749,6 +848,8 @@ export function destroyHome() {
   refreshTimer = null;
   clearTimeout(homeDrawTimer);
   homeDrawTimer = null;
+  clearInterval(heroRotateTimer);
+  heroRotateTimer = null;
   if (activeSelection && typeof activeSelection.destroy === 'function') {
     try { activeSelection.destroy(); } catch (_) {}
   }

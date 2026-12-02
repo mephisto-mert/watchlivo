@@ -1,12 +1,12 @@
 // Chat panel (Rave Chat/Message/ChatBar + onboarding chat cards: invite, quick search, select privacy).
-import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261202_v247';
-import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261202_v247';
-import { avatar } from '../profile.js?v=20261202_v247';
-import { api, qs, humanApiError } from '../api.js?v=20261202_v247';
-import { resolveMusicItem } from './selection-kinds.js?v=20261202_v247';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261202_v247';
-import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v247';
-import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v247';
+import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261202_v248';
+import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261202_v248';
+import { avatar } from '../profile.js?v=20261202_v248';
+import { api, qs, humanApiError } from '../api.js?v=20261202_v248';
+import { resolveMusicItem } from './selection-kinds.js?v=20261202_v248';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261202_v248';
+import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v248';
+import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v248';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
 const SOUNDBOARD = [
@@ -559,10 +559,10 @@ export function buildChat(ctx) {
     title: 'Kamera ve Ekran Paylaşımlarını Sahne / Izgara Görünümünde Aç',
     onclick: () => { ctx.voice?.toggleStageGrid?.(); syncVoiceUi(); },
   }, h('span', { class: 'd-btn-ico', html: icons.layoutGrid, style: { display: 'inline-flex', width: '12px', height: '12px', marginRight: '3px' } }), h('span', { class: 'd-btn-lbl' }, 'Sahne'));
-  const dMicPill = h('button', { type: 'button', class: 'discord-ctl-pill', id: 'btn-discord-mic', onclick: () => toggleMic() }, '🎙️ Mikrofon');
-  const dDeafPill = h('button', { type: 'button', class: 'discord-ctl-pill', id: 'btn-discord-deafen', onclick: () => toggleDeafen() }, '🎧 Ses Açık');
-  const dCamPill = h('button', { type: 'button', class: 'discord-ctl-pill', id: 'btn-discord-cam', onclick: () => toggleCam() }, '📷 Kamera');
-  const dScreenPill = h('button', { type: 'button', class: 'discord-ctl-pill', id: 'btn-discord-screen', onclick: () => toggleScreen() }, '🖥️ Ekran Yansıt');
+  const dMicPill = h('button', { type: 'button', class: 'discord-ctl-pill', id: 'btn-discord-mic', onclick: () => toggleMic() }, 'Mikrofon');
+  const dDeafPill = h('button', { type: 'button', class: 'discord-ctl-pill', id: 'btn-discord-deafen', onclick: () => toggleDeafen() }, 'Ses Açık');
+  const dCamPill = h('button', { type: 'button', class: 'discord-ctl-pill', id: 'btn-discord-cam', onclick: () => toggleCam() }, 'Kamera');
+  const dScreenPill = h('button', { type: 'button', class: 'discord-ctl-pill', id: 'btn-discord-screen', onclick: () => toggleScreen() }, 'Ekran Yansıt');
   const dStageMicPill = h('button', {
     type: 'button',
     class: 'discord-ctl-pill stage-mic-pill',
@@ -571,13 +571,13 @@ export function buildChat(ctx) {
       if (isLeader()) actions.toggleStageMode?.();
       else actions.raiseHand?.();
     },
-  }, '🎤 Sahne');
+  }, 'Sahne');
 
   const discordCallBar = h('div', { class: 'discord-call-bar', id: 'discord-call-bar' },
     h('div', { class: 'discord-call-head' },
       h('div', { class: 'discord-call-title' },
         h('span', { class: 'discord-live-dot' }),
-        h('span', { html: icons.audioWave, style: { display: 'inline-flex', width: '14px', height: '14px', color: '#27DCC8' } }),
+        h('span', { html: icons.audioWave, style: { display: 'inline-flex', width: '14px', height: '14px', color: 'var(--sc-ink-2)' } }),
         h('span', { class: 'd-title-txt' }, 'Ses Kanalı'),
         dCallStatusBadge),
       h('div', { class: 'discord-call-head-actions' }, dSwapBtn, dStripBtn, dStageBtn, dShareQuickBtn, dHeadMicBtn, dHeadCamBtn, dJoinBtn)),
