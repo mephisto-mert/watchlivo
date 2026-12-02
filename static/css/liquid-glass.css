@@ -1474,3 +1474,183 @@ button.btn.primary:hover {
     display: none !important;
   }
 }
+
+/* ==========================================================================
+   17. DRIBBBLE × MIROFISH HYBRID POLISH (v256)
+   Bato Editorial Dark · Ronas IT Streaming Rail · Discord × Apple TV+ Room
+   Strictly additive CSS-only polish — zero JS/DOM/mobile regressions
+   ========================================================================== */
+
+/* A. BATO EDITORIAL DARK — Cinematic Hero, Curated Headings & Poster Depth */
+@media (min-width: 961px) {
+  .wl-cinema-hero {
+    min-height: 404px !important;
+    border-radius: 20px !important;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+  }
+  .wl-cinema-hero-scrim {
+    background:
+      linear-gradient(90deg, rgba(4, 5, 15, 0.96) 0%, rgba(4, 5, 15, 0.76) 42%, rgba(4, 5, 15, 0.14) 100%),
+      linear-gradient(180deg, rgba(4, 5, 15, 0.08) 0%, rgba(4, 5, 15, 0.34) 56%, #04050f 100%) !important;
+  }
+  .wl-cinema-hero-body {
+    padding: 38px 40px 34px !important;
+    gap: 12px !important;
+  }
+  .wl-cinema-hero-title {
+    letter-spacing: -0.04em !important;
+    text-shadow: 0 4px 24px rgba(0, 0, 0, 0.55) !important;
+  }
+}
+
+.wl-cinema-hero-cta {
+  background: #fafafa !important;
+  color: #04050f !important;
+  border: 1px solid transparent !important;
+  border-radius: 10px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.015em !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38) !important;
+  transition: transform 0.18s var(--sc-ease), opacity 0.16s ease !important;
+}
+.wl-cinema-hero-cta:hover {
+  transform: translateY(-1px) !important;
+  opacity: 0.94 !important;
+}
+.wl-cinema-hero-sec {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: #fafafa !important;
+  border-radius: 10px !important;
+  transition: background 0.16s ease, border-color 0.16s ease !important;
+}
+.wl-cinema-hero-sec:hover {
+  background: rgba(255, 255, 255, 0.14) !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+}
+
+/* Editorial Section Headings with Subtle Cinema-Red Pip */
+.wl-continue-heading,
+.rave-providers-title,
+.lobby-sec-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700 !important;
+  letter-spacing: -0.028em !important;
+}
+.wl-continue-heading::before,
+.rave-providers-title::before,
+.lobby-sec-title::before {
+  content: "";
+  display: inline-block;
+  width: 3px;
+  height: 15px;
+  border-radius: 999px;
+  background: var(--sc-cinema-red);
+  flex-shrink: 0;
+}
+
+/* Bato Poster Cards — Specular Hover Edge & Cinema Focus */
+.poster.catalog-card:hover {
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
+}
+.poster.catalog-card:focus-visible {
+  outline: 2px solid var(--sc-cinema-red) !important;
+  outline-offset: 2px !important;
+}
+
+/* B. RONAS IT STREAMING WEB APP — Crisp Desktop Nav Rail & Command Search */
+@media (min-width: 961px) {
+  body:not(.in-room) .floating-dock {
+    background: rgba(10, 12, 22, 0.92) !important;
+    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+    border-radius: 16px !important;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+    padding: 7px 10px !important;
+  }
+  body:not(.in-room) .floating-dock .dock-btn {
+    border-radius: 10px !important;
+    font-weight: 600 !important;
+  }
+  body:not(.in-room) .floating-dock .dock-btn.active {
+    background: #fafafa !important;
+    color: #04050f !important;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28) !important;
+  }
+  body:not(.in-room) .floating-dock .dock-btn.active::after {
+    content: "";
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--sc-cinema-red);
+    margin-left: 2px;
+    flex-shrink: 0;
+  }
+}
+
+/* Command Search Bar — Neutral Obsidian Capsule (Kill Legacy Purple Glow) */
+.home-search {
+  background: rgba(13, 16, 29, 0.92) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  border-radius: 13px !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease !important;
+}
+.home-search:focus-within {
+  border-color: rgba(255, 255, 255, 0.28) !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 0 0 3px rgba(255, 255, 255, 0.07) !important;
+}
+
+/* Bento Provider Tiles — Ronas Modular Precision */
+.rave-home-provider-grid .provider-tile {
+  background: rgba(13, 16, 29, 0.84) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04) !important;
+  transition: transform 0.18s var(--sc-ease), border-color 0.16s ease, background 0.16s ease !important;
+}
+.rave-home-provider-grid .provider-tile:hover {
+  background: rgba(20, 24, 42, 0.94) !important;
+  border-color: rgba(255, 255, 255, 0.2) !important;
+  transform: translateY(-2px) !important;
+}
+
+/* C. DISCORD × APPLE TV+ — Pure Black Cinema Stage & Quiet Social Rail (0% Extra GPU) */
+#mesh-root .panel-video {
+  background: #000000 !important;
+  border: 1px solid rgba(255, 255, 255, 0.06) !important;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.72) !important;
+}
+#mesh-root .ctl-bar-row .ctl-action:not(#ctl-play) {
+  background: rgba(16, 18, 28, 0.84) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+}
+#mesh-root .ctl-bar-row .ctl-action:not(#ctl-play):hover {
+  background: rgba(32, 36, 52, 0.94) !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
+}
+#mesh-root .panel-chat {
+  background: #090b14 !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+}
+#mesh-root .discord-call-bar {
+  background: #101322 !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+}
+#mesh-root .discord-ctl-pill.speaking,
+#mesh-root .mic-btn.on.speaking,
+#mesh-root .speaking-pill {
+  box-shadow: 0 0 0 2px #22c55e, 0 0 0 4px rgba(34, 197, 94, 0.22) !important;
+  border-color: #22c55e !important;
+}
+#mesh-root .chatbar .chat-input {
+  background: #101322 !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+}
+#mesh-root .chatbar .chat-input:focus-within {
+  border-color: rgba(255, 255, 255, 0.26) !important;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.06) !important;
+}
