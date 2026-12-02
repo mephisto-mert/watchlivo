@@ -459,44 +459,67 @@ export function buildChat(ctx) {
     title: 'Sohbete GIF Ara ve Gönder',
     onclick: (e) => { e.stopPropagation(); toggleGif(); },
   }, h('span', { html: icons.gif, style: { display: 'inline-flex', width: '13px', height: '13px', marginRight: '3px' } }), 'GIF');
-  const compressGalleryImage = (file) => new Promise((resolve, reject) => {
-    const objUrl = URL.createObjectURL(file);
-    const img = new Image();
-    const render = (maxW, quality) => {
-      const natW = img.naturalWidth || img.width || 1;
-      const natH = img.naturalHeight || img.height || 1;
-      const scale = natW > maxW ? (maxW / natW) : 1;
-      const w = Math.max(1, Math.round(natW * scale));
-      const hPx = Math.max(1, Math.round(natH * scale));
+  const compressGalleryImage = async (file) => {
+    const encodeSource = (src, srcW, srcH, maxW, quality) => {
+      const scale = srcW > maxW ? (maxW / srcW) : 1;
+      const w = Math.max(1, Math.round(srcW * scale));
+      const hPx = Math.max(1, Math.round(srcH * scale));
       const cv = document.createElement('canvas');
       cv.width = w;
       cv.height = hPx;
-      const c2d = cv.getContext('2d');
-      if (!c2d) throw new Error('NO_CANVAS');
-      c2d.fillStyle = '#000000';
-      c2d.fillRect(0, 0, w, hPx);
-      c2d.drawImage(img, 0, 0, w, hPx);
-      return cv.toDataURL('image/jpeg', quality);
-    };
-    img.onload = () => {
       try {
-        let dataUrl = render(760, 0.78);
-        if (dataUrl.length > 210000) {
-          dataUrl = render(560, 0.60);
-        }
-        resolve(dataUrl);
-      } catch (err) {
-        reject(err);
+        const c2d = cv.getContext('2d');
+        if (!c2d) throw new Error('NO_CANVAS');
+        c2d.fillStyle = '#000000';
+        c2d.fillRect(0, 0, w, hPx);
+        c2d.drawImage(src, 0, 0, w, hPx);
+        return cv.toDataURL('image/jpeg', quality);
       } finally {
-        try { URL.revokeObjectURL(objUrl); } catch (_) {}
+        cv.width = 0;
+        cv.height = 0;
       }
     };
-    img.onerror = () => {
-      try { URL.revokeObjectURL(objUrl); } catch (_) {}
-      reject(new Error('IMG_LOAD_FAILED'));
-    };
-    img.src = objUrl;
-  });
+    // Low-RAM native C++ downscale first (prevents Android Chrome OOM tab kill on 12-48MP camera photos)
+    if (typeof createImageBitmap === 'function') {
+      let bmp = null;
+      try {
+        bmp = await createImageBitmap(file, { resizeWidth: 760, resizeQuality: 'medium' });
+        let dataUrl = encodeSource(bmp, bmp.width || 1, bmp.height || 1, 760, 0.76);
+        if (dataUrl.length > 210000) {
+          dataUrl = encodeSource(bmp, bmp.width || 1, bmp.height || 1, 560, 0.58);
+        }
+        return dataUrl;
+      } catch (_) {
+        // Fallback below if browser rejects resizeWidth option
+      } finally {
+        try { bmp?.close?.(); } catch (_) {}
+      }
+    }
+    return await new Promise((resolve, reject) => {
+      const objUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const natW = img.naturalWidth || img.width || 1;
+          const natH = img.naturalHeight || img.height || 1;
+          let dataUrl = encodeSource(img, natW, natH, 760, 0.76);
+          if (dataUrl.length > 210000) {
+            dataUrl = encodeSource(img, natW, natH, 560, 0.58);
+          }
+          resolve(dataUrl);
+        } catch (err) {
+          reject(err);
+        } finally {
+          try { URL.revokeObjectURL(objUrl); } catch (_) {}
+        }
+      };
+      img.onerror = () => {
+        try { URL.revokeObjectURL(objUrl); } catch (_) {}
+        reject(new Error('IMG_LOAD_FAILED'));
+      };
+      img.src = objUrl;
+    });
+  };
   const photoFileInput = h('input', {
     type: 'file',
     accept: 'image/*',

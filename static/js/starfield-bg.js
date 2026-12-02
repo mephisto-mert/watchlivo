@@ -25,12 +25,12 @@
       return { count: 115, fps: 30, dprMax: 1, parallax: false };
     }
     if (isPhone) {
-      return { count: lowHw ? 65 : 90, fps: 30, dprMax: 1.5, parallax: false };
+      return { count: lowHw ? 44 : 58, fps: 24, dprMax: 1, parallax: false, deferMs: 650 };
     }
     if (isTablet) {
-      return { count: lowHw ? 95 : 140, fps: 45, dprMax: 1.5, parallax: false };
+      return { count: lowHw ? 80 : 120, fps: 36, dprMax: 1.25, parallax: false, deferMs: 250 };
     }
-    return { count: lowHw ? 140 : 230, fps: 60, dprMax: 2, parallax: !reducedMotion };
+    return { count: lowHw ? 140 : 210, fps: 60, dprMax: 2, parallax: !reducedMotion, deferMs: 0 };
   }
 
   let profile = detectProfile();
@@ -172,9 +172,17 @@
   document.addEventListener('ended', syncPauseState, true);
   setInterval(syncPauseState, 1500);
 
-  resize();
-  if (!reducedMotion) {
-    syncPauseState();
-    if (!paused) rafId = requestAnimationFrame(loop);
+  const startEngine = () => {
+    resize();
+    if (!reducedMotion) {
+      syncPauseState();
+      if (!paused) rafId = requestAnimationFrame(loop);
+    }
+  };
+  // On phones, defer starfield boot so room UI & video always load first with zero CPU contention
+  if (profile.deferMs > 0) {
+    setTimeout(startEngine, profile.deferMs);
+  } else {
+    startEngine();
   }
 })();

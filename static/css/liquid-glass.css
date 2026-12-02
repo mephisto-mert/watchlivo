@@ -1897,11 +1897,14 @@ button.btn.primary:hover {
   border-color: rgba(255, 255, 255, 0.24) !important;
 }
 #mesh-root .panel-chat {
-  background: rgba(9, 11, 20, 0.72) !important;
+  background: rgba(6, 8, 16, 0.42) !important;
   border: 1px solid rgba(255, 255, 255, 0.09) !important;
 }
+#mesh-root .chat-list {
+  background: transparent !important;
+}
 #mesh-root .discord-call-bar {
-  background: rgba(16, 19, 34, 0.78) !important;
+  background: rgba(14, 17, 30, 0.62) !important;
   border: 1px solid rgba(255, 255, 255, 0.09) !important;
 }
 #mesh-root .discord-ctl-pill.speaking,
