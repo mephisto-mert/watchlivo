@@ -1,16 +1,16 @@
 // Provider selection views by kind (Rave YouTubeSelection / WebSelection / Catalog / upload).
-import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v249';
-import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261202_v249';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v249';
-import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261202_v249';
-import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261202_v249';
-import { profileSetup } from '../profile.js?v=20261202_v249';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v249';
+import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v250';
+import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261202_v250';
+import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v250';
+import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261202_v250';
+import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261202_v250';
+import { profileSetup } from '../profile.js?v=20261202_v250';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v250';
 import {
   getFavorites, isFavoriteMedia, toggleFavoriteMedia, getMusicHistory, saveMusicHistory, clearMusicHistory,
   getWatchHistory, clearWatchHistory, saveWatchProgress, findSavedProgress,
   getYtPrefs, recordYtSearchQuery, fetchPersonalizedYtFeed, subscribe, state,
-} from '../store.js?v=20261202_v249';
+} from '../store.js?v=20261202_v250';
 
 const _resolveMemCache = new Map();
 const _resolveInflight = new Map();
@@ -667,22 +667,22 @@ export function renderDesktopKind(p, body, pick) {
 }
 
 const CATALOG_CATEGORIES = [
-  { id: 'all', label: '✨ Tüm Katalog' },
-  { id: 'vizyon', label: '🍿 Vizyondakiler & Yeni (2026)' },
-  { id: 'tr', label: '🇹🇷 Yerli Dizi & Film' },
-  { id: 'series', label: '📺 Tüm Diziler' },
-  { id: 'movies', label: '🎬 Tüm Filmler' },
-  { id: 'anime', label: '⛩️ Anime (Animetrix / Fansub)' },
-  { id: 'dublaj', label: '🇹🇷 Türkçe Dublaj 4K' },
-  { id: 'trend', label: '🔥 Trend & Top 20' },
-  { id: 'action', label: '⚔️ Aksiyon & Macera' },
-  { id: 'scifi', label: '🚀 Bilim Kurgu & Fantastik' },
-  { id: 'drama', label: '🎭 Dram & Suç' },
-  { id: 'comedy', label: '😂 Komedi & Romantik' },
-  { id: 'horror', label: '👻 Korku & Gerilim' },
-  { id: 'animation', label: '🎨 Animasyon & Aile' },
-  { id: 'doc', label: '🌍 Belgesel & Tarih' },
-  { id: 'favs', label: '❤️ Favorilerim' },
+  { id: 'all', label: 'Tüm Katalog' },
+  { id: 'vizyon', label: 'Vizyondakiler & Yeni' },
+  { id: 'tr', label: 'Yerli Dizi & Film' },
+  { id: 'series', label: 'Tüm Diziler' },
+  { id: 'movies', label: 'Tüm Filmler' },
+  { id: 'anime', label: 'Anime' },
+  { id: 'dublaj', label: 'Türkçe Dublaj' },
+  { id: 'trend', label: 'Trend & Top 20' },
+  { id: 'action', label: 'Aksiyon & Macera' },
+  { id: 'scifi', label: 'Bilim Kurgu & Fantastik' },
+  { id: 'drama', label: 'Dram & Suç' },
+  { id: 'comedy', label: 'Komedi & Romantik' },
+  { id: 'horror', label: 'Korku & Gerilim' },
+  { id: 'animation', label: 'Animasyon & Aile' },
+  { id: 'doc', label: 'Belgesel & Tarih' },
+  { id: 'favs', label: 'Favorilerim' },
 ];
 
 function fmtCount(n) {
@@ -1142,20 +1142,20 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
     }
 
     const shelves = [
-      { id: 'vizyon', title: '🍿 Vizyondakiler & Yeni Eklenenler (2026)' },
-      { id: 'trend', title: `🔥 ${p.name} Trend & Top 20` },
-      { id: 'tr', title: '🇹🇷 Yerli Dizi & Film' },
-      { id: 'anime', title: '⛩️ Anime' },
-      { id: 'dublaj', title: '🎙️ Türkçe Dublaj' },
-      { id: 'series', title: `📺 Popüler ${p.name} Dizileri` },
-      { id: 'movies', title: `🎬 Gişe & Popüler Filmler` },
-      { id: 'action', title: '⚔️ Aksiyon & Macera' },
-      { id: 'scifi', title: '🚀 Bilim Kurgu & Fantastik' },
-      { id: 'drama', title: '🎭 Dram & Suç' },
-      { id: 'comedy', title: '😂 Komedi & Romantik' },
-      { id: 'horror', title: '👻 Korku & Gerilim' },
-      { id: 'animation', title: '🎨 Animasyon & Aile' },
-      { id: 'doc', title: '🌍 Belgesel & Tarih' },
+      { id: 'vizyon', title: 'Vizyondakiler & Yeni Eklenenler' },
+      { id: 'trend', title: `${p.name} Trend & Top 20` },
+      { id: 'tr', title: 'Yerli Dizi & Film' },
+      { id: 'anime', title: 'Anime' },
+      { id: 'dublaj', title: 'Türkçe Dublaj' },
+      { id: 'series', title: `Popüler ${p.name} Dizileri` },
+      { id: 'movies', title: 'Gişe & Popüler Filmler' },
+      { id: 'action', title: 'Aksiyon & Macera' },
+      { id: 'scifi', title: 'Bilim Kurgu & Fantastik' },
+      { id: 'drama', title: 'Dram & Suç' },
+      { id: 'comedy', title: 'Komedi & Romantik' },
+      { id: 'horror', title: 'Korku & Gerilim' },
+      { id: 'animation', title: 'Animasyon & Aile' },
+      { id: 'doc', title: 'Belgesel & Tarih' },
     ];
     const sections = [];
     const shownFirstInShelf = new Set();

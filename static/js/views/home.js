@@ -1,17 +1,17 @@
 // Home (Rave Home: NavBar · Selection (provider grid + SuperSearch) · Lobby sections).
-import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261202_v249';
+import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261202_v250';
 import {
   state, set, subscribe, getFriends, getWatchHistory,
   THEME_SCHEMAS, setUiPref, transitionTheme,
   syncCloudUserMedia, syncSocialState,
   getRecentRoomsKey,
-} from '../store.js?v=20261202_v249';
-import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v249';
-import { api } from '../api.js?v=20261202_v249';
-import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v249';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v249';
-import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261202_v249';
-import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261202_v249';
+} from '../store.js?v=20261202_v250';
+import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v250';
+import { api } from '../api.js?v=20261202_v250';
+import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v250';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v250';
+import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261202_v250';
+import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261202_v250';
 
 let refreshTimer = null;
 let homeDrawTimer = null;
@@ -63,7 +63,7 @@ export function logo() {
       }
     },
   },
-    h('img', { src: '/static/watchlivo-logo.svg?v=20261202_v249', alt: 'Watchlivo', width: '28', height: '28' }),
+    h('img', { src: '/static/watchlivo-logo.svg?v=20261202_v250', alt: 'Watchlivo', width: '28', height: '28' }),
     h('span', { class: 'logo-wordmark' }, 'WATCHLIVO'));
 }
 
@@ -728,14 +728,24 @@ export function renderHome(app) {
   };
   heroSectionEl.addEventListener('mouseenter', () => { heroPaused = true; });
   heroSectionEl.addEventListener('mouseleave', () => { heroPaused = false; });
-  api('/api/rave/catalog?provider=movies&limit=24', { timeout: 9000 }).then((res) => {
+  api('/api/rave/catalog?provider=movies&limit=40', { timeout: 9000 }).then((res) => {
     const list = Array.isArray(res?.items) ? res.items : (Array.isArray(res?.results) ? res.results : []);
     const isTmdbVisual = (it) => {
       const img = String(it?.backdrop || it?.backdropUrl || it?.poster || '');
       return Boolean(it && it.title && it.tmdbId && /image\.tmdb\.org/i.test(img));
     };
-    const withOverview = list.filter((it) => isTmdbVisual(it) && (it.overview || it.description));
-    heroItems = (withOverview.length >= 3 ? withOverview : list.filter(isTmdbVisual)).slice(0, 5);
+    const isProvenHit = (it) => {
+      const yr = Number(it?.year || String(it?.releaseDate || '').slice(0, 4) || 0);
+      const vc = Number(it?.voteCount || 0);
+      const isFhdStub = String(it?.id || '').startsWith('fhd-');
+      return isTmdbVisual(it) && !isFhdStub && (vc >= 300 || (yr >= 2005 && yr <= 2025));
+    };
+    const pool = list.filter(isProvenHit);
+    const ranked = (pool.length >= 3 ? pool : list.filter(isTmdbVisual))
+      .sort((a, b) => (Boolean(b.overview || b.description) - Boolean(a.overview || a.description))
+        || (Number(b.voteCount || 0) - Number(a.voteCount || 0))
+        || (Number(b.rating || b.voteAverage || 0) - Number(a.rating || a.voteAverage || 0)));
+    heroItems = ranked.slice(0, 5);
     if (!heroItems.length || !heroSectionEl.isConnected) return;
     renderHeroSlide(0);
     clearInterval(heroRotateTimer);
