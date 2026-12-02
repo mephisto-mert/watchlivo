@@ -1,11 +1,11 @@
 // Rave Selection parity: provider grid + SuperSearch → provider selection view → onPick(media).
-import { h, icons, popup, toast, fill, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v248';
-import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsable } from '../providers.js?v=20261202_v248';
-import { api, qs, humanApiError } from '../api.js?v=20261202_v248';
-import { renderSearchKind, renderLinkKind, renderUploadKind, renderDesktopKind, renderCatalogKind, resolveCatalogItem, renderMusicKind, resolveMusicItem, renderDriveKind, renderRaveDjKind, openVizyonModal, openTvSeriesModal as openCatalogTvSeriesModal } from './selection-kinds.js?v=20261202_v248';
-import { fetchAccounts, getAccount, openProviderLoginModal, openNetflixLoginModal, renderSeriesPicker } from '../accounts.js?v=20261202_v248';
-import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261202_v248';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v248';
+import { h, icons, popup, toast, fill, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v249';
+import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsable } from '../providers.js?v=20261202_v249';
+import { api, qs, humanApiError } from '../api.js?v=20261202_v249';
+import { renderSearchKind, renderLinkKind, renderUploadKind, renderDesktopKind, renderCatalogKind, resolveCatalogItem, renderMusicKind, resolveMusicItem, renderDriveKind, renderRaveDjKind, openVizyonModal, openTvSeriesModal as openCatalogTvSeriesModal } from './selection-kinds.js?v=20261202_v249';
+import { fetchAccounts, getAccount, openProviderLoginModal, openNetflixLoginModal, renderSeriesPicker } from '../accounts.js?v=20261202_v249';
+import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261202_v249';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v249';
 import {
   state, subscribe, isCloudAuthenticated, syncCloudUserMedia,
   getWatchHistory, getContinueWatching, clearWatchHistory, removeWatchProgress, saveWatchProgress,
@@ -13,7 +13,7 @@ import {
   getMusicHistory, clearMusicHistory, getAccountStorageScope,
   getYtPrefs, isYtChannelFollowed, toggleYtChannelFollow, isYtVideoLiked, toggleYtVideoLike,
   dismissYtVideo, undoDismissYtVideo, blockYtChannel, fetchPersonalizedYtFeed, invalidateYtFeedCache,
-} from '../store.js?v=20261202_v248';
+} from '../store.js?v=20261202_v249';
 
 function checkProviderAuthGate(itemOrProv, defaultProv) {
   return true;
@@ -1262,7 +1262,7 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
     const latestEpsRail = (!compact && !state.mesh && latestEpsItems.length) ? h('section', { class: 'wl-continue-section wl-latest-eps-section', id: 'wl-latest-eps-section' },
       h('div', { class: 'wl-continue-head' },
         h('div', { class: 'wl-continue-title-group' },
-          h('span', { class: 'wl-continue-heading' }, '🆕 Vizyondaki Yeni Filmler & Son Bölümler'),
+          h('span', { class: 'wl-continue-heading' }, 'Vizyondaki Yeni Filmler & Son Bölümler'),
           h('span', { class: 'wl-continue-cloud-pill' }, '⚡ Canlı Otomatik Takip')),
         h('div', { class: 'wl-continue-actions', style: { display: 'flex', gap: '6px', alignItems: 'center' } },
           h('button', {

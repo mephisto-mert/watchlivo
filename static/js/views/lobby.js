@@ -1,13 +1,13 @@
 // Lobby (Rave Lobby + MeshThumbFC): sectioned grid of live rooms + 7/24 cinema + Friends & Nearby.
-import { h, icons, popup, toast, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v248';
-import { avatar, openDmModal } from '../profile.js?v=20261202_v248';
-import { getProvider } from '../providers.js?v=20261202_v248';
-import { api, qs } from '../api.js?v=20261202_v248';
+import { h, icons, popup, toast, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v249';
+import { avatar, openDmModal } from '../profile.js?v=20261202_v249';
+import { getProvider } from '../providers.js?v=20261202_v249';
+import { api, qs } from '../api.js?v=20261202_v249';
 import {
   state, set, getFriends, isFriend, getRecentRoomsKey, getRoomSnapshotsKey,
   syncSocialState, searchUsersServer, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
-} from '../store.js?v=20261202_v248';
-import { expectedPosition } from '../sync.js?v=20261202_v248';
+} from '../store.js?v=20261202_v249';
+import { expectedPosition } from '../sync.js?v=20261202_v249';
 
 const LIVE_BRANDS = {
   'tv-trt1':        { label: 'TRT 1',        sub: 'ULUSAL · DİZİ & MAÇ',    c1: '#e11d48', c2: '#4c0519' },
@@ -846,10 +846,10 @@ export function renderLobbySections(container, rooms, onOpen, { filter = 'all', 
   const isTvRoom = (r) => Boolean(r.curated && r.media?.live && !r.media?.isMusic && LIVE_BRANDS[r.id]);
   const isRadioRoom = (r) => Boolean(r.curated && r.media?.live && r.media?.isMusic && LIVE_BRANDS[r.id]);
   const sections = [
-    { key: 'public', title: '🌐 Herkese Açık Odalar', list: publicRooms, empty: q ? 'Bu arama ölçütleriyle bir oda bulamadık' : 'Şu anda herkese açık oda yok — "+ Oda Oluştur" ile hemen ilk odayı başlat!' },
-    { key: 'friends', title: '👥 Arkadaş Odaları', list: friendRooms, empty: 'Henüz aktif bir arkadaş odası yok. "+ Arkadaş Ekle" butonuyla arkadaşlarını ekleyebilirsin.' },
-    { key: 'tv', title: '📺 Canlı TV Kanalları · 7/24', list: sortByBrandOrder(visible.filter(isTvRoom)) },
-    { key: 'radio', title: '📻 Canlı Radyolar · 7/24', list: sortByBrandOrder(visible.filter(isRadioRoom)) },
+    { key: 'public', title: 'Herkese Açık Odalar', list: publicRooms, empty: q ? 'Bu arama ölçütleriyle bir oda bulamadık' : 'Şu anda herkese açık oda yok — "Oda Oluştur" ile hemen ilk odayı başlat!' },
+    { key: 'friends', title: 'Arkadaş Odaları', list: friendRooms, empty: 'Henüz aktif bir arkadaş odası yok. "Arkadaş Ekle" butonuyla arkadaşlarını ekleyebilirsin.' },
+    { key: 'tv', title: 'Canlı TV Kanalları · 7/24', list: sortByBrandOrder(visible.filter(isTvRoom)) },
+    { key: 'radio', title: 'Canlı Radyolar · 7/24', list: sortByBrandOrder(visible.filter(isRadioRoom)) },
   ].filter((s) => filter === 'all' || s.key === filter || ((filter === 'public' || filter === 'tv') && (s.key === 'tv' || s.key === 'radio')));
 
   const layoutSig = `${filter}|${q}|${friends.map((f) => f.name).join(',')}|${sections.map((s) => `${s.key}:${s.list.map((r) => `${r.id}:${r.privacy}:${r.media?.title || r.name}`).join(',')}`).join(';')}`;

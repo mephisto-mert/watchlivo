@@ -461,13 +461,30 @@ header.navbar.top-nav-capsule {
   letter-spacing: 0.05em !important;
   font-size: 0.64rem !important;
 }
-.wl-banner-apk-btn {
+.wl-banner-apk-btn,
+.top-nav-capsule .wl-btn-apk {
+  background: var(--sc-surface-2) !important;
+  color: var(--sc-ink) !important;
+  border: 1px solid var(--sc-border-hover) !important;
+  border-radius: 9px !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+  box-shadow: none !important;
+}
+.wl-banner-apk-btn:hover,
+.top-nav-capsule .wl-btn-apk:hover {
+  background: var(--sc-surface-3) !important;
+  border-color: var(--sc-border-strong) !important;
+}
+/* Prevent corner badge overlap inside narrow Watch Room media search drawer */
+#mesh-root .provider-tile .provider-corner-tag {
+  display: none !important;
+}
+#mesh-root .catalog-card .btn,
+.wl-preview-cta {
   background: var(--sc-ink) !important;
   color: var(--sc-bg) !important;
   border: none !important;
-  border-radius: 8px !important;
-  font-weight: 600 !important;
-  text-decoration: none !important;
   box-shadow: none !important;
 }
 

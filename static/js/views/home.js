@@ -1,17 +1,17 @@
 // Home (Rave Home: NavBar · Selection (provider grid + SuperSearch) · Lobby sections).
-import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261202_v248';
+import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261202_v249';
 import {
   state, set, subscribe, getFriends, getWatchHistory,
   THEME_SCHEMAS, setUiPref, transitionTheme,
   syncCloudUserMedia, syncSocialState,
   getRecentRoomsKey,
-} from '../store.js?v=20261202_v248';
-import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v248';
-import { api } from '../api.js?v=20261202_v248';
-import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v248';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v248';
-import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261202_v248';
-import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261202_v248';
+} from '../store.js?v=20261202_v249';
+import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v249';
+import { api } from '../api.js?v=20261202_v249';
+import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v249';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v249';
+import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261202_v249';
+import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261202_v249';
 
 let refreshTimer = null;
 let homeDrawTimer = null;
@@ -63,7 +63,7 @@ export function logo() {
       }
     },
   },
-    h('img', { src: '/static/watchlivo-logo.svg?v=20261202_v248', alt: 'Watchlivo', width: '28', height: '28' }),
+    h('img', { src: '/static/watchlivo-logo.svg?v=20261202_v249', alt: 'Watchlivo', width: '28', height: '28' }),
     h('span', { class: 'logo-wordmark' }, 'WATCHLIVO'));
 }
 
@@ -642,8 +642,28 @@ export function renderHome(app) {
     const metaParts = [yearStr, isTv ? 'Dizi' : 'Film', 'HD'].filter(Boolean);
     const playSvg = '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M8 5.14v14l11-7-11-7z"/></svg>';
 
+    const fallbackDesc = isTv
+      ? 'Arkadaşlarınla aynı anda, tek kare gecikmesiz Türkçe altyazı ve dublaj seçenekleriyle birlikte izle.'
+      : 'Yüksek çözünürlüklü görüntü ve anlık senkronizasyonla özel sinema odanda arkadaşlarınla birlikte izle.';
+    const heroImg = bgUrl ? h('img', {
+      class: 'wl-cinema-hero-bg',
+      src: bgUrl,
+      alt: item.title || '',
+      loading: 'eager',
+      decoding: 'async',
+      onerror: (e) => {
+        const p = String(item?.poster || '').trim();
+        if (p && e.currentTarget.src !== p && !e.currentTarget.dataset.fbTried) {
+          e.currentTarget.dataset.fbTried = '1';
+          e.currentTarget.src = p;
+        } else {
+          e.currentTarget.style.display = 'none';
+        }
+      },
+    }) : null;
+
     heroSectionEl.replaceChildren(
-      bgUrl ? h('img', { class: 'wl-cinema-hero-bg', src: bgUrl, alt: item.title || '', loading: 'eager', decoding: 'async' }) : null,
+      heroImg,
       h('div', { class: 'wl-cinema-hero-scrim', 'aria-hidden': 'true' }),
       h('div', { class: 'wl-cinema-hero-body' },
         h('div', { class: 'wl-cinema-hero-eyebrow' },
@@ -653,7 +673,7 @@ export function renderHome(app) {
         h('div', { class: 'wl-cinema-hero-meta' },
           ratingStr ? h('span', { class: 'wl-cinema-hero-rating' }, ratingStr) : null,
           h('span', {}, metaParts.join(' · '))),
-        item.overview ? h('p', { class: 'wl-cinema-hero-desc' }, item.overview) : null,
+        h('p', { class: 'wl-cinema-hero-desc' }, item.overview || item.description || fallbackDesc),
         h('div', { class: 'wl-cinema-hero-actions' },
           h('button', {
             type: 'button',
@@ -708,9 +728,14 @@ export function renderHome(app) {
   };
   heroSectionEl.addEventListener('mouseenter', () => { heroPaused = true; });
   heroSectionEl.addEventListener('mouseleave', () => { heroPaused = false; });
-  api('/api/rave/catalog?provider=cinema&limit=12', { timeout: 9000 }).then((res) => {
+  api('/api/rave/catalog?provider=movies&limit=24', { timeout: 9000 }).then((res) => {
     const list = Array.isArray(res?.items) ? res.items : (Array.isArray(res?.results) ? res.results : []);
-    heroItems = list.filter((it) => it && it.title && (it.backdrop || it.backdropUrl || it.poster)).slice(0, 5);
+    const isTmdbVisual = (it) => {
+      const img = String(it?.backdrop || it?.backdropUrl || it?.poster || '');
+      return Boolean(it && it.title && it.tmdbId && /image\.tmdb\.org/i.test(img));
+    };
+    const withOverview = list.filter((it) => isTmdbVisual(it) && (it.overview || it.description));
+    heroItems = (withOverview.length >= 3 ? withOverview : list.filter(isTmdbVisual)).slice(0, 5);
     if (!heroItems.length || !heroSectionEl.isConnected) return;
     renderHeroSlide(0);
     clearInterval(heroRotateTimer);
