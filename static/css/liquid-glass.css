@@ -1339,36 +1339,93 @@ button.btn.primary:hover {
   scrollbar-width: none !important;
 }
 
-/* Single-Row Invite URL + Copy Button */
+/* Single-Row Invite URL + Copy Button (.share-box in panels.js) */
+#mesh-root .share-box,
 #mesh-root .invite-row,
 #mesh-root .invite-link-row {
   display: flex !important;
+  flex-direction: row !important;
   flex-wrap: nowrap !important;
   align-items: center !important;
   gap: 8px !important;
 }
+#mesh-root .share-box input,
 #mesh-root .invite-row input,
 #mesh-root .invite-link-row input {
   min-width: 0 !important;
   flex: 1 1 auto !important;
+  width: auto !important;
+}
+#mesh-root .share-box .btn,
+#mesh-root .invite-row .btn {
+  flex: 0 0 auto !important;
+  width: auto !important;
+  min-width: 40px !important;
 }
 
-/* Mobile Watch Room Touch Ergonomics (<= 600px: >= 40px Tap Targets) */
+/* 7/24 Live TV Card Badge Containment (No HABERTÜRK / BELGESEL / CNBC-e Overflow) */
+.tv-card .tv-logo-box {
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  font-size: 0.62rem !important;
+  letter-spacing: -0.02em !important;
+  padding: 0 5px !important;
+}
+
+/* Cross-Device Mobile Refinement (360px Galaxy / 375px SE / 393px Pro / 430px Pro Max) */
 @media (max-width: 600px) {
+  /* Prevent Sinema+ search row from clipping Vizyon button off right edge on 360-430px */
+  .sel-search {
+    flex-wrap: nowrap !important;
+    overflow: hidden !important;
+  }
+  .sel-search input {
+    min-width: 0 !important;
+    flex: 1 1 auto !important;
+  }
+  .sel-search button[title*="Vizyon"] {
+    display: none !important;
+  }
+  /* Keep episode thumbnails clean on 118x66 mobile horizontal rows */
+  .episode-card .episode-thumb .episode-badge,
+  .episode-card .episode-thumb .episode-num,
+  .episode-card .episode-thumb .episode-ep-tag,
+  .episode-card .episode-thumb .wl-ep-badge {
+    display: none !important;
+  }
+  /* Balanced Watch Room top bar so title + lock icon never clip on 360-430px */
+  #mesh-root > .navbar {
+    gap: 4px !important;
+    padding: 0 6px !important;
+  }
   #mesh-root > .navbar .nav-icon.room-nav-pill {
-    min-width: 40px !important;
-    min-height: 40px !important;
+    min-width: 34px !important;
+    min-height: 36px !important;
+    padding: 0 7px !important;
+  }
+  #mesh-root > .navbar #btn-minimize,
+  #mesh-root > .navbar .nav-icon[title*="Küçült"] {
+    display: none !important;
   }
   #mesh-root #room-header-title {
     flex: 1 1 0% !important;
-    min-width: 0 !important;
+    min-width: 64px !important;
     max-width: none !important;
+  }
+  #mesh-root .room-brand-capsule {
+    min-width: 0 !important;
+    overflow: visible !important;
+  }
+  #mesh-root .ctl-bar-row {
+    gap: 4px !important;
+    padding: 0 8px !important;
   }
   #mesh-root .ctl-bar-row #ctl-play,
   #mesh-root .ctl-bar-row #ctl-fs,
   #mesh-root .ctl-bar-row #ctl-gear {
-    min-width: 40px !important;
-    min-height: 40px !important;
+    min-width: 36px !important;
+    min-height: 36px !important;
   }
   #mesh-root .timeline {
     min-height: 36px !important;
@@ -1377,6 +1434,26 @@ button.btn.primary:hover {
   }
 }
 @media (max-height: 500px) and (orientation: landscape) {
+  .wl-cinema-hero {
+    min-height: 205px !important;
+    margin: 2px 0 10px !important;
+  }
+  .wl-cinema-hero-body {
+    padding: 14px 18px !important;
+    gap: 6px !important;
+  }
+  .wl-cinema-hero-title {
+    font-size: 1.35rem !important;
+  }
+  .wl-cinema-hero-desc {
+    -webkit-line-clamp: 1 !important;
+    margin: 0 !important;
+  }
+  .wl-cinema-hero-cta,
+  .wl-cinema-hero-sec {
+    height: 34px !important;
+    font-size: 0.8rem !important;
+  }
   #mesh-root .reaction-bar {
     display: none !important;
   }

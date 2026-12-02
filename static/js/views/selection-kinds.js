@@ -1,16 +1,16 @@
 // Provider selection views by kind (Rave YouTubeSelection / WebSelection / Catalog / upload).
-import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v251';
-import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261202_v251';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v251';
-import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261202_v251';
-import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261202_v251';
-import { profileSetup } from '../profile.js?v=20261202_v251';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v251';
+import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v252';
+import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261202_v252';
+import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v252';
+import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261202_v252';
+import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261202_v252';
+import { profileSetup } from '../profile.js?v=20261202_v252';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v252';
 import {
   getFavorites, isFavoriteMedia, toggleFavoriteMedia, getMusicHistory, saveMusicHistory, clearMusicHistory,
   getWatchHistory, clearWatchHistory, saveWatchProgress, findSavedProgress,
   getYtPrefs, recordYtSearchQuery, fetchPersonalizedYtFeed, subscribe, state,
-} from '../store.js?v=20261202_v251';
+} from '../store.js?v=20261202_v252';
 
 const _resolveMemCache = new Map();
 const _resolveInflight = new Map();
@@ -1355,7 +1355,7 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
           currentItems = [newItem, ...currentItems];
           renderCategoryView();
         }),
-      }, isAdminUser ? '🍿 Vizyon & Yeni Ekle' : '🍿 Vizyon & Yeni Bölümler'),
+      }, isAdminUser ? 'Vizyon & Yeni Ekle' : 'Vizyon & Yeni Bölümler'),
       clearBtn),
     catBar,
     contentArea);

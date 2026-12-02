@@ -1,16 +1,16 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v251';
-import { api, qs as buildQs } from '../api.js?v=20261202_v251';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v251';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v251';
-import { getProvider } from '../providers.js?v=20261202_v251';
-import { expectedPosition } from '../sync.js?v=20261202_v251';
-import { thumbFor } from './lobby.js?v=20261202_v251';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v251';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v251';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v251';
-import { avatar } from '../profile.js?v=20261202_v251';
-import { unlockSfxAudio } from './chat.js?v=20261202_v251';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v252';
+import { api, qs as buildQs } from '../api.js?v=20261202_v252';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v252';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v252';
+import { getProvider } from '../providers.js?v=20261202_v252';
+import { expectedPosition } from '../sync.js?v=20261202_v252';
+import { thumbFor } from './lobby.js?v=20261202_v252';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v252';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v252';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v252';
+import { avatar } from '../profile.js?v=20261202_v252';
+import { unlockSfxAudio } from './chat.js?v=20261202_v252';
 
 const VIDEO_FILTERS = {
   normal: { label: '🎬 Standart (Orijinal)', css: 'none' },
@@ -3061,7 +3061,7 @@ export function buildControls(frame, ctx) {
             title: String(m.seriesTitle || m.originalTitle || m.title || '').replace(/\s*[—–-]\s*\d+\.\s*Sezon.*$/i, '').trim(),
             mediaType: 'tv',
             season: String(sNum),
-            v: '20261202_v251',
+            v: '20261202_v252',
           });
           api(`/api/rave/seasons?${q.toString()}`, { timeout: 8000 })
             .then((inf) => {
