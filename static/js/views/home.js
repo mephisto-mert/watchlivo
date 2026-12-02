@@ -8,7 +8,7 @@ import {
 } from '../store.js?v=20261202_v255';
 import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v255';
 import { api } from '../api.js?v=20261202_v255';
-import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v258';
+import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v261';
 import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v255';
 import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261202_v255';
 import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261202_v255';

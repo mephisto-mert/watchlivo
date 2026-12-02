@@ -1775,20 +1775,161 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
     render();
   };
   root.openTrending = async () => {
-    const wasInProvider = Boolean(provider);
-    provider = null;
-    superQuery = '';
-    showTrending = true;
-    if (wasInProvider) render();
-    else renderGrid();
-    try {
-      await ensureTrending(false);
-    } catch (_) {}
-    renderGrid();
-    setTimeout(() => {
-      const strip = root.querySelector('.trending-strip') || root.querySelector('.gazestream-hero');
-      if (strip) strip.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 60);
+    let activeFilter = 'all';
+    let modalItems = [];
+    let isLoading = true;
+
+    const filterBar = h('div', { class: 'wl-trend-filters' });
+    const gridWrap = h('div', { class: 'wl-trend-grid' });
+    const statusBar = h('div', { class: 'wl-trend-status' }, 'Haftanın trend yapımları yükleniyor…');
+
+    const bodyEl = h('div', { class: 'wl-trend-modal-body' },
+      h('div', { class: 'wl-trend-head-bar' },
+        filterBar,
+        h('button', {
+          type: 'button',
+          class: 'btn sm ghost wl-trend-refresh-btn',
+          onclick: async (ev) => {
+            const b = ev.currentTarget;
+            b.disabled = true;
+            await loadTrendingData(true);
+            b.disabled = false;
+          },
+        }, '↻ Yenile')),
+      statusBar,
+      gridWrap);
+
+    const modalRef = popup({
+      title: 'Trend Filmler & Diziler',
+      body: bodyEl,
+      className: 'wl-trend-popup',
+    });
+
+    const renderFilters = () => {
+      const defs = [
+        ['all', 'Tümü'],
+        ['movie', 'Trend Filmler'],
+        ['tv', 'Trend Diziler'],
+      ];
+      filterBar.replaceChildren(...defs.map(([id, label]) => h('button', {
+        type: 'button',
+        class: `wl-trend-pill ${activeFilter === id ? 'active' : ''}`,
+        onclick: () => {
+          activeFilter = id;
+          renderFilters();
+          renderCards();
+        },
+      }, label)));
+    };
+
+    const renderCards = () => {
+      if (isLoading && !modalItems.length) {
+        statusBar.textContent = 'Haftanın trend yapımları yükleniyor…';
+        gridWrap.replaceChildren();
+        return;
+      }
+      const list = modalItems.filter((it) => {
+        if (activeFilter === 'movie') return (it.mediaType || 'movie') !== 'tv';
+        if (activeFilter === 'tv') return it.mediaType === 'tv';
+        return true;
+      });
+      statusBar.textContent = list.length
+        ? `${list.length} trend yapım · İzlemek istediğin afişe tıkla`
+        : 'Bu kategoride trend yapım bulunamadı.';
+      gridWrap.replaceChildren(...list.slice(0, 36).map((item, idx) => {
+        const prov = getProvider(item.provider || 'cinema') || { id: 'cinema', name: 'Sinema+' };
+        const mt = item.mediaType === 'tv' ? 'tv' : 'movie';
+        const imgSrc = proxyPosterUrl(item.poster || item.backdrop || item.thumbnail || '', { ...item, mediaType: mt });
+        const rating = item.rating ? String(item.rating).slice(0, 3) : '';
+        const year = item.year || '';
+        const card = h('div', {
+          class: 'wl-trend-card',
+          role: 'button',
+          tabindex: '0',
+          onclick: async (ev) => {
+            const c = ev.currentTarget;
+            if (c.classList.contains('busy')) return;
+            if (!checkProviderAuthGate(item, prov)) return;
+            if (mt === 'tv') {
+              modalRef?.close?.();
+              openTvSeriesModal(item, prov);
+              return;
+            }
+            c.classList.add('busy');
+            toast(`🎬 ${item.title || 'Film'} odada hazırlanıyor…`);
+            try {
+              const resolved = await resolveCatalogItem(item, prov, 1, 1, '', { silentErrors: false });
+              if (resolved) {
+                modalRef?.close?.();
+                await pickSafe(resolved);
+              }
+            } finally {
+              c.classList.remove('busy');
+            }
+          },
+          onkeydown: (ev) => {
+            if (ev.key === 'Enter' || ev.key === ' ') {
+              ev.preventDefault();
+              ev.currentTarget.click();
+            }
+          },
+        },
+          h('div', { class: 'wl-trend-poster' },
+            h('img', {
+              src: imgSrc,
+              alt: item.title || '',
+              loading: 'lazy',
+              onerror: (e) => healPosterError(e.currentTarget || e.target, { ...item, mediaType: mt }),
+            }),
+            h('span', { class: `wl-trend-rank ${idx < 3 ? 'is-top' : ''}` }, `#${idx + 1}`),
+            rating ? h('span', { class: 'wl-trend-rate' }, `★ ${rating}`) : null,
+            h('span', { class: 'wl-trend-play' }, '▶')),
+          h('div', { class: 'wl-trend-meta' },
+            h('div', { class: 'wl-trend-title' }, item.title || 'Yapım'),
+            h('div', { class: 'wl-trend-sub' }, `${year ? `${year} · ` : ''}${mt === 'tv' ? 'Dizi' : 'Film'}`)));
+        return card;
+      }));
+    };
+
+    const loadTrendingData = async (forceRefresh = false) => {
+      isLoading = true;
+      renderCards();
+      try {
+        const [movieRes, tvRes] = await Promise.all([
+          api(`/api/rave/catalog?provider=cinema&cat=trending&type=movie&page=1${forceRefresh ? '&_t=' + Date.now() : ''}`).catch(() => null),
+          api(`/api/rave/catalog?provider=cinema&cat=trending&type=tv&page=1${forceRefresh ? '&_t=' + Date.now() : ''}`).catch(() => null),
+        ]);
+        const movies = (movieRes?.items || []).map((x) => ({ ...x, mediaType: x.mediaType || 'movie' }));
+        const shows = (tvRes?.items || []).map((x) => ({ ...x, mediaType: 'tv' }));
+        const merged = [];
+        const seen = new Set();
+        const maxLen = Math.max(movies.length, shows.length);
+        for (let i = 0; i < maxLen; i += 1) {
+          for (const candidate of [movies[i], shows[i]]) {
+            if (!candidate || !(candidate.poster || candidate.backdrop)) continue;
+            const k = `${candidate.tmdbId || candidate.title}|${candidate.mediaType}`;
+            if (seen.has(k)) continue;
+            seen.add(k);
+            merged.push(candidate);
+          }
+        }
+        if (merged.length >= 6) {
+          modalItems = merged;
+        } else {
+          const fallback = await ensureTrending(forceRefresh);
+          modalItems = (fallback || []).filter((x) => x && (x.poster || x.backdrop));
+        }
+      } catch (_) {
+        const fallback = await ensureTrending(false).catch(() => []);
+        modalItems = (fallback || []).filter((x) => x && (x.poster || x.backdrop));
+      } finally {
+        isLoading = false;
+        renderCards();
+      }
+    };
+
+    renderFilters();
+    await loadTrendingData(false);
   };
   root.pickRandom = (btnEl) => {
     pickRandomMovie(btnEl || root.querySelector('#btn-random-movie'));

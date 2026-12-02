@@ -79,7 +79,10 @@ body {
   background: transparent !important;
 }
 #home-root,
-#mesh-root {
+#mesh-root,
+#mesh-root .mesh,
+#mesh-root .mesh-layout,
+#mesh-root .video-chat {
   background: transparent !important;
 }
 
@@ -2013,32 +2016,58 @@ button.btn.primary:hover {
     white-space: nowrap !important;
   }
 
-  /* Watch Room Top Navbar: stop privacy-chip from clipping or overlapping #nav-vote */
+  /* Watch Room Top Navbar: rock-solid unclipped lock icon across ALL phones (320px - 430px) */
   #mesh-root > .navbar {
     padding: var(--top-safe-offset, env(safe-area-inset-top, 0px)) max(6px, env(safe-area-inset-right, 0px)) 0 max(6px, env(safe-area-inset-left, 0px)) !important;
+    gap: 4px !important;
   }
-  #mesh-root .room-brand-capsule {
+  #mesh-root > .navbar .navbar-left,
+  #mesh-root > .navbar .navbar-right {
+    gap: 4px !important;
+    flex-shrink: 0 !important;
+  }
+  #mesh-root > .navbar .navbar-center {
+    flex: 1 1 0% !important;
+    min-width: 0 !important;
+    overflow: hidden !important;
+  }
+  #mesh-root > .navbar .navbar-center .room-brand-capsule {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    box-sizing: border-box !important;
     overflow: hidden !important;
     display: flex !important;
     align-items: center !important;
-    gap: 4px !important;
-    padding: 0 6px !important;
-    min-width: 0 !important;
-    max-width: calc(100vw - 184px) !important;
+    justify-content: space-between !important;
+    gap: 5px !important;
+    padding: 4px 6px 4px 9px !important;
   }
-  #mesh-root .room-brand-capsule .privacy-chip {
+  #mesh-root > .navbar .navbar-center .room-brand-capsule .mesh-title,
+  #mesh-root > .navbar .navbar-center .room-brand-capsule #room-header-title {
+    flex: 1 1 0% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+    font-size: 0.78rem !important;
+  }
+  #mesh-root > .navbar .navbar-center .room-brand-capsule .privacy-chip {
     position: static !important;
     display: inline-flex !important;
     align-items: center !important;
     justify-content: center !important;
-    width: 24px !important;
-    height: 24px !important;
-    min-width: 24px !important;
+    flex: 0 0 26px !important;
+    width: 26px !important;
+    height: 26px !important;
+    min-width: 26px !important;
+    max-width: 26px !important;
     font-size: 0.78rem !important;
     line-height: 1 !important;
-    flex-shrink: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
+    border-radius: 7px !important;
   }
 
   /* Hero Billboard: crisp vertical spacing & non-overlapping CTAs */
@@ -2261,4 +2290,162 @@ button.btn.primary:hover {
   object-fit: contain !important;
   border-radius: 12px !important;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72) !important;
+}
+
+/* H. DEDICATED TRENDLER MODULE MODAL (v261) */
+.popup.wl-trend-popup {
+  width: min(94vw, 920px) !important;
+  max-width: 920px !important;
+  max-height: 88dvh !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+.wl-trend-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+.wl-trend-head-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.wl-trend-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.wl-trend-pill {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  color: var(--sc-ink-2);
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+.wl-trend-pill:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fafafa;
+}
+.wl-trend-pill.active {
+  background: #fafafa;
+  color: #04050f;
+  border-color: transparent;
+}
+.wl-trend-status {
+  font-size: 0.78rem;
+  color: var(--sc-ink-3);
+}
+.wl-trend-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
+  gap: 14px 12px;
+  max-height: 62dvh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.wl-trend-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  border-radius: 12px;
+  transition: transform 0.2s var(--sc-ease);
+}
+.wl-trend-card:hover {
+  transform: translateY(-3px);
+}
+.wl-trend-poster {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0b0e1a;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+.wl-trend-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.35s var(--sc-ease);
+}
+.wl-trend-card:hover .wl-trend-poster img {
+  transform: scale(1.05);
+}
+.wl-trend-rank {
+  position: absolute;
+  top: 7px;
+  left: 7px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(4, 5, 15, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #fafafa;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+.wl-trend-rank.is-top {
+  background: var(--sc-cinema-red);
+  border-color: transparent;
+}
+.wl-trend-rate {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(4, 5, 15, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #fde68a;
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  font-weight: 700;
+}
+.wl-trend-play {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: rgba(250, 250, 250, 0.94);
+  color: #04050f;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 0.18s ease;
+}
+.wl-trend-card:hover .wl-trend-play {
+  opacity: 1;
+}
+.wl-trend-title {
+  font-size: 0.83rem;
+  font-weight: 600;
+  color: #fafafa;
+  line-height: 1.24;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.wl-trend-sub {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--sc-ink-3);
+}
+@media (max-width: 600px) {
+  .wl-trend-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
 }
