@@ -71,13 +71,15 @@ body {
   will-change: transform;
 }
 #app,
-#home-root,
-#mesh-root,
 .home-scroll,
 .glass-home-shell,
 .glass-main-window {
   position: relative;
   z-index: 1;
+  background: transparent !important;
+}
+#home-root,
+#mesh-root {
   background: transparent !important;
 }
 
@@ -1914,8 +1916,38 @@ button.btn.primary:hover {
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.06) !important;
 }
 
-/* F. MOBILE ANTI-COLLISION & OVERFLOW SHIELD (<= 640px & <= 960px Dock) */
+/* F. MOBILE ANTI-COLLISION, SCROLL & OVERFLOW SHIELD (<= 640px & <= 960px Dock) */
+@media (max-width: 960px), (hover: none), (pointer: coarse) {
+  /* Keep favorite heart visible on touch screens */
+  .poster.catalog-card .poster-fav-btn {
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
 @media (max-width: 960px) {
+  /* Guarantee smooth vertical touch-scrolling on phones & tablets */
+  .home-scroll.glass-home-shell {
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    -webkit-overflow-scrolling: touch !important;
+    touch-action: pan-y !important;
+    overscroll-behavior-y: contain !important;
+  }
+  .wl-continue-row,
+  .wl-continue-track,
+  .provider-cat-bar,
+  .cat-tabs-row {
+    touch-action: pan-x pan-y !important;
+    -webkit-overflow-scrolling: touch !important;
+  }
+  .wl-cinema-hero,
+  .wl-continue-card,
+  .provider-tile,
+  .poster.catalog-card {
+    touch-action: pan-y !important;
+  }
+
   #home-root > .floating-dock .dock-studio-meta {
     display: none !important;
   }
@@ -1925,7 +1957,7 @@ button.btn.primary:hover {
     align-items: center !important;
     justify-content: space-around !important;
     gap: 2px !important;
-    padding: 6px 6px calc(6px + env(safe-area-inset-bottom)) !important;
+    padding: 6px 4px calc(6px + var(--bottom-safe-offset, env(safe-area-inset-bottom, 0px))) !important;
   }
   #home-root > .floating-dock .dock-btn {
     flex: 1 1 0% !important;
@@ -1939,7 +1971,8 @@ button.btn.primary:hover {
     height: auto !important;
   }
   #home-root > .floating-dock .dock-btn .dock-lbl {
-    font-size: 0.65rem !important;
+    font-size: 0.61rem !important;
+    letter-spacing: -0.02em !important;
     line-height: 1.15 !important;
     white-space: nowrap !important;
     overflow: hidden !important;
@@ -1949,10 +1982,10 @@ button.btn.primary:hover {
 }
 
 @media (max-width: 640px) {
-  /* Top Navbar: prevent avatar text, icons, and Create Room button from colliding */
+  /* Top Navbar: preserve notch safe-area offset so buttons never shift upward */
   .top-nav-capsule,
   header.navbar.top-nav-capsule {
-    padding: 0 8px !important;
+    padding: var(--top-safe-offset, env(safe-area-inset-top, 0px)) max(8px, env(safe-area-inset-right, 0px)) 0 max(8px, env(safe-area-inset-left, 0px)) !important;
     gap: 4px !important;
   }
   .top-nav-capsule .navbar-left,
@@ -1978,6 +2011,29 @@ button.btn.primary:hover {
     padding: 0 10px !important;
     font-size: 0.75rem !important;
     white-space: nowrap !important;
+  }
+
+  /* Watch Room Top Navbar: stop privacy-chip from clipping or overlapping #nav-vote */
+  #mesh-root > .navbar {
+    padding: var(--top-safe-offset, env(safe-area-inset-top, 0px)) max(6px, env(safe-area-inset-right, 0px)) 0 max(6px, env(safe-area-inset-left, 0px)) !important;
+  }
+  #mesh-root .room-brand-capsule {
+    overflow: hidden !important;
+    display: flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+    padding: 0 6px !important;
+    min-width: 0 !important;
+    max-width: calc(100vw - 184px) !important;
+  }
+  #mesh-root .room-brand-capsule .privacy-chip {
+    position: static !important;
+    width: 24px !important;
+    height: 24px !important;
+    min-width: 24px !important;
+    flex-shrink: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
 
   /* Hero Billboard: crisp vertical spacing & non-overlapping CTAs */
@@ -2050,6 +2106,29 @@ button.btn.primary:hover {
     font-size: 0.73rem !important;
     padding: 6px 10px !important;
     min-height: 32px !important;
+    white-space: nowrap !important;
+  }
+
+  /* Sinema+ Catalog Header & Cards on Phone */
+  .panel-head.sel-prov-head .provider-logo-wrap {
+    display: none !important;
+  }
+  .poster.catalog-card .poster-source-pill {
+    display: none !important;
+  }
+
+  /* Profil Modal on Phone: sticky close header & single-line tabs */
+  .popup.wl-vaul-sheet .popup-head,
+  .popup.wl-vaul-sheet .popup-title-pad {
+    position: sticky !important;
+    top: 0 !important;
+    z-index: 25 !important;
+    background: #0e101c !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
+  }
+  .wl-auth-tab {
+    font-size: 0.7rem !important;
+    padding: 8px 4px !important;
     white-space: nowrap !important;
   }
 

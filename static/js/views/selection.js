@@ -1775,10 +1775,20 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
     render();
   };
   root.openTrending = async () => {
+    const wasInProvider = Boolean(provider);
     provider = null;
+    superQuery = '';
     showTrending = true;
-    if (!trendingItems.length) await ensureTrending();
+    if (wasInProvider) render();
+    else renderGrid();
+    try {
+      await ensureTrending(false);
+    } catch (_) {}
     renderGrid();
+    setTimeout(() => {
+      const strip = root.querySelector('.trending-strip') || root.querySelector('.gazestream-hero');
+      if (strip) strip.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
   };
   root.pickRandom = (btnEl) => {
     pickRandomMovie(btnEl || root.querySelector('#btn-random-movie'));

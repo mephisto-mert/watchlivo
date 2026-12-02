@@ -1,7 +1,7 @@
 // Watchlivo entry: profile bootstrap + hash router (#/ home, #/mesh/:id) — Rave home ⇄ mesh navigation parity.
 import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261202_v255';
 import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261202_v255';
-import { renderHome, destroyHome } from './views/home.js?v=20261202_v255';
+import { renderHome, destroyHome } from './views/home.js?v=20261202_v258';
 import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261202_v255';
 import { api, humanApiError } from './api.js?v=20261202_v255';
 import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261202_v255';
@@ -684,13 +684,7 @@ function initPresenceLifecycle() {
 function initRaveNotifications() {
   let swReg = null;
   if ('serviceWorker' in navigator && !window.isWatchlivoNativeIOS && !window.Android) {
-    const hadSwController = Boolean(navigator.serviceWorker.controller);
-    let swReloading = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (!hadSwController || swReloading || /^#?\/mesh\//i.test(location.hash || '') || document.body.classList.contains('mesh-minimized') || state.mesh?.id) return;
-      swReloading = true;
-      window.location.reload();
-    });
+    // Zero-cache network-only SW: never force-reload on controllerchange (prevents double-boot flicker)
     navigator.serviceWorker.register(`/sw.js?v=${encodeURIComponent(MODULE_VER)}`, { updateViaCache: 'none' }).then((reg) => {
       swReg = reg;
       setTimeout(() => { window.watchlivoPush?.syncIfGranted?.().catch(() => {}); }, 800);

@@ -113,12 +113,15 @@
     }
   }
 
+  let inRoomLowPower = false;
+
   function loop(ts) {
     if (paused || reducedMotion) {
       rafId = null;
       return;
     }
-    const minInterval = 1000 / profile.fps;
+    const targetFps = inRoomLowPower ? Math.min(profile.fps, 24) : profile.fps;
+    const minInterval = 1000 / targetFps;
     if (!lastFrameAt || ts - lastFrameAt >= minInterval) {
       const dt = lastFrameAt ? Math.min(48, ts - lastFrameAt) : 16.67;
       lastFrameAt = ts;
@@ -135,7 +138,9 @@
       const vid = document.querySelector('#mesh-root video');
       videoPlaying = Boolean(vid && !vid.paused && !vid.ended && vid.readyState >= 2);
     }
-    const shouldPause = Boolean(document.hidden || isFs || reducedMotion || videoPlaying);
+    // Keep starfield visibly animating inside Watch Rooms at ultra-light 24fps (never pause in-room)
+    inRoomLowPower = Boolean(inRoom && videoPlaying);
+    const shouldPause = Boolean(document.hidden || isFs || reducedMotion);
     if (shouldPause === paused) return;
     paused = shouldPause;
     if (paused && rafId) {
