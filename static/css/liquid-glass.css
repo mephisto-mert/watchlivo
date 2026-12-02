@@ -1894,12 +1894,12 @@ button.btn.primary:hover {
   border-color: rgba(255, 255, 255, 0.24) !important;
 }
 #mesh-root .panel-chat {
-  background: #090b14 !important;
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  background: rgba(9, 11, 20, 0.72) !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
 }
 #mesh-root .discord-call-bar {
-  background: #101322 !important;
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  background: rgba(16, 19, 34, 0.78) !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
 }
 #mesh-root .discord-ctl-pill.speaking,
 #mesh-root .mic-btn.on.speaking,
@@ -1908,8 +1908,8 @@ button.btn.primary:hover {
   border-color: #22c55e !important;
 }
 #mesh-root .chatbar .chat-input {
-  background: #101322 !important;
-  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  background: rgba(16, 19, 34, 0.82) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
 }
 #mesh-root .chatbar .chat-input:focus-within {
   border-color: rgba(255, 255, 255, 0.26) !important;
@@ -2028,9 +2028,14 @@ button.btn.primary:hover {
   }
   #mesh-root .room-brand-capsule .privacy-chip {
     position: static !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
     width: 24px !important;
     height: 24px !important;
     min-width: 24px !important;
+    font-size: 0.78rem !important;
+    line-height: 1 !important;
     flex-shrink: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
