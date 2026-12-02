@@ -1801,8 +1801,9 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
 
     const modalRef = popup({
       title: 'Trend Filmler & Diziler',
-      body: bodyEl,
-      className: 'wl-trend-popup',
+      content: bodyEl,
+      wide: true,
+      kind: 'trending',
     });
 
     const renderFilters = () => {

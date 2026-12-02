@@ -1,7 +1,7 @@
 // Watchlivo entry: profile bootstrap + hash router (#/ home, #/mesh/:id) — Rave home ⇄ mesh navigation parity.
 import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261202_v255';
 import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261202_v255';
-import { renderHome, destroyHome } from './views/home.js?v=20261202_v261';
+import { renderHome, destroyHome } from './views/home.js?v=20261202_v262';
 import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261202_v255';
 import { api, humanApiError } from './api.js?v=20261202_v255';
 import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261202_v255';
