@@ -1,7 +1,7 @@
 // Rave Account Login, In-App WebSelection Auth & TV Season/Episode Selector.
-import { h, toast, popup, proxyPosterUrl, healPosterError } from './ui.js?v=20261202_v253';
-import { api, qs } from './api.js?v=20261202_v253';
-import { state, set, setView, findSavedProgress } from './store.js?v=20261202_v253';
+import { h, toast, popup, proxyPosterUrl, healPosterError } from './ui.js?v=20261202_v254';
+import { api, qs } from './api.js?v=20261202_v254';
+import { state, set, setView, findSavedProgress } from './store.js?v=20261202_v254';
 
 const LS_KEY = 'vortex_accounts_v7';
 
@@ -1472,7 +1472,7 @@ export async function renderSeriesPicker(item, prov, container, onBack, onPick, 
         title: item.title || '',
         mediaType: mtype,
         season: sNum,
-        v: '20261202_v253',
+        v: '20261202_v254',
       })}`, { timeout: 10000 });
     } catch (e) { /* fallback */ }
     if (mySeq !== seasonReqSeq) return;

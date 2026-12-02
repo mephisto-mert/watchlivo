@@ -1,17 +1,17 @@
 // Home (Rave Home: NavBar · Selection (provider grid + SuperSearch) · Lobby sections).
-import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261202_v253';
+import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261202_v254';
 import {
   state, set, subscribe, getFriends, getWatchHistory,
   THEME_SCHEMAS, setUiPref, transitionTheme,
   syncCloudUserMedia, syncSocialState,
   getRecentRoomsKey,
-} from '../store.js?v=20261202_v253';
-import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v253';
-import { api } from '../api.js?v=20261202_v253';
-import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v253';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v253';
-import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261202_v253';
-import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261202_v253';
+} from '../store.js?v=20261202_v254';
+import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v254';
+import { api } from '../api.js?v=20261202_v254';
+import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v254';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v254';
+import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261202_v254';
+import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261202_v254';
 
 let refreshTimer = null;
 let homeDrawTimer = null;
@@ -63,7 +63,7 @@ export function logo() {
       }
     },
   },
-    h('img', { src: '/static/watchlivo-logo.svg?v=20261202_v253', alt: 'Watchlivo', width: '28', height: '28' }),
+    h('img', { src: '/static/watchlivo-logo.svg?v=20261202_v254', alt: 'Watchlivo', width: '28', height: '28' }),
     h('span', { class: 'logo-wordmark' }, 'WATCHLIVO'));
 }
 
@@ -334,24 +334,12 @@ export function renderHome(app) {
         id: 'nav-dm-btn',
         badge: Number(state.social?.totalUnread || 0),
         red: Number(state.social?.totalUnread || 0) > 0,
-      }),
-      navIcon('settings', 'Ayarlar & Tema', () => openAppSettings(), { id: 'nav-theme-btn' })),
+      })),
     h('div', { class: 'nav-center navbar-center' }, logo()),
     h('div', { class: 'nav-right navbar-right' },
-      (!isNativeWatchlivoApp() && !isIosBrowser()) ? h('a', {
-        class: 'apk-badge wl-btn-apk',
-        id: 'nav-btn-apk',
-        href: '/download/Watchlivo-v2.0.apk',
-        download: 'Watchlivo-v2.0.apk',
-        title: 'Watchlivo Native Android APK İndir (v2.0 Otomatik Güncellemeli)',
-        onclick: () => toast('📱 Watchlivo Native APK v2.0 indiriliyor...', 4000),
-      },
-      h('span', { html: icons.android, style: { display: 'flex' } }),
-      h('span', { class: 'wl-btn-apk-text' }, 'APK İndir (v2.0)')) : null,
       h('button', { type: 'button', class: 'btn-create-room btn primary', id: 'btn-create-room', onclick: () => {
         openCreateRoomModal(null);
       } }, h('span', { html: icons.plus, style: { display: 'flex' } }), h('span', { class: 'create-room-lbl' }, 'Oda Oluştur')),
-      navIcon('download', 'Tüm Uygulamaları İndir (APK & Windows)', () => openDownloadModal(), { id: 'nav-download-btn' }),
       navIcon('link', 'Kodla katıl', () => joinByCode())));
 
   const selection = createSelection({ onPick: async (media) => {
@@ -568,14 +556,7 @@ export function renderHome(app) {
         type: 'button',
         class: 'dock-quick-btn',
         onclick: () => openWatchHistoryModal('all', createRoomWithMedia),
-      }, 'İzleme Geçmişi'),
-      h('button', {
-        type: 'button',
-        id: 'btn-dock-themes',
-        class: 'dock-quick-btn theme-btn',
-        title: 'Görünüm Ayarları',
-        onclick: () => openThemeModal(),
-      }, 'Görünüm'))
+      }, 'İzleme Geçmişi'))
   );
   attachTubelight(dockEl, '.dock-btn', 'active');
 
@@ -755,7 +736,6 @@ export function renderHome(app) {
   }).catch(() => {});
 
   const glassWindow = h('div', { class: 'glass-main-window' },
-    (!isNativeWatchlivoApp() && !isIosBrowser()) ? appBanner : null,
     heroSectionEl,
     selection,
     friendsStripEl,
@@ -827,7 +807,7 @@ export function renderHome(app) {
   });
   syncSocialState().catch(() => {});
 
-  const appLayoutEl = h('div', { class: 'app-layout' }, themeStripEl, glassWindow);
+  const appLayoutEl = h('div', { class: 'app-layout' }, glassWindow);
   const homeScroll = h('div', { class: 'home-scroll glass-home-shell' }, appLayoutEl);
   homeScroll.addEventListener('scroll', () => { lastScrollAt = Date.now(); }, { passive: true });
   const srTitle = h('h1', { class: 'sr-only' }, 'Watchlivo — Birlikte Sinema, Dizi, Anime ve Canlı TV İzleme Odaları');
@@ -838,7 +818,7 @@ export function renderHome(app) {
     if (isMobDock) {
       if (dockEl.parentElement !== app) app.appendChild(dockEl);
     } else if (dockEl.parentElement !== appLayoutEl) {
-      appLayoutEl.insertBefore(dockEl, themeStripEl);
+      appLayoutEl.insertBefore(dockEl, glassWindow);
     }
   };
   app.replaceChildren(nav, home);

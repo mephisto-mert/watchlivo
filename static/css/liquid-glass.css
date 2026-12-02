@@ -7,13 +7,13 @@
   --font-app: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
-  --sc-bg: #09090b;
-  --sc-surface-1: #111114;
-  --sc-surface-2: #18181c;
-  --sc-surface-3: #222228;
-  --sc-border: rgba(255, 255, 255, 0.08);
-  --sc-border-hover: rgba(255, 255, 255, 0.16);
-  --sc-border-strong: rgba(255, 255, 255, 0.22);
+  --sc-bg: #04050f;
+  --sc-surface-1: rgba(14, 16, 28, 0.78);
+  --sc-surface-2: rgba(22, 25, 42, 0.82);
+  --sc-surface-3: rgba(32, 36, 58, 0.88);
+  --sc-border: rgba(255, 255, 255, 0.09);
+  --sc-border-hover: rgba(255, 255, 255, 0.17);
+  --sc-border-strong: rgba(255, 255, 255, 0.24);
 
   --sc-ink: #fafafa;
   --sc-ink-2: #a1a1aa;
@@ -28,25 +28,19 @@
   --sc-shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.72);
   --sc-ease: cubic-bezier(0.16, 1, 0.3, 1);
 
-  /* Neutralize legacy neon tokens while keeping user theme switcher compatible */
-  --bg-base: #09090b;
-  --bg-elevated: #111114;
-  --card-surface: #141418;
-  --card-surface-hover: #1c1c22;
-  --border-edges: rgba(255, 255, 255, 0.12);
-  --border-soft: rgba(255, 255, 255, 0.08);
+  /* Single Locked Gece IMAX Theme Tokens */
+  --bg-base: #04050f;
+  --bg-elevated: rgba(14, 16, 28, 0.82);
+  --card-surface: rgba(16, 19, 34, 0.78);
+  --card-surface-hover: rgba(24, 28, 48, 0.86);
+  --border-edges: rgba(147, 197, 253, 0.18);
+  --border-soft: rgba(255, 255, 255, 0.09);
   --accent: #fafafa;
   --accent-2: #e4e4e7;
-  --accent-ink: #09090b;
+  --accent-ink: #04050f;
   --btn-primary-bg: #fafafa;
   --btn-primary-border: rgba(255, 255, 255, 0.16);
   --text-dim: #a1a1aa;
-}
-
-/* Preserve intentional accent overrides only if user explicitly picks a non-default theme */
-:root[data-theme="crimson"],
-:root[data-theme="t3chat"] {
-  --sc-cinema-red: #f43f5e;
 }
 
 html, body {
@@ -56,15 +50,35 @@ html, body {
   text-rendering: optimizeLegibility;
 }
 
-/* 1. Pure Cinema Obsidian Canvas (Kill all AI radial nebula orbs) */
+/* 1. Adaptive Star Cluster Deep Space Canvas (#04050f) */
 body {
-  background-color: var(--sc-bg) !important;
+  background-color: #04050f !important;
   background-image: none !important;
   color: var(--sc-ink) !important;
 }
 #bg.bg {
   opacity: 0 !important;
   pointer-events: none !important;
+}
+#wl-starfield-canvas {
+  position: fixed;
+  inset: -24px;
+  width: calc(100vw + 48px);
+  height: calc(100vh + 48px);
+  z-index: 0;
+  pointer-events: none;
+  display: block;
+  will-change: transform;
+}
+#app,
+#home-root,
+#mesh-root,
+.home-scroll,
+.glass-home-shell,
+.glass-main-window {
+  position: relative;
+  z-index: 1;
+  background: transparent !important;
 }
 
 /* Editorial Typography & Tabular Numerals */
