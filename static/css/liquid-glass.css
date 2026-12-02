@@ -1476,30 +1476,125 @@ button.btn.primary:hover {
 }
 
 /* ==========================================================================
-   17. DRIBBBLE × MIROFISH HYBRID POLISH (v256)
-   Bato Editorial Dark · Ronas IT Streaming Rail · Discord × Apple TV+ Room
-   Strictly additive CSS-only polish — zero JS/DOM/mobile regressions
+   17. DRIBBBLE × MIROFISH HYBRID OVERHAUL (v257)
+   Ronas IT Left Sidebar Rail · Bato Full-Bleed Hero & Poster Shelves ·
+   Apple TV+ Studio Bento · Discord × Apple TV+ Watch Room
+   100% CSS-only — zero JS/DOM/mobile regressions
    ========================================================================== */
 
-/* A. BATO EDITORIAL DARK — Cinematic Hero, Curated Headings & Poster Depth */
+/* A. RONAS IT STREAMING WEB APP — True Left Vertical Sidebar Rail (>= 1120px) */
+@media (min-width: 1120px) {
+  body:not(.in-room) .app-layout {
+    display: grid !important;
+    grid-template-columns: 216px minmax(0, 1fr) !important;
+    align-items: start !important;
+    gap: 28px !important;
+    width: min(96vw, 1660px) !important;
+    max-width: 1660px !important;
+    padding-top: 16px !important;
+  }
+  body:not(.in-room) .glass-main-window {
+    min-width: 0 !important;
+    width: 100% !important;
+  }
+  body:not(.in-room) .floating-dock {
+    position: sticky !important;
+    top: 76px !important;
+    width: 216px !important;
+    max-width: 216px !important;
+    margin: 0 !important;
+    padding: 14px 12px !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    justify-content: flex-start !important;
+    gap: 4px !important;
+    background: rgba(11, 13, 24, 0.9) !important;
+    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+    border-radius: 18px !important;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+  }
+  body:not(.in-room) .floating-dock .dock-btn {
+    width: 100% !important;
+    height: 42px !important;
+    padding: 0 14px !important;
+    justify-content: flex-start !important;
+    border-radius: 11px !important;
+    font-size: 0.88rem !important;
+    font-weight: 600 !important;
+    gap: 11px !important;
+  }
+  body:not(.in-room) .floating-dock .dock-btn.active {
+    background: #fafafa !important;
+    color: #04050f !important;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.34) !important;
+  }
+  body:not(.in-room) .floating-dock .dock-btn.active::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--sc-cinema-red);
+    margin-left: auto;
+    flex-shrink: 0;
+  }
+  body:not(.in-room) .floating-dock .dock-studio-meta {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    width: 100% !important;
+    margin: 10px 0 0 !important;
+    padding-top: 12px !important;
+    border-top: 1px solid rgba(255, 255, 255, 0.08) !important;
+    gap: 4px !important;
+  }
+  body:not(.in-room) .floating-dock .dock-archive-pill {
+    display: none !important;
+  }
+  body:not(.in-room) .floating-dock .dock-quick-btn {
+    width: 100% !important;
+    height: 36px !important;
+    padding: 0 12px !important;
+    justify-content: flex-start !important;
+    text-align: left !important;
+    border: 1px solid transparent !important;
+    background: transparent !important;
+    color: var(--sc-ink-2) !important;
+    font-size: 0.82rem !important;
+    border-radius: 10px !important;
+  }
+  body:not(.in-room) .floating-dock .dock-quick-btn:hover {
+    background: rgba(255, 255, 255, 0.07) !important;
+    border-color: rgba(255, 255, 255, 0.09) !important;
+    color: #fafafa !important;
+  }
+}
+
+/* B. BATO EDITORIAL DARK — Vivid Full-Bleed Hero Billboard */
 @media (min-width: 961px) {
   .wl-cinema-hero {
-    min-height: 404px !important;
-    border-radius: 20px !important;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+    min-height: 452px !important;
+    border-radius: 22px !important;
+    margin: 0 0 22px !important;
+    border: 1px solid rgba(255, 255, 255, 0.09) !important;
+    box-shadow: 0 28px 68px rgba(0, 0, 0, 0.66), inset 0 1px 0 rgba(255, 255, 255, 0.09) !important;
+  }
+  .wl-cinema-hero-bg {
+    filter: contrast(1.06) saturate(1.12) brightness(1.06) !important;
   }
   .wl-cinema-hero-scrim {
     background:
-      linear-gradient(90deg, rgba(4, 5, 15, 0.96) 0%, rgba(4, 5, 15, 0.76) 42%, rgba(4, 5, 15, 0.14) 100%),
-      linear-gradient(180deg, rgba(4, 5, 15, 0.08) 0%, rgba(4, 5, 15, 0.34) 56%, #04050f 100%) !important;
+      linear-gradient(90deg, rgba(4, 5, 15, 0.92) 0%, rgba(4, 5, 15, 0.56) 38%, rgba(4, 5, 15, 0.06) 76%, rgba(4, 5, 15, 0.16) 100%),
+      linear-gradient(180deg, rgba(4, 5, 15, 0.02) 0%, rgba(4, 5, 15, 0.18) 58%, rgba(4, 5, 15, 0.96) 100%) !important;
   }
   .wl-cinema-hero-body {
-    padding: 38px 40px 34px !important;
-    gap: 12px !important;
+    padding: 42px 44px 36px !important;
+    gap: 13px !important;
+    max-width: 600px !important;
   }
   .wl-cinema-hero-title {
+    font-size: clamp(2.1rem, 3.5vw, 3.05rem) !important;
     letter-spacing: -0.04em !important;
-    text-shadow: 0 4px 24px rgba(0, 0, 0, 0.55) !important;
+    text-shadow: 0 6px 28px rgba(0, 0, 0, 0.62) !important;
   }
 }
 
@@ -1507,37 +1602,42 @@ button.btn.primary:hover {
   background: #fafafa !important;
   color: #04050f !important;
   border: 1px solid transparent !important;
-  border-radius: 10px !important;
+  border-radius: 11px !important;
+  height: 44px !important;
+  padding: 0 24px !important;
   font-weight: 700 !important;
   letter-spacing: -0.015em !important;
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.38) !important;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.42) !important;
   transition: transform 0.18s var(--sc-ease), opacity 0.16s ease !important;
 }
 .wl-cinema-hero-cta:hover {
-  transform: translateY(-1px) !important;
+  transform: translateY(-2px) !important;
   opacity: 0.94 !important;
 }
 .wl-cinema-hero-sec {
-  background: rgba(255, 255, 255, 0.08) !important;
-  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  background: rgba(255, 255, 255, 0.1) !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
   color: #fafafa !important;
-  border-radius: 10px !important;
+  border-radius: 11px !important;
+  height: 44px !important;
+  padding: 0 20px !important;
   transition: background 0.16s ease, border-color 0.16s ease !important;
 }
 .wl-cinema-hero-sec:hover {
-  background: rgba(255, 255, 255, 0.14) !important;
-  border-color: rgba(255, 255, 255, 0.28) !important;
+  background: rgba(255, 255, 255, 0.18) !important;
+  border-color: rgba(255, 255, 255, 0.32) !important;
 }
 
-/* Editorial Section Headings with Subtle Cinema-Red Pip */
+/* Editorial Section Headings with Cinema-Red Pip */
 .wl-continue-heading,
 .rave-providers-title,
 .lobby-sec-title {
   display: inline-flex;
   align-items: center;
   gap: 10px;
+  font-size: 1.12rem !important;
   font-weight: 700 !important;
-  letter-spacing: -0.028em !important;
+  letter-spacing: -0.03em !important;
 }
 .wl-continue-heading::before,
 .rave-providers-title::before,
@@ -1545,52 +1645,193 @@ button.btn.primary:hover {
   content: "";
   display: inline-block;
   width: 3px;
-  height: 15px;
+  height: 16px;
   border-radius: 999px;
   background: var(--sc-cinema-red);
   flex-shrink: 0;
 }
 
-/* Bato Poster Cards — Specular Hover Edge & Cinema Focus */
+/* C. BATO FULL-BLEED CINEMATIC CARDS — Continue Watching (16:9) & Latest Releases (2:3 Posters) */
+.wl-continue-row,
+.wl-continue-track {
+  gap: 14px !important;
+  padding-top: 4px !important;
+  padding-bottom: 10px !important;
+}
+.wl-continue-card {
+  position: relative !important;
+  overflow: hidden !important;
+  padding: 0 !important;
+  display: block !important;
+  flex: 0 0 264px !important;
+  width: 264px !important;
+  min-width: 264px !important;
+  max-width: 264px !important;
+  height: 154px !important;
+  border-radius: 14px !important;
+  background: #0b0e1a !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.44) !important;
+  transition: transform 0.22s var(--sc-ease), border-color 0.18s ease, box-shadow 0.22s ease !important;
+}
+.wl-continue-card.wl-latest-ep-card {
+  flex: 0 0 176px !important;
+  width: 176px !important;
+  min-width: 176px !important;
+  max-width: 176px !important;
+  height: 262px !important;
+}
+.wl-continue-card:hover {
+  transform: translateY(-4px) !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  box-shadow: 0 20px 44px rgba(0, 0, 0, 0.66), inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+}
+.wl-continue-card .wl-continue-thumb {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 100% !important;
+  max-width: none !important;
+  border-radius: 0 !important;
+  margin: 0 !important;
+}
+.wl-continue-card .wl-continue-thumb img {
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  object-position: center 20% !important;
+  transition: transform 0.42s var(--sc-ease) !important;
+}
+.wl-continue-card:hover .wl-continue-thumb img {
+  transform: scale(1.06) !important;
+}
+.wl-continue-card .wl-continue-thumb::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(4, 5, 15, 0.08) 0%, rgba(4, 5, 15, 0.22) 44%, rgba(4, 5, 15, 0.94) 100%);
+  pointer-events: none;
+  z-index: 1;
+}
+.wl-continue-card .wl-ep-badge {
+  position: absolute !important;
+  top: 10px !important;
+  left: 10px !important;
+  z-index: 3 !important;
+  font-size: 0.66rem !important;
+  font-weight: 700 !important;
+  padding: 3px 8px !important;
+  border-radius: 7px !important;
+  background: rgba(4, 5, 15, 0.78) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: #fafafa !important;
+}
+.wl-continue-card .wl-continue-play-ico {
+  position: absolute !important;
+  top: 50% !important;
+  left: 50% !important;
+  transform: translate(-50%, -62%) scale(0.9) !important;
+  z-index: 3 !important;
+  width: 42px !important;
+  height: 42px !important;
+  border-radius: 50% !important;
+  background: rgba(250, 250, 250, 0.94) !important;
+  color: #04050f !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  font-size: 0.9rem !important;
+  opacity: 0 !important;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55) !important;
+  transition: opacity 0.2s ease, transform 0.22s var(--sc-ease) !important;
+}
+.wl-continue-card:hover .wl-continue-play-ico {
+  opacity: 1 !important;
+  transform: translate(-50%, -62%) scale(1) !important;
+}
+.wl-continue-card .wl-continue-body {
+  position: absolute !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  z-index: 2 !important;
+  padding: 12px 14px 11px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 3px !important;
+  min-width: 0 !important;
+}
+.wl-continue-card .wl-continue-title {
+  font-size: 0.88rem !important;
+  font-weight: 700 !important;
+  line-height: 1.24 !important;
+  color: #ffffff !important;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.72) !important;
+  display: -webkit-box !important;
+  -webkit-line-clamp: 2 !important;
+  -webkit-box-orient: vertical !important;
+  overflow: hidden !important;
+}
+.wl-continue-card .wl-continue-sub {
+  font-size: 0.7rem !important;
+  color: rgba(255, 255, 255, 0.74) !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+.wl-continue-card .wl-continue-prog {
+  margin-top: 6px !important;
+  height: 3px !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.22) !important;
+}
+.wl-continue-card .wl-continue-del {
+  position: absolute !important;
+  top: 8px !important;
+  right: 8px !important;
+  z-index: 4 !important;
+  width: 26px !important;
+  height: 26px !important;
+  border-radius: 50% !important;
+  background: rgba(4, 5, 15, 0.76) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: #fafafa !important;
+  opacity: 0.72;
+  transition: opacity 0.16s ease, background 0.16s ease !important;
+}
+.wl-continue-card .wl-continue-del:hover {
+  opacity: 1 !important;
+  background: rgba(229, 9, 20, 0.9) !important;
+}
+@media (max-width: 600px) {
+  .wl-continue-card {
+    flex: 0 0 226px !important;
+    width: 226px !important;
+    min-width: 226px !important;
+    max-width: 226px !important;
+    height: 134px !important;
+  }
+  .wl-continue-card.wl-latest-ep-card {
+    flex: 0 0 144px !important;
+    width: 144px !important;
+    min-width: 144px !important;
+    max-width: 144px !important;
+    height: 214px !important;
+  }
+}
+
+/* Poster Grid Hover Specular Edge */
 .poster.catalog-card:hover {
-  border-color: rgba(255, 255, 255, 0.22) !important;
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
+  border-color: rgba(255, 255, 255, 0.24) !important;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
 }
 .poster.catalog-card:focus-visible {
   outline: 2px solid var(--sc-cinema-red) !important;
   outline-offset: 2px !important;
 }
 
-/* B. RONAS IT STREAMING WEB APP — Crisp Desktop Nav Rail & Command Search */
-@media (min-width: 961px) {
-  body:not(.in-room) .floating-dock {
-    background: rgba(10, 12, 22, 0.92) !important;
-    border: 1px solid rgba(255, 255, 255, 0.08) !important;
-    border-radius: 16px !important;
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
-    padding: 7px 10px !important;
-  }
-  body:not(.in-room) .floating-dock .dock-btn {
-    border-radius: 10px !important;
-    font-weight: 600 !important;
-  }
-  body:not(.in-room) .floating-dock .dock-btn.active {
-    background: #fafafa !important;
-    color: #04050f !important;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28) !important;
-  }
-  body:not(.in-room) .floating-dock .dock-btn.active::after {
-    content: "";
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--sc-cinema-red);
-    margin-left: 2px;
-    flex-shrink: 0;
-  }
-}
-
-/* Command Search Bar — Neutral Obsidian Capsule (Kill Legacy Purple Glow) */
+/* D. COMMAND SEARCH & APPLE TV+ STUDIO BENTO GRID */
 .home-search {
   background: rgba(13, 16, 29, 0.92) !important;
   border: 1px solid rgba(255, 255, 255, 0.1) !important;
@@ -1602,21 +1843,39 @@ button.btn.primary:hover {
   border-color: rgba(255, 255, 255, 0.28) !important;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 0 0 3px rgba(255, 255, 255, 0.07) !important;
 }
-
-/* Bento Provider Tiles — Ronas Modular Precision */
 .rave-home-provider-grid .provider-tile {
-  background: rgba(13, 16, 29, 0.84) !important;
+  background: rgba(12, 15, 27, 0.86) !important;
   border: 1px solid rgba(255, 255, 255, 0.08) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04) !important;
-  transition: transform 0.18s var(--sc-ease), border-color 0.16s ease, background 0.16s ease !important;
+  border-radius: 16px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05) !important;
+  transition: transform 0.2s var(--sc-ease), border-color 0.18s ease, background 0.18s ease, box-shadow 0.2s ease !important;
+}
+.rave-home-provider-grid .provider-tile:not(.hero-provider-tile) {
+  min-height: 94px !important;
+  align-items: center !important;
+  justify-content: center !important;
+  text-align: center !important;
+  gap: 6px !important;
+}
+.rave-home-provider-grid .provider-tile:not(.hero-provider-tile) .pname {
+  font-size: 0.72rem !important;
+  font-weight: 500 !important;
+  color: rgba(255, 255, 255, 0.46) !important;
+  letter-spacing: 0.01em !important;
+}
+.rave-home-provider-grid .provider-tile.hero-provider-tile {
+  background: radial-gradient(circle at 85% 18%, rgba(229, 9, 20, 0.22), transparent 55%), linear-gradient(145deg, #131629 0%, #090b15 100%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
 }
 .rave-home-provider-grid .provider-tile:hover {
-  background: rgba(20, 24, 42, 0.94) !important;
-  border-color: rgba(255, 255, 255, 0.2) !important;
-  transform: translateY(-2px) !important;
+  background: rgba(20, 24, 42, 0.96) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+  transform: translateY(-3px) !important;
+  box-shadow: 0 16px 34px rgba(0, 0, 0, 0.55) !important;
 }
 
-/* C. DISCORD × APPLE TV+ — Pure Black Cinema Stage & Quiet Social Rail (0% Extra GPU) */
+/* E. DISCORD × APPLE TV+ — Pure Black Cinema Stage & Quiet Social Rail (0% Extra GPU) */
 #mesh-root .panel-video {
   background: #000000 !important;
   border: 1px solid rgba(255, 255, 255, 0.06) !important;
@@ -1653,4 +1912,159 @@ button.btn.primary:hover {
 #mesh-root .chatbar .chat-input:focus-within {
   border-color: rgba(255, 255, 255, 0.26) !important;
   box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.06) !important;
+}
+
+/* F. MOBILE ANTI-COLLISION & OVERFLOW SHIELD (<= 640px & <= 960px Dock) */
+@media (max-width: 960px) {
+  #home-root > .floating-dock .dock-studio-meta {
+    display: none !important;
+  }
+  #home-root > .floating-dock {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    justify-content: space-around !important;
+    gap: 2px !important;
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom)) !important;
+  }
+  #home-root > .floating-dock .dock-btn {
+    flex: 1 1 0% !important;
+    min-width: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 3px !important;
+    padding: 6px 2px !important;
+    height: auto !important;
+  }
+  #home-root > .floating-dock .dock-btn .dock-lbl {
+    font-size: 0.65rem !important;
+    line-height: 1.15 !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    max-width: 100% !important;
+  }
+}
+
+@media (max-width: 640px) {
+  /* Top Navbar: prevent avatar text, icons, and Create Room button from colliding */
+  .top-nav-capsule,
+  header.navbar.top-nav-capsule {
+    padding: 0 8px !important;
+    gap: 4px !important;
+  }
+  .top-nav-capsule .navbar-left,
+  .top-nav-capsule .navbar-right {
+    gap: 5px !important;
+    min-width: 0 !important;
+  }
+  .top-nav-capsule .wl-nav-account-text,
+  .top-nav-capsule .wl-nav-account-sub,
+  .top-nav-capsule .logo-wordmark {
+    display: none !important;
+  }
+  .top-nav-capsule .nav-icon,
+  .top-nav-capsule .btn-icon {
+    width: 34px !important;
+    height: 34px !important;
+    min-width: 34px !important;
+    padding: 0 !important;
+  }
+  .top-nav-capsule #btn-create-room,
+  .top-nav-capsule .btn-create-room {
+    height: 34px !important;
+    padding: 0 10px !important;
+    font-size: 0.75rem !important;
+    white-space: nowrap !important;
+  }
+
+  /* Hero Billboard: crisp vertical spacing & non-overlapping CTAs */
+  .wl-cinema-hero {
+    min-height: 296px !important;
+    border-radius: 16px !important;
+    margin: 4px 0 14px !important;
+  }
+  .wl-cinema-hero-body {
+    padding: 20px 16px 18px !important;
+    gap: 8px !important;
+  }
+  .wl-cinema-hero-title {
+    font-size: 1.46rem !important;
+    line-height: 1.14 !important;
+  }
+  .wl-cinema-hero-actions {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    gap: 8px !important;
+  }
+  .wl-cinema-hero-cta,
+  .wl-cinema-hero-sec {
+    height: 38px !important;
+    padding: 0 15px !important;
+    font-size: 0.8rem !important;
+  }
+
+  /* Search Bar: hide desktop Ctrl+K badge on phones */
+  .wl-search-kbd {
+    display: none !important;
+  }
+  .home-search {
+    min-height: 44px !important;
+  }
+
+  /* Section Headers: wrap cleanly, hide decorative pills that smash into buttons */
+  .wl-continue-head,
+  .rave-providers-head,
+  .section-head {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 8px !important;
+    margin-bottom: 10px !important;
+  }
+  .wl-continue-cloud-pill,
+  .rave-providers-badge {
+    display: none !important;
+  }
+  .wl-continue-heading,
+  .rave-providers-title,
+  .lobby-sec-title {
+    font-size: 0.94rem !important;
+    line-height: 1.25 !important;
+    white-space: normal !important;
+    min-width: 0 !important;
+  }
+  .wl-continue-actions,
+  .rave-providers-actions {
+    display: flex !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    gap: 6px !important;
+    margin-left: auto !important;
+  }
+  .provider-head-btn,
+  .wl-continue-actions button {
+    font-size: 0.73rem !important;
+    padding: 6px 10px !important;
+    min-height: 32px !important;
+    white-space: nowrap !important;
+  }
+
+  /* Provider Bento Grid: clean 2-col on mobile */
+  .rave-home-provider-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px !important;
+  }
+  .rave-home-provider-grid .provider-tile.hero-provider-tile {
+    grid-column: span 2 !important;
+    min-height: 112px !important;
+    padding: 16px !important;
+  }
+  .rave-home-provider-grid .provider-tile:not(.hero-provider-tile) {
+    min-height: 78px !important;
+    padding: 12px 10px !important;
+  }
 }
