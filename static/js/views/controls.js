@@ -1581,8 +1581,7 @@ export function buildControls(frame, ctx) {
       loading.classList.add('hidden');
     }
     stageBackdrop.classList.toggle('is-hero-cover', false);
-    const hudVisible = controls.classList.contains('ui-active') || controls.classList.contains('show') || scrubbing;
-    if (hudVisible) {
+    if (!document.hidden) {
       if (!scrubbing) {
         const pct = d ? (p / d) * 100 : 0;
         cur.style.width = `${pct}%`;

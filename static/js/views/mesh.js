@@ -4,9 +4,9 @@ import { api } from '../api.js?v=20261202_v255';
 import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261202_v255';
 import { resolveMusicItem } from './selection-kinds.js?v=20261202_v255';
 import { MeshConnection } from '../realtime.js?v=20261202_v255';
-import { PlayerHost, mediaKey } from '../players/host.js?v=20261202_v255';
+import { PlayerHost, mediaKey } from '../players/host.js?v=20261202_v264';
 import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261202_v255';
-import { buildLayout } from './mesh-layout.js?v=20261202_v263';
+import { buildLayout } from './mesh-layout.js?v=20261202_v264';
 import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261202_v255';
 import { Voice } from '../voice.js?v=20261202_v255';
 import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261202_v263';
@@ -1199,8 +1199,16 @@ const actions = {
     }
     ctx.userPaused = false;
     if (isActiveTimeKeeper()) ctx.lastLeaderActionAt = Date.now();
-    const t = ctx.host.adapter?.getTime() ?? expectedPosition(state.mesh?.media);
-    ctx.host.adapter?.play?.();
+    const ad = ctx.host.adapter;
+    const rawAdTime = Number(ad?.getTime?.() ?? NaN);
+    const expPos = Math.max(0, Number(expectedPosition(state.mesh?.media) || 0));
+    const adReady = ad?.video ? ad.video.readyState >= 2 : true;
+    const suspiciousZero = (!adReady || (Number.isFinite(rawAdTime) && rawAdTime < 1.5)) && expPos > 8;
+    const t = (Number.isFinite(rawAdTime) && !suspiciousZero) ? rawAdTime : expPos;
+    if (suspiciousZero && t > 2) {
+      ad?.updateInitialSeek?.(t);
+    }
+    ad?.play?.();
     if (ctx.sync) ctx.sync.lastLeaderBroadcast = performance.now();
     localState({ meshStateStatus: 'PLAYING', meshStatePosition: t });
     ctx.conn.send('play', { currentTime: t, atTime: clock.now() });
@@ -1213,8 +1221,13 @@ const actions = {
     }
     ctx.userPaused = true;
     if (isActiveTimeKeeper()) ctx.lastLeaderActionAt = Date.now();
-    const t = ctx.host.adapter?.getTime() ?? expectedPosition(state.mesh?.media);
-    ctx.host.adapter?.pause?.();
+    const ad = ctx.host.adapter;
+    const rawAdTime = Number(ad?.getTime?.() ?? NaN);
+    const expPos = Math.max(0, Number(expectedPosition(state.mesh?.media) || 0));
+    const adReady = ad?.video ? ad.video.readyState >= 2 : true;
+    const suspiciousZero = (!adReady || (Number.isFinite(rawAdTime) && rawAdTime < 1.5)) && expPos > 8;
+    const t = (Number.isFinite(rawAdTime) && !suspiciousZero) ? rawAdTime : expPos;
+    ad?.pause?.();
     if (ctx.sync) ctx.sync.lastLeaderBroadcast = performance.now();
     localState({ meshStateStatus: 'PAUSED', meshStatePosition: t });
     ctx.conn.send('pause', { currentTime: t, atTime: clock.now() });

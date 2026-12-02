@@ -1021,10 +1021,20 @@ export class Html5Adapter {
         this.currentUrl = nativeUrl;
         v.src = nativeUrl;
         v.load();
+        const tryRestoreNativePos = () => {
+          if (this.video !== v || resumePos < 0.5) return;
+          if (Math.abs((Number(v.currentTime) || 0) - resumePos) > 2.2) {
+            try { v.currentTime = resumePos; } catch (_) {}
+          }
+        };
         v.addEventListener('loadedmetadata', () => {
           this.subs.mergeNativeAudioTracks?.(v.audioTracks);
           restorePosOnLoad();
+          tryRestoreNativePos();
         }, { once: true });
+        v.addEventListener('loadeddata', tryRestoreNativePos, { once: true });
+        v.addEventListener('canplay', tryRestoreNativePos, { once: true });
+        v.addEventListener('playing', tryRestoreNativePos, { once: true });
         if (this.wantPlaying) this.tryPlay();
         return;
       }
@@ -2165,7 +2175,7 @@ export class Html5Adapter {
   getTime() {
     const v = this._activeMediaEl();
     const nowMs = Date.now();
-    if (this.initialSeekPending && nowMs - (this.loadedAtMs || 0) < 16000) {
+    if (this.initialSeekPending && nowMs - (this.loadedAtMs || 0) < 28000) {
       const cur = Number(v?.currentTime || 0);
       if (!v || v.readyState < 2 || v.seeking || (v.readyState < 3 && cur < Math.max(0.5, this.initialSeekPending - 2.5))) {
         return this.initialSeekPending;
@@ -2175,7 +2185,7 @@ export class Html5Adapter {
       }
     }
     if (!v || v.readyState < 1) {
-      return Number(v?.currentTime || 0);
+      return Math.max(Number(v?.currentTime || 0), Number(this.initialSeekPending || 0), Number(this.highestPlayedPos || 0));
     }
     if (this.lastSeekAt && nowMs - this.lastSeekAt < 14000) {
       const cur = Number(v.currentTime || 0);
