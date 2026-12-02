@@ -1,16 +1,16 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v252';
-import { api, qs as buildQs } from '../api.js?v=20261202_v252';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v252';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v252';
-import { getProvider } from '../providers.js?v=20261202_v252';
-import { expectedPosition } from '../sync.js?v=20261202_v252';
-import { thumbFor } from './lobby.js?v=20261202_v252';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v252';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v252';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v252';
-import { avatar } from '../profile.js?v=20261202_v252';
-import { unlockSfxAudio } from './chat.js?v=20261202_v252';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v253';
+import { api, qs as buildQs } from '../api.js?v=20261202_v253';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v253';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v253';
+import { getProvider } from '../providers.js?v=20261202_v253';
+import { expectedPosition } from '../sync.js?v=20261202_v253';
+import { thumbFor } from './lobby.js?v=20261202_v253';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v253';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v253';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v253';
+import { avatar } from '../profile.js?v=20261202_v253';
+import { unlockSfxAudio } from './chat.js?v=20261202_v253';
 
 const VIDEO_FILTERS = {
   normal: { label: '🎬 Standart (Orijinal)', css: 'none' },
@@ -754,7 +754,8 @@ export function buildControls(frame, ctx) {
   const seasonMetaInflight = new Set();
   const ensureSeasonMeta = (m, cleanSeries, sNum) => {
     const seriesIdKey = m?.tmdbId || m?.id || cleanSeries || '';
-    if (!seriesIdKey || !sNum) return null;
+    const hasSeasonNum = sNum !== undefined && sNum !== null && sNum !== '' && Number.isFinite(Number(sNum));
+    if (!seriesIdKey || !hasSeasonNum) return null;
     const cacheKey = `${seriesIdKey}:${sNum}`;
     if (seasonMetaCache.has(cacheKey)) return seasonMetaCache.get(cacheKey);
     if (seasonMetaInflight.has(cacheKey)) return null;
@@ -765,7 +766,7 @@ export function buildControls(frame, ctx) {
         const eps = Array.isArray(sData.episodes) ? sData.episodes : [];
         const seasons = Array.isArray(sData.seasons) ? sData.seasons : [];
         const hasNextSeason = seasons.some((s) => Number(s.season) === Number(sNum) + 1);
-        seasonMetaCache.set(cacheKey, { epCount: eps.length, hasNextSeason, episodes: eps });
+        seasonMetaCache.set(cacheKey, { epCount: eps.length, hasNextSeason, episodes: eps, isFallback: Boolean(sData.isFallback) });
         update();
       })
       .catch(() => {})
@@ -789,7 +790,7 @@ export function buildControls(frame, ctx) {
   const computeNextEpSpec = (m, sNum, eNum) => {
     const cleanSeries = String(m?.seriesTitle || m?.title || 'Dizi').split(' — ')[0].trim() || 'Dizi';
     const meta = ensureSeasonMeta(m, cleanSeries, sNum);
-    if (meta && meta.epCount > 0 && eNum === meta.epCount) {
+    if (meta && !meta.isFallback && meta.epCount > 0 && eNum === meta.epCount) {
       if (meta.hasNextSeason) {
         return { season: sNum + 1, episode: 1, shortSig: `S${sNum + 1}:B1`, fullLabel: `S${sNum + 1}:B1`, cleanSeries, isFinale: false };
       }
@@ -799,6 +800,14 @@ export function buildControls(frame, ctx) {
   };
 
   let nextEpBusy = false;
+  const setNextEpBusy = (busy) => {
+    nextEpBusy = Boolean(busy);
+    nextEpTopBtn.disabled = nextEpBusy;
+    nextEpTopBtn.classList.toggle('is-busy', nextEpBusy);
+    nextEpTopBtn.setAttribute('aria-busy', nextEpBusy ? 'true' : 'false');
+    nextEpTopBtn.style.opacity = nextEpBusy ? '0.55' : '';
+    nextEpTopBtn.style.pointerEvents = nextEpBusy ? 'none' : '';
+  };
   async function triggerPrevEpisode(manual = false) {
     const m = state.mesh?.media;
     if (!m) return;
@@ -818,7 +827,7 @@ export function buildControls(frame, ctx) {
     }
     if (nextEpBusy) return;
     const cleanTitle = String(m.seriesTitle || m.title || 'Dizi').replace(/\s*(?:[—–-]\s*)?(?:S\d+\s*:\s*B\d+|\d+\.\s*Sezon\s*\d+\.\s*Bölüm).*$/i, '').trim() || 'Dizi';
-    nextEpBusy = true;
+    setNextEpBusy(true);
     nextEpBanner.classList.add('hidden');
     let targetSeason = curE > 1 ? curS : Math.max(1, curS - 1);
     let targetEp = curE > 1 ? curE - 1 : 1;
@@ -873,14 +882,16 @@ export function buildControls(frame, ctx) {
         toast('⚠️ Önceki bölüm kaynağı bulunamadı');
       }
     } finally {
-      nextEpBusy = false;
+      setNextEpBusy(false);
     }
   }
   async function triggerNextEpisode(manual = false) {
     const m = state.mesh?.media;
     if (!m) return;
     const parsedEp = String(m.title || '').match(/S(\d+)\s*:\s*B(\d+)|(\d+)\.\s*Sezon\s*(\d+)\.\s*Bölüm/i);
-    const curS = Number(m.season || parsedEp?.[1] || parsedEp?.[3] || 0);
+    const hasExplicitSeason = m.season !== undefined && m.season !== null && m.season !== '' && Number.isFinite(Number(m.season));
+    const parsedSeason = parsedEp?.[1] !== undefined ? Number(parsedEp[1]) : (parsedEp?.[3] !== undefined ? Number(parsedEp[3]) : NaN);
+    const curS = hasExplicitSeason ? Number(m.season) : (Number.isFinite(parsedSeason) ? parsedSeason : 1);
     const curE = Number(m.episode || parsedEp?.[2] || parsedEp?.[4] || 0);
     const isMovie = m.mediaType === 'movie' || /Tam Film/i.test(String(m.channel || ''));
     const isSeries = !isMovie && Boolean(m.mediaType === 'tv' || parsedEp);
@@ -894,12 +905,12 @@ export function buildControls(frame, ctx) {
     const cleanTitle = String(m.seriesTitle || m.title || 'Dizi').replace(/\s*(?:[—–-]\s*)?(?:S\d+\s*:\s*B\d+|\d+\.\s*Sezon\s*\d+\.\s*Bölüm).*$/i, '').trim() || 'Dizi';
     const seriesIdKey = m.tmdbId || m.id || cleanTitle;
     if (!seriesIdKey) return;
-    const curKey = `${seriesIdKey}:${curS || 1}:${curE || 1}`;
+    const curKey = `${seriesIdKey}:${curS}:${curE || 1}`;
     if (!manual && autoAdvancingKey === curKey) return;
     autoAdvancingKey = curKey;
-    nextEpBusy = true;
+    setNextEpBusy(true);
     nextEpBanner.classList.add('hidden');
-    let targetSeason = curS || 1;
+    let targetSeason = curS;
     let targetEp = (curE || 1) + 1;
     let epName = '';
     try {
@@ -908,6 +919,7 @@ export function buildControls(frame, ctx) {
       try {
         const sData = await api(`/api/rave/seasons?${buildQs({ id: m.id || '', tmdbId: m.tmdbId || '', title: cleanTitle, mediaType: 'tv', season: targetSeason })}`, { timeout: 6500 });
         if (sData) {
+          const isFallback = Boolean(sData.isFallback);
           const eps = Array.isArray(sData.episodes) ? sData.episodes : [];
           const seasons = Array.isArray(sData.seasons) ? sData.seasons : [];
           const foundEp = eps.find((x) => Number(x.episode) === targetEp);
@@ -915,7 +927,7 @@ export function buildControls(frame, ctx) {
             const rawName = String(foundEp.name || '').trim();
             const isRedundant = new RegExp(`^(?:${targetEp}\\.\\s*bölüm|bölüm\\s*${targetEp}|episode\\s*${targetEp})(?:\\s*\\([^)]*\\))?$`, 'i').test(rawName);
             epName = isRedundant ? '' : rawName;
-          } else if (eps.length > 0 && targetEp === eps.length + 1) {
+          } else if (!isFallback && eps.length > 0 && targetEp === eps.length + 1) {
             const hasNextSeason = seasons.some((s) => Number(s.season) === targetSeason + 1);
             if (hasNextSeason) {
               targetSeason += 1;
@@ -940,10 +952,25 @@ export function buildControls(frame, ctx) {
       const prov = getProvider(safeProvId) || { id: 'cinema', name: 'Sinema & Dizi' };
       const rawSrcUrl = String(m.sourceUrl || '').trim();
       const safeSrcUrl = (/youtube\.com|youtu\.be|\/search\?|[-/]bolum|episode-|sezon-\d+/i.test(rawSrcUrl)) ? '' : rawSrcUrl;
+      const safeOfficialUrl = String(m.officialUrl || '').trim();
       const cleanOrigTitle = String(m.originalTitle || cleanTitle).replace(/\s*(?:[—–-]\s*)?(?:S\d+\s*:\s*B\d+|\d+\.\s*Sezon\s*\d+\.\s*Bölüm).*$/i, '').trim() || cleanTitle;
       showOverlay(`⏭️ ${targetSeason}. Sezon ${targetEp}. Bölüm yükleniyor…`, 4000);
       const nextMedia = await resolveCatalogItem(
-        { id: m.id || '', tmdbId: /^\d+$/.test(String(m.tmdbId || '')) ? String(m.tmdbId) : '', imdbId: m.imdbId || '', title: cleanTitle, seriesTitle: cleanTitle, originalTitle: cleanOrigTitle, year: m.year || '', mediaType: 'tv', sourceUrl: safeSrcUrl, backdrop: m.thumbnail, poster: m.thumbnail },
+        {
+          id: m.id || '',
+          tmdbId: /^\d+$/.test(String(m.tmdbId || '')) ? String(m.tmdbId) : '',
+          imdbId: m.imdbId || '',
+          title: cleanTitle,
+          seriesTitle: cleanTitle,
+          originalTitle: cleanOrigTitle,
+          origLang: String(m.origLang || ''),
+          year: m.year || '',
+          mediaType: 'tv',
+          sourceUrl: safeSrcUrl,
+          officialUrl: safeOfficialUrl,
+          backdrop: m.thumbnail,
+          poster: m.thumbnail,
+        },
         prov,
         targetSeason,
         targetEp,
@@ -956,6 +983,7 @@ export function buildControls(frame, ctx) {
           id: nextMedia.id || m.id || '',
           tmdbId: nextMedia.tmdbId || m.tmdbId || '',
           imdbId: nextMedia.imdbId || m.imdbId || '',
+          origLang: nextMedia.origLang || m.origLang || '',
           catalogProvider: (nextMedia.catalogProvider && nextMedia.catalogProvider !== 'youtube') ? nextMedia.catalogProvider : safeProvId,
           mediaType: 'tv',
           season: targetSeason,
@@ -963,13 +991,14 @@ export function buildControls(frame, ctx) {
           seriesTitle: cleanTitle,
           originalTitle: nextMedia.originalTitle || cleanOrigTitle,
           sourceUrl: nextMedia.sourceUrl || safeSrcUrl || '',
+          officialUrl: nextMedia.officialUrl || safeOfficialUrl || '',
         });
       } else {
         autoAdvancingKey = '';
         toast('⚠️ Sonraki bölüm kaynağı bulunamadı');
       }
     } finally {
-      nextEpBusy = false;
+      setNextEpBusy(false);
       setTimeout(() => { if (autoAdvancingKey === curKey) autoAdvancingKey = ''; }, 3000);
     }
   }
@@ -3036,13 +3065,15 @@ export function buildControls(frame, ctx) {
       provLogo.style.display = 'none';
     }
     const parsedTitleEp = String(m.title || '').match(/S(\d+)\s*:\s*B(\d+)|(\d+)\.\s*Sezon\s*(\d+)\.\s*Bölüm/i);
-    const curSeasonNum = Number(m.season || parsedTitleEp?.[1] || parsedTitleEp?.[3] || 0);
+    const hasExplicitSeasonTop = m.season !== undefined && m.season !== null && m.season !== '' && Number.isFinite(Number(m.season));
+    const parsedSeasonTop = parsedTitleEp?.[1] !== undefined ? Number(parsedTitleEp[1]) : (parsedTitleEp?.[3] !== undefined ? Number(parsedTitleEp[3]) : NaN);
+    const curSeasonNum = hasExplicitSeasonTop ? Number(m.season) : (Number.isFinite(parsedSeasonTop) ? parsedSeasonTop : 1);
     const curEpNum = Number(m.episode || parsedTitleEp?.[2] || parsedTitleEp?.[4] || 0);
     const isMovie = m.mediaType === 'movie' || /Tam Film/i.test(String(m.channel || ''));
     const isSeries = !isMovie && Boolean(m.mediaType === 'tv' || parsedTitleEp);
     breakTopBtn.classList.toggle('hidden', !has);
     epBtn.classList.toggle('hidden', !isSeries);
-    const sNum = curSeasonNum || 1;
+    const sNum = curSeasonNum;
     const eNum = curEpNum || 1;
     if (isSeries && !m.episodeCount && !(Array.isArray(m.seasonsMeta) && m.seasonsMeta.length) && (m.tmdbId || m.seriesTitle || m.title)) {
       const hydKey = `${m.tmdbId || m.seriesTitle || m.title}:${sNum}`;
@@ -3061,7 +3092,7 @@ export function buildControls(frame, ctx) {
             title: String(m.seriesTitle || m.originalTitle || m.title || '').replace(/\s*[—–-]\s*\d+\.\s*Sezon.*$/i, '').trim(),
             mediaType: 'tv',
             season: String(sNum),
-            v: '20261202_v252',
+            v: '20261202_v253',
           });
           api(`/api/rave/seasons?${q.toString()}`, { timeout: 8000 })
             .then((inf) => {

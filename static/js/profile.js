@@ -1,12 +1,12 @@
 // Watchlivo Auth, Account & Profile System (Supabase Auth + Watchlivo Cloud — Zero Guest Mode).
-import { h, icons, popup, confirmPopup, toast } from './ui.js?v=20261202_v252';
-import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261202_v252';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261202_v252';
+import { h, icons, popup, confirmPopup, toast } from './ui.js?v=20261202_v253';
+import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261202_v253';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261202_v253';
 import {
   state, set, setUiPref, getFriends, isFriend, getWatchHistory,
   syncCloudUserMedia, resetCloudSyncState, pushYtPrefsAction, invalidateYtFeedCache,
   syncSocialState, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
-} from './store.js?v=20261202_v252';
+} from './store.js?v=20261202_v253';
 
 const KEY = 'vortex_profile_v2';
 const VAULT_KEY = 'watchlivo_accounts_vault';
@@ -421,6 +421,25 @@ export function logoutProfile() {
 export async function verifyAndRefreshSession() {
   const s = state.self;
   if (!s || s.isGuest) return null;
+  const resetSocialForGuest = () => {
+    try {
+      set({
+        social: {
+          friends: [],
+          onlineCount: 0,
+          requests: [],
+          requestCount: 0,
+          outgoingRequests: [],
+          blocked: [],
+          unread: {},
+          totalUnread: 0,
+          privacy: { presenceVisibility: 'friends', hideWatching: false, allowInvites: 'friends' },
+          threads: [],
+          loaded: false,
+        },
+      });
+    } catch (_) {}
+  };
   if (s.authToken) {
     try {
       const r = await fetch('/api/auth/me', {
@@ -429,6 +448,7 @@ export async function verifyAndRefreshSession() {
         headers: { Authorization: `Bearer ${s.authToken}` },
       });
       if (r.status === 401) {
+        resetSocialForGuest();
         saveGuestProfile({
           name: (s.name && s.name !== 'Üye' && !/^Misafir/i.test(s.name)) ? s.name : '',
           color: s.color,
@@ -451,6 +471,7 @@ export async function verifyAndRefreshSession() {
           syncCloudUserMedia(true).catch(() => {});
           return refreshed;
         } else if (d && d.authenticated === false) {
+          resetSocialForGuest();
           saveGuestProfile({
             name: (s.name && s.name !== 'Üye' && !/^Misafir/i.test(s.name)) ? s.name : '',
             color: s.color,
@@ -666,7 +687,8 @@ export async function checkRedirectAuth() {
 
 export function profileSetup({ current = null, initialTab = null, dismissable = true, onDone } = {}) {
   let isLoggedMember = Boolean(current && !current.isGuest && current.authToken && !/^Misafir/i.test(String(current.name || '')));
-  let activeTab = initialTab || (isLoggedMember ? 'account' : 'login');
+  const isActiveUser = Boolean(isLoggedMember || (current && current.name && (current.guestConfirmed || !current.isGuest || String(current.uid || current.id || '').startsWith('guest_'))));
+  let activeTab = initialTab || (isActiveUser ? 'account' : 'login');
   let color = current?.color || AVATAR_COLORS[0];
   let phoneConfirmation = null;
   let phonePendingNumber = '';
@@ -676,7 +698,7 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
   let socialUnlockCleanup = null;
   const lastProvider = safeStorageGet(localStorage, LAST_PROVIDER_KEY) || '';
   preloadFirebaseAuth();
-  const root = h('div', { class: 'wl-auth-modal' });
+  const root = h('div', { class: 'wl-auth-modal', style: { overflowX: 'hidden' } });
   let modalRef = null;
 
   const clearSocialUnlockWatchers = () => {
@@ -1015,10 +1037,12 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
       h('div', { class: 'wl-security-footer' }, '🔒 256-bit SSL · Resmi Google Hesabınız ile Tek Tıkla Güvenli Giriş'));
   };
 
+  const getModalTitle = () => (activeTab === 'account' ? 'Profilim' : "Watchlivo'ya Giriş Yap");
+
   const draw = () => {
     if (modalRef?.card) {
       const h3 = modalRef.card.querySelector('h3');
-      if (h3) h3.textContent = isLoggedMember && activeTab === 'account' ? 'Watchlivo Hesabım' : "Watchlivo'ya Giriş Yap";
+      if (h3) h3.textContent = getModalTitle();
     }
     root.replaceChildren();
     const topNavTabs = isLoggedMember
@@ -1188,7 +1212,11 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
             style: { padding: '5px 10px', fontSize: '.74rem' },
             onclick: async () => {
               const v = addFrInp.value.trim();
-              if (!v) return;
+              if (!v) {
+                toast('Lütfen bir kullanıcı adı (@handle) girin.');
+                addFrInp.focus();
+                return;
+              }
               const r = await sendFriendRequest(v);
               if (r?.ok) {
                 addFrInp.value = '';
@@ -1419,10 +1447,10 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
       root.append(
         fileInp,
         // Live Profile Card Preview
-        h('div', { id: 'wl-profile-card-preview', style: { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(99,102,241,0.28)', borderRadius: '16px', padding: '12px', marginBottom: '10px' } },
+        h('div', { id: 'wl-profile-card-preview', style: { background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(99,102,241,0.28)', borderRadius: '16px', padding: '12px', marginBottom: '10px', overflowX: 'hidden', maxWidth: '100%', boxSizing: 'border-box' } },
           h('div', { class: 'wl-user-header', style: { marginBottom: '4px', border: 'none', padding: '0', background: 'transparent' } },
             liveAvatarWrap,
-            h('div', { class: 'wl-user-meta', style: { flex: '1' } },
+            h('div', { class: 'wl-user-meta', style: { flex: '1', minWidth: '0' } },
               h('div', { class: 'wl-user-title-row' },
                 liveNameEl,
                 h('span', { class: 'wl-verified-pill' }, isLoggedMember ? '✓ Resmi Hesap' : '👤 Misafir Profil'),
@@ -2079,8 +2107,8 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
 
   draw();
   modalRef = popup({
-    title: isLoggedMember && activeTab === 'account' ? 'Watchlivo Hesabım' : "Watchlivo'ya Giriş Yap",
-    message: isLoggedMember && activeTab === 'account' ? null : 'Birlikte kesintisiz sinema, dizi ve müzik odalarına katıl.',
+    title: getModalTitle(),
+    message: activeTab === 'account' ? null : 'Birlikte kesintisiz sinema, dizi ve müzik odalarına katıl.',
     dismissable: Boolean(dismissable),
     kind: 'profile',
     content: root,
@@ -2132,7 +2160,11 @@ export async function openDmModal(initialPeerId = null) {
     class: 'btn primary sm',
     onclick: async () => {
       const val = addInp.value.trim();
-      if (!val) return;
+      if (!val) {
+        toast('Lütfen bir kullanıcı adı (@handle) girin.');
+        addInp.focus();
+        return;
+      }
       const r = await sendFriendRequest(val);
       if (r?.ok) {
         addInp.value = '';
@@ -2430,6 +2462,7 @@ export async function openDmModal(initialPeerId = null) {
           onclick: async () => {
             const r = await sendRoomInvite(activePeer.uid, 'poke');
             if (r?.ok) toast(`👋 ${activePeer.name} kişisine el salladın!`);
+            else toast(r?.error || 'El sallama gönderilemedi.');
           },
         }, '👋') : null,
         activeDmMeta.canMessage && state.mesh?.id ? h('button', {
@@ -2441,6 +2474,8 @@ export async function openDmModal(initialPeerId = null) {
             if (r?.ok) {
               toast(`📩 ${activePeer.name} odana davet edildi!`);
               await refreshAll(activePeer.uid, true);
+            } else {
+              toast(r?.error || 'Oda daveti gönderilemedi.');
             }
           },
         }, '📩 Odaya Davet') : null,
@@ -2654,14 +2689,11 @@ export async function openDmModal(initialPeerId = null) {
     dmInFlight = true;
     let nextDelay = 2800;
     try {
-      if (!peerId) {
-        try {
-          const st0 = await syncSocialState(true);
-          if (st0?.ok) socialData = st0;
-        } catch (_) {}
-        if (socialData.friends?.length) peerId = socialData.friends[0].uid;
-      }
       activePeerId = peerId || '';
+      if (!activePeerId) {
+        activeMessages = [];
+        activeDmMeta = { canMessage: false, friendState: 'NONE', peerTyping: false, settings: { expirySec: 0 }, peer: null };
+      }
       if (activePeerId) {
         try {
           const d = await api(`/api/rave/social/dm?uid=${encodeURIComponent(myUid)}&peerId=${encodeURIComponent(activePeerId)}`);
@@ -3028,6 +3060,8 @@ export function openUserProfileModal(targetUser) {
                 btn.classList.add('primary');
                 btn.textContent = '👥 + Arkadaş Ekle';
                 toast(`${uName} arkadaş listesinden çıkarıldı`);
+              } else {
+                toast(res?.error || 'Arkadaş listesinden çıkarılamadı.');
               }
               return;
             }
@@ -3039,6 +3073,8 @@ export function openUserProfileModal(targetUser) {
                 btn.classList.add('primary');
                 btn.textContent = '👥 + Arkadaş Ekle';
                 toast('Arkadaşlık isteği geri çekildi');
+              } else {
+                toast(res?.error || 'Arkadaşlık isteği geri çekilemedi.');
               }
               return;
             }
@@ -3051,6 +3087,8 @@ export function openUserProfileModal(targetUser) {
                 btn.classList.remove('primary');
                 btn.textContent = '✓ Arkadaşsınız';
                 toast(`🎉 ${uName} ile artık arkadaşsınız!`);
+              } else {
+                toast(res?.error || 'İstek kabul edilemedi.');
               }
               return;
             }

@@ -1,13 +1,13 @@
 // Lobby (Rave Lobby + MeshThumbFC): sectioned grid of live rooms + 7/24 cinema + Friends & Nearby.
-import { h, icons, popup, toast, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v252';
-import { avatar, openDmModal } from '../profile.js?v=20261202_v252';
-import { getProvider } from '../providers.js?v=20261202_v252';
-import { api, qs } from '../api.js?v=20261202_v252';
+import { h, icons, popup, toast, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v253';
+import { avatar, openDmModal } from '../profile.js?v=20261202_v253';
+import { getProvider } from '../providers.js?v=20261202_v253';
+import { api, qs } from '../api.js?v=20261202_v253';
 import {
   state, set, getFriends, isFriend, getRecentRoomsKey, getRoomSnapshotsKey,
   syncSocialState, searchUsersServer, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
-} from '../store.js?v=20261202_v252';
-import { expectedPosition } from '../sync.js?v=20261202_v252';
+} from '../store.js?v=20261202_v253';
+import { expectedPosition } from '../sync.js?v=20261202_v253';
 
 const LIVE_BRANDS = {
   'tv-trt1':        { label: 'TRT 1',        sub: 'ULUSAL · DİZİ & MAÇ',    c1: '#e11d48', c2: '#4c0519' },
@@ -294,6 +294,7 @@ export function openFriendsManagerModal(onRefresh, initialTab = 'friends') {
   let searchResults = [];
   let searching = false;
   let searchTimer = null;
+  let searchSeq = 0;
   const sentRoomInvites = new Map();
   let modalRef = null;
   let liveTimer = null;
@@ -557,14 +558,24 @@ export function openFriendsManagerModal(onRefresh, initialTab = 'friends') {
       sInp.addEventListener('input', () => {
         searchQuery = sInp.value.trim();
         clearTimeout(searchTimer);
-        if (searchQuery.length < 2) { searchResults = []; return; }
+        const mySeq = ++searchSeq;
+        if (searchQuery.length < 2) {
+          searching = false;
+          searchResults = [];
+          renderModalContent();
+          const newInp = box.querySelector('#friend-name-input');
+          if (newInp) { newInp.focus(); newInp.setSelectionRange(newInp.value.length, newInp.value.length); }
+          return;
+        }
         searching = true;
         searchTimer = setTimeout(async () => {
-          searchResults = await searchUsersServer(searchQuery);
+          const res = await searchUsersServer(searchQuery);
+          if (mySeq !== searchSeq) return;
+          searchResults = res;
           searching = false;
           renderModalContent();
           const newInp = box.querySelector('#friend-name-input');
-          if (newInp) { newInp.focus(); newInp.setSelectionRange(searchQuery.length, searchQuery.length); }
+          if (newInp) { newInp.focus(); newInp.setSelectionRange(newInp.value.length, newInp.value.length); }
         }, 260);
       });
       sInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); triggerSendReq(sInp.value); } });

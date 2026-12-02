@@ -1,12 +1,12 @@
 // Chat panel (Rave Chat/Message/ChatBar + onboarding chat cards: invite, quick search, select privacy).
-import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261202_v252';
-import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261202_v252';
-import { avatar } from '../profile.js?v=20261202_v252';
-import { api, qs, humanApiError } from '../api.js?v=20261202_v252';
-import { resolveMusicItem } from './selection-kinds.js?v=20261202_v252';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261202_v252';
-import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v252';
-import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v252';
+import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261202_v253';
+import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261202_v253';
+import { avatar } from '../profile.js?v=20261202_v253';
+import { api, qs, humanApiError } from '../api.js?v=20261202_v253';
+import { resolveMusicItem } from './selection-kinds.js?v=20261202_v253';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261202_v253';
+import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v253';
+import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v253';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
 const SOUNDBOARD = [
@@ -453,6 +453,81 @@ export function buildChat(ctx) {
     title: 'Sohbete GIF Ara ve Gönder',
     onclick: (e) => { e.stopPropagation(); toggleGif(); },
   }, h('span', { html: icons.gif, style: { display: 'inline-flex', width: '13px', height: '13px', marginRight: '3px' } }), 'GIF');
+  const compressGalleryImage = (file) => new Promise((resolve, reject) => {
+    const objUrl = URL.createObjectURL(file);
+    const img = new Image();
+    const render = (maxW, quality) => {
+      const natW = img.naturalWidth || img.width || 1;
+      const natH = img.naturalHeight || img.height || 1;
+      const scale = natW > maxW ? (maxW / natW) : 1;
+      const w = Math.max(1, Math.round(natW * scale));
+      const hPx = Math.max(1, Math.round(natH * scale));
+      const cv = document.createElement('canvas');
+      cv.width = w;
+      cv.height = hPx;
+      const c2d = cv.getContext('2d');
+      if (!c2d) throw new Error('NO_CANVAS');
+      c2d.fillStyle = '#000000';
+      c2d.fillRect(0, 0, w, hPx);
+      c2d.drawImage(img, 0, 0, w, hPx);
+      return cv.toDataURL('image/jpeg', quality);
+    };
+    img.onload = () => {
+      try {
+        let dataUrl = render(760, 0.78);
+        if (dataUrl.length > 210000) {
+          dataUrl = render(560, 0.60);
+        }
+        resolve(dataUrl);
+      } catch (err) {
+        reject(err);
+      } finally {
+        try { URL.revokeObjectURL(objUrl); } catch (_) {}
+      }
+    };
+    img.onerror = () => {
+      try { URL.revokeObjectURL(objUrl); } catch (_) {}
+      reject(new Error('IMG_LOAD_FAILED'));
+    };
+    img.src = objUrl;
+  });
+  const photoFileInput = h('input', {
+    type: 'file',
+    accept: 'image/*',
+    id: 'chat-photo-file-input',
+    style: { display: 'none' },
+    onchange: async () => {
+      const file = photoFileInput.files?.[0];
+      photoFileInput.value = '';
+      if (!file) return;
+      if (file.type && !file.type.startsWith('image/')) {
+        toast('⚠️ Lütfen bir fotoğraf dosyası seçin');
+        return;
+      }
+      try {
+        const dataUrl = await compressGalleryImage(file);
+        if (!dataUrl || dataUrl.length > 235000) {
+          toast('⚠️ Fotoğraf çok büyük — lütfen daha küçük bir görsel seçin');
+          return;
+        }
+        actions.sendChat('', { snapshot: dataUrl });
+      } catch (_) {
+        toast('⚠️ Fotoğraf işlenemedi — farklı bir görsel deneyin');
+      }
+    },
+  });
+  const photoToolBtn = h('button', {
+    type: 'button',
+    class: 'sfx-pill',
+    id: 'btn-chat-tool-photo',
+    title: 'Galeriden Fotoğraf Gönder',
+    onclick: (e) => {
+      e.stopPropagation();
+      closeToolsPopover();
+      photoFileInput.value = '';
+      photoFileInput.click();
+    },
+  }, h('span', { html: icons.camera, style: { display: 'inline-flex', width: '13px', height: '13px', marginRight: '3px' } }), 'Fotoğraf');
   const reactions = h('div', { class: 'reaction-bar' },
     h('div', { class: 'reaction-emoji-grid' },
       ...REACTIONS.map((e) => h('button', {
@@ -471,8 +546,9 @@ export function buildChat(ctx) {
     breakBarBtn);
 
   toolsPopover = h('div', { class: 'chat-tools-popover acrylic hidden', id: 'chat-tools-popover' },
+    photoFileInput,
     h('div', { class: 'chat-tools-sec-title' }, '⚡ Oda Araçları & Hızlı Paylaşım'),
-    h('div', { class: 'reaction-tools-row' }, snapSceneBtn, stampTimeBtn, gifToolBtn, pollBtn, clearChatBtn),
+    h('div', { class: 'reaction-tools-row' }, photoToolBtn, snapSceneBtn, stampTimeBtn, gifToolBtn, pollBtn, clearChatBtn),
     h('div', { class: 'chat-tools-sec-title' }, '🔊 Ses Efektleri (Soundboard)'),
     h('div', { class: 'reaction-tools-row' },
       ...SOUNDBOARD.map(([k, lbl]) => h('button', {
@@ -1663,7 +1739,8 @@ export function buildChat(ctx) {
   };
 
   function buildSnapshotWidget(m) {
-    if (!m?.snapshot || !/^data:image\/(?:jpeg|jpg|png|webp);base64,/i.test(String(m.snapshot))) return null;
+    const snapSrc = String(m?.snapshot || '').trim();
+    if (!snapSrc || (!/^data:image\/(?:jpeg|jpg|png|gif|webp);base64,/i.test(snapSrc) && !/^https:\/\//i.test(snapSrc))) return null;
     const hasTime = m.videoTime !== null && m.videoTime !== undefined && m.videoTime !== '' && Number.isFinite(Number(m.videoTime)) && Number(m.videoTime) >= 0;
     const sec = hasTime ? Math.round(Number(m.videoTime)) : null;
     return h('div', {
@@ -1673,7 +1750,7 @@ export function buildChat(ctx) {
         if (sec !== null) window.vortexSeekToTimestamp?.(sec);
       },
     },
-      h('img', { class: 'chat-snapshot-img', src: m.snapshot, alt: 'Sahne', loading: 'lazy', onload: pinBottomOnMediaLoad }),
+      h('img', { class: 'chat-snapshot-img', src: snapSrc, alt: 'Sahne', loading: 'lazy', onload: pinBottomOnMediaLoad }),
       sec !== null
         ? h('button', {
             type: 'button',

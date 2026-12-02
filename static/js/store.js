@@ -1,5 +1,5 @@
 // Minimal reactive store (mirrors Rave's redux slices: self, view, mesh, selection, uiPrefs/theme schemas).
-import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261202_v252';
+import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261202_v253';
 const _STORE_SINGLETON = (typeof window !== 'undefined' && window.__wlStoreSingleton) || null;
 const listeners = _STORE_SINGLETON ? _STORE_SINGLETON.listeners : new Set();
 const UI_PREFS_KEY = 'vortex_ui_prefs_v1';
@@ -764,6 +764,7 @@ export async function syncCloudUserMedia(force = false) {
           epProgress: item.epProgress || {},
           url: item.url || '',
           sourceUrl: item.officialUrl || item.url || '',
+          updatedAt: _normTs(item.updatedAt) || Date.now(),
         }));
         fetch('/api/user/progress', {
           method: 'POST',
@@ -1006,10 +1007,19 @@ export function removeWatchProgress(itemKey) {
   try {
     const prev = getWatchHistory();
     const matched = prev.find((it) => String(it.historyId || it.key || '') === k || String(it.tmdbId || '') === k);
-    if (matched) removedCloudKey = String(matched.historyId || matched.key || k);
+    if (matched) {
+      const mtype = matched.mediaType === 'tv' ? 'tv' : 'movie';
+      removedCloudKey = matched.tmdbId
+        ? _boundProgressKey(`${mtype}:${matched.tmdbId}`)
+        : _boundProgressKey(matched.historyId || matched.key || k);
+    }
     _lastCloudProgPush.delete(removedCloudKey);
     _lastCloudProgPush.delete(k);
-    const next = prev.filter((it) => String(it.historyId || it.key || '') !== k && String(it.tmdbId || '') !== k);
+    const next = prev.filter((it) => {
+      const itKey = _boundProgressKey(it.historyId || it.key || '');
+      const itCanon = it.tmdbId ? _boundProgressKey(`${it.mediaType === 'tv' ? 'tv' : 'movie'}:${it.tmdbId}`) : '';
+      return itKey !== k && itKey !== removedCloudKey && String(it.tmdbId || '') !== k && (!itCanon || itCanon !== removedCloudKey);
+    });
     localStorage.setItem(_historyKey(), JSON.stringify(next));
     set({});
   } catch (e) { /* ignore */ }
@@ -1093,8 +1103,12 @@ export function saveWatchProgress(media, currentTime, duration, opts = {}) {
     ? prevTime
     : rawTime;
   const dur = rawDur > 0 ? rawDur : (sameEp ? Math.max(0, Math.floor(Number(prev?.duration || 0))) : Math.max(0, Math.floor(Number(prevEpObj?.duration || 0))));
-  const prevEpPct = sameEp ? Number(prev?.percent || 8) : Number(prevEpObj?.percent || 8);
-  const pct = dur > 30 ? Math.min(100, Math.round((resumeTime / dur) * 1000) / 10) : (resumeTime > 0 ? Math.max(8, prevEpPct) : 4);
+  const prevEpPct = sameEp ? Number(prev?.percent || 0) : Number(prevEpObj?.percent || 0);
+  const pct = resumeTime <= 0
+    ? 0
+    : (dur > 30
+      ? Math.max(1, Math.min(100, Math.round((resumeTime / dur) * 100)))
+      : (prevEpPct > 0 ? Math.min(99, Math.round(prevEpPct)) : 1));
   const epFinished = Boolean(opts?.completed || (dur > 180 && pct >= 95) || (isSeries && pct >= 95));
   const completed = isSeries ? false : Boolean(opts?.completed || (dur > 180 && pct >= 95));
   const epMap = { ...(prev?.epProgress && typeof prev.epProgress === 'object' ? prev.epProgress : {}) };
@@ -1195,6 +1209,7 @@ export function saveWatchProgress(media, currentTime, duration, opts = {}) {
         epProgress: epMap,
         url: media.url || prev?.url || '',
         sourceUrl: media.officialUrl || prev?.officialUrl || media.url || '',
+        updatedAt: now,
       }),
       keepalive: true,
     }).catch(() => {});
@@ -1285,8 +1300,52 @@ function _socialUidParam() {
   return String(s?.uid || s?.id || s?.handle || '').trim();
 }
 
+function _syncSelfWatchStats(data) {
+  if (!data || typeof data !== 'object' || !state.self) return false;
+  const rawWm = data.watchMinutes !== undefined ? data.watchMinutes : (data.self?.watchMinutes ?? data.profile?.watchMinutes);
+  const rawMedal = data.medal !== undefined ? data.medal : (data.self?.medal ?? data.profile?.medal);
+  const hasWm = rawWm !== undefined && rawWm !== null && Number.isFinite(Number(rawWm));
+  const hasMedal = rawMedal !== undefined && rawMedal !== null;
+  if (!hasWm && !hasMedal) return false;
+
+  let changed = false;
+  const nextSelf = { ...state.self };
+  if (hasWm) {
+    const wm = Math.max(0, Math.floor(Number(rawWm)));
+    if (state.self.watchMinutes !== wm) {
+      nextSelf.watchMinutes = wm;
+      changed = true;
+    }
+  }
+  if (hasMedal) {
+    let sameMedal = state.self.medal === rawMedal;
+    if (!sameMedal && typeof state.self.medal === 'object' && typeof rawMedal === 'object') {
+      try { sameMedal = JSON.stringify(state.self.medal) === JSON.stringify(rawMedal); } catch (_) {}
+    }
+    if (!sameMedal) {
+      nextSelf.medal = rawMedal;
+      changed = true;
+    }
+  }
+  if (!changed) return false;
+
+  state.self = nextSelf;
+  if (!state.self.isGuest) {
+    try {
+      const stored = JSON.parse(localStorage.getItem('vortex_profile_v2') || 'null');
+      if (stored && typeof stored === 'object') {
+        if (hasWm) stored.watchMinutes = nextSelf.watchMinutes;
+        if (hasMedal) stored.medal = nextSelf.medal;
+        localStorage.setItem('vortex_profile_v2', JSON.stringify(stored));
+      }
+    } catch (_) {}
+  }
+  return true;
+}
+
 function _applySocialPayload(data) {
   if (!data || typeof data !== 'object') return;
+  const statsChanged = _syncSelfWatchStats(data);
   const prev = state.social || {};
   const friends = Array.isArray(data.friends) ? data.friends : (prev.friends || []);
   const requests = Array.isArray(data.requests) ? data.requests : (prev.requests || []);
@@ -1321,6 +1380,7 @@ function _applySocialPayload(data) {
     localStorage.setItem(_friendsKey(), JSON.stringify(friends.map((f) => ({ ...f, id: f.uid || f.id }))));
   } catch (e) { /* ignore */ }
   set({
+    ...(statsChanged ? { self: state.self } : {}),
     social: {
       ok: true,
       friends,
@@ -1519,7 +1579,13 @@ export async function pushPresenceHeartbeat(override = {}) {
   const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
   const hideWatchFlag = Boolean(override.hideWatching ?? state.social?.privacy?.hideWatching ?? s.hideWatching);
   const visMode = state.social?.privacy?.presenceVisibility || 'friends';
-  const shareWatch = Boolean(m?.id && !hideWatchFlag && visMode !== 'nobody' && (m?.privacy || 'public') !== 'private' && !m?.hasPassword);
+  const isInRoom = Boolean(m?.id);
+  const shareWatch = Boolean(isInRoom && !hideWatchFlag && visMode !== 'nobody' && (m?.privacy || 'public') !== 'private' && !m?.hasPassword);
+  const mediaPlaying = isRoomMediaPlaying(m?.media);
+  const activeVideo = (typeof document !== 'undefined')
+    ? document.querySelector('.player-host video')
+    : null;
+  const isPlayingNow = Boolean(mediaPlaying && (!activeVideo || (!activeVideo.paused && !activeVideo.ended)));
   const defState = override.state || (shareWatch ? 'watching' : (hidden ? 'idle' : 'online'));
   try {
     const r = await fetch('/api/rave/social/presence', {
@@ -1534,6 +1600,7 @@ export async function pushPresenceHeartbeat(override = {}) {
         color: s.color || '#27DCC8',
         avatarUrl: s.avatarUrl || '',
         state: defState,
+        isPlaying: Boolean(isInRoom && isPlayingNow),
         roomId: shareWatch ? (m?.id || '') : '',
         roomName: shareWatch ? (m?.name || '') : '',
         roomPrivacy: shareWatch ? (m?.privacy || 'public') : 'private',
@@ -1549,11 +1616,19 @@ export async function pushPresenceHeartbeat(override = {}) {
     });
     if (!r.ok) return null;
     const data = await r.json();
-    if (data?.ok && state.social) {
-      const rc = Number.isFinite(Number(data.requestCount)) ? Number(data.requestCount) : state.social.requestCount;
-      const tu = Number.isFinite(Number(data.totalUnread)) ? Number(data.totalUnread) : state.social.totalUnread;
-      if (rc !== state.social.requestCount || tu !== state.social.totalUnread) {
-        set({ social: { ...state.social, requestCount: rc, totalUnread: tu } });
+    if (data?.ok) {
+      const statsChanged = _syncSelfWatchStats(data);
+      const patch = {};
+      if (statsChanged) patch.self = state.self;
+      if (state.social) {
+        const rc = Number.isFinite(Number(data.requestCount)) ? Number(data.requestCount) : state.social.requestCount;
+        const tu = Number.isFinite(Number(data.totalUnread)) ? Number(data.totalUnread) : state.social.totalUnread;
+        if (rc !== state.social.requestCount || tu !== state.social.totalUnread) {
+          patch.social = { ...state.social, requestCount: rc, totalUnread: tu };
+        }
+      }
+      if (patch.self || patch.social) {
+        set(patch);
       }
     }
     return data;

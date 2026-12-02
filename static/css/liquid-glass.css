@@ -481,7 +481,8 @@ a.btn.primary.sm.wl-banner-apk-btn:hover,
 /* Keep player error overlay above bottom controls on narrow mobile viewports */
 #mesh-root .player-error,
 #mesh-root .v-error,
-#mesh-root .video-error {
+#mesh-root .video-error,
+#mesh-root .stage-error {
   z-index: 45 !important;
   padding-bottom: 56px !important;
 }
@@ -1027,11 +1028,11 @@ button.btn.primary:hover {
   position: relative !important;
 }
 .wl-cmdk-dropdown {
-  position: absolute !important;
-  top: calc(100% + 8px) !important;
+  position: relative !important;
+  top: auto !important;
   left: 0 !important;
   right: 0 !important;
-  z-index: 65 !important;
+  z-index: 940 !important;
   background: var(--sc-surface-1) !important;
   border: 1px solid var(--sc-border-hover) !important;
   border-radius: 14px !important;
@@ -1303,8 +1304,8 @@ button.btn.primary:hover {
 }
 
 /* Single Clean Voice Strip (Remove Duplicate Mic/Cam Header Icons & Duplicate Composer GIF) */
-#mesh-root .discord-call-head-actions .head-mic-btn,
-#mesh-root .discord-call-head-actions .head-cam-btn {
+#mesh-root .discord-call-bar.in-call .discord-call-head-actions .head-mic-btn,
+#mesh-root .discord-call-bar.in-call .discord-call-head-actions .head-cam-btn {
   display: none !important;
 }
 #mesh-root .discord-call-bar {
@@ -1405,6 +1406,7 @@ button.btn.primary:hover {
     padding: 0 7px !important;
   }
   #mesh-root > .navbar #btn-minimize,
+  #mesh-root > .navbar #nav-minimize-room,
   #mesh-root > .navbar .nav-icon[title*="Küçült"] {
     display: none !important;
   }

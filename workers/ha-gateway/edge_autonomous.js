@@ -619,7 +619,7 @@ async function getBootstrap(env) {
     } catch {}
   }
   _curatedMap = new Map(DEFAULT_CURATED_LIVE_ROOMS.map((rm) => [rm.id, rm]));
-  return { version: "20261202_v252", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
+  return { version: "20261202_v253", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
 }
 
 function makeNonce() {
@@ -1853,8 +1853,14 @@ async function upsertSocialDir(env, card) {
   };
   const keys = Object.keys(dir);
   if (keys.length > 500) {
-    keys.sort((a, b) => Number(dir[a]?.updatedAt || 0) - Number(dir[b]?.updatedAt || 0));
-    for (const k of keys.slice(0, keys.length - 500)) delete dir[k];
+    const isRegistered = (k) => {
+      const entry = dir[k];
+      return Boolean(entry && !entry.isGuest && String(entry.uid || k || "").startsWith("u_"));
+    };
+    const guestKeys = keys.filter((k) => !isRegistered(k));
+    guestKeys.sort((a, b) => Number(dir[a]?.updatedAt || 0) - Number(dir[b]?.updatedAt || 0));
+    const over = keys.length - 500;
+    for (const k of guestKeys.slice(0, over)) delete dir[k];
   }
   await env.WATCHLIVO_KV.put("soc:dir:v1", JSON.stringify(dir)).catch(() => {});
   if (dir[card.uid].handle) {
@@ -2211,17 +2217,23 @@ async function enrichSocialFriend(env, fr, viewerUid) {
   const pUid = cleanStr(fr?.uid, 64);
   const dir = await getSocialDir(env);
   const dCard = dir[pUid] || {};
-  const pres = await computeLivePresence(env, pUid, viewerUid, true);
-  const name = cleanStr(dCard.name || fr.name || "İzleyici", 32);
-  const handle = `@${normalizeHandle(dCard.handle || fr.handle || "", name)}`;
-  const watchMinutes = Math.max(0, Number(fr.watchMinutes || 0) || 0);
+  const [pres, peerRec] = await Promise.all([
+    computeLivePresence(env, pUid, viewerUid, true),
+    env?.WATCHLIVO_KV && pUid ? env.WATCHLIVO_KV.get(`soc:u:${pUid}`, "json").catch(() => null) : Promise.resolve(null),
+  ]);
+  const name = cleanStr(dCard.name || peerRec?.name || fr.name || "İzleyici", 32);
+  const handle = `@${normalizeHandle(dCard.handle || peerRec?.handle || fr.handle || "", name)}`;
+  const liveWatchMinutes = peerRec && Number.isFinite(Number(peerRec.watchMinutes))
+    ? Math.max(0, Math.floor(Number(peerRec.watchMinutes)))
+    : null;
+  const watchMinutes = liveWatchMinutes !== null ? liveWatchMinutes : Math.max(0, Number(fr.watchMinutes || 0) || 0);
   return {
     ...fr,
     uid: pUid,
     name,
     handle,
-    color: sanitizeColor(dCard.color || fr.color),
-    avatarUrl: safeAvatarForCard(dCard.avatarUrl) || safeAvatarForCard(fr.avatarUrl),
+    color: sanitizeColor(dCard.color || peerRec?.color || fr.color),
+    avatarUrl: safeAvatarForCard(dCard.avatarUrl) || safeAvatarForCard(peerRec?.avatarUrl) || safeAvatarForCard(fr.avatarUrl),
     online: pres.online,
     presenceState: pres.presenceState,
     status: pres.status,
@@ -2232,7 +2244,7 @@ async function enrichSocialFriend(env, fr, viewerUid) {
     watchingRoom: pres.watchingRoom,
     bestFriend: Boolean(fr.bestFriend),
     watchMinutes,
-    medal: fr.medal || computeWatchMedal(watchMinutes),
+    medal: peerRec?.medal || computeWatchMedal(watchMinutes),
   };
 }
 
@@ -3034,7 +3046,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
 
   // 4. Health & Diagnostics
   if (safePath === "/health" || safePath === "/api/health" || safePath === "/api/rave/server-health") {
-    const resp = edgeJson({ ok: true, version: "20261202_v252", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
+    const resp = edgeJson({ ok: true, version: "20261202_v253", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
     return request.method === "HEAD" ? new Response(null, { status: 200, headers: resp.headers }) : resp;
   }
 
@@ -4960,7 +4972,8 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       const mergedEp = (prev?.epProgress || rawItem?.epProgress)
         ? { ...(prev?.epProgress || {}), ...(rawItem?.epProgress || {}) }
         : undefined;
-      const nextItem = { ...prev, ...rawItem, key: itemKey, ...(mergedEp ? { epProgress: mergedEp } : {}) };
+      const resolvedUpdatedAt = Number(rawItem.updatedAt || 0) > 0 ? Number(rawItem.updatedAt) : Date.now();
+      const nextItem = { ...prev, ...rawItem, key: itemKey, updatedAt: resolvedUpdatedAt, ...(mergedEp ? { epProgress: mergedEp } : {}) };
       return [nextItem, ...list.filter((x) => x && String(x.key || x.videoId || x.tmdbId) !== itemKey)].slice(0, 100);
     };
     let next = cur;
@@ -5701,8 +5714,10 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     if (!["everyone", "friends", "nobody"].includes(vis)) vis = "friends";
     const hideW = "hideWatching" in b ? Boolean(b.hideWatching) : Boolean(u.privacy?.hideWatching);
     const prevPres = env?.WATCHLIVO_KV ? await env.WATCHLIVO_KV.get(`soc:pres:${uid}`, "json").catch(() => null) : null;
-    if (rawSt === "watching") {
-      if (prevPres?.state === "watching" && Number(prevPres.lastSeen || 0) > 0) {
+    const isActivelyPlaying = b?.isPlaying === true || (b?.isPlaying === undefined && rawSt === "watching");
+    const prevWasPlaying = prevPres?.isPlaying === true || (prevPres?.isPlaying === undefined && prevPres?.state === "watching");
+    if (isActivelyPlaying) {
+      if (prevWasPlaying && Number(prevPres?.lastSeen || 0) > 0) {
         const elapsed = Math.max(0, Math.min(120, nowS - Number(prevPres.lastSeen)));
         u._watchSec = Math.max(0, Number(u._watchSec || 0)) + elapsed;
       }
@@ -5723,6 +5738,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     const rec = {
       uid,
       state: rawSt,
+      isPlaying: isActivelyPlaying,
       lastSeen: nowS,
       roomId: (rawSt === "watching" || rawSt === "online") ? cleanStr(b?.roomId, 80) : "",
       roomName: cleanStr(b?.roomName, 100),
@@ -6040,9 +6056,18 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     const u = await ensureUserSocial(env, uid, { name: cleanStr(b?.fromName || b?.name, 32) || "İzleyici" }, true);
     const action = cleanStr(b?.action || "send", 24).toLowerCase();
     const nowS = Math.floor(Date.now() / 1000);
+    const resolveInviteTargetUid = async (rawVal) => {
+      const cleanT = cleanStr(rawVal, 64);
+      if (!cleanT) return "";
+      if (cleanT.startsWith("@") || (!cleanT.startsWith("u_") && !cleanT.startsWith("guest_"))) {
+        const tc = await resolveSocialTarget(env, cleanT);
+        if (tc?.uid) return tc.uid;
+      }
+      return cleanT;
+    };
     if (action === "cancel") {
       const invId = cleanStr(b?.inviteId, 48);
-      const targetUid = cleanStr(b?.targetUid, 64).toLowerCase();
+      const targetUid = (await resolveInviteTargetUid(b?.targetUid)).toLowerCase();
       const roomId = cleanStr(b?.roomId, 80);
       if (targetUid && env?.WATCHLIVO_KV) {
         const cur = (await env.WATCHLIVO_KV.get(`soc:ntf:${targetUid}`, "json").catch(() => null)) || [];
@@ -6052,7 +6077,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       return edgeJson({ ok: true, cancelled: true });
     }
     if (action === "poke") {
-      const targetUid = cleanStr(b?.targetUid, 64);
+      const targetUid = await resolveInviteTargetUid(b?.targetUid);
       if (!targetUid || getFriendshipState(u, targetUid) !== "FRIENDS") {
         return edgeJson({ ok: false, error: "El sallamak için arkadaş olmalısınız." }, 403);
       }
@@ -6102,9 +6127,11 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       }
       if (!targets.length) return edgeJson({ ok: true, invited: 0, onlineCount: 0, sentCount: 0, invites: [] });
     } else if (Array.isArray(b?.targetUids)) {
-      targets = b.targetUids.map((x) => cleanStr(x, 64)).filter(Boolean);
+      const resolved = await Promise.all(b.targetUids.map((x) => resolveInviteTargetUid(x)));
+      targets = Array.from(new Set(resolved.filter(Boolean)));
     } else if (b?.targetUid) {
-      targets = [cleanStr(b.targetUid, 64)];
+      const resolved = await resolveInviteTargetUid(b.targetUid);
+      if (resolved) targets = [resolved];
     }
     if (!targets.length) return edgeJson({ ok: false, error: "Davet edilecek arkadaş seçilmedi." }, 400);
     const qParts = [];

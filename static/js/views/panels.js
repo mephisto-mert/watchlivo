@@ -1,17 +1,17 @@
 // Side panels for Rave mesh/view: MeshList · Settings · Vote · Friends(Invite) · Globe · Participants.
-import { h, icons, toast, confirmPopup, fill, openThemeModal, handleWindowsAppDownload } from '../ui.js?v=20261202_v252';
+import { h, icons, toast, confirmPopup, fill, openThemeModal, handleWindowsAppDownload } from '../ui.js?v=20261202_v253';
 import {
   state, setUiPref, subscribe, isLeader, isHostOnly, isFriend,
   getWatchHistory, getMusicHistory,
   syncSocialState, sendFriendRequest, updateFriendAction, sendRoomInvite,
-} from '../store.js?v=20261202_v252';
-import { avatar } from '../profile.js?v=20261202_v252';
-import { clock } from '../sync.js?v=20261202_v252';
-import { fetchRooms, meshThumb, thumbFor, openFriendsManagerModal, openRoomInviteModal } from './lobby.js?v=20261202_v252';
-import { copyInvite, inviteUrl } from './chat.js?v=20261202_v252';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v252';
-import { resolveMedia } from './selection.js?v=20261202_v252';
-import { resolveMusicItem, resolveCatalogItem } from './selection-kinds.js?v=20261202_v252';
+} from '../store.js?v=20261202_v253';
+import { avatar } from '../profile.js?v=20261202_v253';
+import { clock } from '../sync.js?v=20261202_v253';
+import { fetchRooms, meshThumb, thumbFor, openFriendsManagerModal, openRoomInviteModal } from './lobby.js?v=20261202_v253';
+import { copyInvite, inviteUrl } from './chat.js?v=20261202_v253';
+import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v253';
+import { resolveMedia } from './selection.js?v=20261202_v253';
+import { resolveMusicItem, resolveCatalogItem } from './selection-kinds.js?v=20261202_v253';
 
 const seg = (options, current, onPick, disabled) => h('div', { class: 'seg' }, options.map(([k, label, desc]) =>
   h('button', { class: current === k ? 'on' : '', disabled: disabled ? true : null, 'data-value': k, onclick: () => onPick(k) }, label, desc ? h('small', {}, desc) : null)));

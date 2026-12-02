@@ -1,8 +1,8 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
-import { toast } from './ui.js?v=20261202_v252';
-import { state, isLeader } from './store.js?v=20261202_v252';
-import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261202_v252';
-import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261202_v252';
+import { toast } from './ui.js?v=20261202_v253';
+import { state, isLeader } from './store.js?v=20261202_v253';
+import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261202_v253';
+import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261202_v253';
 
 const ICE = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -884,7 +884,14 @@ export class Voice {
       if (st._applyingSignal) return;
       this._negotiate(id, st);
     };
+    const clearDisconnectTimer = () => {
+      if (st._disconnectTimer) {
+        clearTimeout(st._disconnectTimer);
+        st._disconnectTimer = null;
+      }
+    };
     const recoverPeer = async () => {
+      clearDisconnectTimer();
       if (this.destroyed || st._recovering || this.peers.get(id) !== st) return;
       st._recovering = true;
       try {
@@ -899,12 +906,33 @@ export class Voice {
       }
     };
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'connected') st._recovering = false;
-      else if (pc.connectionState === 'failed') recoverPeer();
+      if (pc.connectionState === 'connected') {
+        clearDisconnectTimer();
+        st._recovering = false;
+      } else if (pc.connectionState === 'failed') {
+        recoverPeer();
+      } else if (pc.connectionState === 'closed') {
+        clearDisconnectTimer();
+      }
     };
     pc.oniceconnectionstatechange = () => {
-      if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') st._recovering = false;
-      else if (pc.iceConnectionState === 'failed') recoverPeer();
+      if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+        clearDisconnectTimer();
+        st._recovering = false;
+      } else if (pc.iceConnectionState === 'disconnected') {
+        if (!st._disconnectTimer) {
+          st._disconnectTimer = setTimeout(() => {
+            st._disconnectTimer = null;
+            if (!this.destroyed && this.peers.get(id) === st && pc.iceConnectionState === 'disconnected') {
+              recoverPeer();
+            }
+          }, 3500);
+        }
+      } else if (pc.iceConnectionState === 'failed') {
+        recoverPeer();
+      } else if (pc.iceConnectionState === 'closed') {
+        clearDisconnectTimer();
+      }
     };
     return st;
   }
@@ -1498,8 +1526,26 @@ export class Voice {
         this.micPending = true;
         this.onStateChange?.();
         try {
-          const timeoutPromise = new Promise((_, rej) => setTimeout(() => rej(new Error('gum-timeout')), 9000));
-          const freshStream = await Promise.race([acquireMicStreamSafe(), timeoutPromise]);
+          let gumTimedOut = false;
+          let gumTimerId = null;
+          const micPromise = acquireMicStreamSafe();
+          const timeoutPromise = new Promise((_, rej) => {
+            gumTimerId = setTimeout(() => {
+              gumTimedOut = true;
+              rej(new Error('gum-timeout'));
+            }, 9000);
+          });
+          micPromise.then((lateStream) => {
+            if (gumTimedOut) {
+              lateStream?.getTracks?.().forEach((t) => { try { t.stop(); } catch (_) {} });
+            }
+          }).catch(() => {});
+          let freshStream = null;
+          try {
+            freshStream = await Promise.race([micPromise, timeoutPromise]);
+          } finally {
+            if (gumTimerId !== null) clearTimeout(gumTimerId);
+          }
           if (this.destroyed || this._callSessionSeq !== callSeq) { freshStream?.getTracks?.().forEach((t) => t.stop()); return false; }
           if (this.stream && this.stream !== freshStream) {
             this.stream.getTracks().forEach((t) => { try { t.stop(); } catch (_) {} });

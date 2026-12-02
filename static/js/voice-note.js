@@ -138,10 +138,24 @@ export function dataUrlToBlobUrl(dataUrl) {
 
 export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs = 9000, apiFn = null, onTick = null, onFinish = null, onError = null } = {}) {
   stopActiveVoiceNoteGlobal();
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  let preAc = null;
+  if (Ctx) {
+    try {
+      preAc = new Ctx();
+      if (preAc.state === 'suspended') {
+        preAc.resume().catch(() => {});
+      }
+    } catch (_) {
+      preAc = null;
+    }
+  }
   let stream = null;
   try {
     stream = await acquireMicStreamSafe({ timeoutMs });
   } catch (err) {
+    try { preAc?.close?.(); } catch (_) {}
+    preAc = null;
     const noGum = err?.name === 'NO_GUM' || err?.message === 'NO_GUM';
     const isTimeout = err?.message === 'GUM_TIMEOUT';
     onError?.(
@@ -158,15 +172,16 @@ export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs =
     try { stream?.getTracks?.().forEach((t) => t.stop()); } catch (_) {}
     if (typeof window !== 'undefined') window.vortexSetVoiceNotePlaying?.(false);
   };
-  const Ctx = window.AudioContext || window.webkitAudioContext;
   const startedAt = Date.now();
   const peaks = [];
   let stopped = false;
   let timer = null;
 
   if (Ctx) {
+    let ac = preAc;
+    preAc = null;
     try {
-      const ac = new Ctx();
+      if (!ac) ac = new Ctx();
       if (ac.state === 'suspended') {
         try { await ac.resume(); } catch (_) {}
       }
