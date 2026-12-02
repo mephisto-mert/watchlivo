@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
-import { SubtitleDubController } from './subtitles.js?v=20261202_v254';
-import { api } from '../api.js?v=20261202_v254';
-import { expectedPosition } from '../sync.js?v=20261202_v254';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v254';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v254';
-import { ensureHlsJs } from './hls-loader.js?v=20261202_v254';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v254';
+import { SubtitleDubController } from './subtitles.js?v=20261202_v255';
+import { api } from '../api.js?v=20261202_v255';
+import { expectedPosition } from '../sync.js?v=20261202_v255';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v255';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v255';
+import { ensureHlsJs } from './hls-loader.js?v=20261202_v255';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v255';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;
@@ -1644,7 +1644,7 @@ export class Html5Adapter {
               } catch (_) {}
             }
           }
-          // HLS.js separate-audio track guard: ensure audioTrack is selected and audio SourceBuffer isn't starved behind video.
+          // HLS.js separate-audio track guard: ensure audioTrack is selected and audio SourceBuffer isn't genuinely starved.
           let hlsAudioStarved = false;
           if (this.hls && Array.isArray(this.hls.audioTracks) && this.hls.audioTracks.length > 0) {
             if (typeof this.hls.audioTrack !== 'number' || this.hls.audioTrack < 0) {
@@ -1656,15 +1656,25 @@ export class Html5Adapter {
             try {
               const audSb = this.hls.bufferController?.sourceBuffer?.audio;
               const audRanges = audSb?.buffered;
-              if (audRanges && audRanges.length >= 0 && curT > 1.5) {
+              if (audRanges && audRanges.length > 0 && curT > 2.5) {
                 let audCoversNow = false;
                 for (let bi = 0; bi < audRanges.length; bi += 1) {
-                  if (audRanges.start(bi) - 0.6 <= curT && audRanges.end(bi) + 0.6 >= curT) {
+                  if (audRanges.start(bi) - 1.2 <= curT && audRanges.end(bi) + 1.2 >= curT) {
                     audCoversNow = true;
                     break;
                   }
                 }
-                if (!audCoversNow) hlsAudioStarved = true;
+                if (!audCoversNow) {
+                  this._audStarveTicks = (this._audStarveTicks || 0) + 1;
+                  const audAdvancing = typeof v.webkitAudioDecodedByteCount === 'number'
+                    && this._lastAudioDecodedBytes >= 0
+                    && (v.webkitAudioDecodedByteCount - this._lastAudioDecodedBytes) >= 512;
+                  if (this._audStarveTicks >= 2 && !audAdvancing) hlsAudioStarved = true;
+                } else {
+                  this._audStarveTicks = 0;
+                }
+              } else {
+                this._audStarveTicks = 0;
               }
             } catch (_) {}
           }

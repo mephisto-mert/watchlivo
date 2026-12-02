@@ -129,7 +129,13 @@
 
   function syncPauseState() {
     const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
-    const shouldPause = Boolean(document.hidden || isFs || reducedMotion);
+    const inRoom = Boolean(document.body?.classList?.contains('in-room') && !document.body?.classList?.contains('mesh-minimized'));
+    let videoPlaying = false;
+    if (inRoom) {
+      const vid = document.querySelector('#mesh-root video');
+      videoPlaying = Boolean(vid && !vid.paused && !vid.ended && vid.readyState >= 2);
+    }
+    const shouldPause = Boolean(document.hidden || isFs || reducedMotion || videoPlaying);
     if (shouldPause === paused) return;
     paused = shouldPause;
     if (paused && rafId) {
@@ -156,6 +162,10 @@
   document.addEventListener('visibilitychange', syncPauseState);
   document.addEventListener('fullscreenchange', syncPauseState);
   document.addEventListener('webkitfullscreenchange', syncPauseState);
+  document.addEventListener('play', syncPauseState, true);
+  document.addEventListener('pause', syncPauseState, true);
+  document.addEventListener('ended', syncPauseState, true);
+  setInterval(syncPauseState, 1500);
 
   resize();
   if (!reducedMotion) {
