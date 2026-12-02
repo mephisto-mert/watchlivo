@@ -1859,10 +1859,22 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
             c.classList.add('busy');
             toast(`🎬 ${item.title || 'Film'} odada hazırlanıyor…`);
             try {
-              const resolved = await resolveCatalogItem(item, prov, 1, 1, '', { silentErrors: false });
+              const resolved = await resolveCatalogItem(item, prov, 1, 1, '', { silentErrors: true });
               if (resolved) {
                 modalRef?.close?.();
                 await pickSafe(resolved);
+              } else {
+                // Auto-rescue via YouTube archive for classic/local movies not in direct HLS vault
+                const q = `${item.title || ''} ${item.year || ''} full film`.trim();
+                const ytRes = await api(`/api/rave/supersearch?q=${encodeURIComponent(q)}`).catch(() => null);
+                const ytHit = (ytRes?.youtube || []).find((v) => v?.id && Number(v.duration || 0) >= 600) || (ytRes?.youtube || [])[0];
+                if (ytHit?.id) {
+                  toast(`📺 ${item.title} YouTube arşivinden açılıyor…`);
+                  modalRef?.close?.();
+                  await pickSafe(ytToMedia(ytHit));
+                } else {
+                  toast('⚠️ Bu yapım için canlı kaynak henüz eklenmemiş.');
+                }
               }
             } finally {
               c.classList.remove('busy');
@@ -1902,12 +1914,21 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
         ]);
         const movies = (movieRes?.items || []).map((x) => ({ ...x, mediaType: x.mediaType || 'movie' }));
         const shows = (tvRes?.items || []).map((x) => ({ ...x, mediaType: 'tv' }));
+        const todayIso = new Date().toISOString().slice(0, 10);
+        const isPlayableCandidate = (candidate) => {
+          if (!candidate || !(candidate.poster || candidate.backdrop)) return false;
+          const pUrl = String(candidate.poster || '');
+          if (/img\.fullhdfilmizlesene\.now/i.test(pUrl) && !candidate.tmdbId) return false;
+          const rel = String(candidate.releaseDate || candidate.release_date || '').trim();
+          if (/^\d{4}-\d{2}-\d{2}$/.test(rel) && rel > todayIso) return false;
+          return true;
+        };
         const merged = [];
         const seen = new Set();
         const maxLen = Math.max(movies.length, shows.length);
         for (let i = 0; i < maxLen; i += 1) {
           for (const candidate of [movies[i], shows[i]]) {
-            if (!candidate || !(candidate.poster || candidate.backdrop)) continue;
+            if (!isPlayableCandidate(candidate)) continue;
             const k = `${candidate.tmdbId || candidate.title}|${candidate.mediaType}`;
             if (seen.has(k)) continue;
             seen.add(k);
