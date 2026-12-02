@@ -6,10 +6,10 @@ import { resolveMusicItem } from './selection-kinds.js?v=20261202_v255';
 import { MeshConnection } from '../realtime.js?v=20261202_v255';
 import { PlayerHost, mediaKey } from '../players/host.js?v=20261202_v264';
 import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261202_v255';
-import { buildLayout } from './mesh-layout.js?v=20261202_v264';
+import { buildLayout } from './mesh-layout.js?v=20261202_v265';
 import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261202_v255';
 import { Voice } from '../voice.js?v=20261202_v255';
-import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261202_v263';
+import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261202_v265';
 import { ensureHlsJs } from '../players/hls-loader.js?v=20261202_v255';
 import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261202_v255';
 

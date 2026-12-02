@@ -522,12 +522,13 @@ export function buildChat(ctx) {
   };
   const photoFileInput = h('input', {
     type: 'file',
-    accept: 'image/*',
+    accept: 'image/jpeg,image/png,image/webp,image/gif',
     id: 'chat-photo-file-input',
-    style: { display: 'none' },
+    style: { position: 'fixed', top: '-9999px', left: '-9999px', width: '1px', height: '1px', opacity: '0', pointerEvents: 'none' },
     onchange: async () => {
       const file = photoFileInput.files?.[0];
       photoFileInput.value = '';
+      try { ctx.host?.adapter?.hls?.startLoad?.(-1); } catch (_) {}
       if (!file) return;
       if (file.type && !file.type.startsWith('image/')) {
         toast('⚠️ Lütfen bir fotoğraf dosyası seçin');
@@ -545,6 +546,10 @@ export function buildChat(ctx) {
       }
     },
   });
+  try {
+    document.getElementById('chat-photo-file-input')?.remove();
+    document.body.appendChild(photoFileInput);
+  } catch (_) {}
   const photoToolBtn = h('button', {
     type: 'button',
     class: 'sfx-pill',
@@ -554,6 +559,14 @@ export function buildChat(ctx) {
       e.stopPropagation();
       closeToolsPopover();
       photoFileInput.value = '';
+      // On Android, pause background HLS segment fetching while native Photo Picker is open to prevent OOM tab kill
+      if (/Android/i.test(navigator.userAgent || '')) {
+        try { ctx.host?.adapter?.hls?.stopLoad?.(); } catch (_) {}
+        const resumeAfterPicker = () => {
+          setTimeout(() => { try { ctx.host?.adapter?.hls?.startLoad?.(-1); } catch (_) {} }, 350);
+        };
+        window.addEventListener('focus', resumeAfterPicker, { once: true });
+      }
       photoFileInput.click();
     },
   }, h('span', { html: icons.camera, style: { display: 'inline-flex', width: '13px', height: '13px', marginRight: '3px' } }), 'Fotoğraf');
@@ -575,7 +588,6 @@ export function buildChat(ctx) {
     breakBarBtn);
 
   toolsPopover = h('div', { class: 'chat-tools-popover acrylic hidden', id: 'chat-tools-popover' },
-    photoFileInput,
     h('div', { class: 'chat-tools-sec-title' }, '⚡ Oda Araçları & Hızlı Paylaşım'),
     h('div', { class: 'reaction-tools-row' }, photoToolBtn, snapSceneBtn, stampTimeBtn, gifToolBtn, pollBtn, clearChatBtn),
     h('div', { class: 'chat-tools-sec-title' }, '🔊 Ses Efektleri (Soundboard)'),
