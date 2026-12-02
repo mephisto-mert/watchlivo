@@ -1017,3 +1017,367 @@ button.btn.primary:hover {
     transform: none !important;
   }
 }
+
+/* ==========================================================================
+   15. PAKET 1 — STUDIO CINEMA MOVIE SELECTION & EPISODE PICKER PRO (v251)
+   ========================================================================== */
+
+/* Floating Command-Palette Search Dropdown (Zero Layout Shift on Keystroke) */
+.wl-cmdk-host {
+  position: relative !important;
+}
+.wl-cmdk-dropdown {
+  position: absolute !important;
+  top: calc(100% + 8px) !important;
+  left: 0 !important;
+  right: 0 !important;
+  z-index: 65 !important;
+  background: var(--sc-surface-1) !important;
+  border: 1px solid var(--sc-border-hover) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--sc-shadow-lg) !important;
+  max-height: min(68vh, 520px) !important;
+  overflow-y: auto !important;
+}
+
+/* Smooth Right-Edge Fade on Horizontal Category & Filter Pill Bars */
+.provider-cat-bar,
+.cat-tabs-row {
+  flex-wrap: nowrap !important;
+  overflow-x: auto !important;
+  scrollbar-width: none !important;
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(90deg, #000 0%, #000 calc(100% - 28px), transparent 100%);
+  padding-right: 24px !important;
+}
+.provider-cat-bar::-webkit-scrollbar,
+.cat-tabs-row::-webkit-scrollbar {
+  display: none !important;
+}
+
+/* Clean Bento Provider Tiles (Kill Truncated Subtitles & Noisy Corner Badges) */
+.rave-home-provider-grid .provider-tile:not(.hero-provider-tile) .provider-corner-tag,
+.rave-home-provider-grid .provider-tile:not(.hero-provider-tile) .psub {
+  display: none !important;
+}
+.rave-home-provider-grid .provider-tile:not(.hero-provider-tile) {
+  min-height: 82px !important;
+  padding: 14px 16px !important;
+  justify-content: center !important;
+}
+
+/* Wide Cinema 2:3 Poster Cards — Zero Pill Soup, Hover-Revealed Actions */
+.poster-grid {
+  grid-template-columns: repeat(auto-fill, minmax(172px, 1fr)) !important;
+  gap: 18px 14px !important;
+}
+.poster.catalog-card {
+  position: relative !important;
+  overflow: hidden !important;
+  border-radius: 12px !important;
+  background: var(--sc-surface-1) !important;
+  border: 1px solid var(--sc-border) !important;
+}
+/* Hide scraper/developer badges on user-facing poster cards */
+.poster.catalog-card .provider-tag,
+.poster.catalog-card .offers {
+  display: none !important;
+}
+/* Hover-revealed favorite button & primary CTA on pointer devices */
+@media (hover: hover) and (pointer: fine) {
+  .poster.catalog-card .poster-fav-btn {
+    opacity: 0 !important;
+    transform: translateY(-2px);
+    transition: opacity 0.18s ease, transform 0.18s var(--sc-ease) !important;
+  }
+  .poster.catalog-card:hover .poster-fav-btn,
+  .poster.catalog-card:focus-within .poster-fav-btn,
+  .poster.catalog-card .poster-fav-btn.is-fav {
+    opacity: 1 !important;
+    transform: translateY(0);
+  }
+  .poster.catalog-card .poster-cta {
+    opacity: 0 !important;
+    transform: translateY(4px);
+    transition: opacity 0.18s ease, transform 0.2s var(--sc-ease) !important;
+  }
+  .poster.catalog-card:hover .poster-cta,
+  .poster.catalog-card:focus-within .poster-cta {
+    opacity: 1 !important;
+    transform: translateY(0);
+  }
+}
+.poster.catalog-card .poster-cta {
+  background: var(--sc-ink) !important;
+  color: var(--sc-bg) !important;
+  border: none !important;
+  border-radius: 8px !important;
+  font-weight: 600 !important;
+  font-size: 0.78rem !important;
+  box-shadow: none !important;
+}
+.poster.catalog-card .poster-title,
+.poster.catalog-card .title {
+  font-size: 0.86rem !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.015em !important;
+  color: var(--sc-ink) !important;
+}
+.poster.catalog-card .poster-sub,
+.poster.catalog-card .meta {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums !important;
+  font-size: 0.72rem !important;
+  color: var(--sc-ink-3) !important;
+}
+
+/* Crisp Preview Modal (Kill Muddy blur(10px) Backdrop & Unify Info Block) */
+.wl-preview-blur-mask {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: linear-gradient(180deg, rgba(9, 9, 11, 0.15) 0%, rgba(9, 9, 11, 0.88) 72%, #111114 100%) !important;
+}
+.wl-preview-info {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 22px 22px;
+}
+
+/* Cinematic Series Detail & Episode Picker (Kill Legacy Purple & 3-Pill Clutter) */
+.series-hero {
+  background: linear-gradient(90deg, #09090b 0%, rgba(9, 9, 11, 0.86) 55%, rgba(9, 9, 11, 0.45) 100%) !important;
+  border: 1px solid var(--sc-border) !important;
+  border-radius: 16px !important;
+}
+.episode-card .episode-thumb .episode-play {
+  opacity: 0 !important;
+  transition: opacity 0.18s ease, transform 0.18s var(--sc-ease) !important;
+}
+.episode-card:hover .episode-thumb .episode-play,
+.episode-card:focus-within .episode-thumb .episode-play {
+  opacity: 1 !important;
+}
+/* Hide redundant top-left "1. Sezon · 1. Bölüm" badge over episode stills (title is right below) */
+.episode-card .episode-thumb .episode-ep-tag,
+.episode-card .episode-thumb .wl-ep-badge {
+  display: none !important;
+}
+.episode-card .episode-thumb .episode-dur {
+  background: rgba(9, 9, 11, 0.84) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  color: var(--sc-ink) !important;
+  border-radius: 6px !important;
+  font-size: 0.7rem !important;
+  padding: 2px 6px !important;
+}
+
+/* Balanced 3-Column Room Privacy Selector & Clean Focus Ring */
+#wl-create-room-privacy.seg {
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+}
+#wl-create-room-privacy.seg button {
+  background: var(--sc-surface-2) !important;
+  border: 1px solid var(--sc-border) !important;
+  border-radius: 10px !important;
+  color: var(--sc-ink-2) !important;
+  box-shadow: none !important;
+}
+#wl-create-room-privacy.seg button.on {
+  background: var(--sc-ink) !important;
+  color: var(--sc-bg) !important;
+  border-color: transparent !important;
+}
+#wl-create-room-privacy.seg button.on small {
+  color: rgba(9, 9, 11, 0.72) !important;
+}
+.popup .input:focus,
+#wl-create-room-name:focus,
+#wl-create-room-password:focus {
+  border-color: var(--sc-border-strong) !important;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08) !important;
+  outline: none !important;
+}
+
+/* Mobile Selection & Episode Ergonomics (<= 600px) */
+@media (max-width: 600px) {
+  .poster-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 12px 10px !important;
+  }
+  .sel-search {
+    flex-wrap: nowrap !important;
+  }
+  #wl-create-room-privacy.seg {
+    grid-template-columns: 1fr !important;
+  }
+  .episode-grid {
+    grid-template-columns: 1fr !important;
+    gap: 10px !important;
+  }
+  .episode-card {
+    display: grid !important;
+    grid-template-columns: 118px 1fr !important;
+    align-items: center !important;
+    gap: 12px !important;
+    padding: 8px !important;
+  }
+  .episode-card .episode-thumb {
+    width: 118px !important;
+    aspect-ratio: 16 / 9 !important;
+    border-radius: 8px !important;
+  }
+  .series-detail .season-tabs {
+    position: sticky !important;
+    top: 0 !important;
+    z-index: 12 !important;
+    background: var(--sc-bg) !important;
+    padding: 8px 0 !important;
+  }
+}
+
+/* ==========================================================================
+   16. PAKET 2 — APPLE TV+ PLAYER & DISCORD OBSIDIAN WATCH ROOM PRO (v251)
+   ========================================================================== */
+
+/* Unified Cinema Scrubber (Neutral Track + Cinema-Red Progress + Hover Knob) */
+#mesh-root .timeline .track {
+  background: rgba(255, 255, 255, 0.22) !important;
+  height: 4px !important;
+  border-radius: 999px !important;
+  transition: height 0.15s ease !important;
+}
+#mesh-root .timeline:hover .track {
+  height: 6px !important;
+}
+#mesh-root .timeline .buf {
+  background: rgba(255, 255, 255, 0.36) !important;
+}
+#mesh-root .timeline .cur {
+  background: var(--sc-cinema-red) !important;
+}
+@media (hover: hover) and (pointer: fine) {
+  #mesh-root .timeline .knob {
+    opacity: 0 !important;
+    transition: opacity 0.16s ease, transform 0.16s ease !important;
+  }
+  #mesh-root .timeline:hover .knob,
+  #mesh-root .timeline:active .knob {
+    opacity: 1 !important;
+  }
+}
+
+/* Clean Flat Boxless Discord Chat Messages & Welcome Empty State */
+#mesh-root .chat-list {
+  padding-top: 12px !important;
+}
+#mesh-root .chat-list:empty::before {
+  content: "Oda hazır — arkadaşını davet et veya sohbete ilk mesajı yaz.";
+  display: block;
+  margin: auto;
+  padding: 28px 18px;
+  text-align: center;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--sc-ink-3);
+}
+#mesh-root .msg,
+#mesh-root .msg:not(.cont) {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 5px 10px !important;
+  border-radius: 8px !important;
+}
+#mesh-root .msg:hover {
+  background: rgba(255, 255, 255, 0.035) !important;
+}
+#mesh-root .msg-actions {
+  top: -8px !important;
+  background: var(--sc-surface-2) !important;
+  border: 1px solid var(--sc-border-hover) !important;
+  border-radius: 8px !important;
+  box-shadow: var(--sc-shadow-sm) !important;
+}
+
+/* Single Clean Voice Strip (Remove Duplicate Mic/Cam Header Icons & Duplicate Composer GIF) */
+#mesh-root .discord-call-head-actions .head-mic-btn,
+#mesh-root .discord-call-head-actions .head-cam-btn {
+  display: none !important;
+}
+#mesh-root .discord-call-bar {
+  padding: 8px 10px !important;
+  gap: 6px !important;
+}
+#mesh-root .chatbar .chat-input #btn-chat-gif {
+  display: none !important;
+}
+
+/* Spacious 2-Column Video Ara Drawer (Zero Text Truncation / Badge Overlap) */
+#mesh-root .panel-left .provider-grid,
+#mesh-root .panel-left .rave-home-provider-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  gap: 8px !important;
+}
+#mesh-root .panel-left .provider-tile {
+  min-height: 68px !important;
+  padding: 10px 12px !important;
+}
+#mesh-root .panel-left .provider-tile.hero-provider-tile {
+  grid-column: span 2 !important;
+}
+#mesh-root .panel-left .provider-hero-pills,
+#mesh-root .panel-left .provider-hero-cta,
+#mesh-root .panel-left .psub {
+  display: none !important;
+}
+#mesh-root .panel-left .drawer-tabs {
+  flex-wrap: nowrap !important;
+  overflow-x: auto !important;
+  scrollbar-width: none !important;
+}
+
+/* Single-Row Invite URL + Copy Button */
+#mesh-root .invite-row,
+#mesh-root .invite-link-row {
+  display: flex !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+#mesh-root .invite-row input,
+#mesh-root .invite-link-row input {
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+}
+
+/* Mobile Watch Room Touch Ergonomics (<= 600px: >= 40px Tap Targets) */
+@media (max-width: 600px) {
+  #mesh-root > .navbar .nav-icon.room-nav-pill {
+    min-width: 40px !important;
+    min-height: 40px !important;
+  }
+  #mesh-root #room-header-title {
+    flex: 1 1 0% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+  }
+  #mesh-root .ctl-bar-row #ctl-play,
+  #mesh-root .ctl-bar-row #ctl-fs,
+  #mesh-root .ctl-bar-row #ctl-gear {
+    min-width: 40px !important;
+    min-height: 40px !important;
+  }
+  #mesh-root .timeline {
+    min-height: 36px !important;
+    display: flex !important;
+    align-items: center !important;
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  #mesh-root .reaction-bar {
+    display: none !important;
+  }
+}

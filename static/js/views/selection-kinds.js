@@ -1,16 +1,16 @@
 // Provider selection views by kind (Rave YouTubeSelection / WebSelection / Catalog / upload).
-import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v250';
-import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261202_v250';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v250';
-import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261202_v250';
-import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261202_v250';
-import { profileSetup } from '../profile.js?v=20261202_v250';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v250';
+import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v251';
+import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261202_v251';
+import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v251';
+import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261202_v251';
+import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261202_v251';
+import { profileSetup } from '../profile.js?v=20261202_v251';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v251';
 import {
   getFavorites, isFavoriteMedia, toggleFavoriteMedia, getMusicHistory, saveMusicHistory, clearMusicHistory,
   getWatchHistory, clearWatchHistory, saveWatchProgress, findSavedProgress,
   getYtPrefs, recordYtSearchQuery, fetchPersonalizedYtFeed, subscribe, state,
-} from '../store.js?v=20261202_v250';
+} from '../store.js?v=20261202_v251';
 
 const _resolveMemCache = new Map();
 const _resolveInflight = new Map();
@@ -936,9 +936,13 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
 
   const updateCategoryBadges = () => {
     const favLen = getFavorites().length;
+    const hasSearch = Boolean(String(currentQuery || '').trim());
     catBar.querySelectorAll('.cat-tab-pill[data-cat]').forEach((btn) => {
+      const catId = btn.dataset.cat;
+      const txt = getCategoryBadgeText(catId, favLen);
       const cntEl = btn.querySelector('.cat-cnt');
-      if (cntEl) cntEl.textContent = getCategoryBadgeText(btn.dataset.cat, favLen);
+      if (cntEl) cntEl.textContent = txt;
+      btn.style.display = (hasSearch && catId !== 'all' && catId !== activeCat && (txt === '0' || txt === '0+')) ? 'none' : '';
     });
   };
 
