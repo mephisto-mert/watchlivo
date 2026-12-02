@@ -300,6 +300,12 @@ export const inviteUrl = ({ includePwd = false } = {}) => {
   if (m?.mediaType) qp.set('mt', m.mediaType);
   if (m?.season) qp.set('s', String(m.season));
   if (m?.episode) qp.set('e', String(m.episode));
+  const rawImg = String(m?.backdrop || m?.poster || m?.thumbnail || '').trim();
+  const tmdbPathM = rawImg.match(/image\.tmdb\.org\/t\/p\/[^/]+(\/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp))/i);
+  if (tmdbPathM?.[1]) qp.set('bg', tmdbPathM[1]);
+  else if (/^https:\/\/i\.ytimg\.com\/vi\//i.test(rawImg)) qp.set('bg', rawImg);
+  const myName = String(state.self?.name || '').trim();
+  if (myName && !/^misafir/i.test(myName)) qp.set('by', myName.slice(0, 32));
   const qs = qp.toString();
   return `${location.origin}/r/${encodeURIComponent(rid)}${qs ? '?' + qs : ''}`;
 };
@@ -1738,19 +1744,63 @@ export function buildChat(ctx) {
     }
   };
 
+  function openChatImageLightbox(src, caption = '') {
+    try { document.getElementById('wl-chat-img-lightbox')?.remove(); } catch (_) {}
+    const onKey = (ev) => {
+      if (ev.key === 'Escape') closeLb();
+    };
+    const closeLb = () => {
+      document.removeEventListener('keydown', onKey);
+      overlay.remove();
+    };
+    const dlLink = h('a', {
+      href: src,
+      download: `watchlivo-foto-${Date.now()}.jpg`,
+      class: 'wl-lb-btn',
+      onclick: (ev) => ev.stopPropagation(),
+    }, 'İndir');
+    const closeBtn = h('button', {
+      type: 'button',
+      class: 'wl-lb-close',
+      'aria-label': 'Görseli kapat',
+      onclick: (ev) => { ev.stopPropagation(); closeLb(); },
+    }, '×');
+    const imgEl = h('img', {
+      class: 'wl-lb-img',
+      src,
+      alt: caption || 'Sohbet görseli',
+      onclick: (ev) => ev.stopPropagation(),
+    });
+    const overlay = h('div', {
+      id: 'wl-chat-img-lightbox',
+      class: 'wl-img-lightbox',
+      role: 'dialog',
+      'aria-modal': 'true',
+      onclick: closeLb,
+    },
+      h('div', { class: 'wl-lb-top' },
+        caption ? h('span', { class: 'wl-lb-cap' }, caption) : h('span', { class: 'wl-lb-cap' }, 'Görsel Önizleme'),
+        h('div', { class: 'wl-lb-actions' }, dlLink, closeBtn)),
+      h('div', { class: 'wl-lb-stage' }, imgEl));
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(overlay);
+  }
+
   function buildSnapshotWidget(m) {
     const snapSrc = String(m?.snapshot || '').trim();
     if (!snapSrc || (!/^data:image\/(?:jpeg|jpg|png|gif|webp);base64,/i.test(snapSrc) && !/^https:\/\//i.test(snapSrc))) return null;
     const hasTime = m.videoTime !== null && m.videoTime !== undefined && m.videoTime !== '' && Number.isFinite(Number(m.videoTime)) && Number(m.videoTime) >= 0;
     const sec = hasTime ? Math.round(Number(m.videoTime)) : null;
+    const cap = m?.author ? `${m.author}${sec !== null ? ` · ${fmtTime(sec)}` : ''}` : '';
     return h('div', {
-      class: 'chat-snapshot-card',
+      class: 'chat-snapshot-card is-zoomable',
       onclick: (e) => {
         e.stopPropagation();
-        if (sec !== null) window.vortexSeekToTimestamp?.(sec);
+        openChatImageLightbox(snapSrc, cap);
       },
     },
-      h('img', { class: 'chat-snapshot-img', src: snapSrc, alt: 'Sahne', loading: 'lazy', onload: pinBottomOnMediaLoad }),
+      h('img', { class: 'chat-snapshot-img', src: snapSrc, alt: 'Sohbet fotoğrafı', loading: 'lazy', onload: pinBottomOnMediaLoad }),
+      h('span', { class: 'chat-snapshot-zoom-badge', 'aria-hidden': 'true' }, '⤢ Büyüt'),
       sec !== null
         ? h('button', {
             type: 'button',

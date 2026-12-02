@@ -8,7 +8,7 @@ import {
 import { avatar } from '../profile.js?v=20261202_v255';
 import { clock } from '../sync.js?v=20261202_v255';
 import { fetchRooms, meshThumb, thumbFor, openFriendsManagerModal, openRoomInviteModal } from './lobby.js?v=20261202_v255';
-import { copyInvite, inviteUrl } from './chat.js?v=20261202_v255';
+import { copyInvite, inviteUrl } from './chat.js?v=20261202_v260';
 import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v255';
 import { resolveMedia } from './selection.js?v=20261202_v255';
 import { resolveMusicItem, resolveCatalogItem } from './selection-kinds.js?v=20261202_v255';

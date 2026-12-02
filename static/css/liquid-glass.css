@@ -2152,3 +2152,113 @@ button.btn.primary:hover {
     padding: 12px 10px !important;
   }
 }
+
+/* G. UNCROPPED CHAT PHOTOS & FULLSCREEN IMAGE LIGHTBOX (v260) */
+#mesh-root .chat-snapshot-card.is-zoomable {
+  position: relative !important;
+  cursor: zoom-in !important;
+  background: rgba(4, 6, 14, 0.72) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  border-radius: 12px !important;
+  overflow: hidden !important;
+  max-width: 280px !important;
+}
+#mesh-root .chat-snapshot-card.is-zoomable .chat-snapshot-img {
+  display: block !important;
+  width: 100% !important;
+  height: auto !important;
+  max-height: 260px !important;
+  object-fit: contain !important;
+  background: rgba(0, 0, 0, 0.35) !important;
+  border-radius: 0 !important;
+}
+#mesh-root .chat-snapshot-zoom-badge {
+  position: absolute !important;
+  top: 8px !important;
+  right: 8px !important;
+  padding: 3px 8px !important;
+  border-radius: 7px !important;
+  background: rgba(4, 5, 15, 0.78) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: #fafafa !important;
+  font-size: 0.68rem !important;
+  font-weight: 600 !important;
+  pointer-events: none !important;
+}
+.wl-img-lightbox {
+  position: fixed !important;
+  inset: 0 !important;
+  z-index: 2147483000 !important;
+  background: rgba(4, 5, 15, 0.94) !important;
+  display: flex !important;
+  flex-direction: column !important;
+  padding: max(12px, env(safe-area-inset-top, 12px)) 14px max(16px, env(safe-area-inset-bottom, 16px)) !important;
+  box-sizing: border-box !important;
+}
+.wl-lb-top {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 12px !important;
+  padding-bottom: 10px !important;
+  flex-shrink: 0 !important;
+}
+.wl-lb-cap {
+  color: #e4e4e7 !important;
+  font-size: 0.88rem !important;
+  font-weight: 600 !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+}
+.wl-lb-actions {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  flex-shrink: 0 !important;
+}
+.wl-lb-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  height: 36px !important;
+  padding: 0 14px !important;
+  border-radius: 10px !important;
+  background: rgba(255, 255, 255, 0.1) !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  color: #fafafa !important;
+  font-size: 0.8rem !important;
+  font-weight: 600 !important;
+  text-decoration: none !important;
+}
+.wl-lb-close {
+  width: 38px !important;
+  height: 38px !important;
+  border-radius: 50% !important;
+  background: rgba(255, 255, 255, 0.12) !important;
+  border: 1px solid rgba(255, 255, 255, 0.2) !important;
+  color: #fafafa !important;
+  font-size: 1.35rem !important;
+  line-height: 1 !important;
+  cursor: pointer !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+.wl-lb-stage {
+  flex: 1 1 0% !important;
+  min-height: 0 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  overflow: auto !important;
+}
+.wl-lb-img {
+  max-width: 96vw !important;
+  max-height: 84dvh !important;
+  width: auto !important;
+  height: auto !important;
+  object-fit: contain !important;
+  border-radius: 12px !important;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.72) !important;
+}

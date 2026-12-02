@@ -619,7 +619,7 @@ async function getBootstrap(env) {
     } catch {}
   }
   _curatedMap = new Map(DEFAULT_CURATED_LIVE_ROOMS.map((rm) => [rm.id, rm]));
-  return { version: "20261202_v259", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
+  return { version: "20261202_v260", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
 }
 
 function makeNonce() {
@@ -2785,11 +2785,108 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     return await handleEdgeRoomWs(roomId, request, url, env, _curatedMap);
   }
 
-  // 2. Robots.txt, Edge Bot Cloaker & SPA HTML routes & /r/<id> invite redirect
+  // 2. Robots.txt, Dynamic Social Preview OG (/r/<id>), Edge Bot Cloaker & SPA HTML routes
   if (safePath === "/robots.txt") {
     return new Response("User-agent: *\nDisallow: /\n", {
       status: 200,
       headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=86400" },
+    });
+  }
+  const uaStr = request.headers.get("User-Agent") || "";
+  const isSocialPreviewBot = /WhatsApp|TelegramBot|Discordbot|facebookexternalhit|Facebot|Twitterbot|Slackbot|LinkedInBot|iMessage|Pinterest|SkypeUriPreview|Viber|Line\/|Snapchat|vkShare/i.test(uaStr);
+  if (isSocialPreviewBot && (safePath.startsWith("/r/") || safePath.startsWith("/join/"))) {
+    const seg = safePath.replace(/^\/(?:r|join)\//, "").split("/")[0] || "";
+    const escHtml = (s) => String(s || "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[ch]));
+    let rawTitle = (url.searchParams.get("t") || "").trim();
+    const tmdbId = (url.searchParams.get("tmdbId") || "").trim();
+    const mt = (url.searchParams.get("mt") || "movie").trim().toLowerCase() === "tv" ? "tv" : "movie";
+    const season = (url.searchParams.get("s") || "").trim();
+    const episode = (url.searchParams.get("e") || "").trim();
+    const inviter = (url.searchParams.get("by") || "").trim().slice(0, 40);
+    const bgParam = (url.searchParams.get("bg") || "").trim();
+    let ogImage = "";
+    if (/^\/[A-Za-z0-9_-]{8,64}\.(?:jpg|jpeg|png|webp)$/i.test(bgParam)) {
+      ogImage = `https://image.tmdb.org/t/p/w780${bgParam}`;
+    } else if (/^https:\/\/(?:image\.tmdb\.org\/t\/p\/|i\.ytimg\.com\/vi\/)/i.test(bgParam)) {
+      ogImage = bgParam;
+    }
+    const apiKey = String(env?.TMDB_API_KEY || DEFAULT_TMDB_KEY).trim();
+    if ((!ogImage || !rawTitle) && /^\d{1,10}$/.test(tmdbId) && apiKey) {
+      try {
+        const ctrl = new AbortController();
+        const tid = setTimeout(() => ctrl.abort(), 2400);
+        const r = await fetch(`https://api.themoviedb.org/3/${mt}/${tmdbId}?api_key=${encodeURIComponent(apiKey)}&language=tr-TR`, {
+          signal: ctrl.signal,
+          cf: { cacheEverything: true, cacheTtl: 86400 },
+        }).finally(() => clearTimeout(tid));
+        if (r.ok) {
+          const d = await r.json();
+          const imgPath = d?.backdrop_path || d?.poster_path || "";
+          if (!ogImage && imgPath) ogImage = `https://image.tmdb.org/t/p/w780${imgPath}`;
+          if (!rawTitle) rawTitle = String(d?.title || d?.name || "").trim();
+        }
+      } catch {}
+    }
+    if (!ogImage && rawTitle && apiKey) {
+      try {
+        const ctrl = new AbortController();
+        const tid = setTimeout(() => ctrl.abort(), 2200);
+        const cleanQ = rawTitle.replace(/\s*\(\d{4}\)\s*$/, "").replace(/\s*[—–-]\s*\d+\.\s*Sezon.*$/i, "").trim();
+        const r = await fetch(`https://api.themoviedb.org/3/search/multi?api_key=${encodeURIComponent(apiKey)}&language=tr-TR&query=${encodeURIComponent(cleanQ)}`, {
+          signal: ctrl.signal,
+          cf: { cacheEverything: true, cacheTtl: 86400 },
+        }).finally(() => clearTimeout(tid));
+        if (r.ok) {
+          const d = await r.json();
+          const hit = (d?.results || []).find((x) => x?.backdrop_path || x?.poster_path);
+          const imgPath = hit?.backdrop_path || hit?.poster_path || "";
+          if (imgPath) ogImage = `https://image.tmdb.org/t/p/w780${imgPath}`;
+        }
+      } catch {}
+    }
+    if (!ogImage) {
+      const curated = _curatedMap?.get?.(seg);
+      const curThumb = curated?.media?.backdrop || curated?.media?.poster || curated?.media?.thumbnail || "";
+      if (/^https:\/\//i.test(curThumb)) ogImage = curThumb;
+      if (!rawTitle && curated?.media?.title) rawTitle = curated.media.title;
+    }
+    if (!ogImage) ogImage = "https://watchlivo.online/static/watchlivo-og.png";
+    const epTag = (season && episode && !/sezon|s\d+:b\d+/i.test(rawTitle)) ? ` (S${season}:B${episode})` : "";
+    const displayTitle = rawTitle ? `${rawTitle}${epTag}` : "Watchlivo Sinema Odası";
+    const ogTitle = rawTitle ? `🎬 ${displayTitle} — Watchlivo'da Birlikte İzle` : "Watchlivo — Birlikte Sinema, Dizi & Müzik Odaları";
+    const ogDesc = inviter
+      ? `${inviter} seni Watchlivo'da "${displayTitle}" izlemeye çağırıyor! Tek tıkla senkronize odaya katıl.`
+      : `Arkadaşlarınla aynı anda, tek kare gecikmesiz "${displayTitle}" izlemek için odaya katıl!`;
+    const canonical = `https://watchlivo.online${safePath}${url.search || ""}`;
+    const ogHtml = `<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <title>${escHtml(ogTitle)}</title>
+  <meta name="description" content="${escHtml(ogDesc)}" />
+  <meta property="og:type" content="video.other" />
+  <meta property="og:locale" content="tr_TR" />
+  <meta property="og:site_name" content="Watchlivo" />
+  <meta property="og:url" content="${escHtml(canonical)}" />
+  <meta property="og:title" content="${escHtml(ogTitle)}" />
+  <meta property="og:description" content="${escHtml(ogDesc)}" />
+  <meta property="og:image" content="${escHtml(ogImage)}" />
+  <meta property="og:image:width" content="780" />
+  <meta property="og:image:height" content="439" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="${escHtml(ogTitle)}" />
+  <meta name="twitter:description" content="${escHtml(ogDesc)}" />
+  <meta name="twitter:image" content="${escHtml(ogImage)}" />
+</head>
+<body><p>${escHtml(ogDesc)}</p></body>
+</html>`;
+    return new Response(request.method === "HEAD" ? null : ogHtml, {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "public, max-age=300",
+        "Vary": "User-Agent",
+      },
     });
   }
   const botReq = isCrawlerBot(request);
@@ -3046,7 +3143,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
 
   // 4. Health & Diagnostics
   if (safePath === "/health" || safePath === "/api/health" || safePath === "/api/rave/server-health") {
-    const resp = edgeJson({ ok: true, version: "20261202_v259", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
+    const resp = edgeJson({ ok: true, version: "20261202_v260", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
     return request.method === "HEAD" ? new Response(null, { status: 200, headers: resp.headers }) : resp;
   }
 
