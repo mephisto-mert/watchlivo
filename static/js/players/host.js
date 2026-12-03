@@ -1,6 +1,6 @@
 // PlayerHost: chooses an adapter per media (Rave VideoPlayerFC techOrder parity) and exposes it to SyncEngine.
 import { YouTubeAdapter } from './youtube.js?v=20261202_v255';
-import { Html5Adapter } from './html5.js?v=20261202_v269';
+import { Html5Adapter } from './html5.js?v=20261202_v270';
 import { VimeoAdapter } from './vimeo.js?v=20261202_v255';
 import { EmbedAdapter, isTrustedEmbedUrl } from './embed.js?v=20261202_v255';
 import { WebviewAdapter, isAllowedWebviewUrl } from './webview.js?v=20261202_v255';

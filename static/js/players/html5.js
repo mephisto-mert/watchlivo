@@ -1707,36 +1707,32 @@ export class Html5Adapter {
           }
           const triggerAudioRecovery = () => {
             const nowMs = Date.now();
-            if (this._lastAudioRecoverAt && nowMs - this._lastAudioRecoverAt <= 10000) return;
+            if (this._lastAudioRecoverAt && nowMs - this._lastAudioRecoverAt <= 15000) return;
             this._lastAudioRecoverAt = nowMs;
             this._audioFreezeStartPos = curT;
-            if (typeof v.webkitAudioDecodedByteCount === 'number') {
+            if (typeof v.webkitAudioDecodedByteCount === 'number' && v.webkitAudioDecodedByteCount > 0) {
               this._lastAudioDecodedBytes = v.webkitAudioDecodedByteCount;
             }
             if (this._audioFreezeStrikes === 0) {
               this._audioFreezeStrikes = 1;
               try { this.hls?.audioStreamController?.startLoad?.(curT); } catch (_) {}
-              try { this.hls?.startLoad?.(curT); } catch (_) {}
-              try { v.currentTime = curT + 0.06; } catch (_) {}
             } else if (this._audioFreezeStrikes === 1) {
               this._audioFreezeStrikes = 2;
               try { this.hls?.recoverMediaError?.(); } catch (_) {}
             } else {
               this._audioFreezeStrikes = 0;
-              if (this.hls && this.currentUrl) {
-                try { loadCandidateUrl(this.currentUrl); } catch (_) {}
-              }
+              try { this.hls?.audioStreamController?.startLoad?.(curT); } catch (_) {}
             }
           };
           if (hlsAudioStarved && !(typeof document !== 'undefined' && document.hidden)) {
             triggerAudioRecovery();
-          } else if (typeof v.webkitAudioDecodedByteCount === 'number' && !(typeof document !== 'undefined' && document.hidden)) {
+          } else if (!this.useNativeHls && this.hls && typeof v.webkitAudioDecodedByteCount === 'number' && v.webkitAudioDecodedByteCount > 0 && !(typeof document !== 'undefined' && document.hidden)) {
             const audBytes = v.webkitAudioDecodedByteCount;
-            if (this._lastAudioDecodedBytes < 0 || (audBytes - this._lastAudioDecodedBytes) >= 512 || curT < this._audioFreezeStartPos - 0.5) {
+            if (this._lastAudioDecodedBytes <= 0 || (audBytes - this._lastAudioDecodedBytes) >= 512 || curT < this._audioFreezeStartPos - 0.5) {
               this._lastAudioDecodedBytes = audBytes;
               this._audioFreezeStartPos = curT;
               this._audioFreezeStrikes = 0;
-            } else if (this._audioFreezeStartPos >= 0 && (curT - this._audioFreezeStartPos) > 3.5) {
+            } else if (this._audioFreezeStartPos >= 0 && (curT - this._audioFreezeStartPos) > 5.0) {
               triggerAudioRecovery();
             }
           }

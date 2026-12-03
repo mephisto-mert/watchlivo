@@ -536,9 +536,11 @@ export function buildChat(ctx) {
     }
     _pickerWasPlaying = false;
   };
-  const photoFileInput = h('input', {
+  // On Android 13/14 (especially Samsung OneUI), passing image MIME types in accept invokes the
+  // buggy system Photo Picker ("Medya durduruldu" crash). Omitting accept opens the stable system Files/Gallery chooser.
+  const isAndroidBrowser = /Android/i.test(navigator.userAgent || '');
+  const photoInputProps = {
     type: 'file',
-    accept: 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,image/avif',
     id: 'chat-photo-file-input',
     style: { position: 'fixed', top: '-9999px', left: '-9999px', width: '1px', height: '1px', opacity: '0', pointerEvents: 'none' },
     onchange: async () => {
@@ -548,7 +550,9 @@ export function buildChat(ctx) {
       photoFileInput.value = '';
       try {
         if (!file) return;
-        if (file.type && !file.type.startsWith('image/')) {
+        const looksImage = (file.type && file.type.startsWith('image/'))
+          || /\.(?:jpe?g|png|webp|gif|heic|heif|avif|bmp)$/i.test(String(file.name || ''));
+        if (!looksImage) {
           toast('⚠️ Lütfen bir fotoğraf dosyası seçin');
           return;
         }
@@ -568,7 +572,9 @@ export function buildChat(ctx) {
         finishGalleryPicker();
       }
     },
-  });
+  };
+  if (!isAndroidBrowser) photoInputProps.accept = 'image/*';
+  const photoFileInput = h('input', photoInputProps);
   try {
     document.getElementById('chat-photo-file-input')?.remove();
     document.body.appendChild(photoFileInput);
