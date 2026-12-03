@@ -1416,15 +1416,20 @@ export function buildControls(frame, ctx) {
 
   // Timeline seek & drag scrubbing (leader only — Rave timeline-container-non-leader hides the knob).
   let scrubbing = false;
+  let lastScrubTarget = NaN;
   const seekFromEvent = (e, commit = true) => {
     const d = duration();
     if (!d || !canSeekNow()) return;
     const r = timeline.getBoundingClientRect();
     const isRotated = r.height > r.width;
-    const ratio = isRotated
-      ? Math.max(0, Math.min(1, (e.clientY - r.top) / (r.height || 1)))
-      : Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1)));
+    const hasCoords = Number.isFinite(e?.clientX) && Number.isFinite(e?.clientY) && (e.clientX !== 0 || e.clientY !== 0);
+    const ratio = hasCoords
+      ? (isRotated
+        ? Math.max(0, Math.min(1, (e.clientY - r.top) / (r.height || 1)))
+        : Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1))))
+      : (Number.isFinite(lastScrubTarget) ? Math.max(0, Math.min(1, lastScrubTarget / d)) : 0);
     const target = ratio * d;
+    lastScrubTarget = target;
     cur.style.width = `${ratio * 100}%`;
     knob.style.left = `${ratio * 100}%`;
     time.textContent = `${fmtTime(target)} / ${fmtTime(d)}`;
@@ -1480,6 +1485,10 @@ export function buildControls(frame, ctx) {
     seekPreview.classList.add('hidden');
     lastScrubEndedAt = Date.now();
     try { timeline.releasePointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    if (e?.type === 'pointercancel' && Number.isFinite(lastScrubTarget)) {
+      actions.seek(lastScrubTarget);
+      return;
+    }
     seekFromEvent(e, true);
   };
   timeline.addEventListener('pointerup', endScrub);

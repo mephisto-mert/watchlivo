@@ -1289,19 +1289,42 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
   const maxHeightParam = Math.max(0, Math.min(2160, Number(url.searchParams.get("max_h") || 0) || 0));
   const abrLowStart = url.searchParams.get("abr_low") === "1";
   const audParam = (url.searchParams.get("aud") || "").trim().toLowerCase();
+  const startParam = Math.max(0, Math.min(43200, Math.floor(Number(url.searchParams.get("start") || 0) || 0)));
+  const applyHlsStartOffset = (bodyText, sec) => {
+    if (!sec || sec < 2 || !bodyText) return bodyText;
+    let txt = bodyText;
+    if (!txt.includes("#EXT-X-START:")) {
+      txt = txt.replace(/^#EXTM3U\r?\n/i, `#EXTM3U\n#EXT-X-START:TIME-OFFSET=${sec}.0,PRECISE=YES\n`);
+    }
+    if (txt.includes("#EXT-X-STREAM-INF")) {
+      txt = txt.replace(/(\/api\/rave\/stream\?[^\s"']+)/g, (m) => {
+        if (m.includes("start=")) return m;
+        return m.includes("&ext=.m3u8") ? m.replace("&ext=.m3u8", `&start=${sec}&ext=.m3u8`) : `${m}&start=${sec}`;
+      });
+    }
+    return txt;
+  };
   const expBucket = getQuantizedProxyExp();
   const edgeCache = getStreamEdgeCache();
   const cacheOrigin = getOnZoneCacheOrigin(url);
   const manCacheKey = (!isDirectEmbed && edgeCache)
     ? new Request(
-        `${cacheOrigin}/__wl_edge_cache__/v247/man?u=${encodeURIComponent(target)}&r=${encodeURIComponent(ref)}&a=${encodeURIComponent(audParam)}&mh=${maxHeightParam}&ls=${abrLowStart ? 1 : 0}&eb=${expBucket}`,
+        `${cacheOrigin}/__wl_edge_cache__/v275/man?u=${encodeURIComponent(target)}&r=${encodeURIComponent(ref)}&a=${encodeURIComponent(audParam)}&mh=${maxHeightParam}&ls=${abrLowStart ? 1 : 0}&eb=${expBucket}`,
         { method: "GET" }
       )
     : null;
   if (manCacheKey) {
     try {
       const cachedMan = await edgeCache.match(manCacheKey);
-      if (cachedMan) return cachedMan;
+      if (cachedMan) {
+        if (startParam < 2) return cachedMan;
+        const baseTxt = await cachedMan.text();
+        const shiftedTxt = applyHlsStartOffset(baseTxt, startParam);
+        const h = new Headers(cachedMan.headers);
+        h.set("Cache-Control", "no-store");
+        h.delete("Content-Length");
+        return new Response(shiftedTxt, { status: 200, headers: h });
+      }
     } catch {}
   }
   if (isDirectEmbed) {
@@ -1404,6 +1427,9 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
     out.push(await buildSignedProxyPath(abs, ref, ext, env, signCtx));
   }
   let finalBody = out.join("\n");
+  if (!isMaster && isVodComplete && !/#EXT-X-PLAYLIST-TYPE:/i.test(finalBody)) {
+    finalBody = finalBody.replace(/^#EXTM3U\r?\n/i, "#EXTM3U\n#EXT-X-PLAYLIST-TYPE:VOD\n");
+  }
   let variantHeader = "";
   if (isMaster) {
     const adapted = adaptMasterM3u8Variants(out, { maxHeight: maxHeightParam, lowStart: abrLowStart, aud: audParam });
@@ -1413,7 +1439,7 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
   const respHeaders = {
     "Content-Type": "application/vnd.apple.mpegurl",
     "Access-Control-Allow-Origin": "*",
-    "Cache-Control": isVodComplete ? "public, max-age=180" : "no-store",
+    "Cache-Control": (isVodComplete && startParam < 2) ? "public, max-age=180" : "no-store",
     "X-Content-Type-Options": "nosniff",
   };
   if (variantHeader) {
@@ -1439,7 +1465,8 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
   } else {
     respHeaders["X-Watchlivo-Man-Cache"] = "BYPASS";
   }
-  return new Response(finalBody, {
+  const servedBody = startParam >= 2 ? applyHlsStartOffset(finalBody, startParam) : finalBody;
+  return new Response(servedBody, {
     status: 200,
     headers: respHeaders,
   });

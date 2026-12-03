@@ -1039,7 +1039,14 @@ export class Html5Adapter {
         const netNow = getNetworkSnapshot();
         const wantNativeCap = this._nativeAbrManualHeight > 0 ? this._nativeAbrManualHeight : this._nativeAbrCapHeight;
         const wantNativeLowStart = Boolean(wantNativeCap > 0 || netNow.isSlow || netNow.isVerySlow || isIosWebKit());
-        const nativeUrl = withEdgeAbrParams(nextUrl, { maxHeight: wantNativeCap, lowStart: wantNativeLowStart });
+        let nativeUrl = withEdgeAbrParams(nextUrl, { maxHeight: wantNativeCap, lowStart: wantNativeLowStart });
+        if (resumePos >= 2.0 && /\/api\/rave\/stream(?:\?|_manifest\?)/i.test(nativeUrl)) {
+          const startSec = Math.floor(resumePos);
+          nativeUrl = nativeUrl.replace(/([?&])start=\d+(&?)/g, (_m, p1, p2) => (p1 === '?' && p2 ? '?' : (p2 ? p1 : '')));
+          nativeUrl = nativeUrl.includes('&ext=.m3u8')
+            ? nativeUrl.replace('&ext=.m3u8', `&start=${startSec}&ext=.m3u8`)
+            : `${nativeUrl}${nativeUrl.includes('?') ? '&' : '?'}start=${startSec}`;
+        }
         this.currentUrl = nativeUrl;
         v.src = nativeUrl;
         v.load();
