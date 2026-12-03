@@ -4,7 +4,7 @@ import { api } from '../api.js?v=20261202_v255';
 import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261202_v255';
 import { resolveMusicItem } from './selection-kinds.js?v=20261202_v255';
 import { MeshConnection } from '../realtime.js?v=20261202_v255';
-import { PlayerHost, mediaKey } from '../players/host.js?v=20261202_v273';
+import { PlayerHost, mediaKey } from '../players/host.js?v=20261202_v274';
 import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261202_v255';
 import { buildLayout } from './mesh-layout.js?v=20261202_v271';
 import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261202_v255';
@@ -245,7 +245,11 @@ function applyRoom(room, { reload = false, viaPoll = false, fromInit = false } =
     );
     if (!otherPeerActed && ((ctx?.lastLeaderActionAt && Date.now() - ctx.lastLeaderActionAt < 4500) || (ctx?.userPaused && room.playMode !== 'cohost'))) {
       const inSeekGrace = Boolean(ctx?.lastSeekAt && Date.now() - ctx.lastSeekAt < 4500 && Number.isFinite(ctx.lastSeekTarget));
-      const pos = inSeekGrace ? expectedPosition(curMedia) : (ctx?.host.adapter?.getTime?.() ?? curMedia.meshStatePosition);
+      const rawAdPos = Number(ctx?.host.adapter?.getTime?.() ?? NaN);
+      const savedPos = Math.max(0, Number(curMedia.meshStatePosition ?? curMedia.currentTime ?? 0));
+      const explicitZeroSeek = Boolean(ctx?.lastSeekAt && Date.now() - ctx.lastSeekAt < 6000 && Number(ctx.lastSeekTarget || 0) < 3);
+      const suspiciousZeroPos = !explicitZeroSeek && (!Number.isFinite(rawAdPos) || rawAdPos < 1.5) && savedPos > 8;
+      const pos = inSeekGrace ? expectedPosition(curMedia) : (suspiciousZeroPos ? savedPos : (Number.isFinite(rawAdPos) ? rawAdPos : savedPos));
       const isPausedNow = Boolean(ctx?.userPaused || curMedia.meshStateStatus === 'PAUSED' || curMedia.playing === false);
       room = {
         ...room,
@@ -466,7 +470,9 @@ function applyRoom(room, { reload = false, viaPoll = false, fromInit = false } =
         if (isPaused) {
           ctx.userPaused = true;
           ctx.host.adapter.pause?.();
-          if (!room.curated && !room.media.live && Math.abs((ctx.host.adapter.getTime?.() || 0) - target) > 0.35) {
+          const curT = Number(ctx.host.adapter.getTime?.() || 0);
+          const suspiciousZeroTarget = target < 1.5 && curT > 8;
+          if (!room.curated && !room.media.live && !suspiciousZeroTarget && Math.abs(curT - target) > 1.8) {
             ctx.host.adapter.seek?.(target);
           }
         } else {
@@ -800,7 +806,10 @@ function onMessage(data) {
           if (ctx) ctx.userPaused = true;
           ctx?.host?.adapter?.pause?.();
           const target = Number(mergedMedia.meshStatePosition || 0);
-          if (Math.abs((ctx?.host?.adapter?.getTime?.() || 0) - target) > 0.25) {
+          const curT = Number(ctx?.host?.adapter?.getTime?.() || 0);
+          const isSuspiciousZeroPause = data.action !== 'seek' && target < 1.5 && curT > 8;
+          const minPauseSeekDiff = (isTimeKeeper() && data.action === 'pause') ? 3.5 : 1.8;
+          if (!isSuspiciousZeroPause && Math.abs(curT - target) > minPauseSeekDiff) {
             if (ctx?.sync) {
               ctx.sync.lastSeekTarget = target;
               ctx.sync.lastSeekWallAt = performance.now();

@@ -2203,15 +2203,16 @@ export class Html5Adapter {
   getTime() {
     const v = this._activeMediaEl();
     const nowMs = Date.now();
-    if (this.initialSeekPending && nowMs - (this.loadedAtMs || 0) < 28000) {
+    const isPausedEl = !v || v.paused;
+    if (this.initialSeekPending >= 0.5 && (isPausedEl || nowMs - (this.loadedAtMs || 0) < 28000)) {
       const cur = Number(v?.currentTime || 0);
-      if (v && v.readyState >= 2 && !v.seeking && cur < Math.max(0.5, this.initialSeekPending - 2.5)) {
+      if (v && v.readyState >= 2 && !v.seeking && Math.abs(cur - this.initialSeekPending) > 2.5) {
         this._enforceInitialSeekFn?.();
       }
-      if (!v || v.readyState < 2 || v.seeking || (v.readyState < 3 && cur < Math.max(0.5, this.initialSeekPending - 2.5))) {
+      if (!v || v.readyState < 2 || v.seeking || Math.abs(cur - this.initialSeekPending) > 2.5) {
         return this.initialSeekPending;
       }
-      if (cur >= Math.max(0.5, this.initialSeekPending - 2.5)) {
+      if (v.readyState >= 2 && Math.abs(cur - this.initialSeekPending) <= 2.5) {
         this.initialSeekPending = 0;
       }
     }
@@ -2220,7 +2221,7 @@ export class Html5Adapter {
     }
     if (this.lastSeekAt && nowMs - this.lastSeekAt < 14000) {
       const cur = Number(v.currentTime || 0);
-      if (v.seeking || (this.wantPlaying && v.readyState < 3 && Math.abs(cur - this.lastSeekTarget) > 2.5)) {
+      if (v.seeking || ((this.wantPlaying || v.readyState < 2 || (cur < 1.0 && this.lastSeekTarget > 5)) && v.readyState < 3 && Math.abs(cur - this.lastSeekTarget) > 2.5)) {
         return this.lastSeekTarget;
       }
     }

@@ -1433,7 +1433,20 @@ function applyRoomAction(rm, cid, body, opts = {}) {
       if (rm.playMode === "leader" && !isPrivilegedInRoom(rm, cid)) {
         return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError: "Lider modunda oynatma kontrolü yalnızca oda yöneticisine aittir.", rateLimitedError };
       }
-      if (body.currentTime !== undefined) rm.media.currentTime = Math.max(0, Number(body.currentTime) || 0);
+      if (body.currentTime !== undefined) {
+        const incomingPos = Math.max(0, Number(body.currentTime) || 0);
+        const prevPlaying = Boolean(rm.media.playing);
+        const prevElapsed = Math.max(0, t - (Number(rm.media.updatedAt) || t));
+        const prevRate = Number(rm.media.rate) || 1;
+        const prevExp = prevPlaying
+          ? (Number(rm.media.currentTime) || 0) + prevElapsed * prevRate
+          : (Number(rm.media.currentTime) || 0);
+        if ((act === "pause" || act === "play") && prevExp > 10 && incomingPos < 1.5) {
+          rm.media.currentTime = prevExp;
+        } else {
+          rm.media.currentTime = incomingPos;
+        }
+      }
       if (act === "play") rm.media.playing = true;
       if (act === "pause" || act === "video_ended") rm.media.playing = false;
       if (act === "video_ended") rm.media.currentTime = 0;
