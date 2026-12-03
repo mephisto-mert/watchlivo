@@ -11,6 +11,7 @@ import {
 
 const UA_CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36";
 const DEFAULT_TMDB_KEY = "4f042878f22ef63cb94f25e60cb4ec6e";
+const _TMDB_TR_META_CACHE = new Map();
 
 function fnv1aBucket(key, buckets = 64) {
   let h = 0x811c9dc5;
@@ -1106,54 +1107,96 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       });
     };
 
+    // Pre-enrich cold missing bilingual title via TMDB tr-TR (1 subrequest, ~80ms) BEFORE burning wave1/wave2 subrequests
+    // Fixes cold English-only requests (e.g. title="Five Feet Apart" -> "Beş Adım Uzakta") that otherwise exhaust the Worker subrequest cap before retry.
+    let preTmdbMeta = null;
+    const needsBilingualPreEnrich =
+      /^\d+$/.test(tmdbId) &&
+      (!reqOrigTitle || !reqTitle || reqOrigTitle.toLowerCase() === reqTitle.toLowerCase());
+    if (needsBilingualPreEnrich) {
+      try {
+        const tmKey = `${mtype}:${tmdbId}`;
+        const cachedTm = _TMDB_TR_META_CACHE.get(tmKey);
+        if (cachedTm && cachedTm.exp > Date.now()) {
+          preTmdbMeta = cachedTm.val;
+        } else {
+          const apiKey = String(env?.TMDB_API_KEY || DEFAULT_TMDB_KEY).trim();
+          const tmResp = await fetch(
+            `https://api.themoviedb.org/3/${mtype}/${tmdbId}?api_key=${encodeURIComponent(apiKey)}&language=tr-TR`,
+            { signal: AbortSignal.timeout(1800) }
+          );
+          if (tmResp.ok) {
+            const tj = await tmResp.json().catch(() => null);
+            if (tj && typeof tj === "object") {
+              preTmdbMeta = {
+                trTitle: String(tj?.title || tj?.name || "").trim(),
+                origTitle: String(tj?.original_title || tj?.original_name || "").trim(),
+                year: String(tj?.release_date || tj?.first_air_date || "").slice(0, 4),
+                isJaOrAnim:
+                  tj?.original_language === "ja" ||
+                  (Array.isArray(tj?.genres) && tj.genres.some((g) => Number(g?.id) === 16)),
+              };
+              if (_TMDB_TR_META_CACHE.size > 400) _TMDB_TR_META_CACHE.clear();
+              _TMDB_TR_META_CACHE.set(tmKey, { val: preTmdbMeta, exp: Date.now() + 86400_000 });
+            }
+          } else {
+            tmResp.body?.cancel?.();
+          }
+        }
+      } catch {}
+    }
+
+    const effTrTitle = preTmdbMeta?.trTitle || reqTitle;
+    const effTrDisplay = preTmdbMeta?.trTitle || reqDisplayTitle || reqTitle;
+    const effTrOrig =
+      preTmdbMeta?.origTitle ||
+      reqOrigTitle ||
+      (preTmdbMeta?.trTitle && preTmdbMeta.trTitle.toLowerCase() !== String(reqTitle || "").toLowerCase() ? reqTitle : "");
+    const effTrYear = reqYear || preTmdbMeta?.year || "";
+
     const trLive = await resolveTurkishCatalogStream({
-      title: reqTitle,
-      displayTitle: url.searchParams.get("displayTitle") || reqTitle,
-      originalTitle: reqOrigTitle,
+      title: effTrTitle,
+      displayTitle: effTrDisplay,
+      originalTitle: effTrOrig,
       sourceUrl: effectiveSourceUrl,
-      year: reqYear,
+      year: effTrYear,
       mtype,
       s,
       e,
       tmdbId,
       fetchPublicFn: fetchPublicWithRedirects,
     });
-    const trPrimaryResp = await buildTrLiveResp(trLive);
+    const trPrimaryResp = await buildTrLiveResp(trLive, preTmdbMeta?.trTitle || "", effTrOrig);
     if (trPrimaryResp) return trPrimaryResp;
 
     if (!hit && /^\d+$/.test(tmdbId)) {
       try {
-        const apiKey = String(env?.TMDB_API_KEY || DEFAULT_TMDB_KEY).trim();
-        const tmResp = await fetch(`https://api.themoviedb.org/3/${mtype}/${tmdbId}?api_key=${encodeURIComponent(apiKey)}&language=tr-TR`, { signal: AbortSignal.timeout(2500) });
-        if (tmResp.ok) {
-          const tj = await tmResp.json().catch(() => null);
-          const trTmdbTitle = String(tj?.title || tj?.name || "").trim();
-          const origTmdbTitle = String(tj?.original_title || tj?.original_name || "").trim();
-          const tmdbYr = String(tj?.release_date || tj?.first_air_date || "").slice(0, 4) || reqYear;
-          // Retry Turkish catalog lookup with localized Turkish TMDB title when cold English-title lookup missed (e.g. "Five Feet Apart" -> "Beş Adım Uzakta")
-          if (trTmdbTitle && trTmdbTitle.toLowerCase() !== String(reqTitle || "").toLowerCase()) {
-            const trRetry = await resolveTurkishCatalogStream({
-              title: trTmdbTitle,
-              displayTitle: trTmdbTitle,
-              originalTitle: origTmdbTitle || reqOrigTitle || reqTitle,
-              sourceUrl: effectiveSourceUrl,
-              year: tmdbYr,
-              mtype,
-              s,
-              e,
-              tmdbId,
-              fetchPublicFn: fetchPublicWithRedirects,
-            });
-            const trRetryResp = await buildTrLiveResp(trRetry, trTmdbTitle, origTmdbTitle || reqOrigTitle || reqTitle);
-            if (trRetryResp) return trRetryResp;
+        let meta = preTmdbMeta;
+        if (!meta) {
+          const apiKey = String(env?.TMDB_API_KEY || DEFAULT_TMDB_KEY).trim();
+          const tmResp = await fetch(
+            `https://api.themoviedb.org/3/${mtype}/${tmdbId}?api_key=${encodeURIComponent(apiKey)}&language=tr-TR`,
+            { signal: AbortSignal.timeout(2500) }
+          );
+          if (tmResp.ok) {
+            const tj = await tmResp.json().catch(() => null);
+            if (tj && typeof tj === "object") {
+              meta = {
+                trTitle: String(tj?.title || tj?.name || "").trim(),
+                origTitle: String(tj?.original_title || tj?.original_name || "").trim(),
+                year: String(tj?.release_date || tj?.first_air_date || "").slice(0, 4),
+                isJaOrAnim:
+                  tj?.original_language === "ja" ||
+                  (Array.isArray(tj?.genres) && tj.genres.some((g) => Number(g?.id) === 16)),
+              };
+            }
+          } else {
+            tmResp.body?.cancel?.();
           }
-          const isJaOrAnim = tj?.original_language === "ja" || (Array.isArray(tj?.genres) && tj.genres.some((g) => Number(g?.id) === 16));
-          if (!isAnimeCandidate && isJaOrAnim) {
-            const fbAc = await resolveAnimecixLive(id, mtype, s, e, env, trTmdbTitle || reqTitle, origTmdbTitle || reqOrigTitle, tmdbId, bypassCache);
-            if (fbAc) return buildAnimeResp(fbAc);
-          }
-        } else {
-          tmResp.body?.cancel?.();
+        }
+        if (meta && !isAnimeCandidate && meta.isJaOrAnim) {
+          const fbAc = await resolveAnimecixLive(id, mtype, s, e, env, meta.trTitle || reqTitle, meta.origTitle || reqOrigTitle, tmdbId, bypassCache);
+          if (fbAc) return buildAnimeResp(fbAc);
         }
       } catch {}
     }
