@@ -1260,6 +1260,169 @@ function getOnZoneCacheOrigin(url) {
   return "https://watchlivo.online";
 }
 
+const _SEG_LIST_MEM = new Map();
+const _INFLIGHT_PREFETCH = new Set();
+
+function fastPlaylistHash(str) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  const s = String(str || "");
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+  }
+  return h1.toString(36).padStart(7, "0").slice(-7) + h2.toString(36).padStart(5, "0").slice(-5);
+}
+
+function cacheSegListInMem(ph, entry) {
+  if (!ph || !entry) return;
+  if (_SEG_LIST_MEM.has(ph)) _SEG_LIST_MEM.delete(ph);
+  _SEG_LIST_MEM.set(ph, entry);
+  while (_SEG_LIST_MEM.size > 24) {
+    const oldest = _SEG_LIST_MEM.keys().next().value;
+    _SEG_LIST_MEM.delete(oldest);
+  }
+}
+
+function storePlaylistSegList(ph, ref, segs, cacheOrigin, edgeCache, ctx) {
+  if (!ph || !Array.isArray(segs) || segs.length < 2) return;
+  const entry = { ref: String(ref || ""), segs };
+  cacheSegListInMem(ph, entry);
+  if (edgeCache && cacheOrigin) {
+    const key = new Request(`${cacheOrigin}/__wl_edge_cache__/v278/seglist?ph=${encodeURIComponent(ph)}`, { method: "GET" });
+    const putP = edgeCache.put(key, new Response(JSON.stringify(entry), {
+      status: 200,
+      headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=1800" },
+    })).catch(() => {});
+    if (ctx?.waitUntil) ctx.waitUntil(putP);
+  }
+}
+
+async function warmOneSegmentToEdge(segItem, ref, cacheOrigin, edgeCache) {
+  const segUrl = typeof segItem === "string" ? segItem : segItem?.u;
+  const extHint = typeof segItem === "string" ? ".ts" : (segItem?.e || ".ts");
+  if (!segUrl || !edgeCache || !isPublicHttpUrl(segUrl)) return;
+  if (_INFLIGHT_PREFETCH.has(segUrl) || _INFLIGHT_PREFETCH.size >= 9) return;
+  const segCacheKey = new Request(`${cacheOrigin}/__wl_edge_cache__/v237/seg?u=${encodeURIComponent(segUrl)}`, { method: "GET" });
+  try {
+    const already = await edgeCache.match(segCacheKey);
+    if (already) return;
+  } catch {}
+  _INFLIGHT_PREFETCH.add(segUrl);
+  try {
+    const hdrs = new Headers({ "User-Agent": UA_CHROME, Accept: "*/*" });
+    const effRef = (ref || inferStreamReferer(segUrl)).trim();
+    if (effRef) {
+      hdrs.set("Referer", effRef);
+      try { hdrs.set("Origin", new URL(effRef).origin); } catch {}
+    }
+    const { resp: up } = await fetchPublicWithRedirects(segUrl, hdrs, 4, 15000, { cacheEverything: true, cacheTtl: 1800 }, true, "GET");
+    if (!up || up.status !== 200 || !up.body) {
+      up?.body?.cancel?.();
+      return;
+    }
+    const clBytes = Number(up.headers.get("Content-Length") || 0);
+    if (Number.isFinite(clBytes) && clBytes > 10 * 1024 * 1024) {
+      up.body?.cancel?.();
+      return;
+    }
+    const upCt = (up.headers.get("Content-Type") || "").toLowerCase();
+    if (upCt.includes("application/xhtml+xml") || upCt.includes("image/svg+xml")) {
+      up.body?.cancel?.();
+      return;
+    }
+    let outBody = up.body;
+    let cloakedMime = "";
+    let stripOffset = 0;
+    const needsCloakSniff =
+      upCt.includes("text/html") ||
+      upCt.includes("text/css") ||
+      upCt.includes("javascript") ||
+      upCt.includes("ecmascript") ||
+      upCt.includes("text/plain") ||
+      upCt.includes("font") ||
+      (upCt.startsWith("image/") && (extHint === ".ts" || extHint === ".m4s" || extHint === ".mp4" || extHint === ".aac" || extHint === ".m4a" || extHint === ".mp3"));
+    if (needsCloakSniff) {
+      const reader = up.body.getReader();
+      const headBuf = await readNonEmptyHeadChunk(reader);
+      const sniff = detectCloakedMediaInfo(headBuf, extHint, false);
+      cloakedMime = sniff.mime;
+      stripOffset = sniff.stripOffset || 0;
+      if (!cloakedMime) {
+        try { await reader.cancel(); } catch {}
+        return;
+      }
+      const firstOutChunk = headBuf ? (stripOffset > 0 ? headBuf.subarray(stripOffset) : headBuf) : null;
+      outBody = new ReadableStream({
+        start(controller) {
+          if (firstOutChunk && firstOutChunk.length > 0) controller.enqueue(firstOutChunk);
+        },
+        async pull(controller) {
+          try {
+            const { done, value } = await reader.read();
+            if (done) { controller.close(); return; }
+            if (value && value.length > 0) controller.enqueue(value);
+          } catch (e) {
+            try { controller.error(e); } catch {}
+          }
+        },
+        cancel(reason) {
+          try { reader.cancel(reason); } catch {}
+        },
+      });
+    }
+    const cacheHdrs = new Headers();
+    for (const k of ["Content-Type", "Content-Length", "Accept-Ranges", "ETag", "Last-Modified"]) {
+      const v = up.headers.get(k);
+      if (v) cacheHdrs.set(k, v);
+    }
+    if (stripOffset > 0) cacheHdrs.delete("Content-Length");
+    const rawCt = (cacheHdrs.get("Content-Type") || "").toLowerCase();
+    if (cloakedMime) cacheHdrs.set("Content-Type", cloakedMime);
+    else if (!rawCt || rawCt.includes("octet-stream") || rawCt.includes("text/plain") || rawCt.includes("font") || rawCt.startsWith("image/")) {
+      cacheHdrs.set("Content-Type", resolveFallbackContentType(extHint, segUrl));
+    }
+    cacheHdrs.set("Access-Control-Allow-Origin", "*");
+    cacheHdrs.set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, X-Watchlivo-Seg-Cache");
+    cacheHdrs.set("X-Content-Type-Options", "nosniff");
+    cacheHdrs.set("Content-Security-Policy", "sandbox");
+    cacheHdrs.set("Cache-Control", "public, max-age=3600, s-maxage=86400, stale-while-revalidate=3600");
+    cacheHdrs.set("X-Watchlivo-Seg-Cache", "HIT");
+    await edgeCache.put(segCacheKey, new Response(outBody, { status: 200, headers: cacheHdrs })).catch(() => {});
+  } catch {
+  } finally {
+    _INFLIGHT_PREFETCH.delete(segUrl);
+  }
+}
+
+function triggerEdgeLookaheadPrefetch(ph, startIdx, cacheOrigin, edgeCache, ctx, count = 3) {
+  if (!ph || !edgeCache || !cacheOrigin || !ctx?.waitUntil || !Number.isInteger(startIdx) || startIdx < -1) return;
+  const task = (async () => {
+    let entry = _SEG_LIST_MEM.get(ph);
+    if (!entry) {
+      try {
+        const key = new Request(`${cacheOrigin}/__wl_edge_cache__/v278/seglist?ph=${encodeURIComponent(ph)}`, { method: "GET" });
+        const hit = await edgeCache.match(key);
+        if (hit) {
+          entry = await hit.json().catch(() => null);
+          if (entry && Array.isArray(entry.segs)) cacheSegListInMem(ph, entry);
+        }
+      } catch {}
+    }
+    if (!entry || !Array.isArray(entry.segs) || !entry.segs.length) return;
+    const jobs = [];
+    for (let k = 1; k <= count; k++) {
+      const idx = startIdx + k;
+      if (idx >= 0 && idx < entry.segs.length) {
+        jobs.push(warmOneSegmentToEdge(entry.segs[idx], entry.ref, cacheOrigin, edgeCache));
+      }
+    }
+    if (jobs.length) await Promise.allSettled(jobs);
+  })().catch(() => {});
+  ctx.waitUntil(task);
+}
+
 export async function handleEdgeHlsManifest(url, env, ctx = null) {
   let target = (url.searchParams.get("url") || url.searchParams.get("u") || "").trim();
   const sid = (url.searchParams.get("sid") || "").trim();
@@ -1309,7 +1472,7 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
   const cacheOrigin = getOnZoneCacheOrigin(url);
   const manCacheKey = (!isDirectEmbed && edgeCache)
     ? new Request(
-        `${cacheOrigin}/__wl_edge_cache__/v275/man?u=${encodeURIComponent(target)}&r=${encodeURIComponent(ref)}&a=${encodeURIComponent(audParam)}&mh=${maxHeightParam}&ls=${abrLowStart ? 1 : 0}&eb=${expBucket}`,
+        `${cacheOrigin}/__wl_edge_cache__/v278/man?u=${encodeURIComponent(target)}&r=${encodeURIComponent(ref)}&a=${encodeURIComponent(audParam)}&mh=${maxHeightParam}&ls=${abrLowStart ? 1 : 0}&eb=${expBucket}`,
         { method: "GET" }
       )
     : null;
@@ -1317,6 +1480,9 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
     try {
       const cachedMan = await edgeCache.match(manCacheKey);
       if (cachedMan) {
+        if (startParam < 2 && ctx && edgeCache) {
+          triggerEdgeLookaheadPrefetch(fastPlaylistHash(target), -1, cacheOrigin, edgeCache, ctx, 3);
+        }
         if (startParam < 2) return cachedMan;
         const baseTxt = await cachedMan.text();
         const shiftedTxt = applyHlsStartOffset(baseTxt, startParam);
@@ -1387,6 +1553,8 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
     : null;
   const lines = cleanText.split(/\r?\n/);
   const out = [];
+  const plHash = (!isMaster && isVodComplete) ? fastPlaylistHash(target) : "";
+  const segList = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const trimmed = line.trim();
@@ -1424,7 +1592,19 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
       : /\.vtt(\?|$)/i.test(abs)
       ? ".vtt"
       : ".ts";
-    out.push(await buildSignedProxyPath(abs, ref, ext, env, signCtx));
+    let proxiedPath = await buildSignedProxyPath(abs, ref, ext, env, signCtx);
+    if (plHash && ext !== ".vtt") {
+      const segIdx = segList.length;
+      segList.push({ u: abs, e: ext });
+      proxiedPath = `${proxiedPath}&ph=${plHash}&si=${segIdx}`;
+    }
+    out.push(proxiedPath);
+  }
+  if (plHash && segList.length >= 2) {
+    storePlaylistSegList(plHash, ref, segList, cacheOrigin, edgeCache, ctx);
+    if (startParam < 2 && ctx && edgeCache) {
+      triggerEdgeLookaheadPrefetch(plHash, -1, cacheOrigin, edgeCache, ctx, 3);
+    }
   }
   let finalBody = out.join("\n");
   if (!isMaster && isVodComplete && !/#EXT-X-PLAYLIST-TYPE:/i.test(finalBody)) {
@@ -1819,6 +1999,12 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
     target.includes("/hls/");
   const edgeCache = getStreamEdgeCache();
   const cacheOrigin = getOnZoneCacheOrigin(url);
+  const phParam = (url.searchParams.get("ph") || "").trim();
+  const siRaw = url.searchParams.get("si");
+  const siParam = (siRaw !== null && siRaw !== "") ? Number(siRaw) : -1;
+  if (phParam && Number.isInteger(siParam) && siParam >= 0 && isUnrangedGet && isHlsMediaSeg && edgeCache && ctx) {
+    triggerEdgeLookaheadPrefetch(phParam, siParam, cacheOrigin, edgeCache, ctx, 3);
+  }
   // Key segment cache by upstream target URL on active Cloudflare zone (ignoring per-user sig/exp) so Host + all Guests hit Edge Cache!
   const segCacheKey = (edgeCache && isUnrangedGet && isHlsMediaSeg)
     ? new Request(`${cacheOrigin}/__wl_edge_cache__/v237/seg?u=${encodeURIComponent(target)}`, { method: "GET" })
@@ -1952,7 +2138,7 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
     }
     const rawCl = up.headers.get("Content-Length");
     const clBytes = rawCl !== null ? Number(rawCl) : NaN;
-    const sizeOkForEdgeCache = Number.isFinite(clBytes) ? (clBytes > 0 && clBytes <= 20 * 1024 * 1024) : isHlsMediaSeg;
+    const sizeOkForEdgeCache = Number.isFinite(clBytes) ? (clBytes > 0 && clBytes <= 12 * 1024 * 1024) : isHlsMediaSeg;
     if (segCacheKey && up.status === 200 && outBody && sizeOkForEdgeCache && typeof outBody.tee === "function") {
       const [bodyClient, bodyCache] = outBody.tee();
       const cacheHdrs = new Headers(outHdrs);
