@@ -120,7 +120,7 @@
       rafId = null;
       return;
     }
-    const targetFps = inRoomLowPower ? Math.min(profile.fps, 24) : profile.fps;
+    const targetFps = inRoomLowPower ? Math.min(profile.fps, 12) : profile.fps;
     const minInterval = 1000 / targetFps;
     if (!lastFrameAt || ts - lastFrameAt >= minInterval) {
       const dt = lastFrameAt ? Math.min(48, ts - lastFrameAt) : 16.67;

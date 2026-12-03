@@ -5,7 +5,7 @@ import { expectedPosition } from '../sync.js?v=20261202_v255';
 import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v255';
 import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v255';
 import { ensureHlsJs } from './hls-loader.js?v=20261202_v255';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v255';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v269';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;
