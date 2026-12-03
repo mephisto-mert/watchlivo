@@ -1043,20 +1043,10 @@ export class Html5Adapter {
         this.currentUrl = nativeUrl;
         v.src = nativeUrl;
         v.load();
-        const tryRestoreNativePos = () => {
-          if (this.video !== v || resumePos < 0.5) return;
-          if (Math.abs((Number(v.currentTime) || 0) - resumePos) > 2.2) {
-            try { v.currentTime = resumePos; } catch (_) {}
-          }
-        };
         v.addEventListener('loadedmetadata', () => {
           this.subs.mergeNativeAudioTracks?.(v.audioTracks);
           restorePosOnLoad();
-          tryRestoreNativePos();
         }, { once: true });
-        v.addEventListener('loadeddata', tryRestoreNativePos, { once: true });
-        v.addEventListener('canplay', tryRestoreNativePos, { once: true });
-        v.addEventListener('playing', tryRestoreNativePos, { once: true });
         if (this.wantPlaying) this.tryPlay();
         return;
       }
@@ -1888,9 +1878,9 @@ export class Html5Adapter {
         const dec = this.abr.handleNetworkChange(snap);
         if (dec?.changed) this._applyAbrDecision(dec);
       } else if (this.useNativeHls && !this._nativeAbrManualHeight) {
-        if ((snap.isVerySlow || snap.saveData) && (!this._nativeAbrCapHeight || this._nativeAbrCapHeight > 480)) {
-          this._switchNativeAbrHeight(480, 'down', 'network-change');
-        }
+        // Apple AVPlayer performs seamless hardware ABR across HLS master variants natively;
+        // never call _switchNativeAbrHeight() (v.src = ...; v.load()) automatically on network-change,
+        // because reloading <video> mid-movie freezes playback and resets iOS currentTime to 0:00.
       }
     };
     if (connObj?.addEventListener) {
@@ -2374,31 +2364,14 @@ export class Html5Adapter {
     return true;
   }
   _handleNativeHlsStall(reason = 'stall') {
-    if (!this.useNativeHls || this._nativeAbrManualHeight > 0) return;
-    if (!/\/api\/rave\/stream(?:\?|_manifest\?)/i.test(String(this.currentUrl || ''))) return;
-    const now = Date.now();
-    this._nativeAbrSmoothSince = now;
-    if (now - (this._nativeAbrLastSwitchAt || 0) < 12000) return;
-    this._nativeAbrStalls = (this._nativeAbrStalls || []).filter((t) => now - t < 45000);
-    this._nativeAbrStalls.push(now);
-    if (this._nativeAbrStalls.length < 2) return;
-    this._nativeAbrStalls = [];
-    const curCap = this._nativeAbrCapHeight || 0;
-    const nextCap = curCap === 0 ? 480 : (curCap > 360 ? 360 : 0);
-    if (nextCap > 0) {
-      this._switchNativeAbrHeight(nextCap, 'down', reason);
-    }
+    // Apple AVPlayer handles adaptive bitrate natively on HLS master manifests.
+    // Calling _switchNativeAbrHeight() tears down <video> via v.src=...; v.load(), causing mid-movie freezes & 0:00 resets.
+    if (!this.useNativeHls) return;
+    this._nativeAbrSmoothSince = Date.now();
   }
   _maybeRecoverNativeHls(bufAheadSec = 0) {
-    if (!this.useNativeHls || this._nativeAbrManualHeight > 0 || !this._nativeAbrCapHeight) return;
-    if (isLowBandwidthMode()) return;
-    const snap = getNetworkSnapshot();
-    if (snap.isVerySlow || snap.saveData) return;
-    const now = Date.now();
-    const smoothMs = now - (this._nativeAbrSmoothSince || now);
-    if (smoothMs < 65000 || bufAheadSec < 12 || now - (this._nativeAbrLastSwitchAt || 0) < 60000) return;
-    const nextCap = this._nativeAbrCapHeight <= 360 ? 480 : 0;
-    this._switchNativeAbrHeight(nextCap, 'up', 'recovered');
+    // Do not auto-reload Native HLS <video> to bump quality; AVPlayer upshifts seamlessly on its own.
+    return;
   }
   isAutoQuality() {
     if (this.hls) return !this.abr?.manualLocked;
