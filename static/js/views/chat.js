@@ -292,8 +292,6 @@ export const inviteUrl = ({ includePwd = false } = {}) => {
       if (!rtok) rtok = sessionStorage.getItem('vortex_st_' + rid) || '';
     } catch (_) {}
   }
-  if (includePwd && pwd) qp.set('pwd', pwd);
-  if (rtok && rtok.length < 1800) qp.set('r_tok', rtok);
   const m = state.mesh?.media;
   if (m?.title) qp.set('t', m.title);
   if (m?.tmdbId) qp.set('tmdbId', String(m.tmdbId));
@@ -306,6 +304,8 @@ export const inviteUrl = ({ includePwd = false } = {}) => {
   else if (/^https:\/\/i\.ytimg\.com\/vi\//i.test(rawImg)) qp.set('bg', rawImg);
   const myName = String(state.self?.name || '').trim();
   if (myName && !/^misafir/i.test(myName)) qp.set('by', myName.slice(0, 32));
+  if (includePwd && pwd) qp.set('pwd', pwd);
+  if (rtok && rtok.length < 1800) qp.set('r_tok', rtok);
   const qs = qp.toString();
   return `${location.origin}/r/${encodeURIComponent(rid)}${qs ? '?' + qs : ''}`;
 };

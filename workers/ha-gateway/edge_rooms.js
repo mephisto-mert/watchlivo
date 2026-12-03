@@ -456,7 +456,7 @@ function buildMediaOut(rm) {
 
 function pruneStaleParticipants(rm, activeCids = null) {
   const tNow = nowSec();
-  const cutoff = tNow - 180;
+  const cutoff = tNow - 35;
   let pruned = false;
   const prunedCids = new Set();
   for (const [pid, p] of Object.entries(rm.participants || {})) {
@@ -918,7 +918,7 @@ function getKickBanStatus(rm, cid, uid = "") {
     (uLow && Array.isArray(rm.kickedUids) && rm.kickedUids.includes(uLow)) ||
     (uLow && Array.isArray(rm.kicked) && rm.kicked.includes(`uid:${uLow}`))
   );
-  return { banned, kicked, blocked: banned || kicked };
+  return { banned, kicked: false, blocked: banned };
 }
 
 async function hasFriendsRoomAccess(rm, { cid, tokenVerified, verifiedUid, validSyncToken, env, isInfo = false }) {
@@ -2526,7 +2526,7 @@ export class WatchlivoRoomDO {
         const p = rm.participants?.[cid];
         if (p) {
           const tClose = nowSec();
-          p.lastSeen = tClose - 140;
+          p.lastSeen = tClose - 27;
           p.wsDisconnectedAt = tClose;
           await this._save();
         }

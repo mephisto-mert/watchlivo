@@ -619,7 +619,7 @@ async function getBootstrap(env) {
     } catch {}
   }
   _curatedMap = new Map(DEFAULT_CURATED_LIVE_ROOMS.map((rm) => [rm.id, rm]));
-  return { version: "20261202_v270", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
+  return { version: "20261202_v271", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
 }
 
 function makeNonce() {
@@ -2110,12 +2110,25 @@ async function queueSocialNotification(env, targetUid, notif) {
     ts: nowS,
     ...notif,
   };
+  const key = `soc:ntf:${tUid}`;
+  let cur = null;
+  if (env?.ROOMS_DB) {
+    const d1Raw = await d1KvGet(env.ROOMS_DB, key).catch(() => null);
+    if (d1Raw?.ok && d1Raw.value) {
+      try { cur = JSON.parse(d1Raw.value); } catch {}
+    }
+  }
+  if (!cur && env?.WATCHLIVO_KV) {
+    cur = (await env.WATCHLIVO_KV.get(key, "json").catch(() => null)) || [];
+  }
+  const active = (Array.isArray(cur) ? cur : []).filter((x) => x && (!(Number(x.expiresAt || 0) > 0) || Number(x.expiresAt) >= nowS));
+  active.push(item);
+  const serialized = JSON.stringify(active.slice(-40));
+  if (env?.ROOMS_DB) {
+    await d1KvPut(env.ROOMS_DB, key, serialized, 86400).catch(() => {});
+  }
   if (env?.WATCHLIVO_KV) {
-    const key = `soc:ntf:${tUid}`;
-    const cur = (await env.WATCHLIVO_KV.get(key, "json").catch(() => null)) || [];
-    const active = (Array.isArray(cur) ? cur : []).filter((x) => x && (!(Number(x.expiresAt || 0) > 0) || Number(x.expiresAt) >= nowS));
-    active.push(item);
-    await env.WATCHLIVO_KV.put(key, JSON.stringify(active.slice(-40)), { expirationTtl: 86400 }).catch(() => {});
+    await env.WATCHLIVO_KV.put(key, serialized, { expirationTtl: 86400 }).catch(() => {});
   }
   if (tUid !== "*" && tUid !== "guest_default" && env?.WATCHLIVO_KV) {
     const pushPayload = {
@@ -2806,9 +2819,9 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     const bgParam = (url.searchParams.get("bg") || "").trim();
     let ogImage = "";
     if (/^\/[A-Za-z0-9_-]{8,64}\.(?:jpg|jpeg|png|webp)$/i.test(bgParam)) {
-      ogImage = `https://image.tmdb.org/t/p/w780${bgParam}`;
+      ogImage = `https://image.tmdb.org/t/p/w500${bgParam}`;
     } else if (/^https:\/\/(?:image\.tmdb\.org\/t\/p\/|i\.ytimg\.com\/vi\/)/i.test(bgParam)) {
-      ogImage = bgParam;
+      ogImage = bgParam.replace(/\/t\/p\/(?:original|w1280|w780)\//i, "/t/p/w500/");
     }
     const apiKey = String(env?.TMDB_API_KEY || DEFAULT_TMDB_KEY).trim();
     if ((!ogImage || !rawTitle) && /^\d{1,10}$/.test(tmdbId) && apiKey) {
@@ -2822,7 +2835,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
         if (r.ok) {
           const d = await r.json();
           const imgPath = d?.backdrop_path || d?.poster_path || "";
-          if (!ogImage && imgPath) ogImage = `https://image.tmdb.org/t/p/w780${imgPath}`;
+          if (!ogImage && imgPath) ogImage = `https://image.tmdb.org/t/p/w500${imgPath}`;
           if (!rawTitle) rawTitle = String(d?.title || d?.name || "").trim();
         }
       } catch {}
@@ -2840,7 +2853,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
           const d = await r.json();
           const hit = (d?.results || []).find((x) => x?.backdrop_path || x?.poster_path);
           const imgPath = hit?.backdrop_path || hit?.poster_path || "";
-          if (imgPath) ogImage = `https://image.tmdb.org/t/p/w780${imgPath}`;
+          if (imgPath) ogImage = `https://image.tmdb.org/t/p/w500${imgPath}`;
         }
       } catch {}
     }
@@ -2871,8 +2884,11 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
   <meta property="og:title" content="${escHtml(ogTitle)}" />
   <meta property="og:description" content="${escHtml(ogDesc)}" />
   <meta property="og:image" content="${escHtml(ogImage)}" />
-  <meta property="og:image:width" content="780" />
-  <meta property="og:image:height" content="439" />
+  <meta property="og:image:secure_url" content="${escHtml(ogImage)}" />
+  <meta property="og:image:type" content="image/jpeg" />
+  <meta property="og:image:width" content="500" />
+  <meta property="og:image:height" content="281" />
+  <meta itemprop="image" content="${escHtml(ogImage)}" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="${escHtml(ogTitle)}" />
   <meta name="twitter:description" content="${escHtml(ogDesc)}" />
@@ -3143,7 +3159,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
 
   // 4. Health & Diagnostics
   if (safePath === "/health" || safePath === "/api/health" || safePath === "/api/rave/server-health") {
-    const resp = edgeJson({ ok: true, version: "20261202_v270", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
+    const resp = edgeJson({ ok: true, version: "20261202_v271", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
     return request.method === "HEAD" ? new Response(null, { status: 200, headers: resp.headers }) : resp;
   }
 
@@ -5589,9 +5605,18 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     const keys = uid && uid !== "guest_default" ? [uid] : [uid, "*"];
     const out = [];
     const seenIds = new Set();
-    if (env?.WATCHLIVO_KV) {
+    if (env?.ROOMS_DB || env?.WATCHLIVO_KV) {
       for (const k of keys) {
-        const items = (await env.WATCHLIVO_KV.get(`soc:ntf:${k}`, "json").catch(() => null)) || [];
+        let items = null;
+        if (env?.ROOMS_DB) {
+          const d1Raw = await d1KvGet(env.ROOMS_DB, `soc:ntf:${k}`).catch(() => null);
+          if (d1Raw?.ok && d1Raw.value) {
+            try { items = JSON.parse(d1Raw.value); } catch {}
+          }
+        }
+        if (!Array.isArray(items) && env?.WATCHLIVO_KV) {
+          items = (await env.WATCHLIVO_KV.get(`soc:ntf:${k}`, "json").catch(() => null)) || [];
+        }
         for (const it of Array.isArray(items) ? items : []) {
           if (!it?.id || seenIds.has(it.id)) continue;
           const expAt = Number(it.expiresAt || 0);
@@ -6193,6 +6218,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     }
     const roomId = cleanStr(b?.roomId, 80);
     if (!roomId) return edgeJson({ ok: false, error: "Oda kimliği (roomId) gerekli." }, 400);
+    let roomSyncTokenFallback = "";
     {
       const invInfoHdrs = new Headers();
       const authH = request.headers.get("Authorization");
@@ -6208,13 +6234,14 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       if (invInfoResp.status === 403) {
         return edgeJson({ ok: false, error: "Bu oda için davet gönderme yetkiniz yok." }, 403);
       }
+      roomSyncTokenFallback = String(invInfoResp?.data?.room?.syncToken || "").trim();
     }
     const roomName = cleanStr(b?.roomName || b?.roomTitle || "Watchlivo Odası", 100);
     const mediaTitle = cleanStr(b?.mediaTitle, 140);
     const mediaPoster = cleanStr(b?.mediaPoster, 800);
     const mediaProvider = cleanStr(b?.mediaProvider || "cinema", 32);
     const pwdQ = cleanStr(b?.password, 64);
-    const syncTok = String(b?.syncToken || b?.r_tok || "").trim().slice(0, 32000);
+    const syncTok = String(b?.syncToken || b?.r_tok || roomSyncTokenFallback || "").trim().slice(0, 32000);
     let targets = [];
     if (action === "invite_all_online") {
       for (const fr of u.friends || []) {
