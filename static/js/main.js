@@ -16,7 +16,7 @@ let _meshModPromise = null;
 function loadMeshModule() {
   if (_meshMod) return Promise.resolve(_meshMod);
   if (!_meshModPromise) {
-    _meshModPromise = import('./views/mesh.js?v=20261202_v267')
+    _meshModPromise = import('./views/mesh.js?v=20261202_v268')
       .then((mod) => {
         _meshMod = mod;
         return mod;

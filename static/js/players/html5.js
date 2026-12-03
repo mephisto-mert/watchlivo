@@ -931,10 +931,11 @@ export class Html5Adapter {
       doneCb?.();
     };
 
+    let _lastInitSeekAttemptAt = 0;
     const clearInitSeekListeners = () => {
       this.initialSeekPending = 0;
       if (v._wlInitSeekFn) {
-        ['loadedmetadata', 'loadeddata', 'canplay', 'playing', 'durationchange'].forEach((evName) => {
+        ['loadedmetadata', 'loadeddata', 'canplay', 'playing', 'durationchange', 'timeupdate', 'seeked'].forEach((evName) => {
           v.removeEventListener(evName, v._wlInitSeekFn);
         });
         v._wlInitSeekFn = null;
@@ -942,7 +943,7 @@ export class Html5Adapter {
       v._wlInitSeekBound = false;
     };
     const enforceInitialSeek = () => {
-      if (this.video !== v || !(this.initialSeekPending >= 0.5) || Date.now() - (this.loadedAtMs || 0) > 16000) {
+      if (this.video !== v || !(this.initialSeekPending >= 0.5) || Date.now() - (this.loadedAtMs || 0) > 28000) {
         clearInitSeekListeners();
         return;
       }
@@ -950,22 +951,26 @@ export class Html5Adapter {
       if (this.useNativeHls && v.seekable && v.seekable.length === 0) return;
       const targetPos = this.initialSeekPending;
       const curT = Number(v.currentTime || 0);
-      if (curT >= targetPos - 1.5) {
+      // Only clear once media actually has decoded frames (readyState >= 2) at the target position
+      if (v.readyState >= 2 && curT >= targetPos - 2.0) {
         clearInitSeekListeners();
         return;
       }
+      const nowMs = Date.now();
+      if (nowMs - _lastInitSeekAttemptAt < 450) return;
+      _lastInitSeekAttemptAt = nowMs;
       try {
-        v.currentTime = targetPos;
-        if (Number(v.currentTime || 0) >= targetPos - 1.5) {
-          clearInitSeekListeners();
+        if (this.hls && this.hls.config) {
+          this.hls.config.startPosition = targetPos;
         }
+        v.currentTime = targetPos;
       } catch (e) { /* ignore */ }
     };
     const bindInitSeekIfNeeded = () => {
       if (this.initialSeekPending >= 0.5 && !v._wlInitSeekBound) {
         v._wlInitSeekBound = true;
         v._wlInitSeekFn = enforceInitialSeek;
-        ['loadedmetadata', 'loadeddata', 'canplay', 'playing', 'durationchange'].forEach((evName) => {
+        ['loadedmetadata', 'loadeddata', 'canplay', 'playing', 'durationchange', 'timeupdate', 'seeked'].forEach((evName) => {
           v.addEventListener(evName, enforceInitialSeek);
         });
       }
@@ -2189,6 +2194,9 @@ export class Html5Adapter {
     const nowMs = Date.now();
     if (this.initialSeekPending && nowMs - (this.loadedAtMs || 0) < 28000) {
       const cur = Number(v?.currentTime || 0);
+      if (v && v.readyState >= 2 && !v.seeking && cur < Math.max(0.5, this.initialSeekPending - 2.5)) {
+        this._enforceInitialSeekFn?.();
+      }
       if (!v || v.readyState < 2 || v.seeking || (v.readyState < 3 && cur < Math.max(0.5, this.initialSeekPending - 2.5))) {
         return this.initialSeekPending;
       }
