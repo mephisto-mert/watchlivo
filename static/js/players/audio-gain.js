@@ -49,10 +49,13 @@ export function isIosWebKit() {
   return /iP(hone|ad|od)/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 }
 
-export function ensureIosPlaybackAudioSession() {
-  if (typeof window !== 'undefined') {
-    if (window.isWatchlivoNativeIOS) return;
-    if (window.__kinoxVoice?.inCall || window.__kinoxVoice?.micOn || window.__wlVoiceRecActive) return;
+export function ensureIosPlaybackAudioSession(force = false) {
+  if (typeof window !== 'undefined' && !force) {
+    if (window.__kinoxVoice?.micOn || window.__wlVoiceRecActive) return;
+  }
+  if (typeof window !== 'undefined' && window.isWatchlivoNativeIOS) {
+    try { window.watchlivoNativeAudioSession?.('playback'); } catch (_) {}
+    return;
   }
   if (typeof navigator === 'undefined' || !navigator.audioSession) return;
   try {

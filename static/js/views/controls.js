@@ -2,15 +2,15 @@
 import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v255';
 import { api, qs as buildQs } from '../api.js?v=20261202_v255';
 import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v255';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v255';
-import { getProvider } from '../providers.js?v=20261202_v255';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v280';
+import { getProvider } from '../providers.js?v=20261202_v280';
 import { expectedPosition } from '../sync.js?v=20261202_v255';
 import { thumbFor } from './lobby.js?v=20261202_v255';
 import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v255';
 import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v255';
 import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v255';
-import { avatar } from '../profile.js?v=20261202_v255';
-import { unlockSfxAudio } from './chat.js?v=20261202_v255';
+import { avatar } from '../profile.js?v=20261202_v280';
+import { unlockSfxAudio } from './chat.js?v=20261202_v280';
 
 const VIDEO_FILTERS = {
   normal: { label: '🎬 Standart (Orijinal)', css: 'none' },
@@ -2209,8 +2209,12 @@ export function buildControls(frame, ctx) {
     if (view === 'speed') {
       menu.replaceChildren(
         backHeader('Oynatma Hızı', 'list'),
-        h('div', { class: 'dim', style: { fontSize: '.75em', padding: '.3em .7em' } }, isLeader() ? 'Oynatma hızı' : 'Oynatma hızını yalnızca lider değiştirebilir'),
-        ...[0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => h('div', { class: `opt ${r === rate ? 'on' : ''}`, onclick: () => { if (!isLeader()) { toast('Oynatma hızını yalnızca oda lideri değiştirebilir'); return; } closeMenu(); actions.setRate(r); } }, h('span', {}, `${r}x`), r === rate ? h('span', {}, '✓') : null)),
+        h(
+          'div',
+          { class: 'ctl-menu-scroll' },
+          h('div', { class: 'dim', style: { fontSize: '.75em', padding: '.3em .7em' } }, isLeader() ? 'Oynatma hızı' : 'Oynatma hızını yalnızca lider değiştirebilir'),
+          ...[0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => h('div', { class: `opt ${r === rate ? 'on' : ''}`, onclick: () => { if (!isLeader()) { toast('Oynatma hızını yalnızca oda lideri değiştirebilir'); return; } closeMenu(); actions.setRate(r); } }, h('span', {}, `${r}x`), r === rate ? h('span', {}, '✓') : null)),
+        ),
       );
       return;
     }
@@ -2304,28 +2308,33 @@ export function buildControls(frame, ctx) {
         : (isHlsAd ? 'Görüntü Kalitesi (HLS Oto)' : (host.adapter?.video ? 'Görüntü Kalitesi (MP4 / Doğrudan)' : 'Görüntü Kalitesi'));
       menu.replaceChildren(
         backHeader(qualityHeaderTitle, 'list'),
-        ...qLevels.map((q) => h('div', {
-          class: `opt ${q.active ? 'on' : ''}`,
-          onclick: (e) => {
-            e.stopPropagation();
-            host.adapter?.setQualityLevel?.(q.id);
-            showOverlay(`🎞️ Kalite: ${q.label}`, 1800);
-            closeMenu();
-            update();
-          },
-        }, h('span', {}, q.label), q.active ? h('span', {}, '✓') : null)),
-        lowBwToggleRow,
+        h(
+          'div',
+          { class: 'ctl-menu-scroll' },
+          ...qLevels.map((q) => h('div', {
+            class: `opt ${q.active ? 'on' : ''}`,
+            onclick: (e) => {
+              e.stopPropagation();
+              host.adapter?.setQualityLevel?.(q.id);
+              showOverlay(`🎞️ Kalite: ${q.label}`, 1800);
+              closeMenu();
+              update();
+            },
+          }, h('span', {}, q.label), q.active ? h('span', {}, '✓') : null)),
+          lowBwToggleRow,
+        ),
       );
       return;
     }
 
     const buildSlidersPanel = () => {
+      const canControlVol = typeof host.canControlVolume === 'function' ? Boolean(host.canControlVolume()) : true;
       const rawHostV = Number(host.volume);
       const curVol = isActuallyMuted() ? 0 : Math.max(0, Math.min(200, Math.round(Number.isFinite(rawHostV) ? rawHostV : 80)));
-      const volValEl = h('span', { class: 'ctl-slider-val', id: 'ctl-menu-vol-val' }, `%${curVol}`);
+      const volValEl = h('span', { class: 'ctl-slider-val', id: 'ctl-menu-vol-val' }, canControlVol ? `%${curVol}` : (curVol === 0 ? 'Sessiz' : 'Açık'));
       const brValEl = h('span', { class: 'ctl-slider-val', id: 'ctl-menu-bright-val' }, `%${currentBrightness}`);
       const stopEv = (ev) => { ev.stopPropagation(); revealControls(8000); };
-      const volInp = h('input', {
+      const volInp = canControlVol ? h('input', {
         type: 'range',
         class: 'ctl-menu-range',
         id: 'ctl-menu-vol-range',
@@ -2346,7 +2355,7 @@ export function buildControls(frame, ctx) {
           volValEl.textContent = `%${vNum}`;
           setRealVolume(vNum, { showHud: true });
         },
-      });
+      }) : h('div', { class: 'ctl-slider-ios-hint', style: { fontSize: '.74rem', color: 'rgba(226,232,240,.68)', lineHeight: '1.35' } }, 'iOS ses seviyesi telefonun yan ses tuşlarından ayarlanır.');
       const brInp = h('input', {
         type: 'range',
         class: 'ctl-menu-range is-bright',
@@ -2377,13 +2386,13 @@ export function buildControls(frame, ctx) {
           const mutedNow = isActuallyMuted() || Number(host.volume) === 0;
           if (!mutedNow) {
             setRealVolume(0, { showHud: true });
-            volInp.value = '0';
-            volValEl.textContent = '%0';
+            if (canControlVol && volInp.tagName === 'INPUT') volInp.value = '0';
+            volValEl.textContent = canControlVol ? '%0' : 'Sessiz';
             volToggleBtn.textContent = 'Sesi Aç';
           } else {
-            const restoreV = Math.max(10, Math.min(100, Math.round(Number(host._lastNonZeroVol) || 50)));
-            volInp.value = String(restoreV);
-            volValEl.textContent = `%${restoreV}`;
+            const restoreV = Math.max(10, Math.min(100, Math.round(Number(host._lastNonZeroVol) || 100)));
+            if (canControlVol && volInp.tagName === 'INPUT') volInp.value = String(restoreV);
+            volValEl.textContent = canControlVol ? `%${restoreV}` : 'Açık';
             volToggleBtn.textContent = 'Sessiz';
             setRealVolume(restoreV, { showHud: true });
           }
@@ -2421,66 +2430,70 @@ export function buildControls(frame, ctx) {
       const desktopMiniFn = typeof window !== 'undefined' ? (window.vortexDesktop?.toggleMiniWindow || window.pywebview?.api?.toggle_mini_window) : null;
       menu.replaceChildren(
         backHeader('Sinema Efektleri & Araçlar', 'list'),
-        buildSlidersPanel(),
-        ...Object.entries(VIDEO_FILTERS).map(([k, spec]) => h('div', {
-          class: `opt ${curFilter === k ? 'on' : ''}`,
-          onclick: (e) => {
-            e.stopPropagation();
-            curFilter = k;
-            try { localStorage.setItem('vortex_video_filter', k); } catch (err) { /* ignore */ }
-            applyVideoFilter();
-            showOverlay(spec.label, 1800);
-            renderMenuView('effects');
-          },
-        }, h('span', {}, spec.label), curFilter === k ? h('span', {}, '✓') : null)),
-        h('div', {
-          class: `opt ${ambilightEnabled ? 'on' : ''}`,
-          onclick: (e) => {
-            e.stopPropagation();
-            ambilightEnabled = !ambilightEnabled;
-            try { localStorage.setItem('vortex_ambilight', ambilightEnabled ? 'on' : 'off'); } catch (err) { /* ignore */ }
-            renderMenuView('effects');
-          },
-        }, h('span', {}, '🌈 Ambilight Sahne Işığı'), h('span', {}, ambilightEnabled ? 'Açık' : 'Kapalı')),
-        h('div', {
-          class: `opt ${danmakuEnabled ? 'on' : ''}`,
-          onclick: (e) => {
-            e.stopPropagation();
-            danmakuEnabled = !danmakuEnabled;
-            try { localStorage.setItem('vortex_danmaku', danmakuEnabled ? 'on' : 'off'); } catch (err) { /* ignore */ }
-            renderMenuView('effects');
-          },
-        }, h('span', {}, '💬 Akan Sohbet (Danmaku)'), h('span', {}, danmakuEnabled ? 'Açık' : 'Kapalı')),
-        h('div', {
-          class: `opt ${frame.dataset.fit === 'cover' ? 'on' : ''}`,
-          onclick: (e) => {
-            e.stopPropagation();
-            toggleFitMode();
-            renderMenuView('effects');
-          },
-        }, h('span', {}, '▭ Ekran Oranı (Sığdır / Doldur)'), h('span', {}, frame.dataset.fit === 'cover' ? 'Doldur' : 'Sığdır')),
-        ...(typeof desktopAotFn === 'function' ? [
-          h('div', {
-            class: 'opt',
-            onclick: async (e) => {
+        h(
+          'div',
+          { class: 'ctl-menu-scroll' },
+          buildSlidersPanel(),
+          ...Object.entries(VIDEO_FILTERS).map(([k, spec]) => h('div', {
+            class: `opt ${curFilter === k ? 'on' : ''}`,
+            onclick: (e) => {
               e.stopPropagation();
-              closeMenu();
-              const res = await desktopAotFn();
-              showOverlay(res?.onTop ? '📌 Pencere Üstte Tut: Açık (F9)' : '📌 Pencere Üstte Tut: Kapalı', 2000);
+              curFilter = k;
+              try { localStorage.setItem('vortex_video_filter', k); } catch (err) { /* ignore */ }
+              applyVideoFilter();
+              showOverlay(spec.label, 1800);
+              renderMenuView('effects');
             },
-          }, h('span', {}, '📌 Pencereyi Üstte Tut (F9)')),
-        ] : []),
-        ...(typeof desktopMiniFn === 'function' ? [
+          }, h('span', {}, spec.label), curFilter === k ? h('span', {}, '✓') : null)),
           h('div', {
-            class: 'opt',
-            onclick: async (e) => {
+            class: `opt ${ambilightEnabled ? 'on' : ''}`,
+            onclick: (e) => {
               e.stopPropagation();
-              closeMenu();
-              const res = await desktopMiniFn();
-              showOverlay(res?.mini ? '🗗 Masaüstü Mini Pencere: Açık (F10)' : '🗖 Standart Pencere Boyutu', 2000);
+              ambilightEnabled = !ambilightEnabled;
+              try { localStorage.setItem('vortex_ambilight', ambilightEnabled ? 'on' : 'off'); } catch (err) { /* ignore */ }
+              renderMenuView('effects');
             },
-          }, h('span', {}, '🗗 Masaüstü Mini Pencere Modu (F10)')),
-        ] : []),
+          }, h('span', {}, '🌈 Ambilight Sahne Işığı'), h('span', {}, ambilightEnabled ? 'Açık' : 'Kapalı')),
+          h('div', {
+            class: `opt ${danmakuEnabled ? 'on' : ''}`,
+            onclick: (e) => {
+              e.stopPropagation();
+              danmakuEnabled = !danmakuEnabled;
+              try { localStorage.setItem('vortex_danmaku', danmakuEnabled ? 'on' : 'off'); } catch (err) { /* ignore */ }
+              renderMenuView('effects');
+            },
+          }, h('span', {}, '💬 Akan Sohbet (Danmaku)'), h('span', {}, danmakuEnabled ? 'Açık' : 'Kapalı')),
+          h('div', {
+            class: `opt ${frame.dataset.fit === 'cover' ? 'on' : ''}`,
+            onclick: (e) => {
+              e.stopPropagation();
+              toggleFitMode();
+              renderMenuView('effects');
+            },
+          }, h('span', {}, '▭ Ekran Oranı (Sığdır / Doldur)'), h('span', {}, frame.dataset.fit === 'cover' ? 'Doldur' : 'Sığdır')),
+          ...(typeof desktopAotFn === 'function' ? [
+            h('div', {
+              class: 'opt',
+              onclick: async (e) => {
+                e.stopPropagation();
+                closeMenu();
+                const res = await desktopAotFn();
+                showOverlay(res?.onTop ? '📌 Pencere Üstte Tut: Açık (F9)' : '📌 Pencere Üstte Tut: Kapalı', 2000);
+              },
+            }, h('span', {}, '📌 Pencereyi Üstte Tut (F9)')),
+          ] : []),
+          ...(typeof desktopMiniFn === 'function' ? [
+            h('div', {
+              class: 'opt',
+              onclick: async (e) => {
+                e.stopPropagation();
+                closeMenu();
+                const res = await desktopMiniFn();
+                showOverlay(res?.mini ? '🗗 Masaüstü Mini Pencere: Açık (F10)' : '🗖 Standart Pencere Boyutu', 2000);
+              },
+            }, h('span', {}, '🗗 Masaüstü Mini Pencere Modu (F10)')),
+          ] : []),
+        ),
       );
       return;
     }
@@ -3195,7 +3208,7 @@ export function buildControls(frame, ctx) {
       const isTrDubId = aId === 'tr' || aId === 'tr-dub' || String(aId || '').startsWith('tr-dub') || aId === 'tr-orig'
         || (curAudTrack && (curAudTrack.targetLang === 'tr' || curAudTrack.audioLang === 'tr' || curAudTrack.lang === 'tr'));
       if (isTrDubId) {
-        subSig = (sId && sId !== 'off') ? `🇹🇷 TR Dublaj · ${subLangBadge} Alt` : '🇹🇷 TR Dublaj';
+        subSig = (sId && sId !== 'off') ? `TR Dublaj · ${subLangBadge} Alt` : 'TR Dublaj';
       } else if (aId === 'orig' || String(aId || '').startsWith('orig') || aId === 'en' || aId === 'en-orig') {
         subSig = (sId && sId !== 'off') ? `🎬 Orijinal · ${subLangBadge} Alt` : '🎬 Orijinal Ses';
       } else {
@@ -3415,10 +3428,12 @@ export function buildControls(frame, ctx) {
       while (danmakuLayer.childElementCount >= 20) {
         danmakuLayer.firstElementChild?.remove();
       }
-      const maxTopSpan = inFs ? 52 : 24;
+      const lanes = inFs ? [12, 24, 36, 48, 60] : [14, 26, 38];
+      const nextLaneIdx = (Number(danmakuLayer.dataset.laneIdx || 0) + 1) % lanes.length;
+      danmakuLayer.dataset.laneIdx = String(nextLaneIdx);
       const item = h('div', {
         class: 'danmaku-item',
-        style: { top: `${12 + Math.floor(Math.random() * maxTopSpan)}%`, color: '#ffffff', pointerEvents: 'none' },
+        style: { top: `${lanes[nextLaneIdx]}%`, color: '#ffffff', pointerEvents: 'none' },
       }, `${msg.user ? msg.user + ': ' : ''}${msg.text}`);
       danmakuLayer.append(item);
       setTimeout(() => item.remove(), 12000);

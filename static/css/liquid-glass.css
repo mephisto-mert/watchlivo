@@ -1388,13 +1388,17 @@ button.btn.primary:hover {
 }
 
 /* 7/24 Live TV Card Badge Containment (No HABERTÜRK / BELGESEL / CNBC-e Overflow) */
-.tv-card .tv-logo-box {
+.tv-card .tv-logo-box,
+.tv-glass-card .tv-logo-box {
   overflow: hidden !important;
-  text-overflow: ellipsis !important;
-  white-space: nowrap !important;
-  font-size: 0.62rem !important;
-  letter-spacing: -0.02em !important;
-  padding: 0 5px !important;
+  font-size: 0.56rem !important;
+  line-height: 1.08 !important;
+  letter-spacing: -0.03em !important;
+  padding: 2px 3px !important;
+  text-align: center !important;
+  word-break: break-word !important;
+  overflow-wrap: anywhere !important;
+  box-sizing: border-box !important;
 }
 
 /* Cross-Device Mobile Refinement (360px Galaxy / 375px SE / 393px Pro / 430px Pro Max) */
@@ -1413,34 +1417,31 @@ button.btn.primary:hover {
   }
   /* Keep episode thumbnails clean on 118x66 mobile horizontal rows */
   .episode-card .episode-thumb .episode-badge,
+  .episode-card .episode-thumb .episode-season-badge,
+  .episode-card .episode-thumb .episode-play,
   .episode-card .episode-thumb .episode-num,
   .episode-card .episode-thumb .episode-ep-tag,
   .episode-card .episode-thumb .wl-ep-badge {
     display: none !important;
   }
-  /* Balanced Watch Room top bar so title + lock icon never clip on 360-430px */
+  /* Balanced Watch Room top bar so title + lock icon + minimize never clip on 360-430px */
   #mesh-root > .navbar {
     gap: 4px !important;
     padding: 0 6px !important;
   }
   #mesh-root > .navbar .nav-icon.room-nav-pill {
-    min-width: 34px !important;
-    min-height: 36px !important;
-    padding: 0 7px !important;
-  }
-  #mesh-root > .navbar #btn-minimize,
-  #mesh-root > .navbar #nav-minimize-room,
-  #mesh-root > .navbar .nav-icon[title*="Küçült"] {
-    display: none !important;
+    min-width: 32px !important;
+    min-height: 32px !important;
+    padding: 0 6px !important;
   }
   #mesh-root #room-header-title {
     flex: 1 1 0% !important;
-    min-width: 64px !important;
+    min-width: 60px !important;
     max-width: none !important;
   }
   #mesh-root .room-brand-capsule {
     min-width: 0 !important;
-    overflow: visible !important;
+    overflow: hidden !important;
   }
   #mesh-root .ctl-bar-row {
     gap: 4px !important;
@@ -1462,6 +1463,9 @@ button.btn.primary:hover {
   .wl-cinema-hero {
     min-height: 205px !important;
     margin: 2px 0 10px !important;
+    max-width: 100% !important;
+    overflow: hidden !important;
+    box-sizing: border-box !important;
   }
   .wl-cinema-hero-body {
     padding: 14px 18px !important;
@@ -1480,7 +1484,8 @@ button.btn.primary:hover {
     font-size: 0.8rem !important;
   }
   #mesh-root .reaction-bar {
-    display: none !important;
+    display: flex !important;
+    padding: 2px 6px !important;
   }
 }
 
@@ -2162,29 +2167,39 @@ button.btn.primary:hover {
     display: none !important;
   }
 
-  /* Profil Modal on Phone: sticky close header, pinned X button & single-line tabs */
+  /* Modal Sheets on Phone: keep X close button INSIDE the sheet corner & opaque sticky header (no detachment, no bleed) */
   .popup.wl-vaul-sheet:not(.is-closing) {
     transform: none !important;
+    position: relative !important;
   }
   .popup.wl-vaul-sheet .popup-head,
   .popup.wl-vaul-sheet .popup-title-pad {
     position: sticky !important;
     top: 0 !important;
-    z-index: 25 !important;
-    background: #0e101c !important;
+    z-index: 30 !important;
+    background: #0c101c !important;
+    padding: 12px 46px 10px 4px !important;
+    margin: -10px -4px 10px !important;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
   }
   .popup.wl-vaul-sheet > .popup-close-x {
-    position: fixed !important;
-    top: calc(18px + env(safe-area-inset-top, 0px)) !important;
-    right: 16px !important;
+    position: sticky !important;
+    top: 8px !important;
+    right: 0 !important;
+    float: right !important;
+    margin: 0 0 -36px auto !important;
+    width: 36px !important;
+    height: 36px !important;
+    min-width: 36px !important;
+    min-height: 36px !important;
     z-index: 45 !important;
-    background: rgba(15, 23, 42, 0.92) !important;
-    border: 1px solid rgba(255, 255, 255, 0.22) !important;
+    background: rgba(15, 23, 42, 0.96) !important;
+    border: 1px solid rgba(255, 255, 255, 0.24) !important;
   }
   .wl-auth-tab {
-    font-size: 0.7rem !important;
-    padding: 8px 4px !important;
+    font-size: 0.72rem !important;
+    padding: 8px 6px !important;
+    min-height: 36px !important;
     white-space: nowrap !important;
   }
 
@@ -2469,5 +2484,246 @@ button.btn.primary:hover {
   .wl-trend-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px;
+  }
+}
+
+/* ==========================================================================
+   v280 — Mobile Global Keyboard (DM, Home Search, Modals), Auth Tabs,
+          Series Season Strip, Hero Dots, Clear Search & Touch Targets
+   ========================================================================== */
+.wl-search-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  font-size: 1.05rem;
+  line-height: 1;
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+.wl-search-clear-btn.hidden {
+  display: none !important;
+}
+.wl-dm-topbar {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+}
+.wl-dm-topbar-row {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  width: 100% !important;
+}
+.wl-dm-topbar-row input {
+  flex: 1 1 0% !important;
+  min-width: 0 !important;
+  width: auto !important;
+}
+.wl-dm-topbar-row .btn {
+  flex: 0 0 auto !important;
+  min-height: 36px !important;
+  white-space: nowrap !important;
+}
+
+/* Accessible 32px-tall hero slide dot buttons (keeps sleek 3px visual bar) */
+.wl-cinema-hero-dotbtn {
+  position: relative !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  background: transparent !important;
+  padding: 0 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+}
+.wl-cinema-hero-dotbtn::after {
+  content: "";
+  display: block;
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.28);
+  transition: background 0.2s ease;
+}
+.wl-cinema-hero-dotbtn.active::after {
+  background: var(--sc-ink, #ffffff);
+}
+
+@media (max-width: 960px), (pointer: coarse) {
+  .wl-cmdk-kbd-hint,
+  .wl-search-kbd {
+    display: none !important;
+  }
+  /* Hide desktop horizontal carousel arrows on touch screens */
+  .carousel-arrow,
+  .wl-carousel-next,
+  .wl-carousel-prev,
+  .shelf-scroll-btn,
+  .row-nav-btn {
+    display: none !important;
+  }
+  /* Global mobile keyboard adaptation outside Watch Room (DM, Search, Modals) */
+  body.kb-open .popup-backdrop {
+    top: var(--vv-top, 0px) !important;
+    bottom: auto !important;
+    height: var(--vvh, 100dvh) !important;
+    max-height: var(--vvh, 100dvh) !important;
+    align-items: flex-end !important;
+    padding: 4px !important;
+  }
+  body.kb-open .popup-backdrop .popup.wl-vaul-sheet,
+  body.kb-open .popup-backdrop .popup {
+    max-height: calc(var(--vvh, 100dvh) - 10px) !important;
+    padding-bottom: 10px !important;
+  }
+  /* Keep DM chat composer 100% visible above virtual keyboard */
+  body.kb-open .popup .wl-dm-topbar,
+  body.kb-open .popup .rave-friend-requests-bar,
+  body.kb-open .popup .wl-dm-threads-col,
+  body.kb-open .popup .dm-threads-col {
+    display: none !important;
+  }
+  body.kb-open .popup .wl-dm-split,
+  body.kb-open .popup .wl-dm-main,
+  body.kb-open .popup .wl-dm-thread-pane {
+    min-height: 0 !important;
+    max-height: calc(var(--vvh, 100dvh) - 72px) !important;
+  }
+  body.kb-open .popup .wl-dm-messages,
+  body.kb-open .popup .dm-messages {
+    min-height: 72px !important;
+    max-height: calc(var(--vvh, 100dvh) - 210px) !important;
+  }
+  /* Hide bottom dock while typing in Home Search so search results stay unobstructed */
+  body.kb-home-search #home-root > .floating-dock,
+  body.kb-open #home-root > .floating-dock {
+    display: none !important;
+  }
+  body.kb-home-search #wl-cmdk-dropdown {
+    max-height: calc(var(--vvh, 100dvh) - 96px) !important;
+    overflow-y: auto !important;
+  }
+  /* Prevent toasts from blocking Minimized PiP or modal CTAs on phones */
+  body.mesh-minimized .toast-root,
+  body.mesh-minimized .wl-dynamic-toast,
+  body:has(.popup-backdrop) .toast-root {
+    top: calc(var(--top-safe-offset, env(safe-area-inset-top, 12px)) + 10px) !important;
+    bottom: auto !important;
+  }
+  /* Single-row horizontal scrollable season tabs (instead of 123px 3-row sticky block) */
+  .series-detail .season-tabs {
+    position: sticky !important;
+    top: 44px !important;
+    z-index: 20 !important;
+    display: flex !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    gap: 8px !important;
+    padding: 8px 4px !important;
+    background: #0c101c !important;
+    scrollbar-width: none !important;
+    -webkit-overflow-scrolling: touch !important;
+  }
+  .series-detail .season-tabs::-webkit-scrollbar {
+    display: none !important;
+  }
+  .series-detail .season-tab {
+    flex: 0 0 auto !important;
+    min-height: 36px !important;
+    white-space: nowrap !important;
+  }
+  .series-detail #btn-play-primary,
+  .popup-actions .btn,
+  .popup-options .btn {
+    min-height: 36px !important;
+  }
+  /* Mobile touch-target hardening across Profile, DM, Catalog & Continue Watching */
+  .popup input[type="checkbox"] {
+    width: 20px !important;
+    height: 20px !important;
+    min-width: 20px !important;
+    min-height: 20px !important;
+    flex: 0 0 auto !important;
+  }
+  .popup label:has(input[type="checkbox"]) {
+    min-height: 36px !important;
+    padding: 3px 0 !important;
+  }
+  .avatar-choice {
+    width: 34px !important;
+    height: 34px !important;
+    min-width: 34px !important;
+    min-height: 34px !important;
+  }
+  .wl-dm-mini-act {
+    min-width: 32px !important;
+    min-height: 32px !important;
+    padding: 0 7px !important;
+  }
+  .wl-continue-rm,
+  .poster.catalog-card .poster-fav-btn,
+  .panel-head.sel-prov-head .panel-close {
+    min-width: 34px !important;
+    min-height: 34px !important;
+    width: 34px !important;
+    height: 34px !important;
+  }
+  .poster.catalog-card .poster-cta {
+    min-height: 34px !important;
+    font-size: 0.7rem !important;
+    padding: 0 8px !important;
+    white-space: nowrap !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+  .cat-tab-pill,
+  .cat-see-all,
+  .sel-search button.btn.primary {
+    min-height: 34px !important;
+  }
+  /* Sinema+ / Music SVG logo uncropped scaling */
+  .provider-tile .provider-logo-img,
+  .provider-tile img[src^="data:image/svg+xml"] {
+    max-width: 100% !important;
+    width: auto !important;
+    height: 34px !important;
+    object-fit: contain !important;
+    object-position: left center !important;
+  }
+  /* Landscape phone Home header & hero containment (zero horizontal overflow) */
+  #nav-account-btn {
+    max-width: 170px !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+  }
+  #home-root .top-nav-capsule button,
+  #home-root .top-nav-capsule .nav-icon {
+    min-height: 34px !important;
+    min-width: 34px !important;
+  }
+}
+
+@media (max-width: 440px) {
+  /* Prevent 4-col auth tabs collision ("Misafir Girişi" vs "Profil Kartım") on 360-430px phones */
+  .wl-auth-tabs {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 6px !important;
+  }
+  .wl-auth-tab {
+    width: 100% !important;
+    justify-content: center !important;
+    font-size: 0.76rem !important;
+    min-height: 38px !important;
+    padding: 6px 8px !important;
   }
 }

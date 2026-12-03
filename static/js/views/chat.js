@@ -1,12 +1,12 @@
 // Chat panel (Rave Chat/Message/ChatBar + onboarding chat cards: invite, quick search, select privacy).
 import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261202_v255';
 import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261202_v255';
-import { avatar } from '../profile.js?v=20261202_v255';
+import { avatar } from '../profile.js?v=20261202_v280';
 import { api, qs, humanApiError } from '../api.js?v=20261202_v255';
 import { resolveMusicItem } from './selection-kinds.js?v=20261202_v255';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261202_v267';
-import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v255';
-import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v255';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261202_v280';
+import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v280';
+import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v280';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
 const SOUNDBOARD = [
@@ -647,6 +647,9 @@ export function buildChat(ctx) {
     id: 'btn-chat-tools',
     'aria-label': 'Oda Araçları ve Ses Efektleri',
     title: 'Oda Araçları: Anket, Sahne Paylaş, Saniye Ekle & Ses Efektleri (+)',
+    onpointerdown: (e) => {
+      if (document.activeElement === input) e.preventDefault();
+    },
     onclick: (e) => {
       e.stopPropagation();
       gifPanel.classList.add('hidden');
@@ -1089,7 +1092,9 @@ export function buildChat(ctx) {
     (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches) ||
     (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0 && typeof window !== 'undefined' && window.innerWidth <= 960 && !window.matchMedia?.('(pointer: fine)')?.matches)
   );
+  let lastInputFocusAt = 0;
   input.addEventListener('focus', () => {
+    lastInputFocusAt = Date.now();
     if (!document.body.classList.contains('kb-open')) {
       const curW = window.innerWidth || document.documentElement.clientWidth || 0;
       const curH = window.innerHeight || document.documentElement.clientHeight || 0;
@@ -1101,7 +1106,7 @@ export function buildChat(ctx) {
       }
     }
     if (isVirtualKbDevice()) {
-      document.body.classList.add('kb-open');
+      document.body.classList.add('kb-open', 'kb-chat-focus');
       if (preKbPortrait) document.body.classList.add('kb-portrait');
     }
     try { window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; } catch (e) { /* ignore */ }
@@ -1114,11 +1119,16 @@ export function buildChat(ctx) {
     setTimeout(() => {
       if (destroyed) return;
       if (typeof onVisualViewportResize === 'function') onVisualViewportResize();
-    }, 260);
+    }, 280);
+    setTimeout(() => {
+      if (destroyed) return;
+      if (typeof onVisualViewportResize === 'function') onVisualViewportResize();
+    }, 520);
   });
   input.addEventListener('blur', (e) => {
     shiftDown = false;
     if (e.relatedTarget && el.contains(e.relatedTarget)) return;
+    lastInputFocusAt = 0;
     document.body.classList.remove('kb-open', 'kb-chat-focus', 'kb-portrait');
     document.documentElement.style.setProperty('--vvh', '100%');
     document.documentElement.style.setProperty('--vv-top', '0px');
@@ -2417,24 +2427,40 @@ export function buildChat(ctx) {
     const baseH = isLandscape
       ? Math.max(maxLandscapeH, Math.min(rawW, rawH))
       : Math.max(maxPortraitH, rawH, vvH || 0);
-    const kbOpen = Boolean(isRoomOrPopupInput && ((vv && (baseH - vvH > 95)) || (baseH - rawH > 95)));
+    const shrinkDetected = Boolean(isRoomOrPopupInput && ((vv && (baseH - vvH > 75)) || (baseH - rawH > 75)));
+    const inFocusGrace = Boolean(isChatFocused && isVirtualKbDevice() && lastInputFocusAt && (Date.now() - lastInputFocusAt < 650));
+    const kbOpen = Boolean(shrinkDetected || inFocusGrace);
+    const kbChatSticky = Boolean(isChatFocused && isVirtualKbDevice());
     if (window.scrollY > 0 || document.documentElement.scrollTop > 0 || document.body.scrollTop > 0) {
       try { window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; } catch (e) { /* ignore */ }
     }
     if (kbOpen) {
-      const effH = Math.max(120, Math.round(vv ? vvH : rawH));
-      const vvTop = vv ? Math.max(0, Math.round(vv.offsetTop || 0)) : 0;
+      const effH = Math.max(120, Math.round(vv ? Math.min(rawH, vvH) : rawH));
+      const maxSafeTop = Math.max(0, rawH - effH);
+      const rawVvTop = vv ? Math.max(0, Math.round(vv.offsetTop || 0)) : 0;
+      const vvTop = Math.min(maxSafeTop, rawVvTop);
       document.documentElement.style.setProperty('--vvh', `${effH}px`);
       document.documentElement.style.setProperty('--vv-top', `${vvTop}px`);
+      if (rawVvTop > 0 && !destroyed) {
+        requestAnimationFrame(() => {
+          if (destroyed || !document.body.classList.contains('kb-open')) return;
+          const v2 = window.visualViewport;
+          const curRawH = window.innerHeight || document.documentElement.clientHeight || rawH;
+          const curEffH = Math.max(120, Math.round(v2 ? Math.min(curRawH, v2.height) : curRawH));
+          const settledTop = v2 ? Math.max(0, Math.min(Math.max(0, curRawH - curEffH), Math.round(v2.offsetTop || 0))) : 0;
+          document.documentElement.style.setProperty('--vvh', `${curEffH}px`);
+          document.documentElement.style.setProperty('--vv-top', `${settledTop}px`);
+        });
+      }
     } else {
       document.documentElement.style.setProperty('--vvh', '100%');
       document.documentElement.style.setProperty('--vv-top', '0px');
     }
     document.body.classList.toggle('kb-open', kbOpen);
-    document.body.classList.toggle('kb-chat-focus', Boolean(kbOpen && isChatFocused));
-    document.body.classList.toggle('kb-portrait', Boolean(kbOpen && physicalPortrait));
+    document.body.classList.toggle('kb-chat-focus', Boolean((kbOpen && isChatFocused) || kbChatSticky));
+    document.body.classList.toggle('kb-portrait', Boolean((kbOpen || kbChatSticky) && physicalPortrait));
     window.__wlSyncViewport?.();
-    if (kbOpen && isChatFocused) {
+    if ((kbOpen || kbChatSticky) && isChatFocused) {
       list.scrollTop = list.scrollHeight;
     }
   };

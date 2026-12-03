@@ -1,10 +1,10 @@
 // PlayerHost: chooses an adapter per media (Rave VideoPlayerFC techOrder parity) and exposes it to SyncEngine.
 import { YouTubeAdapter } from './youtube.js?v=20261202_v255';
-import { Html5Adapter } from './html5.js?v=20261202_v279';
+import { Html5Adapter } from './html5.js?v=20261202_v280';
 import { VimeoAdapter } from './vimeo.js?v=20261202_v255';
 import { EmbedAdapter, isTrustedEmbedUrl } from './embed.js?v=20261202_v255';
 import { WebviewAdapter, isAllowedWebviewUrl } from './webview.js?v=20261202_v255';
-import { resumeSharedAudioContext, suspendSharedAudioContext, canControlElementVolume, isIosWebKit } from './audio-gain.js?v=20261202_v255';
+import { resumeSharedAudioContext, suspendSharedAudioContext, canControlElementVolume, isIosWebKit, ensureIosPlaybackAudioSession } from './audio-gain.js?v=20261202_v280';
 
 const DRM_PROVS = new Set([
   'netflix', 'disney', 'prime', 'max', 'apple', 'mubi', 'hulu', 'paramount', 'peacock',
@@ -149,7 +149,9 @@ export class PlayerHost {
         if (this._gDown && (Math.hypot((e.clientX ?? 0) - this._gDown.x, (e.clientY ?? 0) - this._gDown.y) > 14)) return;
         if (e?.target?.closest?.('#ctl-play, #ctl-center-play, #ctl-break-btn, #ctl-break-accept, #ctl-vol, #ctl-bright-btn, #ctl-pip, #ctl-fs, #ctl-cast, input[type="range"], #ctl-sliders-card, .ctl-slider-row, .vol-wrap')) return;
       }
-      resumeSharedAudioContext();
+      if (!isIosWebKit() || !this.adapter?.video) {
+        resumeSharedAudioContext();
+      }
       if (!this.userMuted && (this.autoplayBlocked || this.muted || this.adapter?.isMuted?.())) {
         this.unlockAudio();
       }
@@ -388,6 +390,21 @@ export class PlayerHost {
     this._syncDuckRamp();
   }
 
+  restoreAudioAfterCall() {
+    this.voiceSpeaking = false;
+    this.ducked = false;
+    this.duckGain = 1.0;
+    clearInterval(this._duckTimer);
+    this._duckTimer = null;
+    ensureIosPlaybackAudioSession(true);
+    try {
+      this.adapter?.setVolume?.(this._effectiveVolume());
+      if (!this.userMuted && !this.muted && this.volume > 0) {
+        this.adapter?.setMuted?.(false);
+      }
+    } catch (_) {}
+  }
+
   setMuted(m, explicitUser = false) {
     this.muted = Boolean(m);
     if (explicitUser) this.userMuted = this.muted;
@@ -395,7 +412,7 @@ export class PlayerHost {
       this.userMuted = false;
       this.userUnlocked = true;
       this.autoplayBlocked = false;
-      resumeSharedAudioContext();
+      if (!isIosWebKit() || !this.adapter?.video) resumeSharedAudioContext();
       if (this.volume <= 0) this.volume = Math.min(200, this._lastNonZeroVol || 50);
       this.adapter?.setVolume(this._effectiveVolume());
       this.onEvent('unmuted');
@@ -404,7 +421,7 @@ export class PlayerHost {
   }
 
   unlockAudio() {
-    resumeSharedAudioContext();
+    if (!isIosWebKit() || !this.adapter?.video) resumeSharedAudioContext();
     this.userMuted = false;
     this.userUnlocked = true;
     this.autoplayBlocked = false;

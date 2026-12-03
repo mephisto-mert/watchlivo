@@ -1,8 +1,8 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
 import { toast } from './ui.js?v=20261202_v255';
 import { state, isLeader } from './store.js?v=20261202_v255';
-import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261202_v255';
-import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261202_v255';
+import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261202_v280';
+import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261202_v280';
 
 const ICE = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -803,13 +803,14 @@ export class Voice {
     if (!forOffer) {
       try {
         const aTrack = (this.micOn && this.stream?.getAudioTracks?.()[0]) ? this.stream.getAudioTracks()[0] : null;
-        st.audioTransceiver = pc.addTransceiver('audio', { direction: aTrack ? 'sendrecv' : 'recvonly' });
+        const aDir = aTrack ? 'sendrecv' : (this.inCall ? 'recvonly' : 'inactive');
+        st.audioTransceiver = pc.addTransceiver('audio', { direction: aDir });
         st.audioSender = st.audioTransceiver.sender;
         if (aTrack) {
           st.audioSender.replaceTrack(aTrack).catch(() => {});
         }
       } catch (e) {
-        if (this.stream && this.stream.getAudioTracks().length) {
+        if (this.micOn && this.stream && this.stream.getAudioTracks().length) {
           for (const t of this.stream.getAudioTracks()) {
             st.audioSender = pc.addTrack(t, this.stream);
           }
@@ -859,6 +860,12 @@ export class Voice {
           this._attachVideoBubble(id, vStream, curP?.name || 'Katılımcı', Boolean(curP?.screen));
         };
       } else if (e.track.kind === 'audio') {
+        if (!this.inCall) {
+          audio.muted = true;
+          audio.pause?.();
+          audio.srcObject = null;
+          return;
+        }
         const aStream = new MediaStream([e.track]);
         audio.srcObject = aStream;
         const volPct = this.getPeerVolume(id);
@@ -941,6 +948,11 @@ export class Voice {
     if (this.destroyed) return;
     const from = data.fromId;
     if (!from || from === this.getSelfId()) return;
+    const iAmActive = Boolean(this.inCall || this.micOn || this.camOn || this.screenOn);
+    if (!iAmActive && !this.peers.has(from)) {
+      const senderP = (this.participants || []).find((x) => x && x.id === from);
+      if (!senderP?.cam && !senderP?.screen) return;
+    }
     if (!this.peers.has(from) && this.peers.size >= 12) return;
     if (data.type === 'webrtc_offer' && this.peers.has(from)) {
       // Karşı taraf sayfayı yenilediyse yeni ICE kimliği (ice-ufrag) gelir: eski bağlantıyı at, sıfırdan kur.
@@ -1005,10 +1017,12 @@ export class Voice {
             if (desc.type === 'offer') {
               const aTrack = (this.micOn && this.stream?.getAudioTracks?.()[0]) ? this.stream.getAudioTracks()[0] : null;
               if (aTr) {
-                const wantADir = aTrack ? 'sendrecv' : 'recvonly';
+                const wantADir = aTrack ? 'sendrecv' : (this.inCall ? 'recvonly' : 'inactive');
                 if (aTr.direction !== wantADir) aTr.direction = wantADir;
                 if (aTrack && aTr.sender.track !== aTrack) {
                   try { await aTr.sender.replaceTrack(aTrack); } catch (_) {}
+                } else if (!aTrack && aTr.sender?.track) {
+                  try { await aTr.sender.replaceTrack(null); } catch (_) {}
                 }
               }
               const activeLocalVid = this.screenStream || this.camStream;
@@ -1108,8 +1122,18 @@ export class Voice {
               peerBubble.style.setProperty('--voice-scale', p.speaking ? '1.08' : '1');
             }
           }
+          const peerVisualActive = Boolean(p.cam || p.screen);
           const peerActive = Boolean(p.inCall || !p.muted || p.cam || p.screen || p.speaking);
-          if (!iAmActive && !peerActive && !this.peers.has(p.id)) continue;
+          if (!iAmActive && !peerVisualActive) {
+            if (this.peers.has(p.id)) {
+              const oldSt = this.peers.get(p.id);
+              try { oldSt?.pc?.close?.(); } catch (_) {}
+              try { releaseStreamBoost(oldSt?.audio); oldSt?.audio?.pause?.(); if (oldSt?.audio) oldSt.audio.srcObject = null; oldSt?.audio?.remove?.(); } catch (_) {}
+              this._removeVideoBubble(p.id);
+              this.peers.delete(p.id);
+            }
+            continue;
+          }
           if (!this.peers.has(p.id) && this.peers.size >= 12) {
             if (peerActive || p.isHost || p.isStageSpeaker) {
               const idleEntry = [...this.peers.entries()].find(([pid]) => {
@@ -1131,7 +1155,7 @@ export class Voice {
             }
           }
           const had = this.peers.has(p.id);
-          const shouldInitiate = iAmActive || (peerActive && String(selfId) < String(p.id));
+          const shouldInitiate = iAmActive || (peerVisualActive && String(selfId) < String(p.id));
           if (!had && !shouldInitiate) continue;
           const st = this.peer(p.id);
           if (!had && shouldInitiate) {
@@ -1483,33 +1507,86 @@ export class Voice {
     }
   }
 
+  async _releaseLocalMic() {
+    clearInterval(this.speakTimer);
+    this.speakTimer = null;
+    try { this._relayProc?.disconnect?.(); this._relaySrc?.disconnect?.(); this._relayMute?.disconnect?.(); } catch (_) {}
+    this._relayProc = null;
+    this._relaySrc = null;
+    this._relayMute = null;
+    this.analyser = null;
+    const oldCtx = this.audioCtx;
+    this.audioCtx = null;
+    if (oldCtx && oldCtx.state !== 'closed') {
+      try { await oldCtx.close(); } catch (_) {}
+    }
+    for (const st of this.peers.values()) {
+      try {
+        if (st.audioTransceiver) {
+          st.audioTransceiver.direction = this.inCall ? 'recvonly' : 'inactive';
+        }
+        if (st.audioSender?.replaceTrack) {
+          await st.audioSender.replaceTrack(null).catch(() => {});
+        }
+      } catch (_) {}
+    }
+    const oldStream = this.stream;
+    this.stream = null;
+    this._usingSynthStream = false;
+    if (oldStream) {
+      oldStream.getTracks().forEach((t) => {
+        try { t.enabled = false; } catch (_) {}
+        try { t.stop(); } catch (_) {}
+      });
+    }
+    if (this.synthAudioCtx) {
+      const sc = this.synthAudioCtx;
+      this.synthAudioCtx = null;
+      try { if (sc.state !== 'closed') await sc.close(); } catch (_) {}
+    }
+  }
+
+  _closeAllPeers() {
+    for (const [id, st] of this.peers.entries()) {
+      try {
+        if (st._disconnectTimer) {
+          clearTimeout(st._disconnectTimer);
+          st._disconnectTimer = null;
+        }
+      } catch (_) {}
+      try { st.audioSender?.replaceTrack?.(null)?.catch?.(() => {}); } catch (_) {}
+      try {
+        for (const tr of (st.pc?.getTransceivers?.() || [])) {
+          try { tr.direction = 'inactive'; } catch (_) {}
+          try { tr.stop?.(); } catch (_) {}
+        }
+      } catch (_) {}
+      try { st.pc?.close?.(); } catch (_) {}
+      try {
+        releaseStreamBoost(st.audio);
+        if (st.audio) {
+          st.audio.muted = true;
+          st.audio.pause?.();
+          if (st.audio.srcObject) {
+            try { st.audio.srcObject.getTracks?.().forEach((t) => t.stop()); } catch (_) {}
+          }
+          st.audio.srcObject = null;
+          st.audio.remove?.();
+        }
+      } catch (_) {}
+      this._removeVideoBubble(id);
+    }
+    this.peers.clear();
+  }
+
   async toggleMic() {
     if (this.micPending) return this.micOn;
     if (this.micOn) {
-      const ua = typeof navigator !== 'undefined' ? (navigator.userAgent || '') : '';
-      const isIos = /iP(hone|ad|od)/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-      if (isIos) {
-        clearInterval(this.speakTimer);
-        this.speakTimer = null;
-        try { this._relayProc?.disconnect?.(); this._relaySrc?.disconnect?.(); this._relayMute?.disconnect?.(); } catch (_) {}
-        this._relayProc = null;
-        this._relaySrc = null;
-        this._relayMute = null;
-        this.analyser = null;
-        this.audioCtx?.close?.().catch(() => {});
-        this.audioCtx = null;
-        for (const st of this.peers.values()) {
-          st.audioSender?.replaceTrack?.(null).catch(() => {});
-        }
-        this.stream?.getAudioTracks?.().forEach((t) => { try { t.stop(); } catch (_) {} });
-        this.stream = null;
-        try { if (navigator.audioSession && !window.isWatchlivoNativeIOS) navigator.audioSession.type = 'playback'; } catch (_) {}
-        try { if (window.isWatchlivoNativeIOS) window.watchlivoNativeAudioSession?.('playback'); } catch (_) {}
-      } else {
-        this.stream?.getTracks().forEach((t) => { t.enabled = false; });
-      }
       this.micOn = false;
       this.selfSpeaking = false;
+      await this._releaseLocalMic();
+      ensureIosPlaybackAudioSession(true);
+      setTimeout(() => { if (!this.micOn && !this.destroyed) ensureIosPlaybackAudioSession(true); }, 200);
       this.onMicLevel?.(0);
       this._updateDuckState();
       this._emitVoiceState(true);
@@ -1677,11 +1754,17 @@ export class Voice {
       toast('Bu odada sesli ve görüntülü sohbet kapalı');
       return false;
     }
-    prepareAudioSessionForMic();
+    const wantMicNow = Boolean(withMic && !this.micOn && this._canActivateVoip('mic'));
+    if (wantMicNow) {
+      prepareAudioSessionForMic();
+    }
     this.inCall = true;
     this.onStateChange?.();
-    if (withMic && !this.micOn && this._canActivateVoip('mic')) {
+    if (wantMicNow) {
       await this.toggleMic();
+    }
+    if (!wantMicNow) {
+      ensureIosPlaybackAudioSession(true);
     }
     this._playCallChime(true);
     this._activateCallAudio();
@@ -1696,51 +1779,71 @@ export class Voice {
 
   async leaveCall() {
     this._callSessionSeq += 1;
+    this.inCall = false;
+    this.micOn = false;
+    this.camOn = false;
+    this.screenOn = false;
     this.micPending = false;
-    if (this.micOn) await this.toggleMic();
-    if (this.camOn) await this.toggleCamera();
-    if (this.screenOn) await this.toggleScreenShare();
-    clearInterval(this.speakTimer);
-    this.speakTimer = null;
+    this.deafened = false;
+    this._mutedByDeafen = false;
+    this.selfSpeaking = false;
+    this._lastDuckSig = '';
+    if (typeof window !== 'undefined') window.__vortexVoiceDeafened = false;
+
+    clearInterval(this.synthTimer);
+    this.synthTimer = null;
+    clearInterval(this.screenSynthTimer);
+    this.screenSynthTimer = null;
     clearInterval(this.relayPollTimer);
     this.relayPollTimer = null;
     this.relayNextPlayAtByPeer.clear();
-    try { this._relayProc?.disconnect?.(); this._relaySrc?.disconnect?.(); this._relayMute?.disconnect?.(); } catch (_) {}
-    this._relayProc = null;
-    this._relaySrc = null;
-    this._relayMute = null;
-    this.analyser = null;
-    this.stream?.getTracks().forEach((t) => t.stop());
-    this.stream = null;
-    this._usingSynthStream = false;
-    this.audioCtx?.close?.().catch(() => {});
-    this.audioCtx = null;
-    this.relayPlayCtx?.close?.().catch(() => {});
-    this.relayPlayCtx = null;
-    this.synthAudioCtx?.close?.().catch(() => {});
-    this.synthAudioCtx = null;
-    this.inCall = false;
-    this.deafened = false;
-    this._mutedByDeafen = false;
-    if (typeof window !== 'undefined') window.__vortexVoiceDeafened = false;
-    this.selfSpeaking = false;
-    this._lastDuckSig = '';
-    ensureIosPlaybackAudioSession();
+
+    try { this.camStream?.getTracks?.().forEach((t) => t.stop()); } catch (_) {}
+    this.camStream = null;
+    try { this.screenStream?.getTracks?.().forEach((t) => t.stop()); } catch (_) {}
+    this.screenStream = null;
+    try { this._avatarCamCanvasStream?.getTracks?.().forEach((t) => t.stop()); } catch (_) {}
+    this._avatarCamCanvasStream = null;
+
+    await this._releaseLocalMic();
+
+    if (this.relayPlayCtx) {
+      const rc = this.relayPlayCtx;
+      this.relayPlayCtx = null;
+      try { if (rc.state !== 'closed') await rc.close(); } catch (_) {}
+    }
+    if (this._chimeCtxs?.size) {
+      for (const cac of this._chimeCtxs) {
+        try { if (cac.state !== 'closed') cac.close().catch(() => {}); } catch (_) {}
+      }
+      this._chimeCtxs.clear();
+    }
+
+    // Close all RTCPeerConnections & detach all WebRTC <audio> elements so mobile OS releases VoiceProcessingIO / MODE_IN_COMMUNICATION.
+    this._closeAllPeers();
     this._removeVideoBubble('self');
     this._removeVideoBubble('self-screen');
+
     if (typeof window !== 'undefined') {
       window.__kinoxVoiceDuckFactor = 1.0;
       window.__kinoxSyncDuckVolume?.();
     }
+    this.onMicLevel?.(0);
     this.onDuckChange?.(false);
-    for (const st of this.peers.values()) {
-      try { st.audioSender?.replaceTrack?.(null); } catch (_) {}
-      if (st?.audio) {
-        applyStreamBoost(st.audio, st.audio.srcObject, 0);
-        st.audio.muted = true;
+
+    ensureIosPlaybackAudioSession(true);
+    try { window.__kinoxHost?.restoreAudioAfterCall?.(); } catch (_) {}
+    setTimeout(() => {
+      if (!this.inCall && !this.micOn && !this.destroyed) {
+        ensureIosPlaybackAudioSession(true);
+        try { window.__kinoxHost?.restoreAudioAfterCall?.(); } catch (_) {}
       }
+    }, 220);
+
+    const isMobileTouch = typeof navigator !== 'undefined' && typeof window !== 'undefined' && navigator.maxTouchPoints > 0 && window.innerWidth <= 960;
+    if (!isMobileTouch) {
+      this._playCallChime(false);
     }
-    this._playCallChime(false);
     this._emitVoiceState(true);
     this.onStateChange?.();
     toast('📴 Ses & Yayın Kanalından ayrıldın');

@@ -224,14 +224,16 @@ export const LOGOS = {
     '<rect x="6" y="7" width="30" height="30" rx="9" fill="url(#mhub)"/>' +
     '<path d="M25 13.5v10.8a3 3 0 1 1-2-2.8V16.8l-6.5 1.6v6.9a3 3 0 1 1-2-2.8V15l10.5-1.5z" fill="#ffffff"/>' +
     '<text x="42" y="21" fill="#ffffff" font-family="Inter,system-ui,sans-serif" font-weight="900" font-size="13.5" letter-spacing="0.3">MÜZİK &amp; KLİP</text>' +
-    '<text x="42" y="34" fill="#1db954" font-family="Inter,system-ui,sans-serif" font-weight="800" font-size="10.2" letter-spacing="0.2">SPOTIFY · APPLE · DEEZER · YTM</text>'
+    '<text x="42" y="34" fill="#1db954" font-family="Inter,system-ui,sans-serif" font-weight="800" font-size="10.2" letter-spacing="0.2">SPOTIFY · APPLE · DEEZER · YTM</text>',
+    '0 0 236 44'
   ),
   cinema: svgRaw(
     '<defs><linearGradient id="chub" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#ff6b00"/><stop offset="50%" stop-color="#e50914"/><stop offset="100%" stop-color="#8b5cf6"/></linearGradient></defs>' +
     '<rect x="6" y="7" width="30" height="30" rx="9" fill="url(#chub)"/>' +
     '<path d="M16 14v16l13-8-13-8z" fill="#ffffff"/>' +
     '<text x="42" y="21" fill="#ffffff" font-family="Inter,system-ui,sans-serif" font-weight="900" font-size="13.2" letter-spacing="0.3">SİNEMA, DİZİ &amp; ANİME+</text>' +
-    '<text x="42" y="34" fill="#ffb703" font-family="Inter,system-ui,sans-serif" font-weight="800" font-size="10.2" letter-spacing="0.2">4K HDR · TR DUBLAJ &amp; ALTYAZI</text>'
+    '<text x="42" y="34" fill="#ffb703" font-family="Inter,system-ui,sans-serif" font-weight="800" font-size="10.2" letter-spacing="0.2">4K HDR · TR DUBLAJ &amp; ALTYAZI</text>',
+    '0 0 236 44'
   ),
   vk: svgRaw(
     '<rect x="8" y="8" width="28" height="28" rx="8" fill="#0077ff"/>' +

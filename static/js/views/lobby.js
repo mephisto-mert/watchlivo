@@ -1,7 +1,7 @@
 // Lobby (Rave Lobby + MeshThumbFC): sectioned grid of live rooms + 7/24 cinema + Friends & Nearby.
 import { h, icons, popup, toast, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v255';
-import { avatar, openDmModal } from '../profile.js?v=20261202_v255';
-import { getProvider } from '../providers.js?v=20261202_v255';
+import { avatar, openDmModal } from '../profile.js?v=20261202_v280';
+import { getProvider } from '../providers.js?v=20261202_v280';
 import { api, qs } from '../api.js?v=20261202_v255';
 import {
   state, set, getFriends, isFriend, getRecentRoomsKey, getRoomSnapshotsKey,

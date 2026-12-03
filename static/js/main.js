@@ -1,7 +1,7 @@
 // Watchlivo entry: profile bootstrap + hash router (#/ home, #/mesh/:id) — Rave home ⇄ mesh navigation parity.
 import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261202_v255';
-import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261202_v255';
-import { renderHome, destroyHome } from './views/home.js?v=20261202_v279';
+import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261202_v280';
+import { renderHome, destroyHome } from './views/home.js?v=20261202_v280';
 import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261202_v255';
 import { api, humanApiError } from './api.js?v=20261202_v255';
 import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261202_v255';
@@ -16,7 +16,7 @@ let _meshModPromise = null;
 function loadMeshModule() {
   if (_meshMod) return Promise.resolve(_meshMod);
   if (!_meshModPromise) {
-    _meshModPromise = import('./views/mesh.js?v=20261202_v279')
+    _meshModPromise = import('./views/mesh.js?v=20261202_v280')
       .then((mod) => {
         _meshMod = mod;
         return mod;
@@ -333,14 +333,47 @@ async function boot() {
       left: Math.max(0, Math.round(parseFloat(cs.paddingLeft) || 0)),
     };
   };
+  let _maxPortraitVpH = (typeof window !== 'undefined' && window.innerHeight >= window.innerWidth) ? window.innerHeight : 0;
+  let _maxLandscapeVpH = (typeof window !== 'undefined' && window.innerWidth > window.innerHeight) ? window.innerHeight : 0;
+  let _globalFocusAt = 0;
+  const _isTextField = (node) => Boolean(
+    node && /^(INPUT|TEXTAREA)$/i.test(node.tagName) &&
+    !['range', 'checkbox', 'radio', 'file', 'button', 'submit', 'reset', 'color'].includes(String(node.type || '').toLowerCase())
+  );
+  const _isTouchMobileVp = () => Boolean(
+    (typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)')?.matches) ||
+    (typeof navigator !== 'undefined' && navigator.maxTouchPoints > 0 && typeof window !== 'undefined' && window.innerWidth <= 960)
+  );
   const syncAppViewportMetrics = () => {
     const root = document.documentElement;
-    const kbOpen = document.body?.classList?.contains('kb-open');
     const vv = window.visualViewport;
     const rawW = Math.round(window.innerWidth || root.clientWidth || 390);
     const rawH = Math.round(window.innerHeight || root.clientHeight || 844);
     const vvH = vv ? Math.round(vv.height) : rawH;
     const w = Math.max(280, rawW);
+    const activeEl = document.activeElement;
+    const isTextFocused = _isTextField(activeEl);
+    const inRoomChat = Boolean(document.body?.classList?.contains('in-room') && activeEl?.closest?.('#mesh-root'));
+    const isLandscapeRaw = rawW > rawH * 1.08;
+    if (!isTextFocused && !document.body?.classList?.contains('kb-open')) {
+      if (isLandscapeRaw) _maxLandscapeVpH = Math.max(_maxLandscapeVpH, rawH, vvH || 0);
+      else _maxPortraitVpH = Math.max(_maxPortraitVpH, rawH, vvH || 0);
+    }
+    const baseVpH = isLandscapeRaw
+      ? Math.max(_maxLandscapeVpH, Math.min(rawW, rawH))
+      : Math.max(_maxPortraitVpH, rawH, vvH || 0);
+    const shrinkKb = Boolean(isTextFocused && ((vv && (baseVpH - vvH > 95)) || (baseVpH - rawH > 95)));
+    const focusGraceKb = Boolean(isTextFocused && _isTouchMobileVp() && (Date.now() - _globalFocusAt < 650));
+    if (!inRoomChat && document.body) {
+      const globalKbOpen = shrinkKb || focusGraceKb;
+      const globalPortrait = !isLandscapeRaw || (_maxPortraitVpH > 0 && rawW <= 600);
+      document.body.classList.toggle('kb-open', globalKbOpen);
+      document.body.classList.toggle('kb-portrait', Boolean(globalKbOpen && globalPortrait));
+      document.body.classList.toggle('kb-home-search', Boolean(globalKbOpen && activeEl?.closest?.('.home-search')));
+      document.body.classList.toggle('kb-modal-focus', Boolean(globalKbOpen && activeEl?.closest?.('#popup-root, .popup-backdrop, .popup')));
+      if (!globalKbOpen) document.body.classList.remove('kb-chat-focus');
+    }
+    const kbOpen = Boolean(document.body?.classList?.contains('kb-open'));
     const insets = readSafeAreaInsets();
     const isIos = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
     const isStandalone = typeof window !== 'undefined' && (
@@ -363,18 +396,25 @@ async function boot() {
       if (isIosFullBleed) {
         const minTop = portraitScreenH >= 812 ? 47 : 20;
         topSafeOffset = Math.max(insets.top, minTop);
-        bottomSafeOffset = Math.max(insets.bottom, 10);
+        bottomSafeOffset = Math.max(insets.bottom, 18);
       } else if (isIos) {
         topSafeOffset = insets.top;
-        bottomSafeOffset = Math.max(insets.bottom, 6);
+        bottomSafeOffset = Math.max(insets.bottom, 18);
       } else {
         topSafeOffset = insets.top;
-        bottomSafeOffset = Math.max(insets.bottom, 6);
+        bottomSafeOffset = Math.max(insets.bottom, 14);
       }
     }
     root.style.setProperty('--app-width', `${w}px`);
+    root.style.setProperty('--layout-height', `${fullH}px`);
     root.style.setProperty('--app-height', `${h}px`);
-    if (!kbOpen) {
+    if (kbOpen) {
+      if (!inRoomChat) {
+        const vvTop = vv ? Math.max(0, Math.min(Math.max(0, rawH - h), Math.round(vv.offsetTop || 0))) : 0;
+        root.style.setProperty('--vvh', `${h}px`);
+        root.style.setProperty('--vv-top', `${vvTop}px`);
+      }
+    } else {
       root.style.setProperty('--vvh', `${h}px`);
       root.style.setProperty('--vv-top', '0px');
     }
@@ -382,10 +422,26 @@ async function boot() {
     root.style.setProperty('--safe-bottom-px', `${insets.bottom}px`);
     root.style.setProperty('--top-safe-offset', `${topSafeOffset}px`);
     root.style.setProperty('--bottom-safe-offset', `${bottomSafeOffset}px`);
-    if (!kbOpen && (window.scrollX !== 0 || window.scrollY !== 0)) {
+    if (!kbOpen && !isTextFocused && (window.scrollX !== 0 || window.scrollY !== 0)) {
       window.scrollTo(0, 0);
     }
   };
+  document.addEventListener('focusin', (ev) => {
+    if (!_isTextField(ev.target)) return;
+    _globalFocusAt = Date.now();
+    syncAppViewportMetrics();
+    setTimeout(syncAppViewportMetrics, 120);
+    setTimeout(() => {
+      syncAppViewportMetrics();
+      if (ev.target && ev.target.isConnected && !ev.target.closest?.('#mesh-root .chatbar')) {
+        try { ev.target.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (_) {}
+      }
+    }, 300);
+  }, { passive: true });
+  document.addEventListener('focusout', () => {
+    setTimeout(syncAppViewportMetrics, 80);
+    setTimeout(syncAppViewportMetrics, 260);
+  }, { passive: true });
   let _vpSyncRaf = 0;
   const scheduleSyncAppViewportMetrics = () => {
     if (_vpSyncRaf) return;

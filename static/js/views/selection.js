@@ -1,11 +1,11 @@
 // Rave Selection parity: provider grid + SuperSearch → provider selection view → onPick(media).
 import { h, icons, popup, toast, fill, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v255';
-import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsable } from '../providers.js?v=20261202_v255';
+import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsable } from '../providers.js?v=20261202_v280';
 import { api, qs, humanApiError } from '../api.js?v=20261202_v255';
 import { renderSearchKind, renderLinkKind, renderUploadKind, renderDesktopKind, renderCatalogKind, resolveCatalogItem, renderMusicKind, resolveMusicItem, renderDriveKind, renderRaveDjKind, openVizyonModal, openTvSeriesModal as openCatalogTvSeriesModal } from './selection-kinds.js?v=20261202_v255';
 import { fetchAccounts, getAccount, openProviderLoginModal, openNetflixLoginModal, renderSeriesPicker } from '../accounts.js?v=20261202_v255';
-import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261202_v255';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v255';
+import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261202_v280';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v280';
 import {
   state, subscribe, isCloudAuthenticated, syncCloudUserMedia,
   getWatchHistory, getContinueWatching, clearWatchHistory, removeWatchProgress, saveWatchProgress,
@@ -921,9 +921,9 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
           cmdkTriggers = [];
           cmdkDropdown.replaceChildren(
             h('div', { class: 'wl-cmdk-head' },
-              h('span', {}, `⚡ Hızlı Sonuçlar (${items.length}) · ↑↓ Seç`),
+              h('span', {}, `⚡ Hızlı Sonuçlar (${items.length})`, h('span', { class: 'wl-cmdk-kbd-hint' }, ' · ↑↓ Seç')),
               h('button', { type: 'button', class: 'wl-cmdk-all-btn', onclick: run }, 'Tüm Sonuçları Gör →'),
-              h('span', { class: 'wl-cmdk-esc', onclick: hideCmdk }, 'ESC ×')),
+              h('button', { type: 'button', class: 'wl-cmdk-esc', onclick: hideCmdk, 'aria-label': 'Aramayı kapat' }, '×')),
             h('div', { class: 'wl-cmdk-list' },
               ...items.map((it, rowIdx) => {
                 const isTv = it.mediaType === 'tv' || it.type === 'SHOW';
@@ -1346,9 +1346,34 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
       toast,
       onResult: () => run(),
     });
+    const clearSearchBtn = h('button', {
+      type: 'button',
+      class: 'wl-search-clear-btn hidden',
+      'aria-label': 'Aramayı temizle',
+      title: 'Temizle',
+      onpointerdown: (ev) => ev.preventDefault(),
+      onclick: () => {
+        input.value = '';
+        clearSearchBtn.classList.add('hidden');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        hideCmdk?.();
+        input.focus();
+      },
+    }, '×');
+    const syncClearBtn = () => clearSearchBtn.classList.toggle('hidden', !String(input.value || '').trim());
+    input.addEventListener('input', syncClearBtn);
+    input.addEventListener('focus', () => {
+      syncClearBtn();
+      if (!compact && window.innerWidth <= 960) {
+        setTimeout(() => {
+          try { searchEl?.scrollIntoView?.({ block: 'start', behavior: 'smooth' }); } catch (_) {}
+        }, 120);
+      }
+    });
     const searchEl = h('div', { class: compact ? 'sel-search' : 'home-search wl-cmdk-host' },
       h('span', { html: icons.search, style: { display: 'flex', opacity: .7 } }),
       input,
+      clearSearchBtn,
       voiceSearchBtn,
       !compact ? h('kbd', { class: 'wl-search-kbd', title: 'Hızlı Arama (Ctrl+K)', onclick: () => input.focus() }, '⌘K') : null,
       h('button', { type: 'button', class: 'btn primary', onclick: run }, 'Ara'));

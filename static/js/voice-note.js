@@ -1,7 +1,14 @@
 // Universal Cross-Browser Voice Note Recorder (12kHz WAV), Byte-Range Player & Voice Search Engine.
 // Guarantees 100% playback compatibility across iOS Safari, Android Chrome, WebView, Firefox & Desktop.
+import { ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261202_v280';
 
 let activeGlobalVoiceAudio = null;
+
+function restoreMediaAudioSessionAfterMic() {
+  if (typeof window !== 'undefined') window.__wlVoiceRecActive = false;
+  ensureIosPlaybackAudioSession();
+  setTimeout(() => ensureIosPlaybackAudioSession(), 180);
+}
 
 export function stopActiveVoiceNoteGlobal() {
   if (activeGlobalVoiceAudio) {
@@ -150,12 +157,14 @@ export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs =
       preAc = null;
     }
   }
+  if (typeof window !== 'undefined') window.__wlVoiceRecActive = true;
   let stream = null;
   try {
     stream = await acquireMicStreamSafe({ timeoutMs });
   } catch (err) {
     try { preAc?.close?.(); } catch (_) {}
     preAc = null;
+    restoreMediaAudioSessionAfterMic();
     const noGum = err?.name === 'NO_GUM' || err?.message === 'NO_GUM';
     const isTimeout = err?.message === 'GUM_TIMEOUT';
     onError?.(
@@ -171,6 +180,7 @@ export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs =
   const cleanupStreams = () => {
     try { stream?.getTracks?.().forEach((t) => t.stop()); } catch (_) {}
     if (typeof window !== 'undefined') window.vortexSetVoiceNotePlaying?.(false);
+    restoreMediaAudioSessionAfterMic();
   };
   const startedAt = Date.now();
   const peaks = [];
@@ -550,6 +560,7 @@ export function createVoiceSearchButton({ h, icons, inputEl, onResult, toast } =
         return;
       }
       try {
+        if (typeof window !== 'undefined') window.__wlVoiceRecActive = true;
         prepareAudioSessionForMic();
         const rec = new SR();
         activeRec = rec;
@@ -587,6 +598,7 @@ export function createVoiceSearchButton({ h, icons, inputEl, onResult, toast } =
           if (typeof window !== 'undefined') window.removeEventListener('hashchange', onHashAbort);
           btn.classList.remove('is-listening');
           if (inputEl && inputEl.isConnected) inputEl.placeholder = prevPh;
+          restoreMediaAudioSessionAfterMic();
         };
         rec.onerror = (ev) => {
           cleanup();
@@ -606,6 +618,7 @@ export function createVoiceSearchButton({ h, icons, inputEl, onResult, toast } =
       } catch (_) {
         activeRec = null;
         btn.classList.remove('is-listening');
+        restoreMediaAudioSessionAfterMic();
         toast?.('Sesli arama başlatılamadı — mikrofon iznini kontrol edin');
       }
     },

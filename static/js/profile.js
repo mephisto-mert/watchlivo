@@ -1,7 +1,7 @@
 // Watchlivo Auth, Account & Profile System (Supabase Auth + Watchlivo Cloud — Zero Guest Mode).
-import { h, icons, popup, confirmPopup, toast } from './ui.js?v=20261202_v255';
+import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261202_v255';
 import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261202_v255';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261202_v255';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261202_v280';
 import {
   state, set, setUiPref, getFriends, isFriend, getWatchHistory,
   syncCloudUserMedia, resetCloudSyncState, pushYtPrefsAction, invalidateYtFeedCache,
@@ -1567,6 +1567,67 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
               }));
             })())),
 
+        h('label', { class: 'wl-field-label', style: { marginTop: '8px' } }, '🎨 Görünüm & İzleme Ayarları'),
+        h('div', { class: 'wl-mobile-fine-settings', style: { display: 'flex', flexDirection: 'column', gap: '8px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '10px 12px' } },
+          h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } },
+            h('span', { style: { fontSize: '.82rem', fontWeight: '700', color: '#f8fafc' } }, '✨ Tema, Vurgu Rengi & Kart Düzeni'),
+            h('button', {
+              type: 'button',
+              class: 'btn sm',
+              id: 'wl-open-theme-settings-btn',
+              onclick: () => openThemeModal(),
+            }, '🎨 Tema Seç')),
+          h('label', { class: 'wl-chk-row', style: { display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontSize: '.8rem', color: '#f8fafc', minHeight: '36px' } },
+            h('input', {
+              type: 'checkbox',
+              id: 'wl-voice-duck-chk',
+              checked: (state.uiPrefs?.voiceDucking !== false && !['0', 'off', 'false'].includes(String(localStorage.getItem('vortex_voice_duck') || '').toLowerCase())) ? 'checked' : null,
+              onchange: (e) => {
+                const on = e.target.checked;
+                try { localStorage.setItem('vortex_voice_duck', on ? '1' : '0'); } catch (_) {}
+                setUiPref({ voiceDucking: on });
+                window.vortexSetAutoDuck?.(on);
+                toast(on ? '🔉 Konuşmada otomatik ses kısma açıldı' : '🔊 Otomatik ses kısma kapatıldı');
+              },
+            }),
+            h('span', {}, '🔉 Konuşmada Film Sesini Otomatik Kıs (Akıllı Ducking)')),
+          h('label', { class: 'wl-chk-row', style: { display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontSize: '.8rem', color: '#f8fafc', minHeight: '36px' } },
+            h('input', {
+              type: 'checkbox',
+              id: 'wl-danmaku-chk',
+              checked: localStorage.getItem('vortex_danmaku') !== 'off' ? 'checked' : null,
+              onchange: (e) => {
+                const on = e.target.checked;
+                try { localStorage.setItem('vortex_danmaku', on ? 'on' : 'off'); } catch (_) {}
+                toast(on ? '💬 Akan sohbet (Danmaku) açıldı' : '💬 Akan sohbet kapatıldı');
+              },
+            }),
+            h('span', {}, '💬 Video Üstünde Akan Sohbet (Danmaku)')),
+          h('label', { class: 'wl-chk-row', style: { display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontSize: '.8rem', color: '#f8fafc', minHeight: '36px' } },
+            h('input', {
+              type: 'checkbox',
+              id: 'wl-bg-audio-chk',
+              checked: localStorage.getItem('vortex_bg_audio') !== 'off' ? 'checked' : null,
+              onchange: (e) => {
+                const on = e.target.checked;
+                try { localStorage.setItem('vortex_bg_audio', on ? 'on' : 'off'); } catch (_) {}
+                toast(on ? '📱 Arka plan oynatma açıldı' : '📱 Arka plan oynatma kapatıldı');
+              },
+            }),
+            h('span', {}, '📱 Kilit Ekranı & Arka Plan Oynatma')),
+          h('label', { class: 'wl-chk-row', style: { display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontSize: '.8rem', color: '#f8fafc', minHeight: '36px' } },
+            h('input', {
+              type: 'checkbox',
+              id: 'wl-low-bw-chk',
+              checked: localStorage.getItem('vortex_low_bw') === '1' ? 'checked' : null,
+              onchange: (e) => {
+                const on = e.target.checked;
+                try { localStorage.setItem('vortex_low_bw', on ? '1' : '0'); } catch (_) {}
+                toast(on ? '📶 Veri tasarrufu (Maks 480p) açıldı' : '📶 Normal otomatik kalite (1080p) açıldı');
+              },
+            }),
+            h('span', {}, '📶 Mobil Veri Tasarrufu Modu (Maks 480p)'))),
+
         h('label', { class: 'wl-field-label', style: { marginTop: '8px' } }, '🔔 Bildirim & Ses Tercihleri'),
         h('div', { style: { display: 'flex', flexDirection: 'column', gap: '7px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: '12px', padding: '9px 11px' } },
           h('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', fontSize: '.8rem', color: '#f8fafc' } },
@@ -2215,7 +2276,11 @@ export async function openDmModal(initialPeerId = null) {
       window.vortexOpenFriendsModal?.(null, 'search');
     },
   }, '🔎 Rehber');
-  topBarWrap.append(addInp, addBtn, dmSearchInp, openHubBtn);
+  topBarWrap.classList.add('wl-dm-topbar');
+  topBarWrap.append(
+    h('div', { class: 'wl-dm-topbar-row' }, addInp, addBtn),
+    h('div', { class: 'wl-dm-topbar-row' }, dmSearchInp, openHubBtn),
+  );
 
   const dmInp = h('input', {
     class: 'input',
@@ -2311,10 +2376,13 @@ export async function openDmModal(initialPeerId = null) {
     if (socialData.requests?.length) {
       requestsWrap.append(h('div', { class: 'rave-friend-requests-bar' },
         h('div', { style: { fontSize: '.76rem', fontWeight: '800', color: '#a5b4fc' } }, `🔔 Bekleyen Arkadaşlık İstekleri (${socialData.requests.length})`),
-        ...socialData.requests.map((req) => h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } },
+        ...socialData.requests.map((req) => {
+          const reqName = String(req.fromName || req.name || req.displayName || 'Kullanıcı').trim() || 'Kullanıcı';
+          const reqHandle = String(req.fromHandle || req.handle || '@uye').trim() || '@uye';
+          return h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } },
           h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', fontSize: '.81rem' } },
-            avatar({ name: req.fromName, color: req.color, avatarUrl: req.avatarUrl }, 28),
-            h('span', {}, `${req.fromName} (${req.fromHandle || '@uye'})`)),
+            avatar({ name: reqName, color: req.color, avatarUrl: req.avatarUrl }, 28),
+            h('span', {}, `${reqName} (${reqHandle})`)),
           h('div', { style: { display: 'flex', gap: '6px' } },
             h('button', {
               type: 'button',
@@ -2322,7 +2390,7 @@ export async function openDmModal(initialPeerId = null) {
               onclick: async () => {
                 const r = await updateFriendAction('accept', { requestId: req.id, targetUid: req.fromUid });
                 if (!r?.ok) { toast(r?.error || 'İstek kabul edilemedi.'); return; }
-                toast(`🎉 ${req.fromName} ile artık karşılıklı arkadaşsınız!`);
+                toast(`🎉 ${reqName} ile artık karşılıklı arkadaşsınız!`);
                 await refreshAll(req.fromUid || activePeerId, true);
               },
             }, '✓ Kabul Et'),
@@ -2334,7 +2402,8 @@ export async function openDmModal(initialPeerId = null) {
                 if (!r?.ok) { toast(r?.error || 'İstek reddedilemedi.'); return; }
                 await refreshAll(activePeerId, true);
               },
-            }, '✕ Reddet'))))));
+            }, '✕ Reddet')));
+        })));
     }
 
     const friends = socialData.friends || [];
@@ -2374,7 +2443,7 @@ export async function openDmModal(initialPeerId = null) {
       msgListEl.replaceChildren(h('div', { class: 'wl-dm-empty-placeholder' },
         h('div', { style: { fontSize: '1.8rem' } }, '💬'),
         h('strong', {}, 'Özel Mesajlaşma & Oda Davetleri'),
-        h('span', {}, 'Soldan bir arkadaşını seç veya yukarıdan @kullaniciadi yazarak arkadaşlık isteği gönder.')));
+        h('span', {}, 'Bir arkadaşını seç veya yukarıdan @kullaniciadi yazarak arkadaşlık isteği gönder.')));
       return;
     }
 

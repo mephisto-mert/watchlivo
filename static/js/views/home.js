@@ -6,10 +6,10 @@ import {
   syncCloudUserMedia, syncSocialState,
   getRecentRoomsKey,
 } from '../store.js?v=20261202_v255';
-import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v255';
+import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v280';
 import { api } from '../api.js?v=20261202_v255';
-import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v279';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v255';
+import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v280';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v280';
 import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261202_v255';
 import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261202_v255';
 
