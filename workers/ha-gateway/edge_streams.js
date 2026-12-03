@@ -1025,22 +1025,11 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       }
     }
 
-    const trLive = await resolveTurkishCatalogStream({
-      title: reqTitle,
-      displayTitle: url.searchParams.get("displayTitle") || reqTitle,
-      originalTitle: reqOrigTitle,
-      sourceUrl: effectiveSourceUrl,
-      year: reqYear,
-      mtype,
-      s,
-      e,
-      tmdbId,
-      fetchPublicFn: fetchPublicWithRedirects,
-    });
-    if (trLive?.url && isPublicHttpUrl(trLive.url)) {
-      const rawCandList = Array.isArray(trLive.streams) && trLive.streams.length
-        ? trLive.streams
-        : [{ url: trLive.url, referer: trLive.referer, label: "" }];
+    const buildTrLiveResp = async (trRes, dispTitleOverride = "", origTitleOverride = "") => {
+      if (!trRes?.url || !isPublicHttpUrl(trRes.url)) return null;
+      const rawCandList = Array.isArray(trRes.streams) && trRes.streams.length
+        ? trRes.streams
+        : [{ url: trRes.url, referer: trRes.referer, label: "" }];
       const isVmpxCand = (u) => /(?:vmpx\.|vidmoly\.|vmbox\.|vmnow\.|vmget\.)/i.test(String(u || ""));
       const isCfVmpxCand = (u) => /vmpx\./i.test(String(u || "")) && /(?:[?&])asn=(?:132892|13335)\b/i.test(String(u || ""));
       const hasNonVmpx = rawCandList.some((c) => c?.url && isPublicHttpUrl(c.url) && !isVmpxCand(c.url));
@@ -1068,62 +1057,99 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
           });
         }
       }
-      if (trUrls.length) {
-        const reqAud = (url.searchParams.get("aud") || "").trim().toLowerCase();
-        const trAudioTracks = buildEdgeAudioTracks(trServers, trUrls[0], reqOrigLang);
-        let chosenUrl = trUrls[0];
-        let chosenStreamType = trServers[0].streamType;
-        if (reqAud === "tr" || reqAud === "tr-dub" || reqAud === "dub") {
-          const trTrack = trAudioTracks.find((t) => t.id === "tr-dub" && t.url);
-          if (trTrack) chosenUrl = trTrack.url;
-        } else if (reqAud === "orig" || reqAud === "en" || reqAud === "eng") {
-          const origTrack = trAudioTracks.find((t) => t.id === "orig" && t.url);
-          if (origTrack) chosenUrl = origTrack.url;
-        } else {
-          const trTrack = trAudioTracks.find((t) => t.id === "tr-dub" && t.url);
-          if (trTrack && trTrack.url.includes("&aud=tr")) chosenUrl = trTrack.url;
-        }
-        const stripAudQ = (u) => String(u || "").replace(/([?&])aud=[^&]*/gi, "$1").replace(/\?&/, "?").replace(/[?&]$/, "");
-        const matchedChosenSrv = trServers.find((sv) => sv.url === chosenUrl || stripAudQ(sv.url) === stripAudQ(chosenUrl));
-        if (matchedChosenSrv) chosenStreamType = matchedChosenSrv.streamType;
-        const primarySubSource = matchedChosenSrv?.source || trServers[0]?.source || trLive.source || "";
-        const trSubs = formatStreamSubTracks(trLive.subs || [], primarySubSource);
-        return jsonResp({
-          id: tmdbId || id,
-          provider: "netflix",
-          catalogProvider: "cinema",
-          tmdbId,
-          imdbId: (url.searchParams.get("imdbId") || url.searchParams.get("imdb_id") || "").trim(),
-          origLang: reqOrigLang || "",
-          mediaType: mtype,
-          season: mtype === "tv" ? s : 0,
-          episode: mtype === "tv" ? e : 0,
-          title: reqDisplayTitle || reqTitle,
-          seriesTitle: reqDisplayTitle || reqTitle,
-          originalTitle: reqOrigTitle || reqTitle,
-          year: reqYear,
-          poster: reqPoster,
-          thumbnail: reqPoster,
-          backdrop: reqPoster,
-          streamType: chosenStreamType,
-          url: chosenUrl,
-          embedUrl: "",
-          altUrls: trUrls.filter((u) => u !== chosenUrl),
-          servers: trServers,
-          audioTracks: trAudioTracks,
-          subtitleTracks: trSubs,
-        });
+      if (!trUrls.length) return null;
+      const reqAud = (url.searchParams.get("aud") || "").trim().toLowerCase();
+      const trAudioTracks = buildEdgeAudioTracks(trServers, trUrls[0], reqOrigLang);
+      let chosenUrl = trUrls[0];
+      let chosenStreamType = trServers[0].streamType;
+      if (reqAud === "tr" || reqAud === "tr-dub" || reqAud === "dub") {
+        const trTrack = trAudioTracks.find((t) => t.id === "tr-dub" && t.url);
+        if (trTrack) chosenUrl = trTrack.url;
+      } else if (reqAud === "orig" || reqAud === "en" || reqAud === "eng") {
+        const origTrack = trAudioTracks.find((t) => t.id === "orig" && t.url);
+        if (origTrack) chosenUrl = origTrack.url;
+      } else {
+        const trTrack = trAudioTracks.find((t) => t.id === "tr-dub" && t.url);
+        if (trTrack && trTrack.url.includes("&aud=tr")) chosenUrl = trTrack.url;
       }
-    }
-    if (!hit && !isAnimeCandidate && /^\d+$/.test(tmdbId)) {
+      const stripAudQ = (u) => String(u || "").replace(/([?&])aud=[^&]*/gi, "$1").replace(/\?&/, "?").replace(/[?&]$/, "");
+      const matchedChosenSrv = trServers.find((sv) => sv.url === chosenUrl || stripAudQ(sv.url) === stripAudQ(chosenUrl));
+      if (matchedChosenSrv) chosenStreamType = matchedChosenSrv.streamType;
+      const primarySubSource = matchedChosenSrv?.source || trServers[0]?.source || trRes.source || "";
+      const trSubs = formatStreamSubTracks(trRes.subs || [], primarySubSource);
+      const effDisp = dispTitleOverride || reqDisplayTitle || reqTitle;
+      const effOrig = origTitleOverride || reqOrigTitle || reqTitle;
+      return jsonResp({
+        id: tmdbId || id,
+        provider: "netflix",
+        catalogProvider: "cinema",
+        tmdbId,
+        imdbId: (url.searchParams.get("imdbId") || url.searchParams.get("imdb_id") || "").trim(),
+        origLang: reqOrigLang || "",
+        mediaType: mtype,
+        season: mtype === "tv" ? s : 0,
+        episode: mtype === "tv" ? e : 0,
+        title: effDisp,
+        seriesTitle: effDisp,
+        originalTitle: effOrig,
+        year: reqYear,
+        poster: reqPoster,
+        thumbnail: reqPoster,
+        backdrop: reqPoster,
+        streamType: chosenStreamType,
+        url: chosenUrl,
+        embedUrl: "",
+        altUrls: trUrls.filter((u) => u !== chosenUrl),
+        servers: trServers,
+        audioTracks: trAudioTracks,
+        subtitleTracks: trSubs,
+      });
+    };
+
+    const trLive = await resolveTurkishCatalogStream({
+      title: reqTitle,
+      displayTitle: url.searchParams.get("displayTitle") || reqTitle,
+      originalTitle: reqOrigTitle,
+      sourceUrl: effectiveSourceUrl,
+      year: reqYear,
+      mtype,
+      s,
+      e,
+      tmdbId,
+      fetchPublicFn: fetchPublicWithRedirects,
+    });
+    const trPrimaryResp = await buildTrLiveResp(trLive);
+    if (trPrimaryResp) return trPrimaryResp;
+
+    if (!hit && /^\d+$/.test(tmdbId)) {
       try {
         const apiKey = String(env?.TMDB_API_KEY || DEFAULT_TMDB_KEY).trim();
-        const tmResp = await fetch(`https://api.themoviedb.org/3/${mtype}/${tmdbId}?api_key=${encodeURIComponent(apiKey)}`, { signal: AbortSignal.timeout(2500) });
+        const tmResp = await fetch(`https://api.themoviedb.org/3/${mtype}/${tmdbId}?api_key=${encodeURIComponent(apiKey)}&language=tr-TR`, { signal: AbortSignal.timeout(2500) });
         if (tmResp.ok) {
           const tj = await tmResp.json().catch(() => null);
+          const trTmdbTitle = String(tj?.title || tj?.name || "").trim();
+          const origTmdbTitle = String(tj?.original_title || tj?.original_name || "").trim();
+          const tmdbYr = String(tj?.release_date || tj?.first_air_date || "").slice(0, 4) || reqYear;
+          // Retry Turkish catalog lookup with localized Turkish TMDB title when cold English-title lookup missed (e.g. "Five Feet Apart" -> "Beş Adım Uzakta")
+          if (trTmdbTitle && trTmdbTitle.toLowerCase() !== String(reqTitle || "").toLowerCase()) {
+            const trRetry = await resolveTurkishCatalogStream({
+              title: trTmdbTitle,
+              displayTitle: trTmdbTitle,
+              originalTitle: origTmdbTitle || reqOrigTitle || reqTitle,
+              sourceUrl: effectiveSourceUrl,
+              year: tmdbYr,
+              mtype,
+              s,
+              e,
+              tmdbId,
+              fetchPublicFn: fetchPublicWithRedirects,
+            });
+            const trRetryResp = await buildTrLiveResp(trRetry, trTmdbTitle, origTmdbTitle || reqOrigTitle || reqTitle);
+            if (trRetryResp) return trRetryResp;
+          }
           const isJaOrAnim = tj?.original_language === "ja" || (Array.isArray(tj?.genres) && tj.genres.some((g) => Number(g?.id) === 16));
-          if (isJaOrAnim) {
-            const fbAc = await resolveAnimecixLive(id, mtype, s, e, env, reqTitle, reqOrigTitle, tmdbId, bypassCache);
+          if (!isAnimeCandidate && isJaOrAnim) {
+            const fbAc = await resolveAnimecixLive(id, mtype, s, e, env, trTmdbTitle || reqTitle, origTmdbTitle || reqOrigTitle, tmdbId, bypassCache);
             if (fbAc) return buildAnimeResp(fbAc);
           }
         } else {
@@ -1261,7 +1287,7 @@ function getOnZoneCacheOrigin(url) {
 }
 
 const _SEG_LIST_MEM = new Map();
-const _INFLIGHT_PREFETCH = new Set();
+const _INFLIGHT_PREFETCH = new Map();
 
 function fastPlaylistHash(str) {
   let h1 = 0x811c9dc5;
@@ -1303,100 +1329,103 @@ async function warmOneSegmentToEdge(segItem, ref, cacheOrigin, edgeCache) {
   const segUrl = typeof segItem === "string" ? segItem : segItem?.u;
   const extHint = typeof segItem === "string" ? ".ts" : (segItem?.e || ".ts");
   if (!segUrl || !edgeCache || !isPublicHttpUrl(segUrl)) return;
-  if (_INFLIGHT_PREFETCH.has(segUrl) || _INFLIGHT_PREFETCH.size >= 9) return;
+  if (_INFLIGHT_PREFETCH.has(segUrl) || _INFLIGHT_PREFETCH.size >= 15) return;
   const segCacheKey = new Request(`${cacheOrigin}/__wl_edge_cache__/v237/seg?u=${encodeURIComponent(segUrl)}`, { method: "GET" });
   try {
     const already = await edgeCache.match(segCacheKey);
     if (already) return;
   } catch {}
-  _INFLIGHT_PREFETCH.add(segUrl);
-  try {
-    const hdrs = new Headers({ "User-Agent": UA_CHROME, Accept: "*/*" });
-    const effRef = (ref || inferStreamReferer(segUrl)).trim();
-    if (effRef) {
-      hdrs.set("Referer", effRef);
-      try { hdrs.set("Origin", new URL(effRef).origin); } catch {}
-    }
-    const { resp: up } = await fetchPublicWithRedirects(segUrl, hdrs, 4, 15000, { cacheEverything: true, cacheTtl: 1800 }, true, "GET");
-    if (!up || up.status !== 200 || !up.body) {
-      up?.body?.cancel?.();
-      return;
-    }
-    const clBytes = Number(up.headers.get("Content-Length") || 0);
-    if (Number.isFinite(clBytes) && clBytes > 10 * 1024 * 1024) {
-      up.body?.cancel?.();
-      return;
-    }
-    const upCt = (up.headers.get("Content-Type") || "").toLowerCase();
-    if (upCt.includes("application/xhtml+xml") || upCt.includes("image/svg+xml")) {
-      up.body?.cancel?.();
-      return;
-    }
-    let outBody = up.body;
-    let cloakedMime = "";
-    let stripOffset = 0;
-    const needsCloakSniff =
-      upCt.includes("text/html") ||
-      upCt.includes("text/css") ||
-      upCt.includes("javascript") ||
-      upCt.includes("ecmascript") ||
-      upCt.includes("text/plain") ||
-      upCt.includes("font") ||
-      (upCt.startsWith("image/") && (extHint === ".ts" || extHint === ".m4s" || extHint === ".mp4" || extHint === ".aac" || extHint === ".m4a" || extHint === ".mp3"));
-    if (needsCloakSniff) {
-      const reader = up.body.getReader();
-      const headBuf = await readNonEmptyHeadChunk(reader);
-      const sniff = detectCloakedMediaInfo(headBuf, extHint, false);
-      cloakedMime = sniff.mime;
-      stripOffset = sniff.stripOffset || 0;
-      if (!cloakedMime) {
-        try { await reader.cancel(); } catch {}
+  const runWarm = (async () => {
+    try {
+      const hdrs = new Headers({ "User-Agent": UA_CHROME, Accept: "*/*" });
+      const effRef = (ref || inferStreamReferer(segUrl)).trim();
+      if (effRef) {
+        hdrs.set("Referer", effRef);
+        try { hdrs.set("Origin", new URL(effRef).origin); } catch {}
+      }
+      const { resp: up } = await fetchPublicWithRedirects(segUrl, hdrs, 4, 15000, { cacheEverything: true, cacheTtl: 1800 }, true, "GET");
+      if (!up || up.status !== 200 || !up.body) {
+        up?.body?.cancel?.();
         return;
       }
-      const firstOutChunk = headBuf ? (stripOffset > 0 ? headBuf.subarray(stripOffset) : headBuf) : null;
-      outBody = new ReadableStream({
-        start(controller) {
-          if (firstOutChunk && firstOutChunk.length > 0) controller.enqueue(firstOutChunk);
-        },
-        async pull(controller) {
-          try {
-            const { done, value } = await reader.read();
-            if (done) { controller.close(); return; }
-            if (value && value.length > 0) controller.enqueue(value);
-          } catch (e) {
-            try { controller.error(e); } catch {}
-          }
-        },
-        cancel(reason) {
-          try { reader.cancel(reason); } catch {}
-        },
-      });
+      const clBytes = Number(up.headers.get("Content-Length") || 0);
+      if (Number.isFinite(clBytes) && clBytes > 10 * 1024 * 1024) {
+        up.body?.cancel?.();
+        return;
+      }
+      const upCt = (up.headers.get("Content-Type") || "").toLowerCase();
+      if (upCt.includes("application/xhtml+xml") || upCt.includes("image/svg+xml")) {
+        up.body?.cancel?.();
+        return;
+      }
+      let outBody = up.body;
+      let cloakedMime = "";
+      let stripOffset = 0;
+      const needsCloakSniff =
+        upCt.includes("text/html") ||
+        upCt.includes("text/css") ||
+        upCt.includes("javascript") ||
+        upCt.includes("ecmascript") ||
+        upCt.includes("text/plain") ||
+        upCt.includes("font") ||
+        (upCt.startsWith("image/") && (extHint === ".ts" || extHint === ".m4s" || extHint === ".mp4" || extHint === ".aac" || extHint === ".m4a" || extHint === ".mp3"));
+      if (needsCloakSniff) {
+        const reader = up.body.getReader();
+        const headBuf = await readNonEmptyHeadChunk(reader);
+        const sniff = detectCloakedMediaInfo(headBuf, extHint, false);
+        cloakedMime = sniff.mime;
+        stripOffset = sniff.stripOffset || 0;
+        if (!cloakedMime) {
+          try { await reader.cancel(); } catch {}
+          return;
+        }
+        const firstOutChunk = headBuf ? (stripOffset > 0 ? headBuf.subarray(stripOffset) : headBuf) : null;
+        outBody = new ReadableStream({
+          start(controller) {
+            if (firstOutChunk && firstOutChunk.length > 0) controller.enqueue(firstOutChunk);
+          },
+          async pull(controller) {
+            try {
+              const { done, value } = await reader.read();
+              if (done) { controller.close(); return; }
+              if (value && value.length > 0) controller.enqueue(value);
+            } catch (e) {
+              try { controller.error(e); } catch {}
+            }
+          },
+          cancel(reason) {
+            try { reader.cancel(reason); } catch {}
+          },
+        });
+      }
+      const cacheHdrs = new Headers();
+      for (const k of ["Content-Type", "Content-Length", "Accept-Ranges", "ETag", "Last-Modified"]) {
+        const v = up.headers.get(k);
+        if (v) cacheHdrs.set(k, v);
+      }
+      if (stripOffset > 0) cacheHdrs.delete("Content-Length");
+      const rawCt = (cacheHdrs.get("Content-Type") || "").toLowerCase();
+      if (cloakedMime) cacheHdrs.set("Content-Type", cloakedMime);
+      else if (!rawCt || rawCt.includes("octet-stream") || rawCt.includes("text/plain") || rawCt.includes("font") || rawCt.startsWith("image/")) {
+        cacheHdrs.set("Content-Type", resolveFallbackContentType(extHint, segUrl));
+      }
+      cacheHdrs.set("Access-Control-Allow-Origin", "*");
+      cacheHdrs.set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, X-Watchlivo-Seg-Cache");
+      cacheHdrs.set("X-Content-Type-Options", "nosniff");
+      cacheHdrs.set("Content-Security-Policy", "sandbox");
+      cacheHdrs.set("Cache-Control", "public, max-age=3600, s-maxage=86400, stale-while-revalidate=3600");
+      cacheHdrs.set("X-Watchlivo-Seg-Cache", "HIT");
+      await edgeCache.put(segCacheKey, new Response(outBody, { status: 200, headers: cacheHdrs })).catch(() => {});
+    } catch {
+    } finally {
+      _INFLIGHT_PREFETCH.delete(segUrl);
     }
-    const cacheHdrs = new Headers();
-    for (const k of ["Content-Type", "Content-Length", "Accept-Ranges", "ETag", "Last-Modified"]) {
-      const v = up.headers.get(k);
-      if (v) cacheHdrs.set(k, v);
-    }
-    if (stripOffset > 0) cacheHdrs.delete("Content-Length");
-    const rawCt = (cacheHdrs.get("Content-Type") || "").toLowerCase();
-    if (cloakedMime) cacheHdrs.set("Content-Type", cloakedMime);
-    else if (!rawCt || rawCt.includes("octet-stream") || rawCt.includes("text/plain") || rawCt.includes("font") || rawCt.startsWith("image/")) {
-      cacheHdrs.set("Content-Type", resolveFallbackContentType(extHint, segUrl));
-    }
-    cacheHdrs.set("Access-Control-Allow-Origin", "*");
-    cacheHdrs.set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, X-Watchlivo-Seg-Cache");
-    cacheHdrs.set("X-Content-Type-Options", "nosniff");
-    cacheHdrs.set("Content-Security-Policy", "sandbox");
-    cacheHdrs.set("Cache-Control", "public, max-age=3600, s-maxage=86400, stale-while-revalidate=3600");
-    cacheHdrs.set("X-Watchlivo-Seg-Cache", "HIT");
-    await edgeCache.put(segCacheKey, new Response(outBody, { status: 200, headers: cacheHdrs })).catch(() => {});
-  } catch {
-  } finally {
-    _INFLIGHT_PREFETCH.delete(segUrl);
-  }
+  })();
+  _INFLIGHT_PREFETCH.set(segUrl, runWarm);
+  await runWarm;
 }
 
-function triggerEdgeLookaheadPrefetch(ph, startIdx, cacheOrigin, edgeCache, ctx, count = 3) {
+function triggerEdgeLookaheadPrefetch(ph, startIdx, cacheOrigin, edgeCache, ctx, count = 5) {
   if (!ph || !edgeCache || !cacheOrigin || !ctx?.waitUntil || !Number.isInteger(startIdx) || startIdx < -1) return;
   const task = (async () => {
     let entry = _SEG_LIST_MEM.get(ph);
@@ -1472,7 +1501,7 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
   const cacheOrigin = getOnZoneCacheOrigin(url);
   const manCacheKey = (!isDirectEmbed && edgeCache)
     ? new Request(
-        `${cacheOrigin}/__wl_edge_cache__/v278/man?u=${encodeURIComponent(target)}&r=${encodeURIComponent(ref)}&a=${encodeURIComponent(audParam)}&mh=${maxHeightParam}&ls=${abrLowStart ? 1 : 0}&eb=${expBucket}`,
+        `${cacheOrigin}/__wl_edge_cache__/v279/man?u=${encodeURIComponent(target)}&r=${encodeURIComponent(ref)}&a=${encodeURIComponent(audParam)}&mh=${maxHeightParam}&ls=${abrLowStart ? 1 : 0}&eb=${expBucket}`,
         { method: "GET" }
       )
     : null;
@@ -1481,7 +1510,7 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
       const cachedMan = await edgeCache.match(manCacheKey);
       if (cachedMan) {
         if (startParam < 2 && ctx && edgeCache) {
-          triggerEdgeLookaheadPrefetch(fastPlaylistHash(target), -1, cacheOrigin, edgeCache, ctx, 3);
+          triggerEdgeLookaheadPrefetch(fastPlaylistHash(target), -1, cacheOrigin, edgeCache, ctx, 5);
         }
         if (startParam < 2) return cachedMan;
         const baseTxt = await cachedMan.text();
@@ -1603,7 +1632,7 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
   if (plHash && segList.length >= 2) {
     storePlaylistSegList(plHash, ref, segList, cacheOrigin, edgeCache, ctx);
     if (startParam < 2 && ctx && edgeCache) {
-      triggerEdgeLookaheadPrefetch(plHash, -1, cacheOrigin, edgeCache, ctx, 3);
+      triggerEdgeLookaheadPrefetch(plHash, -1, cacheOrigin, edgeCache, ctx, 5);
     }
   }
   let finalBody = out.join("\n");
@@ -1760,7 +1789,22 @@ export function adaptMasterM3u8Variants(rewrittenLines, { maxHeight = 0, lowStar
     else tail.push(ln);
   }
 
-  const heights = [...new Set(variants.map((v) => v.height).filter((h) => h > 0))].sort((a, b) => a - b);
+  // Deduplicate fake ABR variants whose URI/sid points to the exact same upstream playlist (e.g. Diziyou 480p/720p aliasing 1080p.m3u8)
+  const dedupedByTarget = new Map();
+  for (const v of variants) {
+    const uriLine = String(v.lines?.[v.lines.length - 1] || "").trim();
+    const sidM = uriLine.match(/[?&]sid=([^&#]+)/);
+    const targetKey = sidM ? `sid:${sidM[1]}` : uriLine;
+    const prev = targetKey ? dedupedByTarget.get(targetKey) : null;
+    if (!prev) {
+      dedupedByTarget.set(targetKey || `idx:${v.order}`, v);
+    } else if ((v.height > prev.height) || (v.height === prev.height && v.bandwidth > prev.bandwidth)) {
+      dedupedByTarget.set(targetKey, v);
+    }
+  }
+  const uniqueVariants = Array.from(dedupedByTarget.values());
+
+  const heights = [...new Set(uniqueVariants.map((v) => v.height).filter((h) => h > 0))].sort((a, b) => a - b);
 
   const sortAsc = (arr) => [...arr].sort((a, b) => {
     const ha = a.height || Math.round(a.bandwidth / 4500);
@@ -1768,15 +1812,15 @@ export function adaptMasterM3u8Variants(rewrittenLines, { maxHeight = 0, lowStar
     return (ha - hb) || (a.bandwidth - b.bandwidth) || (a.order - b.order);
   });
 
-  let selected = variants;
-  if (variants.length > 1 && maxHeight > 0) {
+  let selected = uniqueVariants;
+  if (uniqueVariants.length > 1 && maxHeight > 0) {
     const maxBwFallback = maxHeight <= 360 ? 1_100_000 : maxHeight <= 480 ? 1_900_000 : maxHeight <= 720 ? 3_800_000 : 7_500_000;
-    const filtered = variants.filter((v) => (v.height > 0 ? v.height <= maxHeight + 40 : (v.bandwidth > 0 && v.bandwidth <= maxBwFallback)));
+    const filtered = uniqueVariants.filter((v) => (v.height > 0 ? v.height <= maxHeight + 40 : (v.bandwidth > 0 && v.bandwidth <= maxBwFallback)));
     if (filtered.length > 0) {
       selected = filtered;
     } else {
       // Never empty the master playlist: fall back to the single lowest variant available.
-      selected = [sortAsc(variants)[0]];
+      selected = [sortAsc(uniqueVariants)[0]];
     }
   }
 
@@ -2003,7 +2047,7 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
   const siRaw = url.searchParams.get("si");
   const siParam = (siRaw !== null && siRaw !== "") ? Number(siRaw) : -1;
   if (phParam && Number.isInteger(siParam) && siParam >= 0 && isUnrangedGet && isHlsMediaSeg && edgeCache && ctx) {
-    triggerEdgeLookaheadPrefetch(phParam, siParam, cacheOrigin, edgeCache, ctx, 3);
+    triggerEdgeLookaheadPrefetch(phParam, siParam, cacheOrigin, edgeCache, ctx, 5);
   }
   // Key segment cache by upstream target URL on active Cloudflare zone (ignoring per-user sig/exp) so Host + all Guests hit Edge Cache!
   const segCacheKey = (edgeCache && isUnrangedGet && isHlsMediaSeg)
@@ -2013,6 +2057,13 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
     try {
       const cachedSeg = await edgeCache.match(segCacheKey);
       if (cachedSeg) return cachedSeg;
+      // Coalesce with an already-running Edge lookahead prefetch so rapid hls.js bursts get HIT instead of duplicate slow origin fetches!
+      const inflightP = _INFLIGHT_PREFETCH.get(target);
+      if (inflightP) {
+        await Promise.race([inflightP, new Promise((r) => setTimeout(r, 3200))]).catch(() => {});
+        const coalescedHit = await edgeCache.match(segCacheKey);
+        if (coalescedHit) return coalescedHit;
+      }
     } catch {}
   }
 

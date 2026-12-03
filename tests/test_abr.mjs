@@ -156,7 +156,22 @@ test('edge_streams adaptMasterM3u8Variants filters maxHeight, orders lowStart fi
   const fallback = adaptMasterM3u8Variants(sampleMaster, { maxHeight: 240, lowStart: true });
   assert.ok(fallback.body.includes('sid=360'));
 
-  // 4. URL helper cleanly adds/removes params on edge stream URLs and leaves external URLs untouched
+  // 4. Fake ABR aliases (e.g. Diziyou 480p/720p pointing to identical 1080p sid) deduplicate to honest 1080p only
+  const fakeDiziyou = [
+    '#EXTM3U',
+    '#EXT-X-STREAM-INF:BANDWIDTH=700000,RESOLUTION=854x480',
+    '/api/rave/stream?sid=SAME1080&sig=a&ext=.m3u8',
+    '#EXT-X-STREAM-INF:BANDWIDTH=1600000,RESOLUTION=1280x720',
+    '/api/rave/stream?sid=SAME1080&sig=a&ext=.m3u8',
+    '#EXT-X-STREAM-INF:BANDWIDTH=3600000,RESOLUTION=1920x1080',
+    '/api/rave/stream?sid=SAME1080&sig=a&ext=.m3u8',
+  ];
+  const deduped = adaptMasterM3u8Variants(fakeDiziyou, { maxHeight: 0, lowStart: true });
+  assert.deepEqual(deduped.heights, [1080]);
+  assert.equal((deduped.body.match(/#EXT-X-STREAM-INF/g) || []).length, 1);
+  assert.ok(deduped.body.includes('RESOLUTION=1920x1080'));
+
+  // 5. URL helper cleanly adds/removes params on edge stream URLs and leaves external URLs untouched
   assert.equal(
     withEdgeAbrParams('/api/rave/stream?sid=abc&ext=.m3u8', { maxHeight: 480, lowStart: true }),
     '/api/rave/stream?sid=abc&ext=.m3u8&max_h=480&abr_low=1',

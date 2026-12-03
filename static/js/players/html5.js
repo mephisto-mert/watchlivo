@@ -1339,7 +1339,7 @@ export class Html5Adapter {
                   } else {
                     singleLevelStalls += 1;
                   }
-                  if (singleLevelStalls >= 5) {
+                  if (singleLevelStalls >= 3) {
                     singleLevelStalls = 0;
                     this._reportStreamHealth?.(srcUrl, false, { stalled: true });
                     loadCandidateUrl(alts[nativeAltIdx++], doneCb);
