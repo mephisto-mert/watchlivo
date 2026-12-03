@@ -2159,6 +2159,9 @@ button.btn.primary:hover {
   }
 
   /* Profil Modal on Phone: sticky close header, pinned X button & single-line tabs */
+  .popup.wl-vaul-sheet:not(.is-closing) {
+    transform: none !important;
+  }
   .popup.wl-vaul-sheet .popup-head,
   .popup.wl-vaul-sheet .popup-title-pad {
     position: sticky !important;

@@ -281,13 +281,22 @@ export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs =
     onError?.('Tarayıcınız ses kaydını desteklemiyor');
     return null;
   }
-  const cands = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/aac', 'audio/webm;codecs=opus', 'audio/webm', ''];
+  const isIosUa = /iP(hone|ad|od)/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const cands = isIosUa
+    ? ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/aac', 'audio/webm;codecs=opus', 'audio/webm', '']
+    : ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4;codecs=mp4a.40.2', 'audio/mp4', ''];
   const mimeType = cands.find((m) => !m || MediaRecorder.isTypeSupported?.(m)) || '';
   let rec = null;
   try {
     rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
   } catch (_) {
-    rec = new MediaRecorder(stream);
+    try {
+      rec = new MediaRecorder(stream);
+    } catch (recErr) {
+      cleanupStreams();
+      onError?.('Ses kaydedici başlatılamadı');
+      return null;
+    }
   }
   const chunks = [];
   let wantSend = false;

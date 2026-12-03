@@ -4,7 +4,7 @@ import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendR
 import { avatar } from '../profile.js?v=20261202_v255';
 import { api, qs, humanApiError } from '../api.js?v=20261202_v255';
 import { resolveMusicItem } from './selection-kinds.js?v=20261202_v255';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261202_v255';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261202_v267';
 import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v255';
 import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v255';
 
@@ -520,21 +520,42 @@ export function buildChat(ctx) {
       img.src = objUrl;
     });
   };
+  let _pickerWasPlaying = false;
+  let _pickerCancelTimer = null;
+  const finishGalleryPicker = () => {
+    clearTimeout(_pickerCancelTimer);
+    _pickerCancelTimer = null;
+    if (typeof window !== 'undefined') window.__wlGalleryPickerActive = false;
+    const ad = ctx.host?.adapter;
+    if (ad?.hls && ad._hlsStoppedForBg) {
+      ad._hlsStoppedForBg = false;
+      try { ad.hls.startLoad(-1); } catch (_) {}
+    }
+    if (_pickerWasPlaying && ad?.wantPlaying && ad?.video?.paused && !ad.video.ended) {
+      try { ad.tryPlay?.(); } catch (_) {}
+    }
+    _pickerWasPlaying = false;
+  };
   const photoFileInput = h('input', {
     type: 'file',
-    accept: 'image/jpeg,image/png,image/webp,image/gif',
+    accept: 'image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif,image/avif',
     id: 'chat-photo-file-input',
     style: { position: 'fixed', top: '-9999px', left: '-9999px', width: '1px', height: '1px', opacity: '0', pointerEvents: 'none' },
     onchange: async () => {
+      clearTimeout(_pickerCancelTimer);
+      _pickerCancelTimer = null;
       const file = photoFileInput.files?.[0];
       photoFileInput.value = '';
-      try { ctx.host?.adapter?.hls?.startLoad?.(-1); } catch (_) {}
-      if (!file) return;
-      if (file.type && !file.type.startsWith('image/')) {
-        toast('⚠️ Lütfen bir fotoğraf dosyası seçin');
-        return;
-      }
       try {
+        if (!file) return;
+        if (file.type && !file.type.startsWith('image/')) {
+          toast('⚠️ Lütfen bir fotoğraf dosyası seçin');
+          return;
+        }
+        if (file.size > 25 * 1024 * 1024) {
+          toast('⚠️ Fotoğraf 25 MB sınırını aşıyor — lütfen daha küçük bir görsel seçin');
+          return;
+        }
         const dataUrl = await compressGalleryImage(file);
         if (!dataUrl || dataUrl.length > 235000) {
           toast('⚠️ Fotoğraf çok büyük — lütfen daha küçük bir görsel seçin');
@@ -543,6 +564,8 @@ export function buildChat(ctx) {
         actions.sendChat('', { snapshot: dataUrl });
       } catch (_) {
         toast('⚠️ Fotoğraf işlenemedi — farklı bir görsel deneyin');
+      } finally {
+        finishGalleryPicker();
       }
     },
   });
@@ -559,13 +582,25 @@ export function buildChat(ctx) {
       e.stopPropagation();
       closeToolsPopover();
       photoFileInput.value = '';
-      // On Android, pause background HLS segment fetching while native Photo Picker is open to prevent OOM tab kill
-      if (/Android/i.test(navigator.userAgent || '')) {
-        try { ctx.host?.adapter?.hls?.stopLoad?.(); } catch (_) {}
-        const resumeAfterPicker = () => {
-          setTimeout(() => { try { ctx.host?.adapter?.hls?.startLoad?.(-1); } catch (_) {} }, 350);
+      const isTouchOrAndroid = Boolean(/Android|Mobi|SamsungBrowser/i.test(navigator.userAgent || '') || navigator.maxTouchPoints > 0);
+      if (isTouchOrAndroid) {
+        if (typeof window !== 'undefined') window.__wlGalleryPickerActive = true;
+        const ad = ctx.host?.adapter;
+        _pickerWasPlaying = Boolean(ad?.wantPlaying && ad?.video && !ad.video.paused);
+        try { ad?.video?.pause?.(); } catch (_) {}
+        if (ad?.hls) {
+          try {
+            ad.hls.stopLoad?.();
+            ad._hlsStoppedForBg = true;
+          } catch (_) {}
+        }
+        const onPickerReturn = () => {
+          clearTimeout(_pickerCancelTimer);
+          _pickerCancelTimer = setTimeout(() => {
+            if (!photoFileInput.files?.length) finishGalleryPicker();
+          }, 900);
         };
-        window.addEventListener('focus', resumeAfterPicker, { once: true });
+        window.addEventListener('focus', onPickerReturn, { once: true });
       }
       photoFileInput.click();
     },

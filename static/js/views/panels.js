@@ -8,7 +8,7 @@ import {
 import { avatar } from '../profile.js?v=20261202_v255';
 import { clock } from '../sync.js?v=20261202_v255';
 import { fetchRooms, meshThumb, thumbFor, openFriendsManagerModal, openRoomInviteModal } from './lobby.js?v=20261202_v255';
-import { copyInvite, inviteUrl } from './chat.js?v=20261202_v265';
+import { copyInvite, inviteUrl } from './chat.js?v=20261202_v267';
 import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v255';
 import { resolveMedia } from './selection.js?v=20261202_v255';
 import { resolveMusicItem, resolveCatalogItem } from './selection-kinds.js?v=20261202_v255';
@@ -527,7 +527,7 @@ function Friends() {
       waLinkEl,
       tgLinkEl,
       h('button', { type: 'button', class: 'btn invite-social-btn copy-msg', onclick: copyCardMsg }, '📋 Davet Mesajını Kopyala'),
-      navigator.share ? h('button', { type: 'button', class: 'btn invite-social-btn', onclick: () => { const m = computeInviteMeta(); navigator.share({ title: 'Watchlivo Sinema Odası', text: m.inviteText, url: m.shareUrl }).catch(() => {}); } }, '📲 Diğer Uygulamalar') : null),
+      navigator.share ? h('button', { type: 'button', class: 'btn invite-social-btn', onclick: () => { const m = computeInviteMeta(); navigator.share({ title: 'Watchlivo Sinema Odası', text: m.inviteText }).catch((err) => { if (err?.name !== 'AbortError') copyInvite(); }); } }, '📲 Diğer Uygulamalar') : null),
     qrImgEl,
     h('div', { class: 'sel-note', style: { textAlign: 'center' } }, 'Telefon kamerasıyla QR kodu okut ve anında odaya katıl.'));
   return {

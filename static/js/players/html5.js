@@ -395,6 +395,7 @@ export class Html5Adapter {
       const av = this._activeMediaEl();
       const isMobileOrIos = isIosWebKit() || (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''));
       if (document.visibilityState === 'visible') {
+        if (typeof window !== 'undefined' && window.__wlGalleryPickerActive) return;
         if (this._hlsStoppedForBg && this.hls) {
           this._hlsStoppedForBg = false;
           try { this.hls.startLoad(Number.isFinite(v.currentTime) && v.currentTime > 0 ? v.currentTime : -1); } catch (_) {}
@@ -405,6 +406,16 @@ export class Html5Adapter {
           if (av && av.paused && !av.ended) this.tryPlay();
         }
       } else if (document.visibilityState === 'hidden') {
+        const galleryOpen = Boolean(typeof window !== 'undefined' && window.__wlGalleryPickerActive);
+        if (galleryOpen) {
+          if (this.hls) {
+            try {
+              this.hls.stopLoad?.();
+              this._hlsStoppedForBg = true;
+            } catch (_) {}
+          }
+          return;
+        }
         const bgAudioActive = isBgAudioAllowed() && this.wantPlaying && !this.hasEnded && !this._userPausedViaMediaSession;
         if (bgAudioActive) {
           ensureIosPlaybackAudioSession();
@@ -412,7 +423,7 @@ export class Html5Adapter {
             av.play?.().catch(() => {});
           }
           [140, 420].forEach((ms) => setTimeout(() => {
-            if (this._destroyed || this.video !== v || !this.wantPlaying || this.hasEnded || this._userPausedViaMediaSession) return;
+            if (this._destroyed || this.video !== v || !this.wantPlaying || this.hasEnded || this._userPausedViaMediaSession || (typeof window !== 'undefined' && window.__wlGalleryPickerActive)) return;
             const curAv = this._activeMediaEl();
             if (isBgAudioAllowed() && curAv && curAv.paused && !curAv.ended) {
               ensureIosPlaybackAudioSession();
@@ -431,6 +442,7 @@ export class Html5Adapter {
     };
     this._pageHideHandler = () => {
       if (this._destroyed || this.video !== v) return;
+      if (typeof window !== 'undefined' && window.__wlGalleryPickerActive) return;
       if (this.wantPlaying && !this.hasEnded) {
         this.enterAutoPiP?.('pagehide')?.catch?.(() => {});
       }
@@ -678,7 +690,7 @@ export class Html5Adapter {
       if (this.wantPlaying && !this.hasEnded && !v.ended) {
         clearTimeout(this.resumeTimer);
         const isHiddenNonPip = typeof document !== 'undefined' && document.visibilityState === 'hidden' && !this.isPiP() && !this.isMusic && !isBgAudioAllowed();
-        if (isHiddenNonPip || this.autoplayHardBlocked || this._userPausedViaMediaSession) return;
+        if (isHiddenNonPip || this.autoplayHardBlocked || this._userPausedViaMediaSession || (typeof window !== 'undefined' && window.__wlGalleryPickerActive)) return;
         const nowMs = Date.now();
         if (nowMs - (this._lastAutoResumeWindowAt || 0) > 4500) {
           this._autoResumeCount = 0;
