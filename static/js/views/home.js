@@ -8,7 +8,7 @@ import {
 } from '../store.js?v=20261202_v255';
 import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v255';
 import { api } from '../api.js?v=20261202_v255';
-import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v266';
+import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v277';
 import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v255';
 import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261202_v255';
 import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261202_v255';
@@ -120,8 +120,39 @@ export function openCreateRoomModal(media = null, defaults = {}) {
     return b;
   }));
 
+  const resolvePromise = defaults?.resolvePromise || cleanMedia?._resolvePromise || null;
+  let resolvedMedia = resolvePromise ? null : cleanMedia;
+  let resolveFailed = false;
+  const statusEl = resolvePromise
+    ? h('div', { style: { fontSize: '.78rem', color: '#94a3b8', display: 'flex', alignItems: 'center', gap: '6px' } }, '⏳ Yayın kaynağı arka planda hazırlanıyor...')
+    : null;
+  if (resolvePromise) {
+    Promise.resolve(resolvePromise).then((resM) => {
+      if (resM && (resM.url || resM.videoId || resM.embedUrl)) {
+        resolvedMedia = resM;
+        if (statusEl) {
+          statusEl.style.color = '#34d399';
+          statusEl.textContent = '✓ Yayın kaynağı hazır — anında açılacak';
+        }
+      } else {
+        resolveFailed = true;
+        if (statusEl) {
+          statusEl.style.color = '#f87171';
+          statusEl.textContent = '⚠️ Bu içerik için şu an aktif kaynak bulunamadı';
+        }
+      }
+    }).catch(() => {
+      resolveFailed = true;
+      if (statusEl) {
+        statusEl.style.color = '#f87171';
+        statusEl.textContent = '⚠️ Kaynak bağlantısı zaman aşımına uğradı';
+      }
+    });
+  }
+
   const content = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
     cleanMedia?.title ? h('div', { class: 'dim', style: { fontSize: '.82rem' } }, `Seçilen içerik: ${cleanMedia.title}`) : null,
+    statusEl,
     h('label', { for: 'wl-create-room-name', style: { fontSize: '.8rem', fontWeight: '700' } }, 'Oda Adı'),
     nameInp,
     h('label', { style: { fontSize: '.8rem', fontWeight: '700' } }, 'Oda Gizliliği'),
@@ -148,8 +179,25 @@ export function openCreateRoomModal(media = null, defaults = {}) {
           const customName = Boolean(defaults?.customName || (typedName && typedName !== defaultName));
           const password = pwdInp.value.trim().slice(0, 64);
           try {
-            await createRoomWithMedia(cleanMedia, {
+            let finalMedia = resolvedMedia;
+            if (resolvePromise && !finalMedia) {
+              if (statusEl) {
+                statusEl.style.color = '#38bdf8';
+                statusEl.textContent = '⏳ Yayın kaynağı bekleniyor, oda hemen açılacak...';
+              }
+              finalMedia = await Promise.race([
+                Promise.resolve(resolvePromise),
+                new Promise((resolve) => setTimeout(() => resolve(null), 14000)),
+              ]);
+            }
+            if (resolvePromise && (!finalMedia || (!finalMedia.url && !finalMedia.videoId && !finalMedia.embedUrl))) {
+              throw new Error(resolveFailed ? 'Bu içerik için aktif yayın kaynağı bulunamadı.' : 'Yayın kaynağı yanıt vermedi, lütfen tekrar deneyin.');
+            }
+            const cleanFinal = finalMedia ? { ...finalMedia } : cleanMedia;
+            if (cleanFinal && '_resolvePromise' in cleanFinal) delete cleanFinal._resolvePromise;
+            await createRoomWithMedia(cleanFinal, {
               ...defaults,
+              resolvePromise: null,
               name: finalName,
               rawName: finalName,
               customName,
@@ -172,16 +220,20 @@ export function openCreateRoomModal(media = null, defaults = {}) {
 
 export async function createRoomWithMedia(media, roomOpts = {}) {
   const self = state.self || { id: 'guest_user', name: 'İzleyici', isGuest: true };
+  const resolvePromise = roomOpts?.resolvePromise || media?._resolvePromise || null;
   const resumePos = Number.isFinite(Number(media?.currentTime)) && Number(media.currentTime) > 5 ? Math.floor(Number(media.currentTime)) : 0;
   const cleanMedia = media ? { ...media, currentTime: resumePos } : media;
+  if (cleanMedia && '_resolvePromise' in cleanMedia) delete cleanMedia._resolvePromise;
   if (cleanMedia && document.body.classList.contains('mesh-minimized') && state.mesh?.id && !state.mesh.curated && window.vortexActions?.pickMedia) {
+    const readyMedia = resolvePromise ? (await Promise.resolve(resolvePromise)) : cleanMedia;
+    if (!readyMedia) return;
     document.body.classList.remove('mesh-minimized');
     window.vortexNavigate(`/mesh/${encodeURIComponent(state.mesh.id)}`);
-    window.vortexActions.pickMedia(cleanMedia);
+    window.vortexActions.pickMedia(readyMedia);
     return;
   }
   if (!roomOpts?.confirmed && !roomOpts?.privacy) {
-    openCreateRoomModal(cleanMedia, roomOpts);
+    openCreateRoomModal(cleanMedia, { ...roomOpts, resolvePromise });
     return;
   }
   let cid = '';

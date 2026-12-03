@@ -1300,10 +1300,15 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
               if (cardEl.classList.contains('busy')) return;
               if (!checkProviderAuthGate(epItem, prov)) return;
               cardEl.classList.add('busy');
-              toast(isMovie
-                ? `🎬 ${epItem.title} odada hazırlanıyor...`
-                : `🆕 ${epItem.title} · ${sNum}. Sezon ${eNum}. Bölüm odada hazırlanıyor...`);
               try {
+                if (!compact && isMovie) {
+                  const resolveP = resolveCatalogItem(epItem, prov, 1, 1, epItem.episodeTitle || '', { silentErrors: false });
+                  await pickSafe({ ...epItem, provider: prov?.id || epItem.provider || 'cinema', mediaType: 'movie', _resolvePromise: resolveP });
+                  return;
+                }
+                toast(isMovie
+                  ? `🎬 ${epItem.title} odada hazırlanıyor...`
+                  : `🆕 ${epItem.title} · ${sNum}. Sezon ${eNum}. Bölüm odada hazırlanıyor...`);
                 const resolved = await resolveCatalogItem(epItem, prov, isMovie ? 1 : sNum, isMovie ? 1 : eNum, epItem.episodeTitle || '', { silentErrors: !isMovie });
                 if (resolved) {
                   await pickSafe(resolved);
@@ -1437,6 +1442,11 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
                 }
                 const btnEl = e.currentTarget;
                 if (btnEl.disabled) return;
+                if (!compact) {
+                  const resolveP = resolveCatalogItem(item, prov, 1, 1);
+                  await pickSafe({ ...item, provider: prov?.id || item.provider || 'cinema', mediaType: 'movie', _resolvePromise: resolveP });
+                  return;
+                }
                 btnEl.disabled = true;
                 btnEl.textContent = '⏳ Açılıyor...';
                 toast(`🎬 ${item.title} odası hazırlanıyor...`);
@@ -1486,6 +1496,11 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
                   return;
                 }
                 const btn = e.currentTarget;
+                if (!compact) {
+                  const resolveP = resolveCatalogItem(activeHero, heroProv, 1, 1);
+                  await pickSafe({ ...activeHero, provider: heroProv?.id || activeHero.provider || 'cinema', mediaType: 'movie', _resolvePromise: resolveP });
+                  return;
+                }
                 btn.disabled = true;
                 toast(`🎬 ${activeHero.title} odası hazırlanıyor...`);
                 try {
@@ -1690,6 +1705,11 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
       if (!checkProviderAuthGate(t, defProv)) return;
       if (isTv && box) {
         renderSeriesPicker(t, defProv, box, () => runSuperSearch(superQuery, box), pickSafe, resolveCatalogItem);
+        return;
+      }
+      if (!compact) {
+        const resolveP = resolveCatalogItem(t, defProv, 1, 1);
+        await pickSafe({ ...t, provider: defProv?.id || t.provider || 'cinema', mediaType: 'movie', _resolvePromise: resolveP });
         return;
       }
       if (card.querySelector('.loading')) return;

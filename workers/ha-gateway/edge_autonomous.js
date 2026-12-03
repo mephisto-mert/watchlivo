@@ -619,7 +619,7 @@ async function getBootstrap(env) {
     } catch {}
   }
   _curatedMap = new Map(DEFAULT_CURATED_LIVE_ROOMS.map((rm) => [rm.id, rm]));
-  return { version: "20261202_v276", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
+  return { version: "20261202_v277", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
 }
 
 function makeNonce() {
@@ -3159,7 +3159,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
 
   // 4. Health & Diagnostics
   if (safePath === "/health" || safePath === "/api/health" || safePath === "/api/rave/server-health") {
-    const resp = edgeJson({ ok: true, version: "20261202_v276", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
+    const resp = edgeJson({ ok: true, version: "20261202_v277", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
     return request.method === "HEAD" ? new Response(null, { status: 200, headers: resp.headers }) : resp;
   }
 
@@ -3806,7 +3806,37 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     if (reqTid && (blockedSet.has(reqTid) || blockedSet.has(`${reqMt}:${reqTid}`))) {
       return edgeJson({ ok: false, error: "Bu içerik kaldırma talebi nedeniyle erişime kapatıldı." }, 404);
     }
-    return await handleEdgeResolveCatalog(url, env, edgeJson);
+    const bypassResCache = url.searchParams.get("refresh") === "1";
+    const resEdgeCache = (!bypassResCache && typeof caches !== "undefined" && caches?.default) ? caches.default : null;
+    const resCacheId = reqTid || rawReqId || (url.searchParams.get("title") || "").trim().toLowerCase().slice(0, 64);
+    const resCacheS = Number(url.searchParams.get("season") || url.searchParams.get("s") || 1) || 1;
+    const resCacheE = Number(url.searchParams.get("episode") || url.searchParams.get("e") || 1) || 1;
+    const resCacheAud = (url.searchParams.get("aud") || "").trim().toLowerCase();
+    const resCacheOrigin = (url.hostname === "watchlivo.online" || url.hostname === "www.watchlivo.online") ? "https://watchlivo.online" : `${url.protocol}//${url.host}`;
+    const resCacheKey = (resEdgeCache && resCacheId)
+      ? new Request(`${resCacheOrigin}/__wl_edge_cache__/v277/res?mt=${reqMt}&id=${encodeURIComponent(resCacheId)}&s=${resCacheS}&e=${resCacheE}&a=${encodeURIComponent(resCacheAud)}`, { method: "GET" })
+      : null;
+    if (resCacheKey) {
+      try {
+        const hitResp = await resEdgeCache.match(resCacheKey);
+        if (hitResp) return hitResp;
+      } catch {}
+    }
+    const resOut = await handleEdgeResolveCatalog(url, env, edgeJson);
+    if (resCacheKey && resOut && resOut.status === 200) {
+      try {
+        const cloned = resOut.clone();
+        const txt = await cloned.text();
+        if (txt && txt.includes('"url"') && txt.includes('/api/rave/')) {
+          const h = new Headers(resOut.headers);
+          h.set("Cache-Control", "public, max-age=300");
+          h.set("X-Watchlivo-Res-Cache", "HIT");
+          const putP = resEdgeCache.put(resCacheKey, new Response(txt, { status: 200, headers: h })).catch(() => {});
+          if (ctx?.waitUntil) ctx.waitUntil(putP);
+        }
+      } catch {}
+    }
+    return resOut;
   }
   if (safePath === "/api/rave/stream" || safePath === "/api/rave/stream_manifest" || safePath === "/api/rave/stream-manifest" || safePath === "/api/rave/hls-proxy") {
     return await handleEdgeHlsManifest(url, env, ctx);

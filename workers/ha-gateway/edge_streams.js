@@ -1952,7 +1952,7 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
     }
     const rawCl = up.headers.get("Content-Length");
     const clBytes = rawCl !== null ? Number(rawCl) : NaN;
-    const sizeOkForEdgeCache = Number.isFinite(clBytes) ? (clBytes > 0 && clBytes <= 8 * 1024 * 1024) : isHlsMediaSeg;
+    const sizeOkForEdgeCache = Number.isFinite(clBytes) ? (clBytes > 0 && clBytes <= 20 * 1024 * 1024) : isHlsMediaSeg;
     if (segCacheKey && up.status === 200 && outBody && sizeOkForEdgeCache && typeof outBody.tee === "function") {
       const [bodyClient, bodyCache] = outBody.tee();
       const cacheHdrs = new Headers(outHdrs);
