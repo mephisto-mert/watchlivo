@@ -3406,9 +3406,10 @@ export function buildControls(frame, ctx) {
       while (danmakuLayer.childElementCount >= 20) {
         danmakuLayer.firstElementChild?.remove();
       }
+      const maxTopSpan = inFs ? 52 : 24;
       const item = h('div', {
         class: 'danmaku-item',
-        style: { top: `${8 + Math.floor(Math.random() * 58)}%`, color: '#ffffff' },
+        style: { top: `${12 + Math.floor(Math.random() * maxTopSpan)}%`, color: '#ffffff', pointerEvents: 'none' },
       }, `${msg.user ? msg.user + ': ' : ''}${msg.text}`);
       danmakuLayer.append(item);
       setTimeout(() => item.remove(), 12000);

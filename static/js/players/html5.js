@@ -943,7 +943,12 @@ export class Html5Adapter {
       v._wlInitSeekBound = false;
     };
     const enforceInitialSeek = () => {
-      if (this.video !== v || !(this.initialSeekPending >= 0.5) || Date.now() - (this.loadedAtMs || 0) > 28000) {
+      if (this.video !== v || !(this.initialSeekPending >= 0.5)) {
+        clearInitSeekListeners();
+        return;
+      }
+      // Never expire pending seek while paused (user may refresh while paused, chat for 2 min, then press Play)
+      if (!v.paused && Date.now() - (this.loadedAtMs || 0) > 28000) {
         clearInitSeekListeners();
         return;
       }
@@ -951,8 +956,8 @@ export class Html5Adapter {
       if (this.useNativeHls && v.seekable && v.seekable.length === 0) return;
       const targetPos = this.initialSeekPending;
       const curT = Number(v.currentTime || 0);
-      // Only clear once media actually has decoded frames (readyState >= 2) at the target position
-      if (v.readyState >= 2 && curT >= targetPos - 2.0) {
+      // Only clear once media actually has decoded frames (readyState >= 2) near the target position
+      if (v.readyState >= 2 && Math.abs(curT - targetPos) <= 2.5) {
         clearInitSeekListeners();
         return;
       }
@@ -1957,6 +1962,11 @@ export class Html5Adapter {
     if (this.hasEnded || av?.ended) return;
     if (typeof navigator !== 'undefined' && navigator.userActivation?.isActive) this.autoplayHardBlocked = false;
     this.wantPlaying = true;
+    if (this.initialSeekPending >= 0.5) {
+      this.loadedAtMs = Date.now();
+      this._bindInitSeekIfNeeded?.();
+      this._enforceInitialSeekFn?.();
+    }
     if (av && av === this.iosPipVideo) { av.play()?.catch?.(() => {}); return; }
     this.tryPlay();
   }
@@ -2129,7 +2139,8 @@ export class Html5Adapter {
     this.lastSeekAt = Date.now();
     this.subs?.stopDubAudio?.();
     if (v) {
-      if (v.readyState < 1) {
+      const notSeekableYet = Boolean(v.readyState < 1 || (this.useNativeHls && v.seekable && v.seekable.length === 0));
+      if (notSeekableYet) {
         this.initialSeekPending = target;
         this.loadedAtMs = Date.now();
         this._bindInitSeekIfNeeded?.();
@@ -2139,6 +2150,7 @@ export class Html5Adapter {
             this.hls.startLoad?.(target >= 0.5 ? target : -1);
           } catch (_) {}
         }
+        try { if (v.readyState >= 1) v.currentTime = target; } catch (_) {}
         if (!this._pendingMetaSeekBound) {
           this._pendingMetaSeekBound = true;
           v.addEventListener('loadedmetadata', () => {
@@ -2149,7 +2161,20 @@ export class Html5Adapter {
           }, { once: true });
         }
       } else {
-        this.initialSeekPending = 0;
+        // Keep initialSeekPending armed until browser actually lands on target (prevents iOS/HLS snap-back to 0:00)
+        if (target >= 0.5) {
+          this.initialSeekPending = target;
+          this.loadedAtMs = Date.now();
+          this._bindInitSeekIfNeeded?.();
+        } else {
+          this.initialSeekPending = 0;
+        }
+        if (this.hls && target >= 0.5 && !this.isBuffered(target)) {
+          try {
+            if (this.hls.config) this.hls.config.startPosition = target;
+            this.hls.startLoad?.(target);
+          } catch (_) {}
+        }
         try { v.currentTime = target; } catch (e) { /* ignore */ }
       }
     }

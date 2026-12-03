@@ -1263,6 +1263,10 @@ button.btn.primary:hover {
    ========================================================================== */
 
 /* Unified Cinema Scrubber (Neutral Track + Cinema-Red Progress + Hover Knob) */
+#mesh-root .timeline,
+#mesh-root #ctl-timeline {
+  touch-action: none !important;
+}
 #mesh-root .timeline .track {
   background: rgba(255, 255, 255, 0.22) !important;
   height: 4px !important;
