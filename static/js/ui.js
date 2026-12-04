@@ -1,5 +1,5 @@
 // VORTEX UI core: element helper, icons, popups (Rave PopUp parity), toasts, and Dark Theme/Schema studio.
-import { state, setUiPref, transitionTheme, THEME_SCHEMAS } from './store.js?v=20261202_v281';
+import { state, setUiPref, transitionTheme, THEME_SCHEMAS } from './store.js?v=20261202_v282';
 
 const SVG = (d, extra = '') => `<svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" ${extra}>${d}</svg>`;
 
@@ -489,7 +489,7 @@ export function proxyPosterUrl(rawUrl, meta = null) {
   }
   if (/^(?:data:|blob:|\/api\/|\/static\/)/i.test(raw)) return raw;
   const norm = raw.startsWith('//') ? `https:${raw}` : raw;
-  if (/^https?:\/\/(?:[^/]+\.)?tmdb\.org\//i.test(norm)) {
+  if (/^https?:\/\/(?:[^/]+\.)?(?:tmdb\.org|fullhdfilmizlesene\.[^/]+|hdfilmcehennemi\.[^/]+|diziyou\.[^/]+|dizipal[^/]*|filmmodu[^/]*|jetfilmizle[^/]*|yabancidizi[^/]*|sezonlukdizi[^/]*|dizilla[^/]*|dizigom[^/]*|cdnimg[^/]*|rapidvid[^/]*|rapidrame[^/]*|hdfilmizle[^/]*|webteizle[^/]*|sinemalar\.[^/]+|beyazperde\.[^/]+)\//i.test(norm)) {
     const p = new URLSearchParams({ url: norm });
     if (tid) p.set('tid', tid);
     if (t) p.set('t', t);

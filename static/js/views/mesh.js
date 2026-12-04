@@ -1,17 +1,17 @@
 // Mesh controller: connection, server messages, playback actions, play-mode rules (Rave Mesh parity).
-import { h, popup, toast, setBackground } from '../ui.js?v=20261202_v255';
+import { h, popup, toast, setBackground } from '../ui.js?v=20261202_v282';
 import { api } from '../api.js?v=20261202_v255';
-import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261202_v281';
-import { resolveMusicItem } from './selection-kinds.js?v=20261202_v255';
+import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261202_v282';
+import { resolveMusicItem } from './selection-kinds.js?v=20261202_v282';
 import { MeshConnection } from '../realtime.js?v=20261202_v255';
-import { PlayerHost, mediaKey } from '../players/host.js?v=20261202_v281';
+import { PlayerHost, mediaKey } from '../players/host.js?v=20261202_v282';
 import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261202_v255';
-import { buildLayout } from './mesh-layout.js?v=20261202_v281';
+import { buildLayout } from './mesh-layout.js?v=20261202_v282';
 import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261202_v255';
-import { Voice } from '../voice.js?v=20261202_v281';
-import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261202_v281';
+import { Voice } from '../voice.js?v=20261202_v282';
+import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261202_v282';
 import { ensureHlsJs } from '../players/hls-loader.js?v=20261202_v255';
-import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261202_v281';
+import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261202_v282';
 
 let ctx = null;
 
@@ -1435,10 +1435,21 @@ const actions = {
   votePoll(pollId, optionIndex) {
     if (!ctx || !ctx.conn || !pollId || typeof optionIndex !== 'number') return;
     const room = state.mesh;
-    const myName = state.self?.name || 'Misafir';
-    const myBase = String(myName).split('#')[0].trim() || 'Misafir';
-    const myVoteKey = `${myBase}#${String(state.clientId || '').slice(-4)}`;
-    const isMyVote = (u) => u === myVoteKey || u === myBase || u === myName || (!state.clientId && String(u).startsWith(`${myBase}#`));
+    const mePart = (room?.participants || []).find((p) => p && p.id && p.id === state.clientId);
+    const myName = String(mePart?.name || state.self?.name || 'Misafir').trim();
+    const myBase = myName.split('#')[0].trim() || 'Misafir';
+    const selfBase = String(state.self?.name || 'Misafir').split('#')[0].trim() || 'Misafir';
+    const myCid = String(state.clientId || ctx?.conn?.clientId || '').trim();
+    const myCidTail = myCid ? myCid.slice(-4) : '';
+    const myVoteKey = myCidTail ? `${myBase}#${myCidTail}` : myBase;
+    const isMyVote = (u) => {
+      const s = String(u || '').trim();
+      if (!s) return false;
+      if (s === myVoteKey || s === myCid) return true;
+      if (myCidTail && s.endsWith(`#${myCidTail}`)) return true;
+      if (!s.includes('#') && (s === myBase || s === selfBase || s === myName)) return true;
+      return !myCidTail && (s.startsWith(`${myBase}#`) || s.startsWith(`${selfBase}#`));
+    };
     if (room && Array.isArray(room.polls)) {
       const nextPolls = room.polls.map((p) => {
         if (!p || p.id !== pollId) return p;

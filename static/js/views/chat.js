@@ -1,12 +1,12 @@
 // Chat panel (Rave Chat/Message/ChatBar + onboarding chat cards: invite, quick search, select privacy).
-import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261202_v255';
-import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261202_v281';
-import { avatar } from '../profile.js?v=20261202_v281';
+import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261202_v282';
+import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261202_v282';
+import { avatar } from '../profile.js?v=20261202_v282';
 import { api, qs, humanApiError } from '../api.js?v=20261202_v255';
-import { resolveMusicItem } from './selection-kinds.js?v=20261202_v255';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261202_v281';
-import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v281';
-import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v281';
+import { resolveMusicItem } from './selection-kinds.js?v=20261202_v282';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261202_v282';
+import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v282';
+import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v282';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
 const SOUNDBOARD = [
@@ -82,7 +82,8 @@ function wireGlobalSfxUnlock() {
   if (_sfxUnlockWired || typeof window === 'undefined') return;
   _sfxUnlockWired = true;
   const onGesture = () => {
-    if (_sfxAudioCtx && _sfxAudioCtx.state === 'running' && _sfxSilentPrimed) return;
+    if (!_sfxAudioCtx) return;
+    if (_sfxAudioCtx.state === 'running' && _sfxSilentPrimed) return;
     unlockSfxAudio();
   };
   window.addEventListener('touchend', onGesture, { capture: true, passive: true });
@@ -1565,11 +1566,27 @@ export function buildChat(ctx) {
       }
       return;
     }
-    const myName = state.self?.name || '';
-    const myBase = myName.split('#')[0];
-    const myCidTail = state.clientId ? String(state.clientId).slice(-4) : '';
-    const myVoteTag = myCidTail ? `${myBase}#${myCidTail}` : '';
-    const sig = `${myVoteTag || myName}|${poll.question}|${(poll.options || []).map((o) => `${o.text}:${(o.votes || []).join(',')}`).join(';')}`;
+    const mePart = (state.mesh?.participants || []).find((p) => p && p.id && p.id === state.clientId);
+    const myName = String(mePart?.name || state.self?.name || 'Misafir').trim();
+    const myBase = myName.split('#')[0].trim() || 'Misafir';
+    const selfBase = String(state.self?.name || 'Misafir').split('#')[0].trim() || 'Misafir';
+    const myCid = String(state.clientId || '').trim();
+    const myCidTail = myCid ? myCid.slice(-4) : '';
+    const myVoteTags = new Set([
+      myCidTail ? `${myBase}#${myCidTail}` : '',
+      myCidTail ? `${selfBase}#${myCidTail}` : '',
+      myCidTail ? `Misafir#${myCidTail}` : '',
+      myCid,
+    ].filter(Boolean));
+    const isMyVote = (u) => {
+      const s = String(u || '').trim();
+      if (!s) return false;
+      if (myVoteTags.has(s)) return true;
+      if (myCidTail && s.endsWith(`#${myCidTail}`)) return true;
+      if (!s.includes('#') && (s === myName || s === myBase || s === selfBase)) return true;
+      return false;
+    };
+    const sig = `${myCid}|${myBase}|${selfBase}|${poll.question}|${(poll.options || []).map((o) => `${o.text}:${(o.votes || []).join(',')}`).join(';')}`;
     if (wrap.dataset.pollSig === sig) return;
     wrap.dataset.pollSig = sig;
     const total = (poll.options || []).reduce((acc, o) => acc + (o.votes?.length || 0), 0);
@@ -1578,7 +1595,7 @@ export function buildChat(ctx) {
       h('div', { class: 'chat-poll-opts' }, ...(poll.options || []).map((opt, idx) => {
         const count = (opt.votes || []).length;
         const pct = total > 0 ? Math.round((count / total) * 100) : 0;
-        const voted = (opt.votes || []).some((u) => (myVoteTag ? (u === myVoteTag || (!String(u).includes('#') && u === myName)) : u === myName));
+        const voted = (opt.votes || []).some(isMyVote);
         return h('button', {
           type: 'button',
           class: `chat-poll-opt ${voted ? 'voted' : ''}`,

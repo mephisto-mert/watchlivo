@@ -1,16 +1,16 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v255';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v282';
 import { api, qs as buildQs } from '../api.js?v=20261202_v255';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v281';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v281';
-import { getProvider } from '../providers.js?v=20261202_v281';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v282';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v282';
+import { getProvider } from '../providers.js?v=20261202_v282';
 import { expectedPosition } from '../sync.js?v=20261202_v255';
 import { thumbFor } from './lobby.js?v=20261202_v255';
 import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v255';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v255';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v282';
 import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v255';
-import { avatar } from '../profile.js?v=20261202_v281';
-import { unlockSfxAudio } from './chat.js?v=20261202_v281';
+import { avatar } from '../profile.js?v=20261202_v282';
+import { unlockSfxAudio } from './chat.js?v=20261202_v282';
 
 const VIDEO_FILTERS = {
   normal: { label: '🎬 Standart (Orijinal)', css: 'none' },
@@ -3431,7 +3431,7 @@ export function buildControls(frame, ctx) {
       const fh = Math.max(100, frame.clientHeight || 200);
       const topOffsetsPx = inFs
         ? [16, 48, 80, 112, 144]
-        : (fh < 148 ? [8, 36] : [10, 40, 70]);
+        : (fh < 148 ? [6, 33, 60] : [10, 40, 70]);
       const nextLaneIdx = (Number(danmakuLayer.dataset.laneIdx || 0) + 1) % topOffsetsPx.length;
       danmakuLayer.dataset.laneIdx = String(nextLaneIdx);
       const item = h('div', {

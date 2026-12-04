@@ -1,16 +1,16 @@
 // Provider selection views by kind (Rave YouTubeSelection / WebSelection / Catalog / upload).
-import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v255';
+import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v282';
 import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261202_v255';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v281';
-import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261202_v281';
+import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v282';
+import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261202_v282';
 import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261202_v255';
-import { profileSetup } from '../profile.js?v=20261202_v281';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v281';
+import { profileSetup } from '../profile.js?v=20261202_v282';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v282';
 import {
   getFavorites, isFavoriteMedia, toggleFavoriteMedia, getMusicHistory, saveMusicHistory, clearMusicHistory,
   getWatchHistory, clearWatchHistory, saveWatchProgress, findSavedProgress,
   getYtPrefs, recordYtSearchQuery, fetchPersonalizedYtFeed, subscribe, state,
-} from '../store.js?v=20261202_v281';
+} from '../store.js?v=20261202_v282';
 
 const _resolveMemCache = new Map();
 const _resolveInflight = new Map();
@@ -868,7 +868,7 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
         e.stopPropagation();
         await activateCard();
       },
-    }, isYt ? '▶️ YouTube\'da İzle' : (isTv ? '📺 Sezon & Bölüm Seç' : '▶ Tam Filmi İzle'));
+    }, isYt ? '▶️ YouTube\'da İzle' : (isTv ? '📺 Bölümleri Seç' : '▶ Tam Filmi İzle'));
 
     const card = h('div', {
       class: 'poster catalog-card',

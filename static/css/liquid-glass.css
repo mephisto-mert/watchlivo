@@ -2707,6 +2707,29 @@ button.btn.primary:hover {
   .wl-cinema-hero {
     overflow: clip !important;
   }
+  .wl-cinema-hero-bg,
+  .wl-cinema-hero:hover .wl-cinema-hero-bg {
+    transform: none !important;
+  }
+  /* Mobile Footer & Cookie Banner touch targets (>= 32px) */
+  .wl-footer .wl-footer-link-btn,
+  .wl-footer .wl-footer-bottom-links a,
+  .wl-footer .wl-footer-stats-link,
+  .wl-footer .wl-footer-mail-link,
+  .wl-footer .wl-footer-copy-btn {
+    min-height: 32px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+  }
+  .wl-footer .wl-footer-links {
+    gap: 2px !important;
+  }
+  .wl-cookie-banner .wl-cookie-link {
+    min-height: 32px !important;
+    padding: 4px 2px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+  }
   /* Landscape phone Home header & hero containment (zero horizontal overflow) */
   #nav-account-btn {
     max-width: 170px !important;
@@ -2739,5 +2762,9 @@ button.btn.primary:hover {
     font-size: 0.76rem !important;
     min-height: 38px !important;
     padding: 6px 8px !important;
+  }
+  .poster.catalog-card .poster-cta {
+    font-size: 0.59rem !important;
+    padding: 0 3px !important;
   }
 }

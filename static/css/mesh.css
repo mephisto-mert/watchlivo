@@ -5262,6 +5262,34 @@ body.kb-open.kb-portrait:not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hi
 body.kb-open.kb-portrait:not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hidden) .ctl-bottom {
   display: none !important;
 }
+body.kb-open.kb-portrait:not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hidden) .stage-empty:not(:has(.spinner)) {
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  justify-content: center !important;
+  align-items: center !important;
+  gap: 8px !important;
+  padding: 6px 12px !important;
+  overflow: hidden !important;
+}
+body.kb-open.kb-portrait:not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hidden) .stage-empty:not(:has(.spinner)) p {
+  display: none !important;
+}
+body.kb-open.kb-portrait:not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hidden) .stage-empty:not(:has(.spinner)) h2 {
+  font-size: 0.78rem !important;
+  line-height: 1.2 !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  min-width: 0 !important;
+}
+body.kb-open.kb-portrait:not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hidden) .stage-empty:not(:has(.spinner)) .btn {
+  min-height: 32px !important;
+  height: 32px !important;
+  padding: 0 11px !important;
+  font-size: 0.74rem !important;
+  flex-shrink: 0 !important;
+  white-space: nowrap !important;
+}
 
 /* 6. Native Android APK OS Picture-in-Picture Edge-to-Edge Floating Window Mode */
 html.is-android-pip #mesh-root > .navbar,
@@ -6692,7 +6720,31 @@ body.kb-open #mesh-root .panel-right {
     padding: 6px 11px !important;
     font-size: 0.78rem !important;
   }
-  /* Settings menu scroll, slider reset & close button touch targets */
+  /* Settings menu scroll, slider reset, subtitle pills & message actions touch targets */
+  #mesh-root .msg-actions {
+    top: -22px !important;
+    padding: 3px 6px !important;
+    gap: 3px !important;
+  }
+  #mesh-root .msg-actions .msg-act-emoji,
+  #mesh-root .msg-actions .msg-act-reply,
+  #mesh-root .msg-actions .msg-act-btn,
+  #mesh-root .msg-actions button {
+    min-width: 32px !important;
+    min-height: 32px !important;
+    height: 32px !important;
+  }
+  .ctl-menu .ctl-pref-pill,
+  .ctl-menu .sub-pill-btn,
+  .ctl-menu .ctl-menu-subbtn,
+  .ctl-menu .ctl-menu-back {
+    min-height: 34px !important;
+    min-width: 34px !important;
+    padding: 5px 8px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+  }
   .ctl-menu .ctl-slider-reset,
   .ctl-menu .ctl-menu-close {
     min-height: 34px !important;
