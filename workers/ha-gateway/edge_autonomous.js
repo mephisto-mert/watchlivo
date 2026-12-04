@@ -619,7 +619,7 @@ async function getBootstrap(env) {
     } catch {}
   }
   _curatedMap = new Map(DEFAULT_CURATED_LIVE_ROOMS.map((rm) => [rm.id, rm]));
-  return { version: "20261202_v288", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
+  return { version: "20261202_v289", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
 }
 
 function makeNonce() {
@@ -3159,7 +3159,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
 
   // 4. Health & Diagnostics
   if (safePath === "/health" || safePath === "/api/health" || safePath === "/api/rave/server-health") {
-    const resp = edgeJson({ ok: true, version: "20261202_v288", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
+    const resp = edgeJson({ ok: true, version: "20261202_v289", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
     return request.method === "HEAD" ? new Response(null, { status: 200, headers: resp.headers }) : resp;
   }
 
@@ -3814,7 +3814,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     const resCacheAud = (url.searchParams.get("aud") || "").trim().toLowerCase();
     const resCacheOrigin = (url.hostname === "watchlivo.online" || url.hostname === "www.watchlivo.online") ? "https://watchlivo.online" : `${url.protocol}//${url.host}`;
     const resCacheKey = (resEdgeCache && resCacheId)
-      ? new Request(`${resCacheOrigin}/__wl_edge_cache__/v288/res?mt=${reqMt}&id=${encodeURIComponent(resCacheId)}&s=${resCacheS}&e=${resCacheE}&a=${encodeURIComponent(resCacheAud)}`, { method: "GET" })
+      ? new Request(`${resCacheOrigin}/__wl_edge_cache__/v289/res?mt=${reqMt}&id=${encodeURIComponent(resCacheId)}&s=${resCacheS}&e=${resCacheE}&a=${encodeURIComponent(resCacheAud)}`, { method: "GET" })
       : null;
     if (resCacheKey) {
       try {
@@ -3828,8 +3828,9 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
         const cloned = resOut.clone();
         const txt = await cloned.text();
         if (txt && txt.includes('"url"') && txt.includes('/api/rave/')) {
+          const hasTrDub = txt.includes('"tr-dub"') || txt.includes('"tr-orig"');
           const h = new Headers(resOut.headers);
-          h.set("Cache-Control", "public, max-age=300");
+          h.set("Cache-Control", hasTrDub ? "public, max-age=300" : "public, max-age=20");
           h.set("X-Watchlivo-Res-Cache", "HIT");
           const putP = resEdgeCache.put(resCacheKey, new Response(txt, { status: 200, headers: h })).catch(() => {});
           if (ctx?.waitUntil) ctx.waitUntil(putP);

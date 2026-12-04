@@ -1620,9 +1620,11 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
   let up, finalBase;
   try {
     ({ resp: up, finalUrl: finalBase } = await fetchPublicWithRedirects(target, hdrs, 4, 14000));
-    if (up.status === 400 && /okcdn\.ru/i.test(target)) {
+    const isOkcdnRetry = (up.status === 400 || up.status === 403 || (up.status >= 500 && up.status <= 504)) && /okcdn\.ru/i.test(target);
+    const isSprintRetry = (up.status === 404 || (up.status >= 500 && up.status <= 504)) && /sprintcdn|r66nv9ed|owphbf24|filemoon|byse/i.test(target);
+    if (isOkcdnRetry || isSprintRetry) {
       up.body?.cancel?.();
-      await new Promise((r) => setTimeout(r, 120));
+      await new Promise((r) => setTimeout(r, 150));
       ({ resp: up, finalUrl: finalBase } = await fetchPublicWithRedirects(target, hdrs, 4, 14000));
     }
   } catch (err) {
