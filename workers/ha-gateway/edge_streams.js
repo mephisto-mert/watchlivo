@@ -40,7 +40,7 @@ function b64UrlDecode(sid) {
 }
 
 export function inferStreamReferer(u) {
-  if (!u || u.includes("hakunaymatata.com") || u.includes("twimg.com")) return "";
+  if (!u || u.includes("hakunaymatata.com") || u.includes("twimg.com") || u.includes("okcdn.ru")) return "";
   if (u.includes("diziyou.love")) return "https://www.diziyou.love/";
   if (u.includes("ksdpictures.")) return "https://ksdpictures.site/";
   if (u.includes("filmizle.in") || u.includes("monacesfofestom") || /newmoviescenas\d*\.shop/i.test(u)) return "https://player.filmizle.in/";
@@ -473,7 +473,7 @@ const OFFLOAD_BYPASS_HOSTS = [
   "pilavyer", "ddizimag.", "imgsapi.pro", "ytenconline.xyz", "filmmodu.",
   "bright67.", "centralodsseyproud", "5d06cffcf9563c", "gamma.",
   "planetaryodyssey.xyz", "vidzee.wtf", "rezesubs.com",
-  "mntplayer.com", "dizipal1.rest",
+  "mntplayer.com", "dizipal1.rest", "cizgimax.online", "okcdn.ru", "dzen.ru", "fpgvjbo5k8c8rd.org",
 ];
 
 function isLocalBypassProxyTarget(targetHost, targetUrl, cleanRef) {
@@ -487,6 +487,8 @@ function isLocalBypassProxyTarget(targetHost, targetUrl, cleanRef) {
     || String(cleanRef || "").includes("vixsrc.")
     || String(cleanRef || "").includes("vidzee.wtf")
     || String(cleanRef || "").includes("mntplayer.com")
+    || String(cleanRef || "").includes("cizgimax.online")
+    || String(cleanRef || "").includes("fpgvjbo5k8c8rd.org")
     || String(cleanRef || "").includes("diziyou.")
     || String(cleanRef || "").includes("ksdpictures.")
     || String(cleanRef || "").includes("rapidvid.")
@@ -1079,7 +1081,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
         if (origTrack) chosenUrl = origTrack.url;
       } else {
         const trTrack = trAudioTracks.find((t) => t.id === "tr-dub" && t.url);
-        if (trTrack && trTrack.url.includes("&aud=tr")) chosenUrl = trTrack.url;
+        if (trTrack) chosenUrl = trTrack.url;
       }
       const stripAudQ = (u) => String(u || "").replace(/([?&])aud=[^&]*/gi, "$1").replace(/\?&/, "?").replace(/[?&]$/, "");
       const matchedChosenSrv = trServers.find((sv) => sv.url === chosenUrl || stripAudQ(sv.url) === stripAudQ(chosenUrl));
@@ -2468,6 +2470,7 @@ const STREAM_SOURCE_NAMES = {
   hls_filemoon: "FileMoon",
   vidzee: "Vidzee",
   dizipal_rest: "Dizipal",
+  cizgimax: "ÇizgiMax",
 };
 
 export function formatStreamSubTracks(rawList, primarySource = "") {

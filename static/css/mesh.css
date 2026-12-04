@@ -3259,7 +3259,7 @@ body.mesh-minimized #mesh-root .mini-player-bar {
 }
 
 @media (max-width: 960px), (orientation: landscape) and (max-height: 560px) {
-  body:not(.mesh-minimized) #mesh-root:not(.hidden) {
+  body:not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hidden) {
     position: fixed !important;
     left: 0 !important;
     right: 0 !important;
@@ -4206,11 +4206,11 @@ body.vortex-fs #mesh-root .video-frame,
   right: 0 !important;
   bottom: 0 !important;
   width: 100vw !important;
+  width: 100dvw !important;
   height: 100vh !important;
-  height: 100% !important;
-  max-width: 100vw !important;
-  max-height: 100vh !important;
-  max-height: 100% !important;
+  height: 100dvh !important;
+  max-width: none !important;
+  max-height: none !important;
   min-width: 0 !important;
   min-height: 0 !important;
   aspect-ratio: auto !important;
@@ -4228,9 +4228,12 @@ body.vortex-fs #mesh-root .video-frame,
   top: 0 !important; right: 0 !important; bottom: 0 !important; left: 0 !important;
   inset: 0 !important;
   width: 100vw !important;
+  width: 100dvw !important;
   height: 100vh !important;
-  height: 100% !important;
-  z-index: 99999 !important;
+  height: 100dvh !important;
+  max-width: none !important;
+  max-height: none !important;
+  z-index: 999999 !important;
   background: #000 !important;
 }
 .video-frame:-webkit-full-screen {
@@ -4238,9 +4241,12 @@ body.vortex-fs #mesh-root .video-frame,
   top: 0 !important; right: 0 !important; bottom: 0 !important; left: 0 !important;
   inset: 0 !important;
   width: 100vw !important;
+  width: 100dvw !important;
   height: 100vh !important;
-  height: 100% !important;
-  z-index: 99999 !important;
+  height: 100dvh !important;
+  max-width: none !important;
+  max-height: none !important;
+  z-index: 999999 !important;
   background: #000 !important;
 }
 body.vortex-fs #mesh-root > .navbar,
@@ -4323,7 +4329,7 @@ body.vortex-fs #mesh-root .resize-handle {
 }
 
 @media (max-height: 660px) and (orientation: portrait) {
-  .panel-video {
+  body:not(.vortex-fs):not(.mesh-minimized) .panel-video {
     height: min(27vh, 172px) !important;
     height: min(27dvh, 172px) !important;
     min-height: 146px !important;
@@ -4346,7 +4352,7 @@ body.vortex-fs #mesh-root .resize-handle {
     padding: env(safe-area-inset-top, 0px) max(8px, env(safe-area-inset-right, 0px)) 0 max(8px, env(safe-area-inset-left, 0px)) !important;
     box-sizing: border-box !important;
   }
-  .mesh {
+  body:not(.vortex-fs):not(.mesh-minimized) .mesh {
     height: calc(100% - 36px - env(safe-area-inset-top, 0px)) !important;
     max-height: calc(100% - 36px - env(safe-area-inset-top, 0px)) !important;
     box-sizing: border-box !important;
@@ -5464,7 +5470,7 @@ html.is-android-pip .rave-subtitle-cue {
 }
 
 @media (max-width: 960px), (orientation: landscape) and (max-height: 560px) {
-  body:not(.mesh-minimized) #mesh-root:not(.hidden) {
+  body:not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hidden) {
     position: fixed !important;
     top: 0 !important;
     left: 0 !important;
@@ -5562,7 +5568,7 @@ html.is-android-pip .rave-subtitle-cue {
     color: #e2e8f0 !important;
   }
 
-  body:not(.mesh-minimized) #mesh-root:not(.hidden) > .mesh {
+  body:not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hidden) > .mesh {
     flex: 1 1 0% !important;
     min-height: 0 !important;
     height: calc(var(--app-height, 100dvh) - 50px - var(--top-safe-offset, env(safe-area-inset-top, 0px))) !important;
@@ -5570,7 +5576,7 @@ html.is-android-pip .rave-subtitle-cue {
     overflow: hidden !important;
   }
 
-  body:not(.mesh-minimized) #mesh-root:not(.hidden) .mesh-layout {
+  body:not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hidden) .mesh-layout {
     height: 100% !important;
     max-height: 100% !important;
     min-height: 0 !important;
@@ -5689,7 +5695,7 @@ html.is-android-pip .rave-subtitle-cue {
 }
 
 @media (max-width: 960px) and (orientation: portrait) {
-  body:not(.mesh-minimized):not(.kb-open) #mesh-root:not(.hidden) .panel-video {
+  body:not(.vortex-fs):not(.mesh-minimized):not(.kb-open) #mesh-root:not(.hidden) .panel-video {
     flex: 0 0 auto !important;
     width: 100% !important;
     aspect-ratio: 16 / 9 !important;
@@ -5698,7 +5704,7 @@ html.is-android-pip .rave-subtitle-cue {
     max-height: min(31vh, 218px) !important;
   }
 
-  body:not(.mesh-minimized) #mesh-root:not(.hidden) .panel-chat {
+  body:not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hidden) .panel-chat {
     flex: 1 1 0% !important;
     min-height: 0 !important;
     height: auto !important;
@@ -6870,4 +6876,75 @@ body.kb-open #mesh-root .panel-right {
     min-height: 30px !important;
     height: 30px !important;
   }
+}
+
+/* ============================================================================
+   v287 — Final Mobile & Desktop True Edge-to-Edge Fullscreen Authority
+   Must stay last so no mobile portrait/landscape media query can cap .mesh,
+   .panel-video, html/body --layout-height, or .video-frame during fullscreen.
+   ============================================================================ */
+html:has(body.vortex-fs),
+body.vortex-fs,
+body.vortex-fs .app,
+body.vortex-fs #mesh-root:not(.hidden),
+body.vortex-fs #mesh-root:not(.hidden) > .mesh,
+body.vortex-fs #mesh-root:not(.hidden) .mesh-layout,
+body.vortex-fs #mesh-root:not(.hidden) .video-chat,
+body.vortex-fs #mesh-root:not(.hidden) .panel-video,
+body.vortex-fs #mesh-root:not(.hidden) .video-frame,
+body.vortex-fs .video-frame.fullscreen,
+.video-frame.fullscreen,
+.video-frame:fullscreen,
+.video-frame:-webkit-full-screen {
+  position: fixed !important;
+  inset: 0 !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100vw !important;
+  width: 100dvw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  max-width: none !important;
+  max-height: none !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  aspect-ratio: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  transform: none !important;
+  background: #000 !important;
+  z-index: 999999 !important;
+  overflow: hidden !important;
+}
+body.vortex-fs #mesh-root:not(.hidden) > .navbar,
+body.vortex-fs #mesh-root:not(.hidden) .panel-chat,
+body.vortex-fs #mesh-root:not(.hidden) .panel-side,
+body.vortex-fs #mesh-root:not(.hidden) .resize-handle,
+body.vortex-fs #mesh-root:not(.hidden) .reaction-bar,
+body.vortex-fs #mesh-root:not(.hidden) .discord-call-bar,
+body.vortex-fs #mesh-root:not(.hidden) .chatbar {
+  display: none !important;
+}
+body.vortex-fs .video-frame .player-host,
+.video-frame.fullscreen .player-host,
+.video-frame:fullscreen .player-host,
+.video-frame:-webkit-full-screen .player-host,
+body.vortex-fs .video-frame .player-host video:not(.wl-ios-pip-standby):not(.music-bg-mv),
+.video-frame.fullscreen .player-host video:not(.wl-ios-pip-standby):not(.music-bg-mv),
+.video-frame:fullscreen .player-host video:not(.wl-ios-pip-standby):not(.music-bg-mv),
+.video-frame:-webkit-full-screen .player-host video:not(.wl-ios-pip-standby):not(.music-bg-mv) {
+  position: absolute !important;
+  inset: 0 !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
 }

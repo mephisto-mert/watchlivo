@@ -1,16 +1,16 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v286';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v287';
 import { api, qs as buildQs } from '../api.js?v=20261202_v255';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v286';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v286';
-import { getProvider } from '../providers.js?v=20261202_v286';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v287';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v287';
+import { getProvider } from '../providers.js?v=20261202_v287';
 import { expectedPosition } from '../sync.js?v=20261202_v255';
 import { thumbFor } from './lobby.js?v=20261202_v255';
 import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v255';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v286';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v287';
 import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v255';
-import { avatar } from '../profile.js?v=20261202_v286';
-import { unlockSfxAudio } from './chat.js?v=20261202_v286';
+import { avatar } from '../profile.js?v=20261202_v287';
+import { unlockSfxAudio } from './chat.js?v=20261202_v287';
 
 const VIDEO_FILTERS = {
   normal: { label: '🎬 Standart (Orijinal)', css: 'none' },
@@ -2729,6 +2729,7 @@ export function buildControls(frame, ctx) {
       frame.querySelector('.fs-chat-stack')?.remove();
       try { screen.orientation?.unlock?.(); } catch (e) { /* ignore */ }
     }
+    window.__wlSyncViewport?.();
     onViewportChange();
   }
   document.addEventListener('fullscreenchange', onNativeFsChange);
@@ -2750,10 +2751,16 @@ export function buildControls(frame, ctx) {
         try { (v.webkitExitFullscreen || v.webkitExitFullScreen)?.call(v); } catch (e) { /* ignore */ }
       }
       try { screen.orientation?.unlock?.(); } catch (e) { /* ignore */ }
+      window.__wlSyncViewport?.();
       onViewportChange();
       revealControls(3200);
       return;
     }
+    try {
+      const ae = document.activeElement;
+      if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) ae.blur?.();
+    } catch (_) {}
+    document.body.classList.remove('kb-open', 'kb-chat-focus', 'kb-portrait');
     const reqFrameFs = frame.requestFullscreen || frame.webkitRequestFullscreen;
     const reqDocFs = document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen;
     const reqFs = reqFrameFs || reqDocFs;
@@ -2761,14 +2768,23 @@ export function buildControls(frame, ctx) {
       frame.classList.add('fullscreen');
       document.body.classList.add('vortex-fs');
       frame.dataset.fsMode = 'native';
+      window.__wlSyncViewport?.();
       onViewportChange();
       revealControls(3200);
       const fsTarget = reqFrameFs ? frame : document.documentElement;
-      Promise.resolve(reqFs.call(fsTarget)).then(() => {
+      let fsPromise;
+      try {
+        fsPromise = reqFs.call(fsTarget, { navigationUI: 'hide' });
+      } catch (_) {
+        fsPromise = reqFs.call(fsTarget);
+      }
+      Promise.resolve(fsPromise).then(() => {
         try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch (e) { /* ignore */ }
+        window.__wlSyncViewport?.();
         onViewportChange();
       }).catch(() => {
         frame.dataset.fsMode = 'css';
+        window.__wlSyncViewport?.();
         onViewportChange();
       });
       return;
@@ -2787,6 +2803,7 @@ export function buildControls(frame, ctx) {
     document.body.classList.add('vortex-fs');
     frame.dataset.fsMode = 'css';
     try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch (e) { /* ignore */ }
+    window.__wlSyncViewport?.();
     onViewportChange();
     revealControls(3200);
   }

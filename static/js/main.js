@@ -1,10 +1,10 @@
 // Watchlivo entry: profile bootstrap + hash router (#/ home, #/mesh/:id) — Rave home ⇄ mesh navigation parity.
-import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261202_v286';
-import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261202_v286';
-import { renderHome, destroyHome } from './views/home.js?v=20261202_v286';
+import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261202_v287';
+import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261202_v287';
+import { renderHome, destroyHome } from './views/home.js?v=20261202_v287';
 import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261202_v255';
 import { api, humanApiError } from './api.js?v=20261202_v255';
-import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261202_v286';
+import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261202_v287';
 
 const MODULE_VER = (() => {
   try { return new URL(import.meta.url).searchParams.get('v') || '20261202_v255'; } catch (_) { return '20261202_v255'; }
@@ -16,7 +16,7 @@ let _meshModPromise = null;
 function loadMeshModule() {
   if (_meshMod) return Promise.resolve(_meshMod);
   if (!_meshModPromise) {
-    _meshModPromise = import('./views/mesh.js?v=20261202_v286')
+    _meshModPromise = import('./views/mesh.js?v=20261202_v287')
       .then((mod) => {
         _meshMod = mod;
         return mod;
@@ -373,7 +373,8 @@ async function boot() {
       document.body.classList.toggle('kb-modal-focus', Boolean(globalKbOpen && activeEl?.closest?.('#popup-root, .popup-backdrop, .popup')));
       if (!globalKbOpen) document.body.classList.remove('kb-chat-focus');
     }
-    const kbOpen = Boolean(document.body?.classList?.contains('kb-open'));
+    const isFsActive = Boolean(document.fullscreenElement || document.webkitFullscreenElement || document.body?.classList?.contains('vortex-fs'));
+    const kbOpen = !isFsActive && Boolean(document.body?.classList?.contains('kb-open'));
     const insets = readSafeAreaInsets();
     const isIos = typeof navigator !== 'undefined' && (/iP(hone|ad|od)/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1));
     const isStandalone = typeof window !== 'undefined' && (
@@ -388,7 +389,7 @@ async function boot() {
     const isMobilePortrait = w <= 900 && rawH >= rawW;
     const isIosFullBleed = isIos && isStandalone;
     const isIosWebClipShort = isIosFullBleed && !kbOpen && isMobilePortrait && statusDiff >= 20 && statusDiff <= 80;
-    const fullH = isIosWebClipShort ? portraitScreenH : rawH;
+    const fullH = isFsActive ? Math.max(rawH, vvH || 0) : (isIosWebClipShort ? portraitScreenH : rawH);
     const h = Math.max(kbOpen ? 120 : 240, kbOpen ? Math.min(rawH, vvH || rawH) : fullH);
     let topSafeOffset = insets.top;
     let bottomSafeOffset = insets.bottom;
@@ -458,6 +459,13 @@ async function boot() {
     setTimeout(syncAppViewportMetrics, 120);
     setTimeout(syncAppViewportMetrics, 350);
   }, { passive: true });
+  const onFsMetricsChange = () => {
+    syncAppViewportMetrics();
+    setTimeout(syncAppViewportMetrics, 120);
+    setTimeout(syncAppViewportMetrics, 350);
+  };
+  document.addEventListener('fullscreenchange', onFsMetricsChange, { passive: true });
+  document.addEventListener('webkitfullscreenchange', onFsMetricsChange, { passive: true });
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', scheduleSyncAppViewportMetrics, { passive: true });
     window.visualViewport.addEventListener('scroll', scheduleSyncAppViewportMetrics, { passive: true });

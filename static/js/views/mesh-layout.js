@@ -1,11 +1,11 @@
 // Mesh layout: NavBar (Taverns/Hyperbeam Studio Header) + MeshLayout grid + side-panel switching.
-import { h, icons, popup, confirmPopup, openThemeModal } from '../ui.js?v=20261202_v286';
-import { state, set, subscribe, setView, canSelectVideo, isHostOnly } from '../store.js?v=20261202_v286';
-import { profileSetup } from '../profile.js?v=20261202_v286';
-import { navIcon, logo } from './home.js?v=20261202_v286';
-import { createSelection } from './selection.js?v=20261202_v286';
-import { buildControls } from './controls.js?v=20261202_v286';
-import { buildChat } from './chat.js?v=20261202_v286';
+import { h, icons, popup, confirmPopup, openThemeModal } from '../ui.js?v=20261202_v287';
+import { state, set, subscribe, setView, canSelectVideo, isHostOnly } from '../store.js?v=20261202_v287';
+import { profileSetup } from '../profile.js?v=20261202_v287';
+import { navIcon, logo } from './home.js?v=20261202_v287';
+import { createSelection } from './selection.js?v=20261202_v287';
+import { buildControls } from './controls.js?v=20261202_v287';
+import { buildChat } from './chat.js?v=20261202_v287';
 import { PANELS } from './panels.js?v=20261202_v255';
 
 const PRIVACY_META = {

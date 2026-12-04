@@ -73,6 +73,10 @@ const BYPASS_WORKER_HOSTS = [
   "rezesubs.com",
   "mntplayer.com",
   "dizipal1.rest",
+  "cizgimax.online",
+  "okcdn.ru",
+  "dzen.ru",
+  "fpgvjbo5k8c8rd.org",
 ];
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
 
