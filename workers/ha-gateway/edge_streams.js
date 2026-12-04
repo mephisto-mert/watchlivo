@@ -1560,7 +1560,7 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
     try {
       const cachedMan = await edgeCache.match(manCacheKey);
       if (cachedMan) {
-        if (startParam < 2 && ctx && edgeCache) {
+        if (startParam < 2 && ctx && edgeCache && !/mntplayer\.com/i.test(target)) {
           triggerEdgeLookaheadPrefetch(fastPlaylistHash(target), -1, cacheOrigin, edgeCache, ctx, 5);
         }
         if (startParam < 2) return cachedMan;
@@ -1680,7 +1680,7 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
     }
     out.push(proxiedPath);
   }
-  if (plHash && segList.length >= 2) {
+  if (plHash && segList.length >= 2 && !/mntplayer\.com/i.test(target)) {
     storePlaylistSegList(plHash, ref, segList, cacheOrigin, edgeCache, ctx);
     if (startParam < 2 && ctx && edgeCache) {
       triggerEdgeLookaheadPrefetch(plHash, -1, cacheOrigin, edgeCache, ctx, 5);
@@ -2103,7 +2103,7 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
   const phParam = (url.searchParams.get("ph") || "").trim();
   const siRaw = url.searchParams.get("si");
   const siParam = (siRaw !== null && siRaw !== "") ? Number(siRaw) : -1;
-  if (phParam && Number.isInteger(siParam) && siParam >= 0 && isUnrangedGet && isHlsMediaSeg && edgeCache && ctx) {
+  if (phParam && Number.isInteger(siParam) && siParam >= 0 && isUnrangedGet && isHlsMediaSeg && edgeCache && ctx && !/mntplayer\.com/i.test(target)) {
     triggerEdgeLookaheadPrefetch(phParam, siParam, cacheOrigin, edgeCache, ctx, 5);
   }
   // Key segment cache by upstream target URL on active Cloudflare zone (ignoring per-user sig/exp) so Host + all Guests hit Edge Cache!
@@ -2134,13 +2134,15 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
     const cfOpts = (isUnrangedGet && isHlsMediaSeg) ? { cacheEverything: true, cacheTtl: 1800 } : undefined;
     let { resp: up } = await fetchPublicWithRedirects(target, hdrs, 4, 20000, cfOpts, true, reqMethod);
     if (
-      (up.status === 404 || (up.status >= 500 && up.status <= 504)) &&
-      isHlsMediaSeg &&
-      /sprintcdn|r66nv9ed|owphbf24|filemoon|byse|vmbox/i.test(target)
+      ((up.status === 404 || (up.status >= 500 && up.status <= 504)) &&
+        isHlsMediaSeg &&
+        /sprintcdn|r66nv9ed|owphbf24|filemoon|byse|vmbox/i.test(target)) ||
+      ((up.status === 429 || up.status === 502 || up.status === 503 || up.status === 504) &&
+        /mntplayer\.com/i.test(target))
     ) {
-      // FileMoon/sprintcdn edge nodes occasionally glitch transient 404/502 on valid TS segments -> retry once bypassing CF subrequest cache.
+      // FileMoon/sprintcdn glitch transient 404/502, and mntplayer blips transient 429/503 under burst load -> retry once bypassing CF subrequest cache.
       up.body?.cancel?.();
-      await new Promise((r) => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, /mntplayer\.com/i.test(target) ? 350 : 150));
       ({ resp: up } = await fetchPublicWithRedirects(target, hdrs, 4, 20000, undefined, true, reqMethod));
     }
     const upCt = (up.headers.get("Content-Type") || "").toLowerCase();
