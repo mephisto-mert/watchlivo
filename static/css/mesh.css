@@ -6721,6 +6721,9 @@ body.kb-open #mesh-root .panel-right {
     font-size: 0.78rem !important;
   }
   /* Settings menu scroll, slider reset, subtitle pills & message actions touch targets */
+  #mesh-root .stage-empty .btn {
+    min-height: 36px !important;
+  }
   #mesh-root .msg-actions {
     top: -22px !important;
     padding: 3px 6px !important;

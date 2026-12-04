@@ -2712,16 +2712,16 @@ button.btn.primary:hover {
     transform: none !important;
   }
   /* Mobile Footer & Cookie Banner touch targets (>= 32px) */
-  .wl-footer .wl-footer-link-btn,
-  .wl-footer .wl-footer-bottom-links a,
-  .wl-footer .wl-footer-stats-link,
-  .wl-footer .wl-footer-mail-link,
-  .wl-footer .wl-footer-copy-btn {
+  .wl-institutional-footer .wl-footer-link-btn,
+  .wl-institutional-footer .wl-footer-bottom-links a,
+  .wl-institutional-footer .wl-footer-stats-link,
+  .wl-institutional-footer .wl-footer-mail-link,
+  .wl-institutional-footer .wl-footer-copy-btn {
     min-height: 32px !important;
     display: inline-flex !important;
     align-items: center !important;
   }
-  .wl-footer .wl-footer-links {
+  .wl-institutional-footer .wl-footer-links {
     gap: 2px !important;
   }
   .wl-cookie-banner .wl-cookie-link {

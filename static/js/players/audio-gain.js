@@ -83,9 +83,10 @@ export function getSharedAudioContext(createIfMissing = false) {
   return _audioCtx;
 }
 
-export function resumeSharedAudioContext() {
+export function resumeSharedAudioContext(createIfMissing = false) {
+  if (!_audioCtx && !createIfMissing) return null;
   if (typeof document !== 'undefined' && document.hidden && !_audioCtx) return null;
-  const ctx = getSharedAudioContext(true);
+  const ctx = getSharedAudioContext(Boolean(createIfMissing));
   if (ctx && (ctx.state === 'suspended' || ctx.state === 'interrupted')) {
     ctx.resume().catch(() => {});
   }
@@ -314,7 +315,7 @@ export function applyStreamBoost(audioEl, stream, pct = 100) {
     node = null;
   }
   if (!node) {
-    const ctx = resumeSharedAudioContext();
+    const ctx = resumeSharedAudioContext(true);
     if (!ctx) return false;
     try {
       const source = ctx.createMediaStreamSource(activeStream);
