@@ -45,6 +45,7 @@ export function inferStreamReferer(u) {
   if (u.includes("ksdpictures.")) return "https://ksdpictures.site/";
   if (u.includes("filmizle.in") || u.includes("monacesfofestom") || /newmoviescenas\d*\.shop/i.test(u)) return "https://player.filmizle.in/";
   if (u.includes("vixsrc.") || u.includes("vix-content.") || u.includes("blackpuma")) return "https://vixsrc.to/";
+  if (u.includes("planetaryodyssey.") || u.includes("vidzee.") || u.includes("rezesubs.")) return "https://player.vidzee.wtf/";
   if (u.includes("pilavyer")) return "https://pilavyerplay.top/";
   if (/ddizimag\d*\./i.test(u)) return "https://ddizimag2.icu/";
   if (u.includes("imgsapi.pro") || u.includes("ytenconline.xyz") || u.includes("filmmodu.")) return "https://www.filmmodu.one/";
@@ -470,6 +471,7 @@ const OFFLOAD_BYPASS_HOSTS = [
   "dragonballzfans", "molystream.org", "irtau1.", "tau-video.", "niko-", "lightspeed.st",
   "pilavyer", "ddizimag.", "imgsapi.pro", "ytenconline.xyz", "filmmodu.",
   "bright67.", "centralodsseyproud", "5d06cffcf9563c", "gamma.",
+  "planetaryodyssey.xyz", "vidzee.wtf", "rezesubs.com",
 ];
 
 function isLocalBypassProxyTarget(targetHost, targetUrl, cleanRef) {
@@ -481,6 +483,7 @@ function isLocalBypassProxyTarget(targetHost, targetUrl, cleanRef) {
     || String(cleanRef || "").includes("filmmodu.")
     || String(cleanRef || "").includes("filmizle.in")
     || String(cleanRef || "").includes("vixsrc.")
+    || String(cleanRef || "").includes("vidzee.wtf")
     || String(cleanRef || "").includes("diziyou.")
     || String(cleanRef || "").includes("ksdpictures.")
     || String(cleanRef || "").includes("rapidvid.")
@@ -2452,6 +2455,7 @@ const STREAM_SOURCE_NAMES = {
   filmmodu: "FilmModu",
   ddizimag: "DiziMag",
   hls_filemoon: "FileMoon",
+  vidzee: "Vidzee",
 };
 
 export function formatStreamSubTracks(rawList, primarySource = "") {
@@ -2525,7 +2529,7 @@ function decodeBasicHtmlEntities(s) {
   });
 }
 
-const SUB_SPAM_UNAMBIGUOUS_RE = /(?:ai\.opensubtitles\.com|opensubtitles\.(?:org|com)|osdb\.link|\bopensubtitles\b|advertise your product or brand here|support us and become vip|do you want subtitles for any video|çevrimiçi filmleri ve dizileri ücretsiz izleyin|subtitles downloaded from|synced and corrected by|yutukluklar\.xyz|turkcealtyazi\.org|(?:www\.)?altyazi\.org|\bsubscene(?:\.com)?\b|\byify(?:\s*subtitles)?\b|yifysubtitles|yts-subs|podnapisi\.net|addic7ed\.com|forumiptv(?:\.[a-z]{2,5})?|\b1xbet\b|\bmelbet\b|\bmostbet\b|\bbetwinner\b|\bmarsbahis\b|\bbets10\b|\bmobilbahis\b|\btipobet\b|\bsuperbetin\b|\bgrandpashabet\b|\bjojobet\b|\bholiganbet\b|\bmatadorbet\b|\bcasibom\b|\bpashagaming\b|dizipal\d*|dizibox|hdfilmcehennemi|fullhdfilmizlesene|dizilla|dizigom|sezonlukdizi|yabancidizi|jetfilmizle|filmmodu|para\s+yat[ıi]rma\s+bonusu|ho[şs]geldin\s+bonusu|deneme\s*bonusu|yat[ıi]r[ıi]m\s+bonusu|kay[ıi]p\s+bonusu|canl[ıi]\s+bahis|\bfreespin\b|g[üu]ncel\s+giri[şs]\s+adresi|(?:^|\s)(?:çeviri|senkron)\s*:|iyi seyirler dileriz)/i;
+const SUB_SPAM_UNAMBIGUOUS_RE = /(?:ai\.opensubtitles\.com|opensubtitles\.(?:org|com)|osdb\.link|\bopensubtitles\b|advertise your product or brand here|support us and become vip|do you want subtitles for any video|çevrimiçi filmleri ve dizileri ücretsiz izleyin|subtitles downloaded from|synced and corrected by|yutukluklar\.xyz|turkcealtyazi\.org|(?:www\.)?altyazi\.org|\bsubscene(?:\.com)?\b|\byify(?:\s*subtitles)?\b|yifysubtitles|yts-subs|podnapisi\.net|addic7ed\.com|forumiptv(?:\.[a-z]{2,5})?|\b1xbet\b|\bmelbet\b|\bmostbet\b|\bbetwinner\b|\bmarsbahis\b|\bbets10\b|\bmobilbahis\b|\btipobet\b|\bsuperbetin\b|\bgrandpashabet\b|\bjojobet\b|\bholiganbet\b|\bmatadorbet\b|\bcasibom\b|\bpashagaming\b|dizipal\d*|dizibox|hdfilmcehennemi|fullhdfilmizlesene|dizilla|dizigom|sezonlukdizi|yabancidizi|jetfilmizle|filmmodu|tbcpl\.lol|visit\s+[a-z0-9-]+\.(?:lol|xyz|top|site|to)\s+for\s+free|para\s+yat[ıi]rma\s+bonusu|ho[şs]geldin\s+bonusu|deneme\s*bonusu|yat[ıi]r[ıi]m\s+bonusu|kay[ıi]p\s+bonusu|canl[ıi]\s+bahis|\bfreespin\b|g[üu]ncel\s+giri[şs]\s+adresi|(?:^|\s)(?:çeviri|senkron)\s*:|iyi seyirler dileriz)/i;
 
 const SUB_SPAM_CONTEXT_RE = /(?:(?:bahis|casino|poker|slot|betting|\bbet\b|iptv|telegram|t\.me\/|whatsapp)[\s\S]{0,120}?(?:https?:\/\/|www\.|@[a-z0-9_]{3,}|\.(?:com|net|org|xyz|bet|io|tv|cc|vip|club|pro|live)|bonus|freespin|g[üu]ncel\s*giri[şs]|kay[ıi]t\s*ol|hemen\s*kazan|[üu]ye\s*ol|%\d{2,3}|\btl\b)|(?:https?:\/\/|www\.|t\.me\/|bonus|freespin|g[üu]ncel\s*giri[şs]|%\d{2,3}|\d+\s*tl)[\s\S]{0,120}?(?:bahis|casino|poker|slot|betting|\bbet\b|iptv))/i;
 

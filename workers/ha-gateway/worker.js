@@ -68,6 +68,9 @@ const BYPASS_WORKER_HOSTS = [
   "blackpuma",
   "twimg.com",
   "cdnimg",
+  "planetaryodyssey.xyz",
+  "vidzee.wtf",
+  "rezesubs.com",
 ];
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
 

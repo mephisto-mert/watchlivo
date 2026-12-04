@@ -1772,6 +1772,7 @@ export function inferStreamSubSource(st) {
   if (tag === "hls_ddizimag" || /ddizimag/.test(u) || lbl.includes("dizimag")) return "ddizimag";
   if (tag === "hls_sezonluk" || lbl.includes("sezonlukdizi")) return "sezonlukdizi";
   if (tag === "hls_wt_vm" || /webteizle|filemoon|byse/.test(u) || lbl.includes("webteizle") || lbl.includes("filemoon")) return "hls_filemoon";
+  if (tag === "hls_vidzee" || /planetaryodyssey\.xyz|vidzee\.wtf/.test(u) || lbl.includes("vidzee")) return "vidzee";
   if (tag === "hls_vixsrc" || /vixsrc\.to/.test(u) || lbl.includes("vixsrc")) return "vixsrc";
   return "";
 }
@@ -1843,6 +1844,7 @@ export function mergeResolvedResults(resultList) {
     else if (/makesomthingup|centralodsseyproud|\/r6\//.test(u)) hostRank = 2;
     else if (/tau-video|irtau1/.test(u)) hostRank = 2;
     else if (/imgsapi\.pro|pilavyer/.test(u)) hostRank = 3;
+    else if (/planetaryodyssey\.xyz|vidzee\.wtf/.test(u)) hostRank = 3.5;
     else if (/vixsrc\.to|dragonballzfans/.test(u)) hostRank = 4;
     else if (!isVm) hostRank = 4;
     else hostRank = isCfPoisonedVmpxUrl(u) ? 6 : 5;
@@ -3266,6 +3268,101 @@ export async function extractVixsrc({ tmdbId = "", mtype, s, e }, fetchPublicFn)
   };
 }
 
+export async function extractVidzee({ tmdbId = "", mtype, s, e }, fetchPublicFn) {
+  const tid = String(tmdbId || "").trim();
+  if (!/^\d+$/.test(tid)) return null;
+  const isTv = mtype === "tv";
+  const path = isTv ? `tv/${tid}/${Number(s || 1)}/${Number(e || 1)}` : `movie/${tid}`;
+  const VZ_PLAYER = "https://player.vidzee.wtf";
+  const vzHeaders = {
+    "User-Agent": UA_EDGE,
+    Origin: VZ_PLAYER,
+    Referer: `${VZ_PLAYER}/`,
+    Accept: "application/json, */*",
+  };
+
+  const [streamRaw, subsRaw] = await Promise.all([
+    fetchTextSafe(`https://core.vidzee.wtf/streams/${path}?s=peak`, vzHeaders, fetchPublicFn, 3800),
+    fetchTextSafe(`https://core.vidzee.wtf/subs/${path}`, vzHeaders, fetchPublicFn, 3200),
+  ]);
+  if (!streamRaw) return null;
+
+  let streamObj = null;
+  try {
+    streamObj = JSON.parse(streamRaw);
+  } catch {
+    return null;
+  }
+  const streamUrl = String(streamObj?.url || "").trim();
+  if (!streamUrl.startsWith("https://")) return null;
+  try {
+    const uObj = new URL(streamUrl);
+    if (isBlockedAdHost(uObj.hostname)) return null;
+  } catch {
+    return null;
+  }
+
+  const m3Txt = await fetchTextSafe(
+    streamUrl,
+    { "User-Agent": UA_EDGE, Origin: VZ_PLAYER, Referer: `${VZ_PLAYER}/`, Accept: "*/*" },
+    fetchPublicFn,
+    3500
+  );
+  if (!m3Txt || !m3Txt.includes("#EXTM3U")) return null;
+
+  const subs = [];
+  if (subsRaw) {
+    try {
+      const parsed = JSON.parse(subsRaw);
+      const list = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.subtitles) ? parsed.subtitles : []);
+      let trCount = 0;
+      let enCount = 0;
+      const seenSub = new Set();
+      for (const item of list) {
+        const su = String(item?.file || item?.url || "").trim();
+        if (!su.startsWith("https://") || seenSub.has(su)) continue;
+        const rawLbl = String(item?.label || item?.lang || "").trim();
+        const lang = inferExtractorSubLang(item?.lang || "", rawLbl, su);
+        if (lang === "tr") {
+          if (trCount >= 3) continue;
+          trCount += 1;
+        } else if (lang === "en") {
+          if (enCount >= 2) continue;
+          enCount += 1;
+        } else {
+          continue;
+        }
+        seenSub.add(su);
+        subs.push({
+          url: su,
+          lang,
+          label: lang === "tr" ? "🇹🇷 Türkçe" : "🇬🇧 İngilizce",
+          referer: `${VZ_PLAYER}/`,
+          source: "vidzee",
+        });
+      }
+    } catch {}
+  }
+
+  const vzAudio = detectM3u8AudioLangs(m3Txt);
+  const vzLangs = vzAudio.langs.length ? vzAudio.langs : ["orig"];
+  return {
+    url: streamUrl,
+    referer: `${VZ_PLAYER}/`,
+    subs,
+    streams: [{
+      url: streamUrl,
+      referer: `${VZ_PLAYER}/`,
+      label: "📡 Vidzee · Orijinal Ses (Global HD HLS)",
+      audioLangs: vzLangs,
+      source: "vidzee",
+      tag: "hls_vidzee",
+    }],
+    tag: "hls_vidzee",
+    source: "vidzee",
+  };
+}
+
 export async function resolveTurkishCatalogStream({ title, displayTitle, originalTitle, sourceUrl, year = "", mtype, s, e, tmdbId = "", fetchPublicFn }) {
   try {
     const src = String(sourceUrl || "").trim();
@@ -3346,39 +3443,40 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
       const wave1Tasks = [
         isDirectSc ? Promise.resolve(scDirect) : extractSinemaccMovie({ ...tInfo, sourceUrl: src, year }, fetchPublicFn),
         extractDizilife({ ...tInfo, sourceUrl: src, year, mtype: "movie", s, e }, fetchPublicFn),
-        extractVixsrc({ tmdbId, mtype: "movie", s, e }, fetchPublicFn),
-        isDirectFhd ? extractFullhdMoviePage(src, fetchPublicFn) : extractFullhdSearchMovie({ ...tInfo, year }, fetchPublicFn),
+        extractVidzee({ tmdbId, mtype: "movie", s, e }, fetchPublicFn),
+        isDirectFhd ? extractFullhdMoviePage(src, fetchPublicFn) : Promise.resolve(null),
         isDirectHdfc ? extractHdfcPage(src, mtype, s, e, fetchPublicFn) : Promise.resolve(null),
       ];
       const wave1Vals = await settleWithFastClean(wave1Tasks, 1200, 2600);
       const firstMerged = mergeResolvedResults(wave1Vals);
       const hasCleanStream = Boolean(firstMerged?.streams?.some((st) => !isVmpxOrVidmolyUrl(st?.url)));
-      if (firstMerged?.url && hasCleanStream) return firstMerged;
+      const hasNonVidzeeMovie = Boolean(firstMerged?.streams?.some((st) => st?.source && st.source !== "vidzee" && !isVmpxOrVidmolyUrl(st?.url)));
+      if (firstMerged?.url && hasCleanStream && hasNonVidzeeMovie) return firstMerged;
 
       const [dmVal, acVal] = await settleWithFastClean([
         extractDdizimag({ ...tInfo, sourceUrl: src, year, mtype: "movie", s, e }, fetchPublicFn),
         extractAnimecix({ ...tInfo, tmdbId, year, mtype: "movie", s, e }, fetchPublicFn),
-      ], 1200, 1800);
+      ], 1000, 1500);
       const secondMerged = mergeResolvedResults([firstMerged, dmVal, acVal]);
       return secondMerged?.url ? secondMerged : null;
     };
 
     const runTvWaves = async (tInfo) => {
-      const [dlVal, dnVal, dylVal, szVal, vixVal] = await settleWithFastClean([
+      const [dlVal, dnVal, dylVal, vzVal] = await settleWithFastClean([
         extractDizilife({ ...tInfo, sourceUrl: src, year, mtype: "tv", s, e }, fetchPublicFn),
         extractDiziyouNet({ ...tInfo, year, s, e }, fetchPublicFn),
         extractDiziyouLove({ ...tInfo, year, s, e }, fetchPublicFn),
-        extractSezonlukDizi({ ...tInfo, year, s, e }, fetchPublicFn),
-        extractVixsrc({ tmdbId, mtype: "tv", s, e }, fetchPublicFn),
-      ], 1500, 2800);
-      const firstMerged = mergeResolvedResults([dlVal, dnVal, dylVal, szVal, vixVal]);
+        extractVidzee({ tmdbId, mtype: "tv", s, e }, fetchPublicFn),
+      ], 1400, 2600);
+      const firstMerged = mergeResolvedResults([dlVal, dnVal, dylVal, vzVal]);
       const hasCleanTv = Boolean(firstMerged?.streams?.some((st) => !isVmpxOrVidmolyUrl(st?.url)));
-      if (firstMerged?.url && hasCleanTv) return firstMerged;
+      const hasNonVidzeeTv = Boolean(firstMerged?.streams?.some((st) => st?.source && st.source !== "vidzee" && !isVmpxOrVidmolyUrl(st?.url)));
+      if (firstMerged?.url && hasCleanTv && hasNonVidzeeTv) return firstMerged;
 
       const [dmVal, acVal] = await settleWithFastClean([
         extractDdizimag({ ...tInfo, sourceUrl: src, year, mtype: "tv", s, e }, fetchPublicFn),
         extractAnimecix({ ...tInfo, tmdbId, year, mtype: "tv", s, e }, fetchPublicFn),
-      ], 1400, 1800);
+      ], 1100, 1500);
       const secondMerged = mergeResolvedResults([firstMerged, dmVal, acVal]);
       return secondMerged?.url ? secondMerged : null;
     };
