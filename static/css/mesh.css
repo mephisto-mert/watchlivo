@@ -6658,9 +6658,28 @@ body.kb-open #mesh-root .panel-right {
   }
   body.kb-open:not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hidden) .gif-panel:not(.hidden),
   body.kb-open:not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hidden) #chat-tools-popover:not(.hidden) {
-    max-height: min(210px, calc(var(--vvh, 100dvh) - 188px)) !important;
+    max-height: min(190px, max(112px, calc(var(--vvh, 100dvh) - 235px))) !important;
     overflow-y: auto !important;
     -webkit-overflow-scrolling: touch !important;
+  }
+  #mesh-root #chat-tools-popover .chat-tools-sec-title,
+  #mesh-root #chat-tools-popover .reaction-tools-row {
+    flex-shrink: 0 !important;
+  }
+  #mesh-root .danmaku-item {
+    font-size: 12px !important;
+    padding: 2px 9px !important;
+    line-height: 1.25 !important;
+  }
+  #mesh-root .chat-poll-opt {
+    min-height: 36px !important;
+    padding: 6px 10px !important;
+  }
+  #mesh-root .reply-draft-close {
+    min-width: 30px !important;
+    min-height: 30px !important;
+    width: 30px !important;
+    height: 30px !important;
   }
   body.kb-chat-focus:not(.kb-open):not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hidden) .reaction-bar,
   body.kb-chat-focus:not(.kb-open):not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hidden) .discord-call-bar:not(.in-call) {

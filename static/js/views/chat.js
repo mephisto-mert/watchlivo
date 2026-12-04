@@ -1,12 +1,12 @@
 // Chat panel (Rave Chat/Message/ChatBar + onboarding chat cards: invite, quick search, select privacy).
 import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261202_v255';
-import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261202_v255';
-import { avatar } from '../profile.js?v=20261202_v280';
+import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261202_v281';
+import { avatar } from '../profile.js?v=20261202_v281';
 import { api, qs, humanApiError } from '../api.js?v=20261202_v255';
 import { resolveMusicItem } from './selection-kinds.js?v=20261202_v255';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261202_v280';
-import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v280';
-import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v280';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261202_v281';
+import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v281';
+import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v281';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
 const SOUNDBOARD = [
@@ -353,7 +353,7 @@ export function buildChat(ctx) {
     input.style.height = `${nextH}px`;
     input.style.overflowY = (input.scrollHeight || 0) > 92 ? 'auto' : 'hidden';
   };
-  const gifBtn = h('button', { type: 'button', class: 'ctl-action', id: 'btn-chat-gif', 'aria-label': 'GIF', title: 'GIF Ara ve Gönder', onclick: () => toggleGif() }, h('span', { html: icons.gif, style: { display: 'contents' } }));
+  const gifBtn = h('button', { type: 'button', class: 'ctl-action', id: 'btn-chat-gif', 'aria-label': 'GIF', title: 'GIF Ara ve Gönder', onpointerdown: (e) => { if (document.activeElement === input) e.preventDefault(); }, onclick: () => toggleGif() }, h('span', { html: icons.gif, style: { display: 'contents' } }));
   const sendBtn = h('button', {
     type: 'button',
     class: 'ctl-action',
@@ -457,6 +457,9 @@ export function buildChat(ctx) {
     class: 'sfx-pill',
     id: 'btn-chat-tool-gif',
     title: 'Sohbete GIF Ara ve Gönder',
+    onpointerdown: (e) => {
+      if (document.activeElement === input) e.preventDefault();
+    },
     onclick: (e) => { e.stopPropagation(); toggleGif(); },
   }, h('span', { html: icons.gif, style: { display: 'inline-flex', width: '13px', height: '13px', marginRight: '3px' } }), 'GIF');
   const compressGalleryImage = async (file) => {

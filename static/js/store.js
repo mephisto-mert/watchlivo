@@ -63,7 +63,7 @@ function loadUiPrefs() {
 export function applyUiPrefs(prefs = state?.uiPrefs) {
   if (typeof document === 'undefined' || !prefs) return;
   const root = document.documentElement;
-  const themeId = 'indigo';
+  const themeId = normalizeThemeId(prefs.theme);
   root.dataset.theme = themeId;
   root.dataset.ambient = prefs.ambient || 'low';
   root.dataset.density = prefs.density || 'comfortable';

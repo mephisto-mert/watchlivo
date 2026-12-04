@@ -4,13 +4,13 @@ import {
   state, setUiPref, subscribe, isLeader, isHostOnly, isFriend,
   getWatchHistory, getMusicHistory,
   syncSocialState, sendFriendRequest, updateFriendAction, sendRoomInvite,
-} from '../store.js?v=20261202_v255';
-import { avatar } from '../profile.js?v=20261202_v280';
+} from '../store.js?v=20261202_v281';
+import { avatar } from '../profile.js?v=20261202_v281';
 import { clock } from '../sync.js?v=20261202_v255';
 import { fetchRooms, meshThumb, thumbFor, openFriendsManagerModal, openRoomInviteModal } from './lobby.js?v=20261202_v255';
-import { copyInvite, inviteUrl } from './chat.js?v=20261202_v280';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v280';
-import { resolveMedia } from './selection.js?v=20261202_v280';
+import { copyInvite, inviteUrl } from './chat.js?v=20261202_v281';
+import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v281';
+import { resolveMedia } from './selection.js?v=20261202_v281';
 import { resolveMusicItem, resolveCatalogItem } from './selection-kinds.js?v=20261202_v255';
 
 const seg = (options, current, onPick, disabled) => h('div', { class: 'seg' }, options.map(([k, label, desc]) =>

@@ -1,8 +1,8 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
 import { toast } from './ui.js?v=20261202_v255';
-import { state, isLeader } from './store.js?v=20261202_v255';
-import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261202_v280';
-import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261202_v280';
+import { state, isLeader } from './store.js?v=20261202_v281';
+import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261202_v281';
+import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261202_v281';
 
 const ICE = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -488,7 +488,7 @@ export class Voice {
     const fh = Math.max(150, frame.clientHeight || 210);
     const isMob = fw <= 640 || window.innerWidth <= 960;
     const padX = isMob ? 8 : 14;
-    const topY = isMob ? 38 : 52;
+    const topY = isMob ? 56 : 52;
     const botSafe = isMob ? 38 : 54;
     bubbles.forEach((b, idx) => {
       if (b.classList.contains('spotlight')) return;

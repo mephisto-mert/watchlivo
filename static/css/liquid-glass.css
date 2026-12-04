@@ -2167,10 +2167,11 @@ button.btn.primary:hover {
     display: none !important;
   }
 
-  /* Modal Sheets on Phone: keep X close button INSIDE the sheet corner & opaque sticky header (no detachment, no bleed) */
+  /* Modal Sheets on Phone: zero top-strip bleed, X close button INSIDE sheet corner */
   .popup.wl-vaul-sheet:not(.is-closing) {
     transform: none !important;
     position: relative !important;
+    padding-top: 0 !important;
   }
   .popup.wl-vaul-sheet .popup-head,
   .popup.wl-vaul-sheet .popup-title-pad {
@@ -2178,16 +2179,16 @@ button.btn.primary:hover {
     top: 0 !important;
     z-index: 30 !important;
     background: #0c101c !important;
-    padding: 12px 46px 10px 4px !important;
-    margin: -10px -4px 10px !important;
+    padding: 14px 52px 10px 16px !important;
+    margin: 0 -16px 10px !important;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important;
   }
   .popup.wl-vaul-sheet > .popup-close-x {
     position: sticky !important;
-    top: 8px !important;
+    top: 10px !important;
     right: 0 !important;
     float: right !important;
-    margin: 0 0 -36px auto !important;
+    margin: 10px 0 -46px auto !important;
     width: 36px !important;
     height: 36px !important;
     min-width: 36px !important;
@@ -2587,7 +2588,9 @@ button.btn.primary:hover {
   body.kb-open .popup .wl-dm-topbar,
   body.kb-open .popup .rave-friend-requests-bar,
   body.kb-open .popup .wl-dm-threads-col,
-  body.kb-open .popup .dm-threads-col {
+  body.kb-open .popup .dm-threads-col,
+  body.kb-open .popup .wl-dm-threads,
+  body.kb-open .popup .DMThreads__list {
     display: none !important;
   }
   body.kb-open .popup .wl-dm-split,
@@ -2601,13 +2604,14 @@ button.btn.primary:hover {
     min-height: 72px !important;
     max-height: calc(var(--vvh, 100dvh) - 210px) !important;
   }
-  /* Hide bottom dock while typing in Home Search so search results stay unobstructed */
+  /* Hide bottom dock & hero banner while typing in Home Search so search results sit directly above keyboard */
   body.kb-home-search #home-root > .floating-dock,
-  body.kb-open #home-root > .floating-dock {
+  body.kb-open #home-root > .floating-dock,
+  body.kb-home-search #wl-cinema-hero {
     display: none !important;
   }
   body.kb-home-search #wl-cmdk-dropdown {
-    max-height: calc(var(--vvh, 100dvh) - 96px) !important;
+    max-height: calc(var(--vvh, 100dvh) - 110px) !important;
     overflow-y: auto !important;
   }
   /* Prevent toasts from blocking Minimized PiP or modal CTAs on phones */
@@ -2678,8 +2682,9 @@ button.btn.primary:hover {
   }
   .poster.catalog-card .poster-cta {
     min-height: 34px !important;
-    font-size: 0.7rem !important;
-    padding: 0 8px !important;
+    font-size: 0.61rem !important;
+    letter-spacing: -0.025em !important;
+    padding: 0 4px !important;
     white-space: nowrap !important;
     overflow: hidden !important;
     text-overflow: ellipsis !important;
@@ -2689,21 +2694,30 @@ button.btn.primary:hover {
   .sel-search button.btn.primary {
     min-height: 34px !important;
   }
-  /* Sinema+ / Music SVG logo uncropped scaling */
+  /* Sinema+ / Music SVG logo uncropped scaling (beats vortex.css 86px cap) */
   .provider-tile .provider-logo-img,
-  .provider-tile img[src^="data:image/svg+xml"] {
+  .provider-tile img[src^="data:image/svg+xml"],
+  .provider-tile.rave-icon-tile .provider-logo-wrap img[src^="data:image/svg+xml"] {
     max-width: 100% !important;
     width: auto !important;
-    height: 34px !important;
+    height: 32px !important;
     object-fit: contain !important;
     object-position: left center !important;
+  }
+  .wl-cinema-hero {
+    overflow: clip !important;
   }
   /* Landscape phone Home header & hero containment (zero horizontal overflow) */
   #nav-account-btn {
     max-width: 170px !important;
     overflow: hidden !important;
+  }
+  #nav-account-btn > span,
+  .wl-nav-account-text {
+    overflow: hidden !important;
     text-overflow: ellipsis !important;
     white-space: nowrap !important;
+    min-width: 0 !important;
   }
   #home-root .top-nav-capsule button,
   #home-root .top-nav-capsule .nav-icon {
