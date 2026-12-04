@@ -70,7 +70,7 @@ export function inferStreamReferer(u) {
     if (u.includes("bloomberght")) return "https://www.bloomberght.com/";
     return "https://www.ercdn.net/";
   }
-  if (u.includes("sprintcdn") || u.includes("r66nv9ed") || u.includes("owphbf24") || u.includes("filemoon") || u.includes("byse.")) return "https://filemoon.sx/";
+  if (u.includes("sprintcdn") || u.includes("r66nv9ed") || u.includes("owphbf24") || u.includes("filemoon") || u.includes("byse")) return "https://filemoon.sx/";
   if (u.includes("vmeas.") || u.includes("vidmoly") || u.includes("vmnow") || u.includes("vmpx") || u.includes("vmbox") || u.includes("vmget")) return "https://vidmoly.biz/";
   if (u.includes("tmgrup.com.tr") || u.includes("atv.com.tr")) return "https://www.atv.com.tr/";
   if (u.includes("radyotvonline.")) return "https://www.radyotvonline.com/";
@@ -460,7 +460,7 @@ async function fetchPublicWithRedirects(initialUrl, headers, maxHops = 4, timeou
 const OFFLOAD_PROXY_ORIGIN = "https://watchlivo-stream-proxy.watchlivo-edge.workers.dev";
 const OFFLOAD_BYPASS_HOSTS = [
   "hakunaymatata.com", "vidmoly.", "vmbox.", "vmnow.", "vmpx.", "vmget.", "vmeas.",
-  "sprintcdn", "r66nv9ed", "owphbf24", "filemoon.", "byse.",
+  "sprintcdn", "r66nv9ed", "owphbf24", "filemoon.", "byse",
   "webteizle.", "dizibox.", "sezonlukdizi.", "diziyou.", "ksdpictures.",
   "hdfilmcehennemi.", "fullhdfilmizlesene.", "rapidrame.", "rapidvid.", "cdnimg",
   "filmizle.in", "monacesfofestom", "vixsrc.", "vix-content.", "blackpuma", "twimg.com",
@@ -484,6 +484,8 @@ function isLocalBypassProxyTarget(targetHost, targetUrl, cleanRef) {
     || String(cleanRef || "").includes("diziyou.")
     || String(cleanRef || "").includes("ksdpictures.")
     || String(cleanRef || "").includes("rapidvid.")
+    || String(cleanRef || "").includes("byse")
+    || String(cleanRef || "").includes("sezonlukdizi.")
     || /^s\d+\.[a-z0-9-]+\.shop$/i.test(targetHost);
 }
 

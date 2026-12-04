@@ -24,7 +24,7 @@ const BYPASS_WORKER_HOSTS = [
   "r66nv9ed",
   "owphbf24",
   "filemoon.",
-  "byse.",
+  "byse",
   "webteizle.",
   "dizibox.",
   "sezonlukdizi.",
