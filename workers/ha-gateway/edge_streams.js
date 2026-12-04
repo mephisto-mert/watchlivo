@@ -46,6 +46,7 @@ export function inferStreamReferer(u) {
   if (u.includes("filmizle.in") || u.includes("monacesfofestom") || /newmoviescenas\d*\.shop/i.test(u)) return "https://player.filmizle.in/";
   if (u.includes("vixsrc.") || u.includes("vix-content.") || u.includes("blackpuma")) return "https://vixsrc.to/";
   if (u.includes("planetaryodyssey.") || u.includes("vidzee.") || u.includes("rezesubs.")) return "https://player.vidzee.wtf/";
+  if (u.includes("mntplayer.com")) return "https://vod.mntplayer.com:8443/";
   if (u.includes("pilavyer")) return "https://pilavyerplay.top/";
   if (/ddizimag\d*\./i.test(u)) return "https://ddizimag2.icu/";
   if (u.includes("imgsapi.pro") || u.includes("ytenconline.xyz") || u.includes("filmmodu.")) return "https://www.filmmodu.one/";
@@ -472,6 +473,7 @@ const OFFLOAD_BYPASS_HOSTS = [
   "pilavyer", "ddizimag.", "imgsapi.pro", "ytenconline.xyz", "filmmodu.",
   "bright67.", "centralodsseyproud", "5d06cffcf9563c", "gamma.",
   "planetaryodyssey.xyz", "vidzee.wtf", "rezesubs.com",
+  "mntplayer.com", "dizipal1.rest",
 ];
 
 function isLocalBypassProxyTarget(targetHost, targetUrl, cleanRef) {
@@ -484,6 +486,7 @@ function isLocalBypassProxyTarget(targetHost, targetUrl, cleanRef) {
     || String(cleanRef || "").includes("filmizle.in")
     || String(cleanRef || "").includes("vixsrc.")
     || String(cleanRef || "").includes("vidzee.wtf")
+    || String(cleanRef || "").includes("mntplayer.com")
     || String(cleanRef || "").includes("diziyou.")
     || String(cleanRef || "").includes("ksdpictures.")
     || String(cleanRef || "").includes("rapidvid.")
@@ -1779,9 +1782,15 @@ export function applyMasterAudioPreference(lines, audParam = "") {
       targetEntry = entries.find((e) => e.isTr) || null;
     } else if (wantOrig) {
       targetEntry = entries.find((e) => !e.isTr && e.isEn) || entries.find((e) => !e.isTr) || null;
-    } else if (!entries.some((e) => e.isDefault)) {
-      // Upstream left every audio rendition DEFAULT=NO — set a deterministic default (prefer TR, else EN)
-      targetEntry = entries.find((e) => e.isTr) || entries.find((e) => e.isEn) || entries[0];
+    } else {
+      const curDef = entries.find((e) => e.isDefault);
+      if (!curDef) {
+        // Upstream left every audio rendition DEFAULT=NO — set a deterministic default (prefer TR, else EN)
+        targetEntry = entries.find((e) => e.isTr) || entries.find((e) => e.isEn) || entries[0];
+      } else if (!curDef.isTr && !curDef.isEn) {
+        // Never leave a foreign dub (e.g. German `de` Almanca) as default when TR or EN is available
+        targetEntry = entries.find((e) => e.isTr) || entries.find((e) => e.isEn) || null;
+      }
     }
     if (!targetEntry) continue;
     for (const e of entries) {
@@ -2456,6 +2465,7 @@ const STREAM_SOURCE_NAMES = {
   ddizimag: "DiziMag",
   hls_filemoon: "FileMoon",
   vidzee: "Vidzee",
+  dizipal_rest: "Dizipal",
 };
 
 export function formatStreamSubTracks(rawList, primarySource = "") {
@@ -2746,7 +2756,12 @@ async function fetchAndNormalizeSubtitle(subUrl, ref, timeoutMs = 10000) {
     ? "TemporaryUserAgent"
     : (/youtube\.com\/api\/timedtext/i.test(subUrl) ? "com.google.ios.youtube/19.29.1 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X)" : UA_CHROME);
   const hdrs = { "User-Agent": subUa, Accept: "text/vtt,text/plain,*/*" };
-  if (ref) hdrs.Referer = ref;
+  if (ref) {
+    hdrs.Referer = ref;
+    if (subUrl.includes("mntplayer.com")) {
+      try { hdrs.Origin = new URL(ref).origin; } catch {}
+    }
+  }
   let { resp: r } = await fetchPublicWithRedirects(subUrl, hdrs, 4, timeoutMs);
   if (!r.ok && ref) {
     r.body?.cancel?.();
@@ -3036,7 +3051,12 @@ export async function handleEdgePoster(url, env) {
     try {
       const ref = inferStreamReferer(target);
       const hdrs = { "User-Agent": UA_CHROME, Accept: "image/avif,image/webp,image/png,image/jpeg,image/gif" };
-      if (ref) hdrs.Referer = ref;
+      if (ref) {
+    hdrs.Referer = ref;
+    if (subUrl.includes("mntplayer.com")) {
+      try { hdrs.Origin = new URL(ref).origin; } catch {}
+    }
+  }
       const { resp: r } = await fetchPublicWithRedirects(target, hdrs, 4, 6000, { cacheTtl: 86400, cacheEverything: true });
       const ct = r.headers.get("Content-Type") || "";
       if (r.ok && isSafeRasterImageType(ct)) {

@@ -6,7 +6,8 @@ import {
   buildHlsAbrConfig,
   withEdgeAbrParams,
 } from '../static/js/players/abr.js';
-import { adaptMasterM3u8Variants } from '../workers/ha-gateway/edge_streams.js';
+import { adaptMasterM3u8Variants, applyMasterAudioPreference, buildEdgeAudioTracks } from '../workers/ha-gateway/edge_streams.js';
+import { extractDizipalRest, mergeResolvedResults } from '../workers/ha-gateway/edge_extractors.js';
 import { SyncEngine } from '../static/js/sync.js';
 
 const MOCK_LEVELS = [
@@ -221,4 +222,99 @@ test('SyncEngine defers aggressive guest hard-seek during active ABR quality-dow
   engine.lastStepAt = nowPerf - 500;
   engine.step();
   assert.equal(seeks, 0, 'SyncEngine must not hard-seek and wipe freshly downshifted guest buffer during ABR grace window');
+});
+
+test('v286 Turkish Dublaj: extractDizipalRest parses Montana 1080p dual audio + VTT subs, rejects German-only, and outranks Vidzee', async () => {
+  // 1. applyMasterAudioPreference never leaves German `de` as DEFAULT=YES when English or Turkish exists
+  const deEnLines = [
+    '#EXTM3U',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Almanca",DEFAULT=YES,AUTOSELECT=YES,URI="audio-0.m3u8"',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="en",NAME="İngilizce",DEFAULT=NO,AUTOSELECT=NO,URI="audio-1.m3u8"',
+  ];
+  const fixedDefault = applyMasterAudioPreference(deEnLines, '');
+  const deLine = fixedDefault.find((l) => l.includes('LANGUAGE="de"'));
+  const enLine = fixedDefault.find((l) => l.includes('LANGUAGE="en"'));
+  assert.ok(deLine.includes('DEFAULT=NO'), 'German track must be demoted from DEFAULT=YES');
+  assert.ok(enLine.includes('DEFAULT=YES'), 'English track must be promoted to DEFAULT=YES');
+
+  // 2. extractDizipalRest resolves Sürekli Dizi dual TR+EN + embedded VTT subtitle
+  const mockFetch = async (targetUrl) => {
+    const u = String(targetUrl);
+    if (u.includes('/search?q=')) {
+      return {
+        resp: new Response(JSON.stringify({
+          results: [{ title: 'Sürekli Dizi', slug: 'surekli-dizi', year: 2010, type: 'dizi', url: 'https://dizipal1.rest/dizi/surekli-dizi' }],
+        }), { status: 200 }),
+        finalUrl: u,
+      };
+    }
+    if (u.endsWith('/1-sezon/1-bolum')) {
+      return {
+        resp: new Response('<iframe src="https://vod.mntplayer.com:8443/ep/abc/1"></iframe>', { status: 200 }),
+        finalUrl: u,
+      };
+    }
+    if (u.includes('vod.mntplayer.com:8443/ep/')) {
+      return {
+        resp: new Response('<div id="player" data-src="/p/tok1/master.m3u8"></div>', { status: 200 }),
+        finalUrl: u,
+      };
+    }
+    if (u.endsWith('/master.m3u8')) {
+      return {
+        resp: new Response([
+          '#EXTM3U',
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="tr",NAME="Türkçe",DEFAULT=YES,AUTOSELECT=YES,URI="audio-0.m3u8"',
+          '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="en",NAME="İngilizce",DEFAULT=NO,AUTOSELECT=NO,URI="audio-1.m3u8"',
+          '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",LANGUAGE="tr",NAME="Türkçe",DEFAULT=NO,AUTOSELECT=NO,FORCED=NO,URI="subs-0.m3u8"',
+          '#EXT-X-STREAM-INF:BANDWIDTH=3500000,RESOLUTION=1920x1080,AUDIO="aud"',
+          'video.m3u8',
+        ].join('\n'), { status: 200 }),
+        finalUrl: u,
+      };
+    }
+    if (u.endsWith('/subs-0.m3u8')) {
+      return {
+        resp: new Response('#EXTM3U\n#EXTINF:680,\nsubs-0.vtt\n#EXT-X-ENDLIST\n', { status: 200 }),
+        finalUrl: u,
+      };
+    }
+    return { resp: new Response('Not Found', { status: 404 }), finalUrl: u };
+  };
+
+  const dpRes = await extractDizipalRest(
+    { title: 'Sürekli Dizi', displayTitle: 'Sürekli Dizi', originalTitle: 'Regular Show', year: '2010', mtype: 'tv', s: 1, e: 1 },
+    mockFetch,
+  );
+  assert.ok(dpRes && dpRes.url === 'https://vod.mntplayer.com:8443/p/tok1/master.m3u8');
+  assert.deepEqual(dpRes.streams[0].audioLangs, ['tr', 'en']);
+  assert.equal(dpRes.subs.length, 1);
+  assert.equal(dpRes.subs[0].url, 'https://vod.mntplayer.com:8443/p/tok1/subs-0.vtt');
+
+  // 3. mergeResolvedResults ranks dizipal_rest TR-only (Gumball) above Vidzee and buildEdgeAudioTracks pairs both
+  const merged = mergeResolvedResults([
+    { url: 'https://planetaryodyssey.xyz/v/1/master.m3u8', referer: 'https://player.vidzee.wtf/', streams: [{ url: 'https://planetaryodyssey.xyz/v/1/master.m3u8', audioLangs: ['orig'], source: 'vidzee', tag: 'hls_vidzee', label: 'Vidzee' }], subs: [] },
+    { url: 'https://vod.mntplayer.com:8443/p/gb/master.m3u8', referer: 'https://vod.mntplayer.com:8443/', streams: [{ url: 'https://vod.mntplayer.com:8443/p/gb/master.m3u8', audioLangs: ['tr'], source: 'dizipal_rest', tag: 'hls_dizipal_rest', label: 'Dizipal · Türkçe Dublaj' }], subs: [] },
+  ]);
+  assert.equal(merged.streams[0].source, 'dizipal_rest', 'TR-dub dizipal_rest must outrank EN-only vidzee');
+  const tracks = buildEdgeAudioTracks(merged.streams, merged.streams[0].url, 'en');
+  assert.equal(tracks.length, 2);
+  assert.equal(tracks[0].id, 'tr-dub');
+  assert.equal(tracks[1].id, 'orig');
+
+  // 4. German-only Montana film (e.g. Shrek tagged LANGUAGE="de") is strictly rejected
+  const mockGermanOnly = async (targetUrl) => {
+    const u = String(targetUrl);
+    if (u.includes('/search?q=')) {
+      return { resp: new Response(JSON.stringify({ results: [{ title: 'Shrek', slug: 'shrek', year: 2001, type: 'film', url: 'https://dizipal1.rest/film/shrek' }] }), { status: 200 }), finalUrl: u };
+    }
+    if (u.endsWith('/film/shrek')) return { resp: new Response('<iframe src="https://vod.mntplayer.com:8443/movie/a/1"></iframe>', { status: 200 }), finalUrl: u };
+    if (u.includes('/movie/a/1')) return { resp: new Response('<div data-src="/p/de1/master.m3u8"></div>', { status: 200 }), finalUrl: u };
+    if (u.endsWith('/master.m3u8')) {
+      return { resp: new Response('#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",LANGUAGE="de",NAME="Almanca",DEFAULT=YES,URI="audio-0.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=3000000\nvideo.m3u8', { status: 200 }), finalUrl: u };
+    }
+    return { resp: new Response('Not Found', { status: 404 }), finalUrl: u };
+  };
+  const deRes = await extractDizipalRest({ title: 'Shrek', originalTitle: 'Shrek', year: '2001', mtype: 'movie' }, mockGermanOnly);
+  assert.equal(deRes, null, 'German-only Montana film must return null');
 });

@@ -71,6 +71,8 @@ const BYPASS_WORKER_HOSTS = [
   "planetaryodyssey.xyz",
   "vidzee.wtf",
   "rezesubs.com",
+  "mntplayer.com",
+  "dizipal1.rest",
 ];
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
 
@@ -649,6 +651,7 @@ export default {
               reqRef.includes("filmmodu.") ||
               reqRef.includes("filmizle.in") ||
               reqRef.includes("vixsrc.") ||
+              reqRef.includes("mntplayer.com") ||
               reqRef.includes("diziyou.") ||
               reqRef.includes("ksdpictures."))
           ) {
