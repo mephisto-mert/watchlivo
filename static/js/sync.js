@@ -1,6 +1,6 @@
 // Port of Rave's VideoPlayerSync (common.deobf.js @587800/@730900), adapter-agnostic.
 // Mesh state is authoritative: {meshStateStatus, meshStatePosition, meshStateTime, meshStatePlaybackSpeed}.
-import { isRoomMediaPlaying } from './store.js?v=20261202_v292';
+import { isRoomMediaPlaying } from './store.js?v=20261202_v293';
 
 const CYCLE_MS = 1000;
 const JUMP_DELTA = 5.2;
@@ -205,7 +205,8 @@ export class SyncEngine {
     if (mediaIdSig !== this.mediaIdSig || justResolvedUrl) {
       this.mediaIdSig = mediaIdSig;
       this.loadedAt = now;
-      const needsImmediateViewerSnap = !leader && expected >= 0.8 && Math.abs(curr - expected) > 2.4 && !(this.seekUntil > now);
+      this.initialSyncReadyAt = 0;
+      const needsImmediateViewerSnap = !leader && expected >= 0.8 && Math.abs(curr - expected) > 1.5 && !(this.seekUntil > now);
       this.seekUntil = needsImmediateViewerSnap ? 0 : Math.max(this.seekUntil || 0, now + (leader ? 1800 : 1600));
       this.lastSeekTarget = needsImmediateViewerSnap ? curr : expected;
       this.lastSeekWallAt = needsImmediateViewerSnap ? 0 : now;
@@ -329,11 +330,14 @@ export class SyncEngine {
     }
 
     if (!this.didInitialSync) {
-      const initElapsedMs = this.loadedAt ? (now - this.loadedAt) : 0;
+      if (!this.initialSyncReadyAt && (!activeVideo || activeVideo.readyState >= 2)) {
+        this.initialSyncReadyAt = now;
+      }
+      const initElapsedMs = this.initialSyncReadyAt ? (now - this.initialSyncReadyAt) : 0;
       const attempts = this.initialSyncAttempts || 0;
-      if ((abs <= 2.4 && curr >= Math.max(0, expected - 2.4)) || (attempts >= 1 && abs <= JUMP_DELTA) || attempts >= 2 || initElapsedMs > 12000) {
+      if ((abs <= 1.5 && curr >= Math.max(0, expected - 1.5)) || (attempts >= 1 && abs <= JUMP_DELTA) || attempts >= 2 || (this.initialSyncReadyAt && initElapsedMs > 12000)) {
         this.didInitialSync = true;
-      } else if (expected >= 0.8 && abs > 2.4 && now >= this.seekUntil) {
+      } else if (expected >= 0.8 && abs > 1.5 && now >= this.seekUntil) {
         const inBufInit = buffered(expected);
         this.initialSyncAttempts = attempts + 1;
         this.deferStartedAt = 0;
@@ -433,16 +437,16 @@ export class SyncEngine {
       this.deferStartedAt = 0;
       const fwdBuf = (Number(ad.getBuffered?.() || 0)) - curr;
       const isMob = isMobilePlaybackDevice();
-      const nudgeEnter = 3.5;
-      const rateCooldownOk = (now - (this._lastRateNudgeAt || 0)) >= 12000;
+      const nudgeEnter = 1.8;
+      const rateCooldownOk = (now - (this._lastRateNudgeAt || 0)) >= 8000;
       const shouldNudge = abs >= nudgeEnter
         && abs <= JUMP_DELTA
         && buffered(expected)
-        && fwdBuf > 6.0
+        && fwdBuf > 5.0
         && ad.caps?.rate !== false;
       if (shouldNudge) {
         this.isRateNudging = true;
-        const nudgeStep = 0.03;
+        const nudgeStep = abs >= 3.0 ? 0.04 : 0.03;
         const targetRate = Number((base + Math.sign(delta) * nudgeStep).toFixed(3));
         if (Math.abs(ad.getRate() - targetRate) >= 0.02 && rateCooldownOk) {
           ad.setRate(targetRate);

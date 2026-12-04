@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
 import { SubtitleDubController } from './subtitles.js?v=20261202_v255';
 import { api } from '../api.js?v=20261202_v255';
-import { expectedPosition } from '../sync.js?v=20261202_v255';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v292';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v292';
-import { ensureHlsJs } from './hls-loader.js?v=20261202_v292';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v292';
+import { expectedPosition } from '../sync.js?v=20261202_v293';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v293';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v293';
+import { ensureHlsJs } from './hls-loader.js?v=20261202_v293';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v293';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;
@@ -837,14 +837,14 @@ export class Html5Adapter {
     };
     const isHls = isUrlHls(url) || media.provider === 'hls' || media.streamType === 'hls';
     const hasHlsCandidate = isHls || alts.some((au) => isUrlHls(au));
-    if (isHls && !window.Hls && !isIosWebKit()) {
+    const canNativeHls = Boolean(v.canPlayType('application/vnd.apple.mpegurl') || v.canPlayType('application/x-mpegURL'));
+    if (isHls && !window.Hls && (!isIosWebKit() || !canNativeHls)) {
       await ensureHlsJs(2800);
       if (this._destroyed || this.video !== v) return;
-    } else if (hasHlsCandidate && !window.Hls && !isIosWebKit()) {
+    } else if (hasHlsCandidate && !window.Hls && (!isIosWebKit() || !canNativeHls)) {
       ensureHlsJs(2800).catch(() => {});
     }
     const canHlsJsNow = () => Boolean(window.Hls && window.Hls.isSupported());
-    const canNativeHls = Boolean(v.canPlayType('application/vnd.apple.mpegurl') || v.canPlayType('application/x-mpegURL'));
     const isApple = isIosWebKit() || (/Apple/i.test(navigator.vendor || '') && (/iPhone|iPad|iPod/i.test(navigator.userAgent || '') || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)));
     let useNativeHls = isHls && canNativeHls && (isApple || !canHlsJsNow());
     this._isApple = isApple;
@@ -1313,16 +1313,24 @@ export class Html5Adapter {
             }
             try {
               const cur = v.currentTime || 0;
-              if (!this.isBuffered(cur + 0.25) && Date.now() - (this._lastGapJumpAt || 0) > 8000) {
+              const nowMs = Date.now();
+              if (!this.isBuffered(cur + 0.25) && nowMs - (this._lastGapJumpAt || 0) > 2500) {
                 for (let i = 0; i < v.buffered.length; i += 1) {
                   const bStart = v.buffered.start(i);
                   const bEnd = v.buffered.end(i);
-                  if (bStart > cur + 0.08 && bStart - cur <= 2.2 && bEnd > bStart + 1.5) {
-                    this._lastGapJumpAt = Date.now();
+                  if (bStart > cur + 0.05 && bStart - cur <= 3.0 && bEnd > bStart + 1.0) {
+                    this._lastGapJumpAt = nowMs;
                     v.currentTime = bStart + 0.05;
                     return;
                   }
                 }
+              }
+              const bufAheadSeam = this._getBufferAheadSec();
+              const sameSpot = Number.isFinite(this._lastSeamStallPos) && Math.abs(cur - this._lastSeamStallPos) < 0.35;
+              this._lastSeamStallPos = cur;
+              if (bufAheadSeam < 0.25 && sameSpot && nowMs - (this._lastSeamKickAt || 0) > 2200) {
+                this._lastSeamKickAt = nowMs;
+                try { this.hls.startLoad(cur + 0.15); } catch (_) {}
               }
             } catch (err) { /* ignore */ }
             try {

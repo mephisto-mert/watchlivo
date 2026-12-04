@@ -41,6 +41,8 @@ test('buildHlsAbrConfig adapts startLevel, timeouts, and EWMA conservatively on 
   assert.equal(slowCfg.stretchShortVideoTrack, false, 'v292 disables stretchShortVideoTrack to stop segment-seam video freezes');
   assert.ok(slowCfg.maxAudioFramesDrift <= 2, 'v292 keeps tight A/V PTS lock to prevent audio-ahead desync');
   assert.ok(slowCfg.maxMaxBufferLength <= 45, 'v292 caps mobile buffer length to prevent MSE quota eviction');
+  assert.ok(fastCfg.maxBufferHole >= 1.0, 'v293 tolerates >=1.0s Turkish HLS segment-seam PTS gaps without freezing at 4.88s');
+  assert.ok(fastCfg.nudgeOffset * fastCfg.nudgeMaxRetry >= 1.4, 'v293 gives >=1.4s total stall nudge reach across PTS seams');
 });
 
 test('AdaptiveQualityController downshifts immediately on stall/timeout and smoothly recovers back to HD when speed returns', () => {
