@@ -4,7 +4,7 @@
  */
 
 const UA_EDGE =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36";
 
 const BLOCKED_AD_BETTING_RE =
   /(?:^|\.)(?:1xbet|onebahis|melbet|mostbet|pinup|betwinner|casibom|grandpashabet|stake|meritking|jojobet|betway|bets10|mobilbahis|bahis|casino|popads|adsterra|propellerads|exoclick|juicyads|hilltopads|trafficjunky|onclickalgo|doubleclick|acscdn|vidlink|vidsrc|2embed|multiembed|autoembed|smashystream|flixer|vidfast|vidora|rivestream|pstream|cinejoy|vidbinge|superembed|streamtape|uqload|sendvid|dood|filemoon)\b|(?:^|\.)(?:embed\.su|vidy\.st|nexa\.mov|moviesapi\.club|nontongo\.win|voe\.sx)$/i;
@@ -1873,13 +1873,26 @@ export function mergeResolvedResults(resultList) {
     if (cov.hasTr && cov.hasOrig) fastDualSources.add(srcName);
   }
 
+  const hasAnyCleanOrig = filtered.some((x) => {
+    if (isVmpxOrVidmolyUrl(x.url)) return false;
+    const langs = Array.isArray(x.audioLangs) ? x.audioLangs : [];
+    if (langs.some((l) => l && l !== "tr")) return true;
+    return /altyaz|orijinal/i.test(String(x.label || ""));
+  });
+
   const rankStream = (st) => {
     const u = String(st.url || "").toLowerCase();
     const isVm = isVmpxOrVidmolyUrl(u);
+    const isCizgiSprintTr =
+      st.source === "cizgimax" &&
+      Array.isArray(st.audioLangs) &&
+      st.audioLangs.includes("tr") &&
+      !/okcdn\.ru/.test(u);
     const hasFullSourceDual = Boolean(st.source && fastDualSources.has(st.source));
-    const dualBonus = (!isVm && (isStreamDualAudio(st) || hasFullSourceDual)) ? 0 : 10;
+    const dualBonus = (!isVm && (isStreamDualAudio(st) || hasFullSourceDual || (isCizgiSprintTr && hasAnyCleanOrig))) ? 0 : 10;
     let hostRank = 4;
     if (isTopFastHost(u)) hostRank = 0;
+    else if (isCizgiSprintTr) hostRank = 0.1;
     else if (/vod\.mntplayer\.com/.test(u)) hostRank = (Array.isArray(st.audioLangs) && st.audioLangs.includes("tr")) ? 0.2 : 3.2;
     else if (st.source === "cizgimax" && Array.isArray(st.audioLangs) && st.audioLangs.includes("tr")) hostRank = 0.25;
     else if (/ksdpictures\.site/.test(u)) hostRank = 0.5;

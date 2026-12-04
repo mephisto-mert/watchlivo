@@ -669,6 +669,37 @@ export function buildEdgeAudioTracks(servers, primaryUrl = "", reqOrigLang = "")
   const preferSplitPair = Boolean(
     trOnlySrv && origOnlySrv && (dualIdx < 0 || Math.min(trOnlyIdx, origOnlyIdx) < dualIdx)
   );
+  const preferTrWithDualOrig = Boolean(
+    trOnlySrv && dualSrv && !origOnlySrv && trOnlyIdx < dualIdx
+  );
+
+  if (preferTrWithDualOrig) {
+    const dualLangs = Array.isArray(dualSrv.audioLangs) ? dualSrv.audioLangs : [];
+    const nonTrLang = dualLangs.find((l) => l && l !== "tr") || origCode;
+    const origLabel = nonTrLang === "en" ? "🇬🇧 İngilizce (Orijinal Ses · 1080p)" : "🎬 Orijinal Ses (1080p HD)";
+    return [
+      {
+        id: "tr-dub",
+        lang: "tr",
+        targetLang: "tr",
+        audioLang: "tr",
+        label: "🇹🇷 Türkçe (Stüdyo Dublaj · 1080p)",
+        mode: "stream",
+        source: trOnlySrv.source || "",
+        url: trOnlySrv.url,
+      },
+      {
+        id: "orig",
+        lang: "orig",
+        targetLang: "orig",
+        audioLang: nonTrLang || "orig",
+        label: origLabel,
+        mode: "stream",
+        source: dualSrv.source || "",
+        url: appendStreamAudParam(dualSrv.url, "orig"),
+      },
+    ];
+  }
 
   if (dualSrv && !preferSplitPair) {
     const dualLangs = Array.isArray(dualSrv.audioLangs) ? dualSrv.audioLangs : [];
@@ -1589,6 +1620,11 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
   let up, finalBase;
   try {
     ({ resp: up, finalUrl: finalBase } = await fetchPublicWithRedirects(target, hdrs, 4, 14000));
+    if (up.status === 400 && /okcdn\.ru/i.test(target)) {
+      up.body?.cancel?.();
+      await new Promise((r) => setTimeout(r, 120));
+      ({ resp: up, finalUrl: finalBase } = await fetchPublicWithRedirects(target, hdrs, 4, 14000));
+    }
   } catch (err) {
     const msg = String(err?.message || "").includes("Blocked") ? "Blocked target URL" : "Upstream HLS fetch failed";
     return new Response(msg, { status: msg.startsWith("Blocked") ? 403 : 502, headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
@@ -2140,7 +2176,8 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
         isHlsMediaSeg &&
         /sprintcdn|r66nv9ed|owphbf24|filemoon|byse|vmbox/i.test(target)) ||
       ((up.status === 429 || up.status === 502 || up.status === 503 || up.status === 504) &&
-        /mntplayer\.com/i.test(target))
+        /mntplayer\.com/i.test(target)) ||
+      (up.status === 400 && /okcdn\.ru/i.test(target))
     ) {
       // FileMoon/sprintcdn glitch transient 404/502, and mntplayer blips transient 429/503 under burst load -> retry once bypassing CF subrequest cache.
       up.body?.cancel?.();
