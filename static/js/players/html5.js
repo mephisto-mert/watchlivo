@@ -2,10 +2,10 @@
 import { SubtitleDubController } from './subtitles.js?v=20261202_v255';
 import { api } from '../api.js?v=20261202_v255';
 import { expectedPosition } from '../sync.js?v=20261202_v255';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v291';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v291';
-import { ensureHlsJs } from './hls-loader.js?v=20261202_v255';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v269';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v292';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v292';
+import { ensureHlsJs } from './hls-loader.js?v=20261202_v292';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v292';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;
@@ -549,25 +549,27 @@ export class Html5Adapter {
       subRafHandle = 0;
     };
     this._stopSubFrameLoop = stopSubFrameLoop;
+    const hasActiveSubLoopWork = () => Boolean(this.subs && this.subs.selectedSubId !== 'off' && this.subs.subCues?.length);
     const tickSubFrame = (_now, meta) => {
       subVfcHandle = 0;
       subRafHandle = 0;
-      if (!subLoopActive || this._destroyed || this.video !== v || v.paused || v.seeking) {
+      if (!subLoopActive || this._destroyed || this.video !== v || v.paused || v.seeking || !hasActiveSubLoopWork()) {
         subLoopActive = false;
         return;
       }
       if (v.readyState >= 2 && (v.videoWidth > 0 || this.isMusic)) {
-        if (this.subs && this.subs.selectedSubId !== 'off' && this.subs.subCues?.length) {
-          const mediaT = Number.isFinite(meta?.mediaTime) ? meta.mediaTime : v.currentTime;
-          this.subs.onTimeUpdate(mediaT);
-        }
+        const mediaT = Number.isFinite(meta?.mediaTime) ? meta.mediaTime : v.currentTime;
+        this.subs.onTimeUpdate(mediaT);
       } else {
         this.subs?.clearActiveCue?.();
       }
       scheduleSubFrame();
     };
     const scheduleSubFrame = () => {
-      if (!subLoopActive || this._destroyed || this.video !== v || v.paused || v.seeking) return;
+      if (!subLoopActive || this._destroyed || this.video !== v || v.paused || v.seeking || !hasActiveSubLoopWork()) {
+        subLoopActive = false;
+        return;
+      }
       if (typeof v.requestVideoFrameCallback === 'function') {
         subVfcHandle = v.requestVideoFrameCallback(tickSubFrame);
       } else if (typeof requestAnimationFrame === 'function') {
@@ -575,10 +577,11 @@ export class Html5Adapter {
       }
     };
     const startSubFrameLoop = () => {
-      if (subLoopActive || this._destroyed || this.video !== v || v.paused) return;
+      if (subLoopActive || this._destroyed || this.video !== v || v.paused || !hasActiveSubLoopWork()) return;
       subLoopActive = true;
       scheduleSubFrame();
     };
+    this._startSubFrameLoop = startSubFrameLoop;
     v.addEventListener('playing', startSubFrameLoop);
     v.addEventListener('play', startSubFrameLoop);
     v.addEventListener('seeked', startSubFrameLoop);
@@ -593,8 +596,10 @@ export class Html5Adapter {
         return;
       }
       // Keep gentle fallback tick for hidden tab / PiP / TTS when rAF/rVFC is throttled
-      if (!subLoopActive || (typeof document !== 'undefined' && document.hidden)) {
-        if (this.subs && this.subs.selectedSubId !== 'off' && this.subs.subCues?.length) {
+      if (hasActiveSubLoopWork()) {
+        if (!subLoopActive && !(typeof document !== 'undefined' && document.hidden)) {
+          startSubFrameLoop();
+        } else if (!subLoopActive || (typeof document !== 'undefined' && document.hidden)) {
           this.subs.onTimeUpdate(this.video.currentTime);
         }
       }
@@ -1759,15 +1764,6 @@ export class Html5Adapter {
           };
           if (hlsAudioStarved && !(typeof document !== 'undefined' && document.hidden)) {
             triggerAudioRecovery();
-          } else if (!this.useNativeHls && this.hls && typeof v.webkitAudioDecodedByteCount === 'number' && v.webkitAudioDecodedByteCount > 0 && !(typeof document !== 'undefined' && document.hidden)) {
-            const audBytes = v.webkitAudioDecodedByteCount;
-            if (this._lastAudioDecodedBytes <= 0 || (audBytes - this._lastAudioDecodedBytes) >= 512 || curT < this._audioFreezeStartPos - 0.5) {
-              this._lastAudioDecodedBytes = audBytes;
-              this._audioFreezeStartPos = curT;
-              this._audioFreezeStrikes = 0;
-            } else if (this._audioFreezeStartPos >= 0 && (curT - this._audioFreezeStartPos) > 5.0) {
-              triggerAudioRecovery();
-            }
           }
         } else {
           this._lastAudioDecodedBytes = -1;
@@ -1781,11 +1777,11 @@ export class Html5Adapter {
               this._lastVideoFreezeFrames = totalFrames;
               this._videoFreezeStartPos = curT;
               this._videoFreezeNudged = false;
-            } else if (this._videoFreezeStartPos >= 0 && (curT - this._videoFreezeStartPos) > 3.5) {
+            } else if (this._videoFreezeStartPos >= 0 && (curT - this._videoFreezeStartPos) > 8.0) {
               if (!this._videoFreezeNudged) {
                 this._videoFreezeNudged = true;
-                try { v.currentTime = curT + 0.2; } catch (_) {}
-              } else {
+                try { v.currentTime = curT + 0.15; } catch (_) {}
+              } else if ((curT - this._videoFreezeStartPos) > 14.0) {
                 this._videoFreezeNudged = false;
                 this._videoFreezeStartPos = curT;
                 try { this.hls?.recoverMediaError(); } catch (_) {}

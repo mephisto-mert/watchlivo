@@ -38,6 +38,9 @@ test('buildHlsAbrConfig adapts startLevel, timeouts, and EWMA conservatively on 
   assert.ok(fastCfg.fragLoadingMaxRetry >= 4, 'Fragment retries must survive transient CDN blips');
   assert.equal(slowCfg.progressive, false);
   assert.ok(slowCfg.maxBufferSize >= 50_000_000, 'Mobile buffer size must hold multi-MB segments without thrashing');
+  assert.equal(slowCfg.stretchShortVideoTrack, false, 'v292 disables stretchShortVideoTrack to stop segment-seam video freezes');
+  assert.ok(slowCfg.maxAudioFramesDrift <= 2, 'v292 keeps tight A/V PTS lock to prevent audio-ahead desync');
+  assert.ok(slowCfg.maxMaxBufferLength <= 45, 'v292 caps mobile buffer length to prevent MSE quota eviction');
 });
 
 test('AdaptiveQualityController downshifts immediately on stall/timeout and smoothly recovers back to HD when speed returns', () => {

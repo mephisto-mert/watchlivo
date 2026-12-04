@@ -1,7 +1,7 @@
 // On-demand singleton loader for hls.js so initial Home route avoids downloading 135 KB GZip upfront.
 const HLS_CDN_URLS = [
-  'https://cdn.jsdelivr.net/npm/hls.js@1.5.15/dist/hls.min.js',
-  'https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.15/hls.min.js',
+  'https://cdn.jsdelivr.net/npm/hls.js@1.5.18/dist/hls.min.js',
+  'https://cdnjs.cloudflare.com/ajax/libs/hls.js/1.5.18/hls.min.js',
 ];
 
 let _hlsLoadPromise = null;

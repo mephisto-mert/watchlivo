@@ -131,16 +131,16 @@
   }
 
   function syncPauseState() {
-    const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement || document.body?.classList?.contains('vortex-fs'));
     const inRoom = Boolean(document.body?.classList?.contains('in-room') && !document.body?.classList?.contains('mesh-minimized'));
     let videoPlaying = false;
     if (inRoom) {
-      const vid = document.querySelector('#mesh-root video');
+      const vid = document.querySelector('#mesh-root video:not(.wl-ios-pip-standby):not(.music-bg-mv)');
       videoPlaying = Boolean(vid && !vid.paused && !vid.ended && vid.readyState >= 2);
     }
-    // Keep starfield visibly animating inside Watch Rooms at ultra-light 24fps (never pause in-room)
-    inRoomLowPower = Boolean(inRoom && videoPlaying);
-    const shouldPause = Boolean(document.hidden || isFs || reducedMotion);
+    // Pause background starfield canvas while room video is actively playing so mobile GPU stays on hardware video overlay plane.
+    inRoomLowPower = Boolean(inRoom);
+    const shouldPause = Boolean(document.hidden || isFs || videoPlaying || reducedMotion);
     if (shouldPause === paused) return;
     paused = shouldPause;
     if (paused && rafId) {

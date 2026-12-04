@@ -6953,3 +6953,18 @@ body.vortex-fs .video-frame .player-host video:not(.wl-ios-pip-standby):not(.mus
   max-width: none !important;
   max-height: none !important;
 }
+
+/* v292: Eliminate GPU backdrop-filter readback stalls over actively playing video */
+.video-frame .controls:not(.show):not(.ui-active) .ctl-top,
+.video-frame .controls:not(.show):not(.ui-active) .ctl-bottom {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+@media (pointer: coarse), (max-width: 960px) {
+  .video-frame .ctl-top,
+  .video-frame .fs-chat-pill {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: rgba(7, 9, 16, 0.84) !important;
+  }
+}
