@@ -2768,3 +2768,18 @@ button.btn.primary:hover {
     padding: 0 3px !important;
   }
 }
+
+/* v291: Ensure liquid-glass (loaded after mesh.css) never overrides edge-to-edge fullscreen */
+body.vortex-fs #mesh-root .panel-video,
+body.vortex-fs #mesh-root .video-frame,
+#mesh-root .video-frame.fullscreen,
+#mesh-root .video-frame:fullscreen,
+#mesh-root .video-frame:-webkit-full-screen {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: #000000 !important;
+}
+body.vortex-fs #mesh-root .reaction-bar {
+  display: none !important;
+}

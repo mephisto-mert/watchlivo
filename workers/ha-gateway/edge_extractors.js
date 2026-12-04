@@ -3174,7 +3174,7 @@ export async function extractSezonlukDizi({ title, displayTitle, originalTitle, 
       }
       const j = await r.json().catch(() => null);
       const list = Array.isArray(j?.data) ? j.data : [];
-      return list.find((a) => a?.id && /filemoon/i.test(String(a?.baslik || ""))) || null;
+      return list.find((a) => a?.id && /(?:filemoon|byse|ruby)/i.test(String(a?.baslik || ""))) || null;
     } catch {
       return null;
     }
@@ -4047,13 +4047,16 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
       const firstMerged = mergeResolvedResults(wave1Vals);
       const hasCleanStream = Boolean(firstMerged?.streams?.some((st) => !isVmpxOrVidmolyUrl(st?.url)));
       const hasNonVidzeeMovie = Boolean(firstMerged?.streams?.some((st) => st?.source && st.source !== "vidzee" && !isVmpxOrVidmolyUrl(st?.url)));
-      if (firstMerged?.url && hasCleanStream && hasNonVidzeeMovie) return firstMerged;
+      const wave1Cov = getStreamAudioCoverage(firstMerged?.streams || []);
+      if (firstMerged?.url && hasCleanStream && hasNonVidzeeMovie && wave1Cov.hasTr) return firstMerged;
 
-      const [dmVal, acVal] = await settleWithFastClean([
+      const [fhdVal, fmVal, dmVal, acVal] = await settleWithFastClean([
+        extractFullhdSearchMovie({ ...tInfo, year }, fetchPublicFn),
+        extractFilmmoduMovie({ ...tInfo, year }, fetchPublicFn),
         extractDdizimag({ ...tInfo, sourceUrl: src, year, mtype: "movie", s, e }, fetchPublicFn),
         extractAnimecix({ ...tInfo, tmdbId, year, mtype: "movie", s, e }, fetchPublicFn),
-      ], 1000, 1500);
-      const secondMerged = mergeResolvedResults([firstMerged, dmVal, acVal]);
+      ], 1200, 2200);
+      const secondMerged = mergeResolvedResults([firstMerged, fhdVal, fmVal, dmVal, acVal]);
       return secondMerged?.url ? secondMerged : null;
     };
 
@@ -4069,13 +4072,15 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
       const firstMerged = mergeResolvedResults([dlVal, dnVal, dylVal, dpVal, cmVal, vzVal]);
       const hasCleanTv = Boolean(firstMerged?.streams?.some((st) => !isVmpxOrVidmolyUrl(st?.url)));
       const hasNonVidzeeTv = Boolean(firstMerged?.streams?.some((st) => st?.source && st.source !== "vidzee" && !isVmpxOrVidmolyUrl(st?.url)));
-      if (firstMerged?.url && hasCleanTv && hasNonVidzeeTv) return firstMerged;
+      const wave1TvCov = getStreamAudioCoverage(firstMerged?.streams || []);
+      if (firstMerged?.url && hasCleanTv && hasNonVidzeeTv && wave1TvCov.hasTr) return firstMerged;
 
-      const [dmVal, acVal] = await settleWithFastClean([
+      const [szVal, dmVal, acVal] = await settleWithFastClean([
+        extractSezonlukDizi({ ...tInfo, year, s, e }, fetchPublicFn),
         extractDdizimag({ ...tInfo, sourceUrl: src, year, mtype: "tv", s, e }, fetchPublicFn),
         extractAnimecix({ ...tInfo, tmdbId, year, mtype: "tv", s, e }, fetchPublicFn),
-      ], 1100, 1500);
-      const secondMerged = mergeResolvedResults([firstMerged, dmVal, acVal]);
+      ], 1200, 2200);
+      const secondMerged = mergeResolvedResults([firstMerged, szVal, dmVal, acVal]);
       return secondMerged?.url ? secondMerged : null;
     };
 

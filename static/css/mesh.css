@@ -4205,10 +4205,8 @@ body.vortex-fs #mesh-root .video-frame,
   left: 0 !important;
   right: 0 !important;
   bottom: 0 !important;
-  width: 100vw !important;
-  width: 100dvw !important;
-  height: 100vh !important;
-  height: 100dvh !important;
+  width: 100% !important;
+  height: 100% !important;
   max-width: none !important;
   max-height: none !important;
   min-width: 0 !important;
@@ -4227,12 +4225,12 @@ body.vortex-fs #mesh-root .video-frame,
   position: fixed !important;
   top: 0 !important; right: 0 !important; bottom: 0 !important; left: 0 !important;
   inset: 0 !important;
-  width: 100vw !important;
-  width: 100dvw !important;
-  height: 100vh !important;
-  height: 100dvh !important;
-  max-width: none !important;
-  max-height: none !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  border: 0 !important;
+  border-radius: 0 !important;
   z-index: 999999 !important;
   background: #000 !important;
 }
@@ -4240,12 +4238,12 @@ body.vortex-fs #mesh-root .video-frame,
   position: fixed !important;
   top: 0 !important; right: 0 !important; bottom: 0 !important; left: 0 !important;
   inset: 0 !important;
-  width: 100vw !important;
-  width: 100dvw !important;
-  height: 100vh !important;
-  height: 100dvh !important;
-  max-width: none !important;
-  max-height: none !important;
+  width: 100% !important;
+  height: 100% !important;
+  max-width: 100% !important;
+  max-height: 100% !important;
+  border: 0 !important;
+  border-radius: 0 !important;
   z-index: 999999 !important;
   background: #000 !important;
 }
@@ -6879,13 +6877,21 @@ body.kb-open #mesh-root .panel-right {
 }
 
 /* ============================================================================
-   v287 — Final Mobile & Desktop True Edge-to-Edge Fullscreen Authority
-   Must stay last so no mobile portrait/landscape media query can cap .mesh,
-   .panel-video, html/body --layout-height, or .video-frame during fullscreen.
+   v291 — Final Mobile & Desktop True Edge-to-Edge Fullscreen Authority
+   Unlocks html/body --layout-height without forcing position:fixed on html or
+   shrinking native :fullscreen top-layer to 100dvh.
    ============================================================================ */
 html:has(body.vortex-fs),
+html:has(:fullscreen),
+html:has(:-webkit-full-screen),
 body.vortex-fs,
-body.vortex-fs .app,
+body.vortex-fs .app {
+  width: 100% !important;
+  height: 100% !important;
+  max-width: none !important;
+  max-height: none !important;
+  overflow: hidden !important;
+}
 body.vortex-fs #mesh-root:not(.hidden),
 body.vortex-fs #mesh-root:not(.hidden) > .mesh,
 body.vortex-fs #mesh-root:not(.hidden) .mesh-layout,
@@ -6902,10 +6908,8 @@ body.vortex-fs .video-frame.fullscreen,
   left: 0 !important;
   right: 0 !important;
   bottom: 0 !important;
-  width: 100vw !important;
-  width: 100dvw !important;
-  height: 100vh !important;
-  height: 100dvh !important;
+  width: 100% !important;
+  height: 100% !important;
   max-width: none !important;
   max-height: none !important;
   min-width: 0 !important;
@@ -6915,6 +6919,7 @@ body.vortex-fs .video-frame.fullscreen,
   padding: 0 !important;
   border: 0 !important;
   border-radius: 0 !important;
+  box-shadow: none !important;
   transform: none !important;
   background: #000 !important;
   z-index: 999999 !important;
