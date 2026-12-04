@@ -3680,75 +3680,109 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
     Referer: `${CM_ORIGIN}/`,
   };
   const wantTv = mtype === "tv";
-  let bestHref = "";
-  let bestScore = -1;
-
-  for (const q of qList.slice(0, 3)) {
-    const sHtml = await fetchTextSafe(`${CM_ORIGIN}/ara/?q=${encodeURIComponent(q)}`, docHdrs, fetchPublicFn, 3400);
-    if (!sHtml) continue;
-    for (const m of sHtml.matchAll(/<a\b[^>]*class=["'][^"']*film-name[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi)) {
-      const hrefRaw = m[0].match(/href=["']([^"']+)["']/i)?.[1] || "";
-      if (!hrefRaw) continue;
-      const isFilmHref = /\/film\//i.test(hrefRaw);
-      if (wantTv ? isFilmHref : !isFilmHref) continue;
-      const cardTitle = decodeHtmlEntitiesBasic(m[1]);
-      const slugClean = hrefRaw
-        .replace(/^https?:\/\/[^/]+/i, "")
-        .replace(/^\/(?:diziler|film)\//i, "")
-        .replace(/-izle\/?$/i, "")
-        .replace(/-/g, " ")
-        .trim();
-      const sc1 = titlesMatchScore(cardTitle, reqTitles, year);
-      const sc2 = slugClean ? titlesMatchScore(slugClean, reqTitles, year) : -1;
-      const sc = Math.max(sc1, sc2);
-      if (sc >= 45 && sc > bestScore) {
-        bestScore = sc;
-        bestHref = hrefRaw.startsWith("http") ? hrefRaw : `${CM_ORIGIN}${hrefRaw.startsWith("/") ? "" : "/"}${hrefRaw}`;
-      }
-    }
-    if (bestScore >= 95) break;
-  }
-  if (!bestHref || bestScore < 45) return null;
-
-  let epUrl = bestHref;
+  let epUrl = "";
   let epHtml = "";
+
+  // 1. Direct-slug fast-path for TV episodes (skips /ara/?q= round-trip -> ~0.7s total resolution!)
   if (wantTv) {
-    const slugM = bestHref.match(/\/diziler\/([a-z0-9-]+?)(?:-izle)?\/?$/i);
-    if (slugM?.[1]) {
-      const directEp = `${CM_ORIGIN}/${slugM[1]}-${Number(s || 1)}-sezon-${Number(e || 1)}-bolum-izle/`;
-      const tryHtml = await fetchTextSafe(directEp, docHdrs, fetchPublicFn, 3600);
-      if (tryHtml && tryHtml.includes("var servers")) {
-        epUrl = directEp;
-        epHtml = tryHtml;
-      }
+    const rawSlugs = [];
+    const pushSlug = (sl) => {
+      const sClean = String(sl || "").trim();
+      if (sClean.length >= 2 && !rawSlugs.includes(sClean)) rawSlugs.push(sClean);
+    };
+    for (const t of reqTitles) {
+      const sl = slugifyAscii(t);
+      pushSlug(sl);
+      if (sl === "gumballin-muhtesem-dunyasi" || sl === "the-amazing-world-of-gumball") pushSlug("gumball");
+      if (sl === "regular-show") pushSlug("surekli-dizi");
+      if (sl === "gravity-falls") pushSlug("esrarengiz-kasaba");
+      if (sl === "genc-titanlar") pushSlug("teen-titans");
+      if (sl === "sungerbob-karepantolon") pushSlug("sunger-bob-kare-pantolon");
     }
-    if (!epHtml) {
-      const seriesHtml = await fetchTextSafe(bestHref, docHdrs, fetchPublicFn, 3600);
-      if (!seriesHtml) return null;
-      const targetS = Number(s || 1);
-      const targetE = Number(e || 1);
-      const paneRe = /<div[^>]+class=["'][^"']*ep-grid-numbers[^"']*["'][^>]*data-season-pane=["']([^"']+)["'][^>]*>([\s\S]*?)<\/div>/gi;
-      let foundEp = "";
-      for (const pm of seriesHtml.matchAll(paneRe)) {
-        const sNum = Number(String(pm[1] || "").match(/\d+/)?.[0] || 1);
-        if (sNum !== targetS) continue;
-        for (const am of pm[2].matchAll(/<a\b[^>]*class=["'][^"']*ep-num-btn[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi)) {
-          const eNum = Number(decodeHtmlEntitiesBasic(am[1]).match(/\d+/)?.[0] || 0);
-          if (eNum !== targetE) continue;
-          const eh = am[0].match(/href=["']([^"']+)["']/i)?.[1] || "";
-          if (eh) {
-            foundEp = eh.startsWith("http") ? eh : `${CM_ORIGIN}${eh.startsWith("/") ? "" : "/"}${eh}`;
-            break;
-          }
+    const directHits = await Promise.all(
+      rawSlugs.slice(0, 3).map(async (sl) => {
+        const u = `${CM_ORIGIN}/${sl}-${Number(s || 1)}-sezon-${Number(e || 1)}-bolum-izle/`;
+        const h = await fetchTextSafe(u, docHdrs, fetchPublicFn, 2800);
+        return h && h.includes("var servers") ? { u, h } : null;
+      })
+    );
+    const hit = directHits.find(Boolean);
+    if (hit) {
+      epUrl = hit.u;
+      epHtml = hit.h;
+    }
+  }
+
+  // 2. Fallback: /ara/?q= search
+  if (!epHtml) {
+    let bestHref = "";
+    let bestScore = -1;
+    for (const q of qList.slice(0, 3)) {
+      const sHtml = await fetchTextSafe(`${CM_ORIGIN}/ara/?q=${encodeURIComponent(q)}`, docHdrs, fetchPublicFn, 3200);
+      if (!sHtml) continue;
+      for (const m of sHtml.matchAll(/<a\b[^>]*class=["'][^"']*film-name[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+        const hrefRaw = m[0].match(/href=["']([^"']+)["']/i)?.[1] || "";
+        if (!hrefRaw) continue;
+        const isFilmHref = /\/film\//i.test(hrefRaw);
+        if (wantTv ? isFilmHref : !isFilmHref) continue;
+        const cardTitle = decodeHtmlEntitiesBasic(m[1]);
+        const slugClean = hrefRaw
+          .replace(/^https?:\/\/[^/]+/i, "")
+          .replace(/^\/(?:diziler|film)\//i, "")
+          .replace(/-izle\/?$/i, "")
+          .replace(/-/g, " ")
+          .trim();
+        const sc1 = titlesMatchScore(cardTitle, reqTitles, year);
+        const sc2 = slugClean ? titlesMatchScore(slugClean, reqTitles, year) : -1;
+        const sc = Math.max(sc1, sc2);
+        if (sc >= 45 && sc > bestScore) {
+          bestScore = sc;
+          bestHref = hrefRaw.startsWith("http") ? hrefRaw : `${CM_ORIGIN}${hrefRaw.startsWith("/") ? "" : "/"}${hrefRaw}`;
         }
-        if (foundEp) break;
       }
-      if (!foundEp) return null;
-      epUrl = foundEp;
-      epHtml = await fetchTextSafe(epUrl, docHdrs, fetchPublicFn, 3600);
+      if (bestScore >= 95) break;
     }
-  } else {
-    epHtml = await fetchTextSafe(bestHref, docHdrs, fetchPublicFn, 3600);
+    if (!bestHref || bestScore < 45) return null;
+
+    epUrl = bestHref;
+    if (wantTv) {
+      const slugM = bestHref.match(/\/diziler\/([a-z0-9-]+?)(?:-izle)?\/?$/i);
+      if (slugM?.[1]) {
+        const directEp = `${CM_ORIGIN}/${slugM[1]}-${Number(s || 1)}-sezon-${Number(e || 1)}-bolum-izle/`;
+        const tryHtml = await fetchTextSafe(directEp, docHdrs, fetchPublicFn, 3200);
+        if (tryHtml && tryHtml.includes("var servers")) {
+          epUrl = directEp;
+          epHtml = tryHtml;
+        }
+      }
+      if (!epHtml) {
+        const seriesHtml = await fetchTextSafe(bestHref, docHdrs, fetchPublicFn, 3200);
+        if (!seriesHtml) return null;
+        const targetS = Number(s || 1);
+        const targetE = Number(e || 1);
+        const paneRe = /<div[^>]+class=["'][^"']*ep-grid-numbers[^"']*["'][^>]*data-season-pane=["']([^"']+)["'][^>]*>([\s\S]*?)<\/div>/gi;
+        let foundEp = "";
+        for (const pm of seriesHtml.matchAll(paneRe)) {
+          const sNum = Number(String(pm[1] || "").match(/\d+/)?.[0] || 1);
+          if (sNum !== targetS) continue;
+          for (const am of pm[2].matchAll(/<a\b[^>]*class=["'][^"']*ep-num-btn[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+            const eNum = Number(decodeHtmlEntitiesBasic(am[1]).match(/\d+/)?.[0] || 0);
+            if (eNum !== targetE) continue;
+            const eh = am[0].match(/href=["']([^"']+)["']/i)?.[1] || "";
+            if (eh) {
+              foundEp = eh.startsWith("http") ? eh : `${CM_ORIGIN}${eh.startsWith("/") ? "" : "/"}${eh}`;
+              break;
+            }
+          }
+          if (foundEp) break;
+        }
+        if (!foundEp) return null;
+        epUrl = foundEp;
+        epHtml = await fetchTextSafe(epUrl, docHdrs, fetchPublicFn, 3200);
+      }
+    } else {
+      epHtml = await fetchTextSafe(bestHref, docHdrs, fetchPublicFn, 3200);
+    }
   }
   if (!epHtml || !epHtml.includes("var servers")) return null;
 
@@ -3852,13 +3886,6 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
     if (/(?:filemoon|byse[a-z0-9-]*)\.[a-z0-9-]+/i.test(lu.hostname)) {
       const fm = await extractFilemoonStream(loc, lu, fetchPublicFn);
       if (!fm?.url) return null;
-      const m3Txt = await fetchTextSafe(
-        fm.url,
-        { "User-Agent": UA_EDGE, Referer: fm.referer || `${lu.origin}/`, Accept: "*/*" },
-        fetchPublicFn,
-        3000
-      );
-      if (!m3Txt || !m3Txt.includes("#EXTM3U")) return null;
       return {
         stream: {
           url: fm.url,
@@ -3890,8 +3917,6 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
       }
       const hlsItem = dStreams.find((x) => x?.type === "hls" && typeof x?.url === "string" && x.url.startsWith("https://"));
       if (!hlsItem?.url) return null;
-      const m3Txt = await fetchTextSafe(hlsItem.url, { "User-Agent": UA_EDGE, Accept: "*/*" }, fetchPublicFn, 3000);
-      if (!m3Txt || !m3Txt.includes("#EXTM3U")) return null;
       return {
         stream: {
           url: hlsItem.url,

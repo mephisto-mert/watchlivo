@@ -1620,11 +1620,16 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
   let up, finalBase;
   try {
     ({ resp: up, finalUrl: finalBase } = await fetchPublicWithRedirects(target, hdrs, 4, 14000));
-    const isOkcdnRetry = (up.status === 400 || up.status === 403 || (up.status >= 500 && up.status <= 504)) && /okcdn\.ru/i.test(target);
-    const isSprintRetry = (up.status === 404 || (up.status >= 500 && up.status <= 504)) && /sprintcdn|r66nv9ed|owphbf24|filemoon|byse/i.test(target);
-    if (isOkcdnRetry || isSprintRetry) {
+    const isOkcdnHost = /okcdn\.ru/i.test(target);
+    const isSprintHost = /sprintcdn|r66nv9ed|owphbf24|filemoon|byse/i.test(target);
+    const maxRetries = isOkcdnHost ? 3 : (isSprintHost ? 2 : 0);
+    for (let rTry = 0; rTry < maxRetries; rTry++) {
+      const shouldRetry = isOkcdnHost
+        ? (up.status === 400 || up.status === 403 || (up.status >= 500 && up.status <= 504))
+        : (up.status === 404 || (up.status >= 500 && up.status <= 504));
+      if (!shouldRetry) break;
       up.body?.cancel?.();
-      await new Promise((r) => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, 140 * (rTry + 1)));
       ({ resp: up, finalUrl: finalBase } = await fetchPublicWithRedirects(target, hdrs, 4, 14000));
     }
   } catch (err) {
