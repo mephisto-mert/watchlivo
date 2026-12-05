@@ -10,8 +10,8 @@ import { clock } from '../sync.js?v=20261202_v299';
 import { fetchRooms, meshThumb, thumbFor, openFriendsManagerModal, openRoomInviteModal } from './lobby.js?v=20261202_v255';
 import { copyInvite, inviteUrl } from './chat.js?v=20261202_v299';
 import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v299';
-import { resolveMedia } from './selection.js?v=20261202_v299';
-import { resolveMusicItem, resolveCatalogItem } from './selection-kinds.js?v=20261202_v299';
+import { resolveMedia } from './selection.js?v=20261202_v304';
+import { resolveMusicItem, resolveCatalogItem } from './selection-kinds.js?v=20261202_v304';
 
 const seg = (options, current, onPick, disabled) => h('div', { class: 'seg' }, options.map(([k, label, desc]) =>
   h('button', { class: current === k ? 'on' : '', disabled: disabled ? true : null, 'data-value': k, onclick: () => onPick(k) }, label, desc ? h('small', {}, desc) : null)));

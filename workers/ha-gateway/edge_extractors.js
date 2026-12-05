@@ -4043,7 +4043,7 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
         isDirectFhd ? extractFullhdMoviePage(src, fetchPublicFn) : Promise.resolve(null),
         isDirectHdfc ? extractHdfcPage(src, mtype, s, e, fetchPublicFn) : Promise.resolve(null),
       ];
-      const wave1Vals = await settleWithFastClean(wave1Tasks, 1200, 2600);
+      const wave1Vals = await settleWithFastClean(wave1Tasks, 650, 2000);
       const firstMerged = mergeResolvedResults(wave1Vals);
       const hasCleanStream = Boolean(firstMerged?.streams?.some((st) => !isVmpxOrVidmolyUrl(st?.url)));
       const hasNonVidzeeMovie = Boolean(firstMerged?.streams?.some((st) => st?.source && st.source !== "vidzee" && !isVmpxOrVidmolyUrl(st?.url)));
@@ -4068,7 +4068,7 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
         extractDizipalRest({ ...tInfo, year, mtype: "tv", s, e }, fetchPublicFn),
         extractCizgiMax({ ...tInfo, year, mtype: "tv", s, e }, fetchPublicFn),
         extractVidzee({ tmdbId, mtype: "tv", s, e }, fetchPublicFn),
-      ], 1400, 3200);
+      ], 600, 2000);
       const firstMerged = mergeResolvedResults([dlVal, dnVal, dylVal, dpVal, cmVal, vzVal]);
       const hasCleanTv = Boolean(firstMerged?.streams?.some((st) => !isVmpxOrVidmolyUrl(st?.url)));
       const hasNonVidzeeTv = Boolean(firstMerged?.streams?.some((st) => st?.source && st.source !== "vidzee" && !isVmpxOrVidmolyUrl(st?.url)));

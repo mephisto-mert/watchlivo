@@ -1,10 +1,10 @@
 // PlayerHost: chooses an adapter per media (Rave VideoPlayerFC techOrder parity) and exposes it to SyncEngine.
 import { YouTubeAdapter } from './youtube.js?v=20261202_v255';
-import { Html5Adapter } from './html5.js?v=20261202_v302';
+import { Html5Adapter } from './html5.js?v=20261202_v304';
 import { VimeoAdapter } from './vimeo.js?v=20261202_v255';
 import { EmbedAdapter, isTrustedEmbedUrl } from './embed.js?v=20261202_v255';
 import { WebviewAdapter, isAllowedWebviewUrl } from './webview.js?v=20261202_v255';
-import { resumeSharedAudioContext, suspendSharedAudioContext, canControlElementVolume, isIosWebKit, ensureIosPlaybackAudioSession } from './audio-gain.js?v=20261202_v299';
+import { resumeSharedAudioContext, suspendSharedAudioContext, canControlElementVolume, isIosWebKit, ensureIosPlaybackAudioSession, hasWebAudioGraph } from './audio-gain.js?v=20261202_v299';
 
 const DRM_PROVS = new Set([
   'netflix', 'disney', 'prime', 'max', 'apple', 'mubi', 'hulu', 'paramount', 'peacock',
@@ -262,7 +262,29 @@ export class PlayerHost {
       }
       return false;
     }
-    this.destroyAdapterOnly();
+    const Cls = (!media || (!media.url && !media.videoId)) ? null : adapterFor(media);
+    // v304: Reuse the unlocked <video> element across consecutive non-music HTML5 episodes so iOS Safari keeps autoplay/audio permission without freezing!
+    let reusedVideo = null;
+    let prevAudioUnlocked = Boolean(this.userUnlocked);
+    const prevAd = this.adapter;
+    if (
+      Cls === Html5Adapter
+      && prevAd instanceof Html5Adapter
+      && !media?.isMusic
+      && !prevAd.isMusic
+      && prevAd.video
+      && prevAd.video.isConnected
+      && !prevAd.isPiP?.()
+      && !hasWebAudioGraph(prevAd.video)
+    ) {
+      prevAudioUnlocked = prevAudioUnlocked || Boolean(prevAd.audioUnlocked || (!this.userMuted && !prevAd.video.muted));
+      clearTimeout(this._loadFallbackTimer);
+      this.adapter = null;
+      this.key = '';
+      try { reusedVideo = prevAd.destroy({ keepVideo: true }) || null; } catch (e) { reusedVideo = null; }
+    } else {
+      this.destroyAdapterOnly();
+    }
     this.media = media || null;
     this.key = key;
     this.loadedUrl = nextUrl;
@@ -271,7 +293,6 @@ export class PlayerHost {
     this.autoplayBlocked = false;
     if (!this.userMuted) this.muted = false;
     if (!media || (!media.url && !media.videoId)) { this.onEvent('empty'); return true; }
-    const Cls = adapterFor(media);
     let ad = null;
     let settledReady = false;
     const guard = (fn) => (...args) => { if (this.adapter === ad) fn(...args); };
@@ -302,7 +323,9 @@ export class PlayerHost {
         this.onEvent('autoplay-blocked');
       }),
     };
-    ad = new Cls(this.container, events);
+    ad = Cls === Html5Adapter
+      ? new Cls(this.container, events, { reuseVideo: reusedVideo, audioUnlocked: prevAudioUnlocked })
+      : new Cls(this.container, events);
     this.adapter = ad;
     try {
       const initVol = this._effectiveVolume();
@@ -335,7 +358,10 @@ export class PlayerHost {
       }
     } finally {
       if (this.adapter === ad) {
-        const videoReady = !ad.video || ad.video.readyState >= 2 || (shouldPlay === false && ad.video.readyState >= 1);
+        const videoReady = !ad.video
+          || ad.isMusic
+          || (ad.video.readyState >= 2 && ad.video.videoWidth > 0)
+          || (shouldPlay === false && ad.video.readyState >= 2);
         if (settledReady || videoReady || this.error) {
           this.loading = false;
           this.onEvent('loaded');
@@ -345,6 +371,9 @@ export class PlayerHost {
             if (this.adapter === ad && this.loading) {
               this.loading = false;
               this.onEvent('loaded');
+              if (ad.video && !ad.isMusic && (ad.video.readyState < 2 || ad.video.videoWidth === 0) && !this.error && !this.autoplayBlocked) {
+                this.onEvent('buffering', true);
+              }
             }
           }, 5000);
         }

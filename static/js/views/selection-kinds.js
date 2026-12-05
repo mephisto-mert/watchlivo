@@ -2,7 +2,7 @@
 import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v299';
 import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261202_v255';
 import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v299';
-import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261202_v299';
+import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261202_v304';
 import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261202_v255';
 import { profileSetup } from '../profile.js?v=20261202_v302';
 import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v299';
@@ -38,7 +38,7 @@ export async function resolveCatalogItem(it, prov, season = 1, episode = 1, epNa
   const cacheKey = `${provId}:${mediaType}:${rawTid || it.title || ''}:${s}:${e}:${audPrefParam}`;
   if (!opts?.forceRefresh && _resolveMemCache.has(cacheKey)) {
     const cachedHit = _resolveMemCache.get(cacheKey);
-    if (cachedHit && (Date.now() - cachedHit.ts < 90000) && cachedHit.data) {
+    if (cachedHit && (Date.now() - cachedHit.ts < 900000) && cachedHit.data) {
       return { ...cachedHit.data };
     }
   }
@@ -125,6 +125,9 @@ export async function resolveCatalogItem(it, prov, season = 1, episode = 1, epNa
           res.catalogProvider = prov?.id || it.catalogProvider || it.provider || 'cinema';
           if (it.streamUrl && !res.streamUrl) res.streamUrl = it.streamUrl;
           _resolveMemCache.set(cacheKey, { ts: Date.now(), data: { ...res } });
+          if (opts?.prefetchWarmStream && res.url && /^\/api\/rave\/stream\?/i.test(String(res.url))) {
+            try { fetch(res.url, { credentials: 'same-origin' }).catch(() => {}); } catch (_) {}
+          }
           return res;
         }
         if (res?.error) lastErrMsg = String(res.error);
@@ -170,7 +173,7 @@ export async function resolveCatalogItem(it, prov, season = 1, episode = 1, epNa
         episode: e,
       };
     }
-    if (!toastedErr) {
+    if (!toastedErr && !opts?.silentErrors) {
       toast(lastErrMsg || 'Bu içerik şu an çözümlenemedi, lütfen tekrar dene.');
     }
     return null;

@@ -7,7 +7,7 @@ import { getProvider } from '../providers.js?v=20261202_v299';
 import { expectedPosition } from '../sync.js?v=20261202_v299';
 import { thumbFor } from './lobby.js?v=20261202_v255';
 import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v255';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v299';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v304';
 import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v255';
 import { avatar } from '../profile.js?v=20261202_v302';
 import { unlockSfxAudio } from './chat.js?v=20261202_v299';
@@ -752,8 +752,13 @@ export function buildControls(frame, ctx) {
 
   const seasonMetaCache = new Map();
   const seasonMetaInflight = new Set();
+  const prefetchedNextEpKeys = new Set();
+  const normSeriesIdKey = (m, cleanSeries) => {
+    const raw = String(m?.tmdbId || m?.id || '').trim().replace(/^tmdb-(?:tv|movie)-/i, '');
+    return raw || String(cleanSeries || '').trim();
+  };
   const ensureSeasonMeta = (m, cleanSeries, sNum) => {
-    const seriesIdKey = m?.tmdbId || m?.id || cleanSeries || '';
+    const seriesIdKey = normSeriesIdKey(m, cleanSeries);
     const hasSeasonNum = sNum !== undefined && sNum !== null && sNum !== '' && Number.isFinite(Number(sNum));
     if (!seriesIdKey || !hasSeasonNum) return null;
     const cacheKey = `${seriesIdKey}:${sNum}`;
@@ -832,11 +837,23 @@ export function buildControls(frame, ctx) {
     let targetSeason = curE > 1 ? curS : Math.max(1, curS - 1);
     let targetEp = curE > 1 ? curE - 1 : 1;
     let epName = '';
+    loading.classList.remove('hidden');
+    let switchedPrev = false;
     try {
       try {
-        const sData = await api(`/api/rave/seasons?${buildQs({ id: m.id || '', tmdbId: m.tmdbId || '', title: cleanTitle, mediaType: 'tv', season: targetSeason })}`, { timeout: 6500 });
-        if (sData) {
-          const eps = Array.isArray(sData.episodes) ? sData.episodes : [];
+        const prevCacheKey = `${normSeriesIdKey(m, cleanTitle)}:${targetSeason}`;
+        let cachedPrevMeta = seasonMetaCache.get(prevCacheKey) || null;
+        if (!cachedPrevMeta) {
+          const sData = await api(`/api/rave/seasons?${buildQs({ id: m.id || '', tmdbId: m.tmdbId || '', title: cleanTitle, mediaType: 'tv', season: targetSeason })}`, { timeout: 6500 });
+          if (sData) {
+            const eps = Array.isArray(sData.episodes) ? sData.episodes : [];
+            const seasons = Array.isArray(sData.seasons) ? sData.seasons : [];
+            cachedPrevMeta = { epCount: eps.length, hasNextSeason: seasons.some((s) => Number(s.season) === Number(targetSeason) + 1), episodes: eps, isFallback: Boolean(sData.isFallback) };
+            seasonMetaCache.set(prevCacheKey, cachedPrevMeta);
+          }
+        }
+        if (cachedPrevMeta) {
+          const eps = Array.isArray(cachedPrevMeta.episodes) ? cachedPrevMeta.episodes : [];
           if (curE <= 1 && eps.length > 0) {
             targetEp = Number(eps[eps.length - 1]?.episode || eps.length);
           }
@@ -865,6 +882,7 @@ export function buildControls(frame, ctx) {
         { applySavedResume: false },
       );
       if (prevMedia) {
+        switchedPrev = true;
         actions.pickMedia({
           ...prevMedia,
           id: prevMedia.id || m.id || '',
@@ -884,6 +902,7 @@ export function buildControls(frame, ctx) {
         toast('⚠️ Önceki bölüm kaynağı bulunamadı');
       }
     } finally {
+      if (!switchedPrev) loading.classList.add('hidden');
       setNextEpBusy(false);
     }
   }
@@ -915,28 +934,48 @@ export function buildControls(frame, ctx) {
     let targetSeason = curS;
     let targetEp = (curE || 1) + 1;
     let epName = '';
+    loading.classList.remove('hidden');
+    let switchedNext = false;
     try {
       showOverlay(`⏭️ S${targetSeason}:B${targetEp} hazırlanıyor…`, 4500);
       if (manual) toast(`⏭️ S${targetSeason}:B${targetEp} bölümüne geçiliyor…`);
       try {
-        const sData = await api(`/api/rave/seasons?${buildQs({ id: m.id || '', tmdbId: m.tmdbId || '', title: cleanTitle, mediaType: 'tv', season: targetSeason })}`, { timeout: 6500 });
-        if (sData) {
-          const isFallback = Boolean(sData.isFallback);
-          const eps = Array.isArray(sData.episodes) ? sData.episodes : [];
-          const seasons = Array.isArray(sData.seasons) ? sData.seasons : [];
+        const curCacheKey = `${normSeriesIdKey(m, cleanTitle)}:${targetSeason}`;
+        let curSeasonMeta = seasonMetaCache.get(curCacheKey) || null;
+        if (!curSeasonMeta) {
+          const sData = await api(`/api/rave/seasons?${buildQs({ id: m.id || '', tmdbId: m.tmdbId || '', title: cleanTitle, mediaType: 'tv', season: targetSeason })}`, { timeout: 6500 });
+          if (sData) {
+            const eps = Array.isArray(sData.episodes) ? sData.episodes : [];
+            const seasons = Array.isArray(sData.seasons) ? sData.seasons : [];
+            curSeasonMeta = { epCount: eps.length, hasNextSeason: seasons.some((s) => Number(s.season) === Number(targetSeason) + 1), episodes: eps, isFallback: Boolean(sData.isFallback) };
+            seasonMetaCache.set(curCacheKey, curSeasonMeta);
+          }
+        }
+        if (curSeasonMeta) {
+          const isFallback = Boolean(curSeasonMeta.isFallback);
+          const eps = Array.isArray(curSeasonMeta.episodes) ? curSeasonMeta.episodes : [];
           const foundEp = eps.find((x) => Number(x.episode) === targetEp);
           if (foundEp) {
             const rawName = String(foundEp.name || '').trim();
             const isRedundant = new RegExp(`^(?:${targetEp}\\.\\s*bölüm|bölüm\\s*${targetEp}|episode\\s*${targetEp})(?:\\s*\\([^)]*\\))?$`, 'i').test(rawName);
             epName = isRedundant ? '' : rawName;
           } else if (!isFallback && eps.length > 0 && targetEp === eps.length + 1) {
-            const hasNextSeason = seasons.some((s) => Number(s.season) === targetSeason + 1);
-            if (hasNextSeason) {
+            if (curSeasonMeta.hasNextSeason) {
               targetSeason += 1;
               targetEp = 1;
-              const s2 = await api(`/api/rave/seasons?${buildQs({ id: m.id || '', tmdbId: m.tmdbId || '', title: cleanTitle, mediaType: 'tv', season: targetSeason })}`, { timeout: 6500 });
-              if (s2) {
-                const ep1 = (s2.episodes || []).find((x) => Number(x.episode) === 1);
+              const nextSKey = `${normSeriesIdKey(m, cleanTitle)}:${targetSeason}`;
+              let nextSMeta = seasonMetaCache.get(nextSKey) || null;
+              if (!nextSMeta) {
+                const s2 = await api(`/api/rave/seasons?${buildQs({ id: m.id || '', tmdbId: m.tmdbId || '', title: cleanTitle, mediaType: 'tv', season: targetSeason })}`, { timeout: 6500 });
+                if (s2) {
+                  const s2Eps = Array.isArray(s2.episodes) ? s2.episodes : [];
+                  const s2Seasons = Array.isArray(s2.seasons) ? s2.seasons : [];
+                  nextSMeta = { epCount: s2Eps.length, hasNextSeason: s2Seasons.some((s) => Number(s.season) === Number(targetSeason) + 1), episodes: s2Eps, isFallback: Boolean(s2.isFallback) };
+                  seasonMetaCache.set(nextSKey, nextSMeta);
+                }
+              }
+              if (nextSMeta) {
+                const ep1 = (nextSMeta.episodes || []).find((x) => Number(x.episode) === 1);
                 if (ep1?.name && !/^(?:1\.\s*bölüm|bölüm\s*1|episode\s*1)(?:\s*\([^)]*\))?$/i.test(ep1.name.trim())) {
                   epName = ep1.name.trim();
                 }
@@ -980,6 +1019,7 @@ export function buildControls(frame, ctx) {
         { applySavedResume: false },
       );
       if (nextMedia) {
+        switchedNext = true;
         actions.pickMedia({
           ...nextMedia,
           id: nextMedia.id || m.id || '',
@@ -1002,6 +1042,7 @@ export function buildControls(frame, ctx) {
         toast('⚠️ Sonraki bölüm kaynağı bulunamadı');
       }
     } finally {
+      if (!switchedNext) loading.classList.add('hidden');
       setNextEpBusy(false);
       setTimeout(() => { if (autoAdvancingKey === curKey) autoAdvancingKey = ''; }, 3000);
     }
@@ -1590,10 +1631,22 @@ export function buildControls(frame, ctx) {
     } else {
       smoothPos = rawPos;
     }
-    if (vAct && !vAct.seeking && vAct.readyState >= 3 && !host.loading) {
-      loading.classList.add('hidden');
-    }
     const videoRendered = Boolean(vAct && vAct.videoWidth > 0 && vAct.readyState >= 2 && !host.loading && !host.adapter?.isMusic);
+    if (videoRendered && !vAct.seeking && vAct.readyState >= 3) {
+      loading.classList.add('hidden');
+    } else if (
+      !videoRendered
+      && vAct
+      && !host.adapter?.isMusic
+      && !vAct.ended
+      && errorBox.classList.contains('hidden')
+      && unmute.classList.contains('hidden')
+      && !host.autoplayBlocked
+      && (host.loading || host.adapter?.wantPlaying !== false)
+    ) {
+      // v304: Never leave the stage as a blank dark backdrop without a visible loading indicator while frames are still decoding/buffering.
+      loading.classList.remove('hidden');
+    }
     frame.classList.toggle('wl-video-live', videoRendered);
     stageBackdrop.classList.toggle('hidden', videoRendered);
     stageBackdrop.classList.toggle('is-hero-cover', false);
@@ -1623,6 +1676,49 @@ export function buildControls(frame, ctx) {
     const curEpKey = m ? `${m.tmdbId || m.id || m.title}_${m.season || 1}_${m.episode || 1}` : '';
     const queueEmpty = (state.mesh?.queue || []).length === 0;
     const nextSpecBanner = (m?.mediaType === 'tv' && (m?.tmdbId || m?.seriesTitle || m?.title) && queueEmpty) ? computeNextEpSpec(m, Number(m.season || 1), Number(m.episode || 1)) : null;
+    // v304: Silently prefetch the next TV episode (resolve-catalog + Edge manifest/segment warmup) once playback is smooth so switching episodes is near-instant.
+    if (
+      !destroyed
+      && nextSpecBanner
+      && !nextSpecBanner.isFinale
+      && videoRendered
+      && p >= 6
+      && (isLeader() || canSelectVideo())
+      && !state.mesh?.curated
+    ) {
+      const pfKey = `${normSeriesIdKey(m, nextSpecBanner.cleanSeries)}:${nextSpecBanner.season}:${nextSpecBanner.episode}`;
+      if (!prefetchedNextEpKeys.has(pfKey)) {
+        prefetchedNextEpKeys.add(pfKey);
+        const rawProvId = String(m.catalogProvider || m.provider || 'cinema').toLowerCase();
+        const safeProvId = (rawProvId === 'youtube' || rawProvId === 'web' || rawProvId === 'hls' || rawProvId === 'mp4') ? 'cinema' : rawProvId;
+        const prov = getProvider(safeProvId) || { id: 'cinema', name: 'Sinema & Dizi' };
+        const rawSrcUrl = String(m.sourceUrl || '').trim();
+        const safeSrcUrl = (/youtube\.com|youtu\.be|\/search\?|[-/]bolum|episode-|sezon-\d+/i.test(rawSrcUrl)) ? '' : rawSrcUrl;
+        const cleanOrigTitle = String(m.originalTitle || nextSpecBanner.cleanSeries).replace(/\s*(?:[—–-]\s*)?(?:S\d+\s*:\s*B\d+|\d+\.\s*Sezon\s*\d+\.\s*Bölüm).*$/i, '').trim() || nextSpecBanner.cleanSeries;
+        resolveCatalogItem(
+          {
+            id: m.id || '',
+            tmdbId: /^\d+$/.test(String(m.tmdbId || '')) ? String(m.tmdbId) : '',
+            imdbId: m.imdbId || '',
+            title: nextSpecBanner.cleanSeries,
+            seriesTitle: nextSpecBanner.cleanSeries,
+            originalTitle: cleanOrigTitle,
+            origLang: String(m.origLang || ''),
+            year: m.year || '',
+            mediaType: 'tv',
+            sourceUrl: safeSrcUrl,
+            officialUrl: String(m.officialUrl || '').trim(),
+            backdrop: m.thumbnail,
+            poster: m.thumbnail,
+          },
+          prov,
+          nextSpecBanner.season,
+          nextSpecBanner.episode,
+          '',
+          { applySavedResume: false, silentErrors: true, prefetchWarmStream: true },
+        ).catch(() => { prefetchedNextEpKeys.delete(pfKey); });
+      }
+    }
     if (nextSpecBanner && !nextSpecBanner.isFinale && rem <= 35 && rem > 0 && cancelledNextEpKey !== curEpKey) {
       const nextEp = nextSpecBanner.episode;
       const curSeason = nextSpecBanner.season;
@@ -3530,7 +3626,11 @@ export function buildControls(frame, ctx) {
         }
       } else if (ev === 'ready' || ev === 'play' || (ev === 'buffering' && !arg) || ev === 'loaded') {
         if (errorBox._autoRetryTimer) { clearTimeout(errorBox._autoRetryTimer); errorBox._autoRetryTimer = null; }
-        loading.classList.add('hidden');
+        const vNow = host.adapter?.video;
+        const hasPaintedFrame = !vNow || Boolean(host.adapter?.isMusic) || (vNow.readyState >= 2 && vNow.videoWidth > 0);
+        if (hasPaintedFrame || ev === 'play' || !errorBox.classList.contains('hidden') || !unmute.classList.contains('hidden')) {
+          loading.classList.add('hidden');
+        }
         errorBox.classList.add('hidden');
         applyVideoFilter();
         syncVideoStageBounds(true);

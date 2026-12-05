@@ -3,10 +3,10 @@ import { h, icons, popup, confirmPopup, openThemeModal } from '../ui.js?v=202612
 import { state, set, subscribe, setView, canSelectVideo, isHostOnly } from '../store.js?v=20261202_v299';
 import { profileSetup } from '../profile.js?v=20261202_v302';
 import { navIcon, logo } from './home.js?v=20261202_v299';
-import { createSelection } from './selection.js?v=20261202_v299';
-import { buildControls } from './controls.js?v=20261202_v302';
-import { buildChat } from './chat.js?v=20261202_v303';
-import { PANELS } from './panels.js?v=20261202_v255';
+import { createSelection } from './selection.js?v=20261202_v304';
+import { buildControls } from './controls.js?v=20261202_v304';
+import { buildChat } from './chat.js?v=20261202_v304';
+import { PANELS } from './panels.js?v=20261202_v304';
 
 const PRIVACY_META = {
   public: ['🌐', 'Herkese Açık'],
