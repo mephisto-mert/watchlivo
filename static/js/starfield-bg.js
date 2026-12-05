@@ -138,9 +138,12 @@
       const vid = document.querySelector('#mesh-root video:not(.wl-ios-pip-standby):not(.music-bg-mv)');
       videoPlaying = Boolean(vid && !vid.paused && !vid.ended && vid.readyState >= 2);
     }
-    // Pause background starfield canvas while room video is actively playing so mobile GPU stays on hardware video overlay plane.
+    // Pause & hide background starfield canvas while room video is actively playing or fullscreen so GPU stays on hardware video overlay plane.
     inRoomLowPower = Boolean(inRoom);
-    const shouldPause = Boolean(document.hidden || isFs || videoPlaying || reducedMotion);
+    const shouldHideCanvas = Boolean(isFs || videoPlaying);
+    const nextDisp = shouldHideCanvas ? 'none' : '';
+    if (canvas.style.display !== nextDisp) canvas.style.display = nextDisp;
+    const shouldPause = Boolean(document.hidden || shouldHideCanvas || reducedMotion);
     if (shouldPause === paused) return;
     paused = shouldPause;
     if (paused && rafId) {

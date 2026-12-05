@@ -837,9 +837,9 @@ button.btn.primary:hover {
 
 /* 11. Apple TV+ / Discord-Grade Watch Room */
 #mesh-root > .navbar {
-  background: rgba(9, 9, 11, 0.92) !important;
-  backdrop-filter: blur(14px) !important;
-  -webkit-backdrop-filter: blur(14px) !important;
+  background: rgba(9, 9, 11, 0.96) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   border-bottom: 1px solid var(--sc-border) !important;
   box-shadow: none !important;
 }
@@ -874,10 +874,10 @@ button.btn.primary:hover {
   background: #000000 !important;
 }
 #mesh-root .ctl-bar-row .ctl-action:not(#ctl-play) {
-  background: rgba(24, 24, 28, 0.72) !important;
-  backdrop-filter: blur(10px) !important;
-  -webkit-backdrop-filter: blur(10px) !important;
-  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  background: rgba(20, 22, 28, 0.86) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
   box-shadow: none !important;
   color: var(--sc-ink) !important;
 }

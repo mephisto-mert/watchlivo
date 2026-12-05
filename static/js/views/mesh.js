@@ -1,17 +1,17 @@
 // Mesh controller: connection, server messages, playback actions, play-mode rules (Rave Mesh parity).
-import { h, popup, toast, setBackground } from '../ui.js?v=20261202_v293';
+import { h, popup, toast, setBackground } from '../ui.js?v=20261202_v295';
 import { api } from '../api.js?v=20261202_v255';
-import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261202_v293';
-import { resolveMusicItem } from './selection-kinds.js?v=20261202_v293';
+import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261202_v295';
+import { resolveMusicItem } from './selection-kinds.js?v=20261202_v295';
 import { MeshConnection } from '../realtime.js?v=20261202_v255';
-import { PlayerHost, mediaKey } from '../players/host.js?v=20261202_v293';
-import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261202_v293';
-import { buildLayout } from './mesh-layout.js?v=20261202_v293';
+import { PlayerHost, mediaKey } from '../players/host.js?v=20261202_v295';
+import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261202_v295';
+import { buildLayout } from './mesh-layout.js?v=20261202_v295';
 import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261202_v255';
-import { Voice } from '../voice.js?v=20261202_v293';
-import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261202_v293';
-import { ensureHlsJs } from '../players/hls-loader.js?v=20261202_v293';
-import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261202_v293';
+import { Voice } from '../voice.js?v=20261202_v295';
+import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261202_v295';
+import { ensureHlsJs } from '../players/hls-loader.js?v=20261202_v295';
+import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261202_v295';
 
 let ctx = null;
 

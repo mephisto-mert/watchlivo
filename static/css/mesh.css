@@ -6954,17 +6954,42 @@ body.vortex-fs .video-frame .player-host video:not(.wl-ios-pip-standby):not(.mus
   max-height: none !important;
 }
 
-/* v292: Eliminate GPU backdrop-filter readback stalls over actively playing video */
-.video-frame .controls:not(.show):not(.ui-active) .ctl-top,
-.video-frame .controls:not(.show):not(.ui-active) .ctl-bottom {
+/* v295: Zero-blur hardware video overlay plane (eliminates GPU readback & compositor stutter on desktop + mobile) */
+.video-frame.wl-video-live .stage-ambient-poster {
+  display: none !important;
+  filter: none !important;
+}
+.video-frame.wl-video-live .player-host > video:not(.wl-ios-pip-standby):not(.music-bg-mv),
+.video-frame.wl-video-live .player-host video:not(.wl-ios-pip-standby):not(.music-bg-mv) {
+  background: #000 !important;
+}
+.video-frame.wl-video-live:not(.menu-open) .controls:not(.show):not(.ui-active) {
+  visibility: hidden !important;
+}
+.video-frame.wl-video-live .controls .ctl-center-hud.is-paused {
+  visibility: visible !important;
+}
+.video-frame .ctl-top,
+.video-frame .ctl-bottom,
+.video-frame .ctl-pill,
+.video-frame .ctl-quality-badge,
+.video-frame .ctl-time,
+.video-frame .fs-chat-pill,
+.video-frame .stage-overlay-msg,
+.video-frame .discord-ctl-pill {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }
-@media (pointer: coarse), (max-width: 960px) {
-  .video-frame .ctl-top,
-  .video-frame .fs-chat-pill {
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-    background: rgba(7, 9, 16, 0.84) !important;
-  }
+.video-frame .ctl-top,
+.video-frame .ctl-bottom {
+  background: rgba(7, 9, 16, 0.84) !important;
+}
+.video-frame .fs-chat-pill,
+.video-frame .stage-overlay-msg {
+  background: rgba(8, 10, 18, 0.86) !important;
+}
+#mesh-root:has(.video-frame.wl-video-live) .panel-side {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgba(10, 12, 20, 0.94) !important;
 }

@@ -1,16 +1,16 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v293';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v295';
 import { api, qs as buildQs } from '../api.js?v=20261202_v255';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v293';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v293';
-import { getProvider } from '../providers.js?v=20261202_v293';
-import { expectedPosition } from '../sync.js?v=20261202_v293';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v295';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v295';
+import { getProvider } from '../providers.js?v=20261202_v295';
+import { expectedPosition } from '../sync.js?v=20261202_v295';
 import { thumbFor } from './lobby.js?v=20261202_v255';
 import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v255';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v293';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v295';
 import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v255';
-import { avatar } from '../profile.js?v=20261202_v293';
-import { unlockSfxAudio } from './chat.js?v=20261202_v293';
+import { avatar } from '../profile.js?v=20261202_v295';
+import { unlockSfxAudio } from './chat.js?v=20261202_v295';
 
 const VIDEO_FILTERS = {
   normal: { label: '🎬 Standart (Orijinal)', css: 'none' },
@@ -1589,8 +1589,12 @@ export function buildControls(frame, ctx) {
     if (vAct && !vAct.seeking && vAct.readyState >= 3 && !host.loading) {
       loading.classList.add('hidden');
     }
+    const videoRendered = Boolean(vAct && vAct.videoWidth > 0 && vAct.readyState >= 2 && !host.loading && !host.adapter?.isMusic);
+    frame.classList.toggle('wl-video-live', videoRendered);
+    stageBackdrop.classList.toggle('hidden', videoRendered);
     stageBackdrop.classList.toggle('is-hero-cover', false);
-    if (!document.hidden) {
+    const controlsVisible = controls.classList.contains('show') || controls.classList.contains('ui-active') || frame.classList.contains('menu-open');
+    if (!document.hidden && (controlsVisible || scrubbing)) {
       if (!scrubbing) {
         const pct = d ? (p / d) * 100 : 0;
         cur.style.width = `${pct}%`;
