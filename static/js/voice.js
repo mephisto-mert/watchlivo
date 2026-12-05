@@ -1223,7 +1223,8 @@ export class Voice {
               try { await pc.setLocalDescription({ type: 'rollback' }); } catch (e) { /* ignore */ }
               if (!pc.currentRemoteDescription) {
                 for (const t of (pc.getTransceivers?.() || [])) {
-                  if (t.mid === null && !t.sender?.track) {
+                  if (t.mid === null) {
+                    try { await t.sender?.replaceTrack?.(null); } catch (_) {}
                     try { t.stop(); } catch (_) {}
                   }
                 }
@@ -2211,12 +2212,11 @@ export class Voice {
       return Boolean(st._audioOutFlowing);
     }
     const p = (this.participants || []).find((x) => x.id === peerId);
-    if (p && (p.inCall || !p.muted)) {
+    if (p && (!p.muted || p.speaking)) {
       if (aTr && aTr.currentDirection !== 'sendrecv' && aTr.currentDirection !== 'recvonly') return false;
       const hasAudioOut = Boolean(st._waFallbackSrc || (st.audio?.srcObject && !st.audio.paused && !st.audio.muted));
       if (!hasAudioOut) return false;
-      // If remote peer is actively unmuted/speaking, require proven inbound audio RTP before suppressing relay playback!
-      if (!p.muted || p.speaking) return Boolean(st._audioInFlowing);
+      return Boolean(st._audioInFlowing);
     }
     return true;
   }

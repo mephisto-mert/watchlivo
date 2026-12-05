@@ -6,7 +6,7 @@ import { api, qs, humanApiError } from '../api.js?v=20261202_v255';
 import { resolveMusicItem } from './selection-kinds.js?v=20261202_v299';
 import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261202_v299';
 import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v299';
-import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v302';
+import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v303';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
 const SOUNDBOARD = [
