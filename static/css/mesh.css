@@ -5711,6 +5711,13 @@ html.is-android-pip .rave-subtitle-cue {
   }
 }
 
+/* v297: Tablet portrait (600px–960px, e.g. iPad Air 820x1180) gets full 16:9 player height instead of phone 218px cap */
+@media (min-width: 600px) and (max-width: 960px) and (orientation: portrait) {
+  body:not(.vortex-fs):not(.mesh-minimized):not(.kb-open) #mesh-root:not(.hidden) .panel-video {
+    max-height: min(46vh, 480px) !important;
+  }
+}
+
 /* v133: Compact Tablet Landscape (1024x768) & Mid-Tablet (600x960) Stage Protection */
 @media (min-width: 961px) and (max-width: 1120px) {
   .mesh-layout.has-left { --left-w: clamp(220px, 24vw, 270px); }

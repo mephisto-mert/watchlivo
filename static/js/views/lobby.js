@@ -1,13 +1,13 @@
 // Lobby (Rave Lobby + MeshThumbFC): sectioned grid of live rooms + 7/24 cinema + Friends & Nearby.
-import { h, icons, popup, toast, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v296';
-import { avatar, openDmModal } from '../profile.js?v=20261202_v296';
-import { getProvider } from '../providers.js?v=20261202_v296';
+import { h, icons, popup, toast, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v297';
+import { avatar, openDmModal } from '../profile.js?v=20261202_v297';
+import { getProvider } from '../providers.js?v=20261202_v297';
 import { api, qs } from '../api.js?v=20261202_v255';
 import {
   state, set, getFriends, isFriend, getRecentRoomsKey, getRoomSnapshotsKey,
   syncSocialState, searchUsersServer, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
-} from '../store.js?v=20261202_v296';
-import { expectedPosition } from '../sync.js?v=20261202_v296';
+} from '../store.js?v=20261202_v297';
+import { expectedPosition } from '../sync.js?v=20261202_v297';
 
 const LIVE_BRANDS = {
   'tv-trt1':        { label: 'TRT 1',        sub: 'ULUSAL · DİZİ & MAÇ',    c1: '#e11d48', c2: '#4c0519' },

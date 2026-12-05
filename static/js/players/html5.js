@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
 import { SubtitleDubController } from './subtitles.js?v=20261202_v255';
 import { api } from '../api.js?v=20261202_v255';
-import { expectedPosition } from '../sync.js?v=20261202_v296';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v296';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v296';
-import { ensureHlsJs } from './hls-loader.js?v=20261202_v296';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v296';
+import { expectedPosition } from '../sync.js?v=20261202_v297';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v297';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v297';
+import { ensureHlsJs } from './hls-loader.js?v=20261202_v297';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v297';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;
@@ -931,6 +931,20 @@ export class Html5Adapter {
           }
         } catch (err) { /* ignore and fall through */ }
       }
+      // v297: Never show permanent "Akış yüklenemedi" if a stream had already been playing smoothly and hit a transient 5xx/resource hiccup — auto-retry same URL at saved position up to 2x!
+      const resumePos = Math.max(this.getTime() || 0, this.highestPlayedPos || 0);
+      if (resumePos >= 10 && this.currentUrl && (this._midMovieFinalRetries || 0) < 2) {
+        this._midMovieFinalRetries = (this._midMovieFinalRetries || 0) + 1;
+        const retryUrl = this.currentUrl;
+        setTimeout(() => {
+          if (this._destroyed || this.video !== v) return;
+          this.initialSeekPending = resumePos;
+          this.lastSeekTarget = resumePos;
+          this.lastSeekAt = Date.now();
+          loadCandidateUrl(retryUrl, doneCb);
+        }, 2000 * this._midMovieFinalRetries);
+        return;
+      }
       clearBuf();
       this.events.onError?.('Akış yüklenemedi');
       doneCb?.();
@@ -1372,12 +1386,14 @@ export class Html5Adapter {
           }
           if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
             netRetries += 1;
-            if (!isHardUpstreamDead && netRetries <= (nativeAltIdx < alts.length ? 1 : 2)) {
+            const allowTransientRetry = !isPermUpstreamDead && netRetries <= (curResume >= 5 ? 3 : (nativeAltIdx < alts.length ? 1 : 2));
+            if (allowTransientRetry) {
               clearTimeout(this._hlsRetryTimer);
               this._hlsRetryTimer = setTimeout(() => {
                 if (this._destroyed || this.video !== v) return;
                 try { this.hls?.startLoad(curResume >= 5 ? curResume : -1); } catch (err) { /* ignore */ }
-              }, 350 * netRetries);
+                if (this.wantPlaying && v.paused) this.tryPlay();
+              }, 600 * netRetries);
             } else if (nativeAltIdx < alts.length) {
               netRetries = 0;
               this._reportStreamHealth?.(srcUrl, false, { stalled: false, status: errCode || undefined });
@@ -1450,6 +1466,23 @@ export class Html5Adapter {
         v.src = this.currentUrl;
         try { v.load(); } catch (_) {}
         if (this.wantPlaying) this.tryPlay();
+        return;
+      }
+      // v297: On transient mid-movie progressive/native network error (HTTP 502 / ERR_INSUFFICIENT_RESOURCES), retry same URL at saved position before abandoning stream!
+      const progResume = Math.max(Number(v.currentTime || 0), this.highestPlayedPos || 0);
+      if (this.currentUrl && (errCode === 2 || progResume >= 10) && (this._progNetRetries || 0) < 2) {
+        this._progNetRetries = (this._progNetRetries || 0) + 1;
+        const retrySrc = this.currentUrl;
+        setTimeout(() => {
+          if (this._destroyed || this.video !== v || this.hls) return;
+          if (progResume >= 5) {
+            this.initialSeekPending = progResume;
+            this._bindInitSeekIfNeeded?.();
+          }
+          v.src = retrySrc;
+          try { v.load(); } catch (_) {}
+          if (this.wantPlaying) this.tryPlay();
+        }, 1200 * this._progNetRetries);
         return;
       }
       if (this.useNativeHls && this.currentUrl && String(this.currentUrl).includes('/api/rave/stream') && !String(this.currentUrl).includes('proxy_segs=1') && !this._switchedToProxySegs) {
@@ -1848,6 +1881,35 @@ export class Html5Adapter {
               this.hls.nextAutoLevel = 0;
             }
           } catch (err) { /* ignore */ }
+        } else if (consecutiveMidStalls === 4) {
+          const nowMs = Date.now();
+          if (!this._lastHlsKickAt || nowMs - this._lastHlsKickAt > 12000) {
+            this._lastHlsKickAt = nowMs;
+            if (this.hls) {
+              try {
+                if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
+                this.hls.startLoad(Math.max(0, curT));
+                if (this.wantPlaying && v.paused) this.tryPlay();
+              } catch (_) {}
+            } else if (this.currentUrl && curT > 1 && v.readyState <= 1 && (this._progWatchRetries || 0) < 3) {
+              // v297: Recover progressive/native video stuck at readyState <= 1 after transient 502!
+              this._progWatchRetries = (this._progWatchRetries || 0) + 1;
+              try {
+                this.initialSeekPending = curT;
+                this._bindInitSeekIfNeeded?.();
+                v.src = this.currentUrl;
+                v.load();
+                if (this.wantPlaying) this.tryPlay();
+              } catch (_) {}
+            }
+          }
+        } else if (consecutiveMidStalls === 8 && this.hls) {
+          try {
+            if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
+            this.hls.recoverMediaError();
+            this.hls.startLoad(Math.max(0, curT));
+            if (this.wantPlaying && v.paused) this.tryPlay();
+          } catch (_) {}
         } else if (consecutiveMidStalls === 10 && this.hls) {
           const nowMs = Date.now();
           if (!this._lastHlsKickAt || nowMs - this._lastHlsKickAt > 25000) {

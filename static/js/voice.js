@@ -1,8 +1,8 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
-import { toast } from './ui.js?v=20261202_v296';
-import { state, isLeader } from './store.js?v=20261202_v296';
-import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261202_v296';
-import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261202_v296';
+import { toast } from './ui.js?v=20261202_v297';
+import { state, isLeader } from './store.js?v=20261202_v297';
+import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261202_v297';
+import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261202_v297';
 
 const ICE = [
   { urls: 'stun:stun.cloudflare.com:3478' },
@@ -66,7 +66,12 @@ export class Voice {
     this.camRelayTimer = null;
     this._camRelayCanvas = null;
     this._camRelayInFlight = false;
+    this._audioRelayInFlight = false;
+    this._camRelayBackoffUntil = 0;
+    this._audioRelayBackoffUntil = 0;
+    this._relayPollBackoffUntil = 0;
     this._camActivatedAt = 0;
+    this._callActivatedAt = 0;
     this.relaySinceTs = 0;
     this.relaySeq = 0;
     this.relayNextPlayAtByPeer = new Map();
@@ -931,8 +936,13 @@ export class Voice {
 
   _orderedPeerTargets() {
     const selfId = this.getSelfId();
+    const hasLocalVisual = Boolean(this.camOn || this.screenOn);
     return [...(this.participants || [])]
-      .filter((p) => p && p.id && p.id !== selfId)
+      .filter((p) => {
+        if (!p || !p.id || p.id === selfId || p.transport === 'bot') return false;
+        if (hasLocalVisual) return true;
+        return Boolean(p.inCall || !p.muted || p.cam || p.screen || p.speaking);
+      })
       .sort((a, b) => Number(Boolean(b.inCall || b.cam || b.screen || b.speaking)) - Number(Boolean(a.inCall || a.cam || a.screen || a.speaking)))
       .slice(0, 12);
   }
@@ -1040,6 +1050,13 @@ export class Voice {
     const recoverPeer = async () => {
       clearDisconnectTimer();
       if (this.destroyed || st._recovering || this.peers.get(id) !== st) return;
+      const now = Date.now();
+      st._recoverCount = (st._recoverCount || 0) + 1;
+      // Cap ICE restarts at 3 per peer (exponential backoff 6s -> 15s -> 35s); after 3 fails let Cloudflare DO Relay carry traffic without burning CPU/RAM.
+      if (st._recoverCount > 3) return;
+      const minWait = st._recoverCount === 1 ? 6000 : (st._recoverCount === 2 ? 15000 : 35000);
+      if (st._lastRecoverAt && (now - st._lastRecoverAt) < minWait) return;
+      st._lastRecoverAt = now;
       st._recovering = true;
       try {
         if (pc.signalingState !== 'stable') await pc.setLocalDescription({ type: 'rollback' });
@@ -1049,13 +1066,14 @@ export class Voice {
       try {
         await this._negotiate(id, st);
       } finally {
-        setTimeout(() => { st._recovering = false; }, 2000);
+        setTimeout(() => { st._recovering = false; }, 5000);
       }
     };
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'connected') {
         clearDisconnectTimer();
         st._recovering = false;
+        st._recoverCount = 0;
       } else if (pc.connectionState === 'failed') {
         recoverPeer();
       } else if (pc.connectionState === 'closed') {
@@ -1066,6 +1084,7 @@ export class Voice {
       if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
         clearDisconnectTimer();
         st._recovering = false;
+        st._recoverCount = 0;
       } else if (pc.iceConnectionState === 'disconnected') {
         if (!st._disconnectTimer) {
           st._disconnectTimer = setTimeout(() => {
@@ -1073,7 +1092,7 @@ export class Voice {
             if (!this.destroyed && this.peers.get(id) === st && pc.iceConnectionState === 'disconnected') {
               recoverPeer();
             }
-          }, 3500);
+          }, 5000);
         }
       } else if (pc.iceConnectionState === 'failed') {
         recoverPeer();
@@ -1092,16 +1111,21 @@ export class Voice {
     if (!iAmActive && !this.peers.has(from)) {
       const senderP = (this.participants || []).find((x) => x && x.id === from);
       const offerSdp = String(data.sdp?.sdp || '');
-      const offerHasActiveMedia = data.type === 'webrtc_offer' && /a=(sendrecv|sendonly)/.test(offerSdp);
-      if (!offerHasActiveMedia && !senderP?.cam && !senderP?.screen && !senderP?.inCall && !(senderP && !senderP.muted)) return;
+      // Pure viewers (not in voice call) ONLY open a WebRTC peer when the sender is actively transmitting VIDEO (prevents infinite PC create/close churn!).
+      const vidSection = offerSdp.split(/\r?\nm=video\b/i)[1]?.split(/\r?\nm=/i)[0] || '';
+      const offerHasActiveVideo = data.type === 'webrtc_offer' && /a=(sendrecv|sendonly)/.test(vidSection);
+      if (!offerHasActiveVideo && !senderP?.cam && !senderP?.screen) return;
     }
     if (!this.peers.has(from) && this.peers.size >= 12) return;
     if (data.type === 'webrtc_offer' && this.peers.has(from)) {
-      // Karşı taraf sayfayı yenilediyse yeni ICE kimliği (ice-ufrag) gelir: eski bağlantıyı at, sıfırdan kur.
+      // Only replace a peer if it is actually closed/failed (NEVER destroy live PCs on normal ICE restart ufrag changes — setRemoteDescription handles ICE restarts in-place!).
       const old = this.peers.get(from);
-      const newU = /a=ice-ufrag:(\S+)/.exec(data.sdp?.sdp || '')?.[1];
-      const oldU = /a=ice-ufrag:(\S+)/.exec(old.pc.remoteDescription?.sdp || '')?.[1];
-      if (old.pc.connectionState === 'closed' || (newU && oldU && newU !== oldU)) {
+      this._peerRecreateAt = this._peerRecreateAt || new Map();
+      const lastRec = this._peerRecreateAt.get(from) || 0;
+      const isDead = old.pc.connectionState === 'closed'
+        || (old.pc.connectionState === 'failed' && (Date.now() - lastRec > 15000));
+      if (isDead) {
+        this._peerRecreateAt.set(from, Date.now());
         try { old.pc.close(); } catch (e) { /* ignore */ }
         try { releaseStreamBoost(old.audio); old.audio.srcObject = null; old.audio.remove(); } catch (e) { /* ignore */ }
         this._removeVideoBubble(from);
@@ -1307,12 +1331,28 @@ export class Voice {
             }
           }
           const had = this.peers.has(p.id);
-          const shouldInitiate = iAmActive || (peerVisualActive && String(selfId) < String(p.id));
+          const iHaveVisual = Boolean(this.camOn || this.screenOn);
+          // Audio-only callers ONLY negotiate with other in-call/active peers (never churn offers to idle pure viewers!).
+          const needPeer = (iHaveVisual) || (iAmActive && peerActive) || peerVisualActive;
+          if (!needPeer) {
+            if (had) {
+              const oldSt = this.peers.get(p.id);
+              try { oldSt?.pc?.close?.(); } catch (_) {}
+              try { releaseStreamBoost(oldSt?.audio); oldSt?.audio?.pause?.(); if (oldSt?.audio) oldSt.audio.srcObject = null; oldSt?.audio?.remove?.(); } catch (_) {}
+              this._removeVideoBubble(p.id);
+              this.peers.delete(p.id);
+            }
+            continue;
+          }
+          const shouldInitiate = (iHaveVisual && String(selfId) < String(p.id))
+            || (iHaveVisual && !peerVisualActive)
+            || (iAmActive && peerActive && String(selfId) < String(p.id))
+            || (peerVisualActive && !iHaveVisual && String(selfId) < String(p.id));
           if (!had && !shouldInitiate) continue;
           const st = this.peer(p.id);
           if (!had && shouldInitiate) {
             this._negotiate(p.id, st);
-          } else if (had && st && iAmActive && peerActive && st.pc.connectionState === 'new' && st.pc.signalingState === 'stable' && !st.makingOffer && !st.pc.remoteDescription && !st.pc.localDescription && (!st._lastNegAt || Date.now() - st._lastNegAt > 5000) && String(selfId) < String(p.id)) {
+          } else if (had && st && iAmActive && peerActive && st.pc.connectionState === 'new' && st.pc.signalingState === 'stable' && !st.makingOffer && !st.pc.remoteDescription && !st.pc.localDescription && (!st._lastNegAt || Date.now() - st._lastNegAt > 8000) && String(selfId) < String(p.id)) {
             this._negotiate(p.id, st);
           }
         }
@@ -1888,6 +1928,7 @@ export class Voice {
   }
 
   _activateCallAudio() {
+    if (!this._callActivatedAt) this._callActivatedAt = Date.now();
     this._ensureRelayPlayCtx();
     const aTrack = (this.micOn && this.stream?.getAudioTracks?.()[0]) ? this.stream.getAudioTracks()[0] : null;
     const wantADir = aTrack ? 'sendrecv' : 'recvonly';
@@ -1966,10 +2007,12 @@ export class Voice {
     this.synthTimer = null;
     clearInterval(this.screenSynthTimer);
     this.screenSynthTimer = null;
-    clearInterval(this.relayPollTimer);
+    clearTimeout(this.relayPollTimer);
     this.relayPollTimer = null;
     clearInterval(this.camRelayTimer);
     this.camRelayTimer = null;
+    this._callActivatedAt = 0;
+    this._camActivatedAt = 0;
     this.relayNextPlayAtByPeer.clear();
 
     try { this.camStream?.getTracks?.().forEach((t) => t.stop()); } catch (_) {}
@@ -2053,6 +2096,7 @@ export class Voice {
   }
 
   _hasUnconnectedCallPeers() {
+    if (this._callActivatedAt && (Date.now() - this._callActivatedAt) < 3500) return false;
     const selfId = this.getSelfId();
     for (const p of (this.participants || [])) {
       if (!p || !p.id || p.id === selfId || p.transport === 'bot') continue;
@@ -2067,7 +2111,7 @@ export class Voice {
     const list = this.participants || [];
     if (forSend) {
       if (!this.camOn && !this.screenOn) return false;
-      const camGracePassed = !this._camActivatedAt || (Date.now() - this._camActivatedAt > 1800);
+      const camGracePassed = !this._camActivatedAt || (Date.now() - this._camActivatedAt > 4500);
       for (const p of list) {
         if (!p || !p.id || p.id === selfId || p.transport === 'bot') continue;
         const st = this.peers.get(p.id);
@@ -2099,6 +2143,8 @@ export class Voice {
     if (this.camRelayTimer) return;
     this.camRelayTimer = setInterval(() => {
       if (this.destroyed || (!this.camOn && !this.screenOn) || this._camRelayInFlight) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (this._camRelayBackoffUntil && Date.now() < this._camRelayBackoffUntil) return;
       if (!this._hasUnconnectedVisualPeers(true)) return;
       const roomId = this.getRoomId?.();
       const selfId = this.getSelfId?.();
@@ -2113,15 +2159,15 @@ export class Voice {
           this._camRelayCanvas = document.createElement('canvas');
         }
         const c = this._camRelayCanvas;
-        const tw = this.screenOn ? 320 : 240;
-        const th = Math.max(90, Math.round(tw * (srcVid.videoHeight / srcVid.videoWidth)));
+        const tw = this.screenOn ? 280 : 200;
+        const th = Math.max(80, Math.round(tw * (srcVid.videoHeight / srcVid.videoWidth)));
         if (c.width !== tw || c.height !== th) {
           c.width = tw;
           c.height = th;
         }
         const ctx2d = c.getContext('2d');
         ctx2d.drawImage(srcVid, 0, 0, tw, th);
-        const dataUrl = c.toDataURL('image/jpeg', this.screenOn ? 0.55 : 0.58);
+        const dataUrl = c.toDataURL('image/jpeg', this.screenOn ? 0.50 : 0.52);
         const commaIdx = dataUrl.indexOf(',');
         const b64 = commaIdx > 0 ? dataUrl.slice(commaIdx + 1) : '';
         if (!b64 || b64.length > 44000) return;
@@ -2133,12 +2179,13 @@ export class Voice {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ clientId: selfId, clientToken, seq: this.relaySeq, mime: 'image/jpeg', b64 }),
         })
-          .catch(() => {})
+          .then((r) => { if (!r.ok) this._camRelayBackoffUntil = Date.now() + 3000; })
+          .catch(() => { this._camRelayBackoffUntil = Date.now() + 3000; })
           .finally(() => { this._camRelayInFlight = false; });
       } catch (_) {
         this._camRelayInFlight = false;
       }
-    }, 260);
+    }, 850);
   }
 
   _getClientToken(roomId) {
@@ -2170,24 +2217,52 @@ export class Voice {
     const anyRemoteVisual = (this.participants || []).some((p) => p && p.id !== selfId && (p.cam || p.screen));
     if (this.destroyed || (!this.inCall && !anyRemoteVisual)) {
       if (this.relayPollTimer) {
-        clearInterval(this.relayPollTimer);
+        clearTimeout(this.relayPollTimer);
         this.relayPollTimer = null;
       }
       return;
     }
     if (this.relayPollTimer) return;
-    this.relayPollTimer = setInterval(() => {
+    const scheduleNext = (ms) => {
+      if (this.destroyed) { this.relayPollTimer = null; return; }
+      const stillVisual = (this.participants || []).some((p) => p && p.id !== this.getSelfId?.() && (p.cam || p.screen));
+      if (!this.inCall && !stillVisual) { this.relayPollTimer = null; return; }
+      this.relayPollTimer = setTimeout(tick, ms);
+    };
+    const tick = () => {
+      this.relayPollTimer = null;
       if (this.destroyed) return;
+      if (typeof document !== 'undefined' && document.hidden && !this.inCall) {
+        scheduleNext(1500);
+        return;
+      }
+      if (this._relayPollBackoffUntil && Date.now() < this._relayPollBackoffUntil) {
+        scheduleNext(1200);
+        return;
+      }
       const needAudio = Boolean(this.inCall && !this.deafened && this._hasUnconnectedCallPeers());
       const needVisual = Boolean(this._hasUnconnectedVisualPeers(false));
-      if (!needAudio && !needVisual) return;
+      if (!needAudio && !needVisual) {
+        scheduleNext(1200);
+        return;
+      }
+      const nextDelay = needAudio ? 550 : 1000;
       const roomId = this.getRoomId?.();
       const curSelfId = this.getSelfId?.();
-      if (!roomId || !curSelfId || this._relayFetching) return;
+      if (!roomId || !curSelfId || this._relayFetching) {
+        scheduleNext(nextDelay);
+        return;
+      }
       this._relayFetching = true;
       const ctok = this._getClientToken(roomId);
       fetch(`/api/rave/voice-relay/${encodeURIComponent(roomId)}?clientId=${encodeURIComponent(curSelfId)}&sinceTs=${this.relaySinceTs || 0}${ctok ? `&clientToken=${encodeURIComponent(ctok)}` : ''}`, { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : null))
+        .then((r) => {
+          if (!r.ok) {
+            this._relayPollBackoffUntil = Date.now() + 3000;
+            return null;
+          }
+          return r.json();
+        })
         .then(async (res) => {
           if (!res?.ok || !Array.isArray(res.packets)) return;
           if (!this.relaySinceTs && res.serverTime) {
@@ -2213,9 +2288,13 @@ export class Voice {
             }
           }
         })
-        .catch(() => {})
-        .finally(() => { this._relayFetching = false; });
-    }, 320);
+        .catch(() => { this._relayPollBackoffUntil = Date.now() + 3000; })
+        .finally(() => {
+          this._relayFetching = false;
+          scheduleNext(nextDelay);
+        });
+    };
+    scheduleNext(450);
   }
 
   async _playRelayPacket(pkt) {
@@ -2269,14 +2348,14 @@ export class Voice {
       let relayFrames = 0;
       let relayMaxRms = 0;
       let relayTailCount = 0;
-      const targetFrames = Math.round(srcRate * 0.38);
+      const targetFrames = Math.round(srcRate * 0.52);
       relayProc.onaudioprocess = (ev) => {
         if (!this.micOn || !this.inCall || this.destroyed) {
           relayChunks = [];
           relayFrames = 0;
           return;
         }
-        if (!this._hasUnconnectedCallPeers()) {
+        if (!this._hasUnconnectedCallPeers() || this._audioRelayInFlight || (this._audioRelayBackoffUntil && Date.now() < this._audioRelayBackoffUntil)) {
           relayChunks = [];
           relayFrames = 0;
           return;
@@ -2306,13 +2385,17 @@ export class Voice {
             const roomId = this.getRoomId?.();
             const selfId = this.getSelfId?.();
             if (roomId && selfId && b64.length < 70000) {
+              this._audioRelayInFlight = true;
               this.relaySeq += 1;
               const clientToken = this._getClientToken(roomId);
               fetch(`/api/rave/voice-relay/${encodeURIComponent(roomId)}`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ clientId: selfId, clientToken, seq: this.relaySeq, mime: 'audio/wav', b64 }),
-              }).catch(() => {});
+              })
+                .then((r) => { if (!r.ok) this._audioRelayBackoffUntil = Date.now() + 3000; })
+                .catch(() => { this._audioRelayBackoffUntil = Date.now() + 3000; })
+                .finally(() => { this._audioRelayInFlight = false; });
             }
           }
           relayChunks = [];
@@ -2372,7 +2455,7 @@ export class Voice {
     this.speakTimer = null;
     clearInterval(this.synthTimer);
     clearInterval(this.screenSynthTimer);
-    clearInterval(this.relayPollTimer);
+    clearTimeout(this.relayPollTimer);
     this.relayPollTimer = null;
     clearInterval(this.camRelayTimer);
     this.camRelayTimer = null;
