@@ -1054,7 +1054,7 @@ export class Html5Adapter {
         doneCb?.();
       };
       if (isUrlHls(nextUrl)) {
-        const allowHlsJsHere = canHlsJsNow() && !useNativeHls && (!isApple || Boolean(this._canAppleMseHls) || Boolean(this._forceIosMseInline));
+        const allowHlsJsHere = canHlsJsNow() && !useNativeHls && (!isApple || !canNativeHls || Boolean(this._canAppleMseHls) || Boolean(this._forceIosMseInline));
         if (allowHlsJsHere) {
           if (isApple) this._ensureIosPipStandby?.(nextUrl);
           attachHlsJs(nextUrl, doneCb, resumePos);
@@ -1689,7 +1689,9 @@ export class Html5Adapter {
       if (isStuck && stallChecks < 6) {
         stallChecks += 1;
         const hasAnyBuffer = Boolean(v.buffered && v.buffered.length > 0);
-        if (stallChecks === 1 && hasAnyBuffer && (this.hls?.levels?.length > 0 || v.networkState === 2)) {
+        const hlsState = String(this.hls?.streamController?.state || '');
+        const isActivelyLoading = hasAnyBuffer || hlsState === 'FRAG_LOADING' || hlsState === 'PARSING' || (this.hls?.levels?.length > 0 && v.networkState === 2);
+        if (stallChecks <= (isMobViewport ? 2 : 1) && isActivelyLoading) {
           try {
             if (this.hls && this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
             if (v.readyState >= 2 && this.wantPlaying && v.paused) this.tryPlay();
@@ -1888,7 +1890,10 @@ export class Html5Adapter {
             if (this.hls) {
               try {
                 if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
-                this.hls.startLoad(Math.max(0, curT));
+                const hlsState = String(this.hls.streamController?.state || '');
+                if (hlsState !== 'FRAG_LOADING') {
+                  this.hls.startLoad(Math.max(0, curT));
+                }
                 if (this.wantPlaying && v.paused) this.tryPlay();
               } catch (_) {}
             } else if (this.currentUrl && curT > 1 && v.readyState <= 1 && (this._progWatchRetries || 0) < 3) {
@@ -1915,16 +1920,28 @@ export class Html5Adapter {
         } else if (consecutiveMidStalls === 8 && this.hls) {
           try {
             if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
-            this.hls.recoverMediaError();
-            this.hls.startLoad(Math.max(0, curT));
+            const bufNow = this._getBufferAheadSec();
+            const hlsState = String(this.hls.streamController?.state || '');
+            if (bufNow >= 0.5) {
+              this.hls.recoverMediaError();
+              this.hls.startLoad(Math.max(0, curT));
+            } else if (hlsState !== 'FRAG_LOADING') {
+              this.hls.startLoad(Math.max(0, curT));
+            }
             if (this.wantPlaying && v.paused) this.tryPlay();
           } catch (_) {}
         } else if (consecutiveMidStalls === 12 && this.hls) {
           try {
             if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
-            this.hls.swapAudioCodec?.();
-            this.hls.recoverMediaError();
-            this.hls.startLoad(Math.max(0, curT + 0.5));
+            const bufNow = this._getBufferAheadSec();
+            const hlsState = String(this.hls.streamController?.state || '');
+            if (bufNow >= 0.5) {
+              this.hls.swapAudioCodec?.();
+              this.hls.recoverMediaError();
+              this.hls.startLoad(Math.max(0, curT + 0.5));
+            } else if (hlsState !== 'FRAG_LOADING') {
+              this.hls.startLoad(Math.max(0, curT));
+            }
             if (this.wantPlaying && v.paused) this.tryPlay();
           } catch (_) {}
         } else if (consecutiveMidStalls === 10 && this.hls) {
