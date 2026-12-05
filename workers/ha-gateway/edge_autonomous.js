@@ -619,7 +619,7 @@ async function getBootstrap(env) {
     } catch {}
   }
   _curatedMap = new Map(DEFAULT_CURATED_LIVE_ROOMS.map((rm) => [rm.id, rm]));
-  return { version: "20261202_v295", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
+  return { version: "20261202_v296", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
 }
 
 function makeNonce() {
@@ -3159,7 +3159,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
 
   // 4. Health & Diagnostics
   if (safePath === "/health" || safePath === "/api/health" || safePath === "/api/rave/server-health") {
-    const resp = edgeJson({ ok: true, version: "20261202_v295", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
+    const resp = edgeJson({ ok: true, version: "20261202_v296", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
     return request.method === "HEAD" ? new Response(null, { status: 200, headers: resp.headers }) : resp;
   }
 
@@ -7252,13 +7252,18 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
         return edgeJson({ ok: false, error: "Bu modda ses gönderme yetkiniz yok" }, 403, relayHdrs);
       }
       const b64 = String(b.b64 || "").replace(/\s+/g, "");
-      if (!b64 || b64.length > 80000) return edgeJson({ ok: false, error: "Geçersiz ses paketi" }, 400, relayHdrs);
+      let mime = cleanStr(b.mime || "audio/wav", 32).toLowerCase();
+      const isCamFrame = mime === "image/jpeg" || mime === "image/webp";
+      if (!isCamFrame && !mime.startsWith("audio/")) mime = "audio/wav";
+      const maxB64Len = isCamFrame ? 48000 : 80000;
+      if (!b64 || b64.length > maxB64Len) return edgeJson({ ok: false, error: isCamFrame ? "Geçersiz kamera paketi" : "Geçersiz ses paketi" }, 400, relayHdrs);
       const seq = Math.max(0, Math.min(999999999, Number(b.seq || 0) || 0));
-      let mime = cleanStr(b.mime || "audio/wav", 32);
-      if (!mime.startsWith("audio/")) mime = "audio/wav";
-      const pkt = { id: `${cid}_${seq}_${Date.now()}`, fromId: cid, seq, ts: Math.round(nowSec * 10000) / 10000, mime, b64 };
+      const pkt = { id: `${cid}_${seq}_${Date.now()}`, fromId: cid, kind: isCamFrame ? "cam" : "audio", seq, ts: Math.round(nowSec * 10000) / 10000, mime, b64 };
+      if (isCamFrame) {
+        buf = buf.filter((p) => !(p && p.fromId === cid && p.kind === "cam"));
+      }
       buf.push(pkt);
-      buf = buf.slice(-64);
+      buf = buf.slice(-72);
       _voiceRelayMem.set(roomId, buf);
       if (env?.WATCHLIVO_KV) await env.WATCHLIVO_KV.put(kvKey, JSON.stringify(buf), { expirationTtl: 60 }).catch(() => {});
       return edgeJson({ ok: true, ts: pkt.ts }, 200, relayHdrs);
@@ -7266,6 +7271,36 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     const sinceTs = Number(url.searchParams.get("sinceTs") || 0) || 0;
     const outPkts = buf.filter((p) => p.fromId !== cid && Number(p.ts || 0) > sinceTs);
     return edgeJson({ ok: true, serverTime: Math.round(nowSec * 10000) / 10000, packets: outPkts }, 200, relayHdrs);
+  }
+
+  if (safePath === "/api/rave/ice-servers") {
+    const iceHdrs = { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" };
+    const defaultIce = [
+      { urls: "stun:stun.cloudflare.com:3478" },
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:global.stun.twilio.com:3478" },
+    ];
+    let turnServers = [];
+    const cfKeyId = String(env?.CF_TURN_KEY_ID || "").trim();
+    const cfApiTok = String(env?.CF_TURN_API_TOKEN || "").trim();
+    if (cfKeyId && cfApiTok) {
+      try {
+        const tr = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(cfKeyId)}/credentials/generate-ice-servers`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${cfApiTok}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ ttl: 43200 }),
+          signal: AbortSignal.timeout(3500),
+        });
+        if (tr.ok) {
+          const td = await tr.json().catch(() => null);
+          if (td?.iceServers) {
+            turnServers = Array.isArray(td.iceServers) ? td.iceServers : [td.iceServers];
+          }
+        }
+      } catch {}
+    }
+    return edgeJson({ ok: true, hasTurn: turnServers.length > 0, iceServers: [...defaultIce, ...turnServers] }, 200, iceHdrs);
   }
 
   if (safePath === "/api/rave/tts") {

@@ -2318,13 +2318,19 @@ export class WatchlivoRoomDO {
           return Response.json({ ok: false, error: "Bu modda ses gönderme yetkiniz yok" }, { status: 403 });
         }
         const b64 = String(b?.b64 || "").replace(/\s+/g, "");
-        if (!b64 || b64.length > 80000) return Response.json({ ok: false, error: "Geçersiz ses paketi" }, { status: 400 });
+        let mime = String(b?.mime || "audio/wav").trim().slice(0, 32).toLowerCase();
+        const isCamFrame = mime === "image/jpeg" || mime === "image/webp";
+        if (!isCamFrame && !mime.startsWith("audio/")) mime = "audio/wav";
+        const maxLen = isCamFrame ? 48000 : 80000;
+        if (!b64 || b64.length > maxLen) return Response.json({ ok: false, error: "Geçersiz medya paketi" }, { status: 400 });
         const seq = Math.max(0, Math.min(999999999, Number(b?.seq || 0) || 0));
-        let mime = String(b?.mime || "audio/wav").trim().slice(0, 32);
-        if (!mime.startsWith("audio/")) mime = "audio/wav";
-        const pkt = { id: `${cid}_${seq}_${Date.now()}`, fromId: cid, seq, ts: Math.round(tNow * 10000) / 10000, mime, b64 };
+        const pkt = { id: `${cid}_${isCamFrame ? "cam" : "aud"}_${seq}_${Date.now()}`, fromId: cid, kind: isCamFrame ? "cam" : "audio", seq, ts: Math.round(tNow * 10000) / 10000, mime, b64 };
+        if (isCamFrame) {
+          // Keep only the latest camera relay frame per sender so memory stays tiny
+          this.voiceRelay = this.voiceRelay.filter((p) => !(p && p.fromId === cid && p.kind === "cam"));
+        }
         this.voiceRelay.push(pkt);
-        if (this.voiceRelay.length > 64) this.voiceRelay = this.voiceRelay.slice(-64);
+        if (this.voiceRelay.length > 72) this.voiceRelay = this.voiceRelay.slice(-72);
         return Response.json({ ok: true, ts: pkt.ts });
       }
       const sinceTs = Number(u.searchParams.get("sinceTs") || 0) || 0;

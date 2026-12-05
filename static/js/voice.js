@@ -1,10 +1,11 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
-import { toast } from './ui.js?v=20261202_v295';
-import { state, isLeader } from './store.js?v=20261202_v295';
-import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261202_v295';
-import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261202_v295';
+import { toast } from './ui.js?v=20261202_v296';
+import { state, isLeader } from './store.js?v=20261202_v296';
+import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261202_v296';
+import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261202_v296';
 
 const ICE = [
+  { urls: 'stun:stun.cloudflare.com:3478' },
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun2.l.google.com:19302' },
@@ -62,6 +63,10 @@ export class Voice {
     this.analyser = null;
     this.relayPlayCtx = null;
     this.relayPollTimer = null;
+    this.camRelayTimer = null;
+    this._camRelayCanvas = null;
+    this._camRelayInFlight = false;
+    this._camActivatedAt = 0;
     this.relaySinceTs = 0;
     this.relaySeq = 0;
     this.relayNextPlayAtByPeer = new Map();
@@ -76,6 +81,7 @@ export class Voice {
     this.lastLocalVoiceAt = 0;
     this._screenProfileId = 'cinema';
     this._screenShareAudio = true;
+    this._loadIceServers();
     try {
       const savedProf = JSON.parse(localStorage.getItem(SCREEN_PROFILE_STORAGE_KEY) || 'null');
       if (savedProf && typeof savedProf === 'object') {
@@ -103,6 +109,23 @@ export class Voice {
     };
     window.addEventListener('pointerdown', this._unlockBound, { passive: true });
     window.addEventListener('keydown', this._unlockBound, { passive: true });
+  }
+
+  _loadIceServers() {
+    if (typeof window === 'undefined' || typeof fetch !== 'function') return;
+    const now = Date.now();
+    if (window.__wlIceFetchedAt && (now - window.__wlIceFetchedAt) < 15 * 60 * 1000 && Array.isArray(window.WATCHLIVO_ICE_SERVERS) && window.WATCHLIVO_ICE_SERVERS.length) {
+      return;
+    }
+    window.__wlIceFetchedAt = now;
+    fetch('/api/rave/ice-servers', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.ok && Array.isArray(d.iceServers) && d.iceServers.length) {
+          window.WATCHLIVO_ICE_SERVERS = d.iceServers;
+        }
+      })
+      .catch(() => {});
   }
 
   set onStateChange(fn) {
@@ -687,8 +710,26 @@ export class Voice {
       const vid = document.createElement('video');
       vid.autoplay = true;
       vid.playsInline = true;
-      vid.setAttribute('playsinline', '');
       vid.muted = true;
+      vid.setAttribute('autoplay', '');
+      vid.setAttribute('muted', '');
+      vid.setAttribute('playsinline', '');
+      const hideRelayIfLive = () => {
+        if (vid.videoWidth > 0 && vid.readyState >= 2) {
+          const rImg = wrap.querySelector('.cam-relay-img');
+          if (rImg) rImg.style.display = 'none';
+        }
+      };
+      vid.addEventListener('loadedmetadata', () => {
+        if (vid.paused && vid.srcObject) vid.play().catch(() => {});
+        hideRelayIfLive();
+      });
+      vid.addEventListener('canplay', () => {
+        if (vid.paused && vid.srcObject) vid.play().catch(() => {});
+        hideRelayIfLive();
+      });
+      vid.addEventListener('playing', hideRelayIfLive);
+      vid.addEventListener('resize', hideRelayIfLive);
       vid.addEventListener('pause', () => {
         if (vid.srcObject && vid.isConnected) vid.play().catch(() => {});
       });
@@ -712,14 +753,88 @@ export class Voice {
     const v = wrap.querySelector('video');
     if (v) {
       if (v.srcObject !== stream) v.srcObject = stream;
-      if (v.paused) v.play().catch(() => {});
+      v.muted = true;
+      if (v.paused || v.videoWidth === 0) v.play().catch(() => {});
+      if (v.videoWidth > 0 && v.readyState >= 2) {
+        const rImg = wrap.querySelector('.cam-relay-img');
+        if (rImg) rImg.style.display = 'none';
+      }
+      if (id !== 'self' && id !== 'self-screen') {
+        if (wrap._blackWatchTimer) clearTimeout(wrap._blackWatchTimer);
+        wrap._blackWatchTimer = setTimeout(() => {
+          wrap._blackWatchTimer = null;
+          if (!v.isConnected || v.srcObject !== stream || v.videoWidth > 0) return;
+          const liveTr = stream.getVideoTracks?.().find((t) => t.readyState === 'live');
+          if (!liveTr) return;
+          try {
+            v.srcObject = null;
+            v.srcObject = stream;
+            v.play().catch(() => {});
+          } catch (_) {}
+        }, 1800);
+      }
     }
+  }
+
+  _renderRelayCamFrame(id, mime, b64) {
+    if (!id || !b64 || this.destroyed) return;
+    const p = (this.participants || []).find((x) => x && x.id === id);
+    if (p && !p.cam && !p.screen) return;
+    const dock = this._ensureDock();
+    const escId = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(String(id || '')) : String(id || '').replace(/["\\]/g, '\\$&');
+    let wrap = dock.querySelector(`[data-cam-id="${escId}"]`);
+    const label = p?.name || 'Katılımcı';
+    const isScreen = Boolean(p?.screen);
+    if (!wrap) {
+      wrap = document.createElement('div');
+      wrap.className = `cam-bubble ${isScreen ? 'is-screen-share' : ''}`.trim();
+      wrap.dataset.camId = id;
+      const vid = document.createElement('video');
+      vid.autoplay = true;
+      vid.playsInline = true;
+      vid.muted = true;
+      vid.setAttribute('autoplay', '');
+      vid.setAttribute('muted', '');
+      vid.setAttribute('playsinline', '');
+      const tag = document.createElement('span');
+      tag.className = 'cam-bubble-tag';
+      tag.textContent = label;
+      wrap.append(vid, tag);
+      this._makeBubbleInteractive(wrap, dock);
+      dock.appendChild(wrap);
+      requestAnimationFrame(() => this._layoutCameraBubbles());
+    } else {
+      const tag = wrap.querySelector('.cam-bubble-tag');
+      if (tag && label) tag.textContent = label;
+      wrap.classList.toggle('is-screen-share', isScreen);
+    }
+    const v = wrap.querySelector('video');
+    if (v && v.videoWidth > 0 && v.readyState >= 2) {
+      const existingImg = wrap.querySelector('.cam-relay-img');
+      if (existingImg) existingImg.style.display = 'none';
+      return;
+    }
+    let img = wrap.querySelector('.cam-relay-img');
+    if (!img) {
+      img = document.createElement('img');
+      img.className = 'cam-relay-img';
+      img.alt = label;
+      const tag = wrap.querySelector('.cam-bubble-tag');
+      if (tag) wrap.insertBefore(img, tag);
+      else wrap.appendChild(img);
+    }
+    img.src = `data:${mime || 'image/jpeg'};base64,${b64}`;
+    img.style.display = 'block';
   }
 
   _removeVideoBubble(id) {
     const escId = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(String(id || '')) : String(id || '').replace(/["\\]/g, '\\$&');
     const el = escId ? document.querySelector(`#vortex-cam-dock [data-cam-id="${escId}"]`) : null;
     if (el) {
+      if (el._blackWatchTimer) {
+        clearTimeout(el._blackWatchTimer);
+        el._blackWatchTimer = null;
+      }
       el.remove();
       this._layoutCameraBubbles();
     }
@@ -736,13 +851,17 @@ export class Voice {
 
   async _negotiate(id, st) {
     if (this.destroyed || !st?.pc) return;
-    if (st.makingOffer || st.pc.signalingState !== 'stable') {
+    const isStaleOffer = st.pc.signalingState === 'have-local-offer' && !st.makingOffer && st._lastNegAt && (Date.now() - st._lastNegAt > 4000);
+    if (st.makingOffer || (st.pc.signalingState !== 'stable' && !isStaleOffer)) {
       st.needsNegotiation = true;
       return;
     }
     st.sigChain = (st.sigChain || Promise.resolve()).then(async () => {
       const { pc } = st;
       if (this.destroyed || !pc || this.peers.get(id) !== st) return;
+      if (pc.signalingState === 'have-local-offer' && !st.makingOffer && st._lastNegAt && (Date.now() - st._lastNegAt > 4000)) {
+        try { await pc.setLocalDescription({ type: 'rollback' }); } catch (_) {}
+      }
       if (st.makingOffer || pc.signalingState !== 'stable') {
         st.needsNegotiation = true;
         return;
@@ -751,7 +870,10 @@ export class Voice {
         st.makingOffer = true;
         if (!st.audioSender && !st.audioTransceiver && (this.inCall || this.micOn)) {
           try {
-            st.audioTransceiver = pc.addTransceiver('audio', { direction: 'recvonly' });
+            const aTrack = (this.micOn && this.stream?.getAudioTracks?.()[0]) ? this.stream.getAudioTracks()[0] : null;
+            st.audioTransceiver = aTrack
+              ? pc.addTransceiver(aTrack, { direction: 'sendrecv', streams: [this.stream] })
+              : pc.addTransceiver('audio', { direction: 'recvonly' });
             st.audioSender = st.audioTransceiver.sender;
           } catch (e) { /* ignore */ }
         }
@@ -778,6 +900,35 @@ export class Voice {
     return st.sigChain;
   }
 
+  _applyPeerAudioState(id, st) {
+    if (!st?.audio) return;
+    if (!this.inCall) {
+      releaseStreamBoost(st.audio);
+      st.audio.muted = true;
+      st.audio.pause?.();
+      st.audio.srcObject = null;
+      return;
+    }
+    if (st.remoteAudioStream && st.audio.srcObject !== st.remoteAudioStream) {
+      st.audio.srcObject = st.remoteAudioStream;
+    }
+    const volPct = this.getPeerVolume(id);
+    const effVol = this.deafened ? 0 : volPct;
+    let boosted = false;
+    if (st.audio.srcObject) {
+      if (effVol > 100) {
+        boosted = Boolean(applyStreamBoost(st.audio, st.audio.srcObject, effVol));
+      } else {
+        releaseStreamBoost(st.audio);
+      }
+    }
+    st.audio.muted = Boolean(this.deafened) || effVol === 0 || boosted;
+    if (!boosted) st.audio.volume = Math.min(1.0, Math.max(0, effVol / 100));
+    if (st.audio.srcObject && !this.deafened) {
+      st.audio.play?.().catch(() => {});
+    }
+  }
+
   _orderedPeerTargets() {
     const selfId = this.getSelfId();
     return [...(this.participants || [])]
@@ -795,7 +946,7 @@ export class Voice {
     audio.playsInline = true;
     audio.setAttribute('playsinline', '');
     this._ensureAudioHost().appendChild(audio);
-    const st = { pc, dc: null, makingOffer: false, ignoreOffer: false, needsNegotiation: false, iceRestartPending: false, _recovering: false, _applyingSignal: false, iceQueue: [], sigChain: Promise.resolve(), audio, audioSender: null, videoSender: null, audioTransceiver: null, videoTransceiver: null };
+    const st = { pc, dc: null, makingOffer: false, ignoreOffer: false, needsNegotiation: false, iceRestartPending: false, _recovering: false, _applyingSignal: false, iceQueue: [], sigChain: Promise.resolve(), audio, audioSender: null, videoSender: null, audioTransceiver: null, videoTransceiver: null, remoteAudioStream: null, remoteVideoStream: null };
     this.peers.set(id, st);
     const activeVid = this.screenStream || this.camStream;
     const isScreenVid = Boolean(this.screenStream && activeVid === this.screenStream);
@@ -803,12 +954,12 @@ export class Voice {
     if (!forOffer) {
       try {
         const aTrack = (this.micOn && this.stream?.getAudioTracks?.()[0]) ? this.stream.getAudioTracks()[0] : null;
-        const aDir = aTrack ? 'sendrecv' : (this.inCall ? 'recvonly' : 'inactive');
-        st.audioTransceiver = pc.addTransceiver('audio', { direction: aDir });
-        st.audioSender = st.audioTransceiver.sender;
-        if (aTrack) {
-          st.audioSender.replaceTrack(aTrack).catch(() => {});
+        if (aTrack && this.stream) {
+          st.audioTransceiver = pc.addTransceiver(aTrack, { direction: 'sendrecv', streams: [this.stream] });
+        } else {
+          st.audioTransceiver = pc.addTransceiver('audio', { direction: this.inCall ? 'recvonly' : 'inactive' });
         }
+        st.audioSender = st.audioTransceiver.sender;
       } catch (e) {
         if (this.micOn && this.stream && this.stream.getAudioTracks().length) {
           for (const t of this.stream.getAudioTracks()) {
@@ -817,12 +968,13 @@ export class Voice {
         }
       }
       try {
-        st.videoTransceiver = pc.addTransceiver('video', { direction: vTrackInit ? 'sendrecv' : 'recvonly' });
-        st.videoSender = st.videoTransceiver.sender;
-        if (vTrackInit) {
-          st.videoSender.replaceTrack(vTrackInit)
-            .then(() => this._applyVideoSenderParams(st.videoSender, isScreenVid))
-            .catch(() => {});
+        if (vTrackInit && activeVid) {
+          st.videoTransceiver = pc.addTransceiver(vTrackInit, { direction: 'sendrecv', streams: [activeVid] });
+          st.videoSender = st.videoTransceiver.sender;
+          this._applyVideoSenderParams(st.videoSender, isScreenVid).catch(() => {});
+        } else {
+          st.videoTransceiver = pc.addTransceiver('video', { direction: 'recvonly' });
+          st.videoSender = st.videoTransceiver.sender;
         }
       } catch (e) {
         if (vTrackInit && activeVid) {
@@ -850,36 +1002,24 @@ export class Voice {
         const vStream = new MediaStream([e.track]);
         st.remoteVideoStream = vStream;
         const p = (this.participants || []).find((x) => x.id === id);
-        if (p?.cam || p?.screen) {
+        if (p?.cam || p?.screen || !e.track.muted) {
           this._attachVideoBubble(id, vStream, p?.name || 'Katılımcı', Boolean(p?.screen));
         }
         e.track.onended = () => this._removeVideoBubble(id);
         e.track.onunmute = () => {
           const curP = (this.participants || []).find((x) => x.id === id);
-          if (!curP?.cam && !curP?.screen) return;
+          if (curP && !curP.cam && !curP.screen && e.track.muted) return;
           this._attachVideoBubble(id, vStream, curP?.name || 'Katılımcı', Boolean(curP?.screen));
         };
       } else if (e.track.kind === 'audio') {
-        if (!this.inCall) {
-          audio.muted = true;
-          audio.pause?.();
-          audio.srcObject = null;
-          return;
-        }
         const aStream = new MediaStream([e.track]);
-        audio.srcObject = aStream;
-        const volPct = this.getPeerVolume(id);
-        const effVol = (!this.inCall || this.deafened) ? 0 : volPct;
-        if (effVol > 100) {
-          const boosted = Boolean(applyStreamBoost(audio, aStream, effVol));
-          audio.muted = !this.inCall || Boolean(this.deafened) || boosted;
-          if (!boosted) audio.volume = 1.0;
-        } else {
-          releaseStreamBoost(audio);
-          audio.muted = !this.inCall || Boolean(this.deafened) || effVol === 0;
-          audio.volume = Math.min(1.0, Math.max(0, effVol / 100));
-        }
-        audio.play().catch(() => {});
+        st.remoteAudioStream = aStream;
+        this._applyPeerAudioState(id, st);
+        e.track.onunmute = () => {
+          if (this.inCall && !this.destroyed) {
+            this._applyPeerAudioState(id, st);
+          }
+        };
       }
     };
     pc.onicecandidate = (e) => {
@@ -951,7 +1091,9 @@ export class Voice {
     const iAmActive = Boolean(this.inCall || this.micOn || this.camOn || this.screenOn);
     if (!iAmActive && !this.peers.has(from)) {
       const senderP = (this.participants || []).find((x) => x && x.id === from);
-      if (!senderP?.cam && !senderP?.screen) return;
+      const offerSdp = String(data.sdp?.sdp || '');
+      const offerHasActiveMedia = data.type === 'webrtc_offer' && /a=(sendrecv|sendonly)/.test(offerSdp);
+      if (!offerHasActiveMedia && !senderP?.cam && !senderP?.screen && !senderP?.inCall && !(senderP && !senderP.muted)) return;
     }
     if (!this.peers.has(from) && this.peers.size >= 12) return;
     if (data.type === 'webrtc_offer' && this.peers.has(from)) {
@@ -981,7 +1123,8 @@ export class Voice {
             if (pc.signalingState !== 'have-local-offer') return;
           }
           const collision = desc.type === 'offer' && (st.makingOffer || pc.signalingState !== 'stable');
-          st.ignoreOffer = !polite && collision;
+          const staleLocalOffer = pc.signalingState === 'have-local-offer' && !st.makingOffer && st._lastNegAt && (Date.now() - st._lastNegAt > 3500);
+          st.ignoreOffer = !polite && collision && !staleLocalOffer;
           if (st.ignoreOffer) return;
           st._applyingSignal = true;
           try {
@@ -990,18 +1133,16 @@ export class Voice {
               try { await pc.setLocalDescription({ type: 'rollback' }); } catch (e) { /* ignore */ }
               if (!pc.currentRemoteDescription) {
                 for (const t of (pc.getTransceivers?.() || [])) {
-                  if (t.mid === null) {
+                  if (t.mid === null && !t.sender?.track) {
                     try { t.stop(); } catch (_) {}
                   }
                 }
-                st.audioTransceiver = null;
-                st.audioSender = null;
-                st.videoTransceiver = null;
-                st.videoSender = null;
+                if (st.audioTransceiver?.stopped) { st.audioTransceiver = null; st.audioSender = null; }
+                if (st.videoTransceiver?.stopped) { st.videoTransceiver = null; st.videoSender = null; }
               }
             }
             await pc.setRemoteDescription(new RTCSessionDescription(desc));
-            const allTrs = pc.getTransceivers?.() || [];
+            const allTrs = (pc.getTransceivers?.() || []).filter((t) => !t.stopped);
             const aTr = allTrs.find((t) => t.mid !== null && (t.receiver?.track?.kind === 'audio' || t.sender?.track?.kind === 'audio'))
               || allTrs.find((t) => t.receiver?.track?.kind === 'audio' || t.sender?.track?.kind === 'audio');
             const vTr = allTrs.find((t) => t.mid !== null && (t.receiver?.track?.kind === 'video' || t.sender?.track?.kind === 'video'))
@@ -1041,15 +1182,24 @@ export class Voice {
               const answer = await pc.createAnswer();
               await pc.setLocalDescription(answer);
               this.send('webrtc_answer', { targetId: from, sdp: { type: pc.localDescription.type, sdp: pc.localDescription.sdp } });
-              if (vTrack && !vTr) {
+              if (aTrack && !aTr && this.stream) {
                 try {
-                  st.videoTransceiver = pc.addTransceiver('video', { direction: 'sendrecv' });
+                  st.audioTransceiver = pc.addTransceiver(aTrack, { direction: 'sendrecv', streams: [this.stream] });
+                  st.audioSender = st.audioTransceiver.sender;
+                  st.needsNegotiation = true;
+                } catch (_) {}
+              }
+              if (vTrack && !vTr && activeLocalVid) {
+                try {
+                  st.videoTransceiver = pc.addTransceiver(vTrack, { direction: 'sendrecv', streams: [activeLocalVid] });
                   st.videoSender = st.videoTransceiver.sender;
-                  await st.videoSender.replaceTrack(vTrack);
                   await this._applyVideoSenderParams(st.videoSender, isScreenVid);
                   st.needsNegotiation = true;
                 } catch (_) {}
               }
+            }
+            if (this.inCall && st.remoteAudioStream) {
+              this._applyPeerAudioState(from, st);
             }
             if (st.iceQueue?.length) {
               const queued = st.iceQueue.splice(0, st.iceQueue.length);
@@ -1113,7 +1263,9 @@ export class Voice {
           } else if (p.cam || p.screen) {
             const escPid = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(String(p.id || '')) : String(p.id || '').replace(/["\\]/g, '\\$&');
             const existingSt = this.peers.get(p.id);
-            if (existingSt?.remoteVideoStream && !document.querySelector(`#vortex-cam-dock [data-cam-id="${escPid}"]`)) {
+            const curBubble = document.querySelector(`#vortex-cam-dock [data-cam-id="${escPid}"]`);
+            const curVid = curBubble?.querySelector('video');
+            if (existingSt?.remoteVideoStream && (!curBubble || !curVid?.srcObject || curVid.videoWidth === 0)) {
               this._attachVideoBubble(p.id, existingSt.remoteVideoStream, p.name || 'Katılımcı', Boolean(p.screen));
             }
             const peerBubble = document.querySelector(`#vortex-cam-dock [data-cam-id="${escPid}"]`);
@@ -1169,6 +1321,7 @@ export class Voice {
     this.participants = list;
     this._updateDuckState();
     this._ensureRelayLoops();
+    this._ensureCamRelayLoop();
   }
 
   _createAvatarCamStream() {
@@ -1223,8 +1376,8 @@ export class Voice {
     for (const p of this._orderedPeerTargets()) this.peer(p.id);
     for (const [id, st] of this.peers.entries()) {
       try {
-        const allTrs = st.pc.getTransceivers?.() || [];
-        const vTr = st.videoTransceiver
+        const allTrs = (st.pc.getTransceivers?.() || []).filter((t) => !t.stopped);
+        const vTr = (st.videoTransceiver && !st.videoTransceiver.stopped ? st.videoTransceiver : null)
           || allTrs.find((t) => t.mid !== null && (t.receiver?.track?.kind === 'video' || t.sender?.track?.kind === 'video'))
           || allTrs.find((t) => t.receiver?.track?.kind === 'video' || t.sender?.track?.kind === 'video');
         if (vTr) {
@@ -1240,14 +1393,14 @@ export class Voice {
           if (!st.audioSender && !st.audioTransceiver) {
             try {
               const aTrack = (this.micOn && this.stream?.getAudioTracks?.()[0]) ? this.stream.getAudioTracks()[0] : null;
-              st.audioTransceiver = st.pc.addTransceiver('audio', { direction: aTrack ? 'sendrecv' : 'recvonly' });
+              st.audioTransceiver = aTrack && this.stream
+                ? st.pc.addTransceiver(aTrack, { direction: 'sendrecv', streams: [this.stream] })
+                : st.pc.addTransceiver('audio', { direction: this.inCall ? 'recvonly' : 'inactive' });
               st.audioSender = st.audioTransceiver.sender;
-              if (aTrack) st.audioSender.replaceTrack(aTrack).catch(() => {});
             } catch (_) {}
           }
-          st.videoTransceiver = st.pc.addTransceiver('video', { direction: 'sendrecv' });
+          st.videoTransceiver = st.pc.addTransceiver(vTrack, { direction: 'sendrecv', streams: [stream] });
           st.videoSender = st.videoTransceiver.sender;
-          await st.videoSender.replaceTrack(vTrack);
           await this._applyVideoSenderParams(st.videoSender, isScreen);
           await this._negotiate(id, st);
         }
@@ -1346,8 +1499,9 @@ export class Voice {
         this.camOn = false;
         this.lastLocalVoiceAt = Date.now();
         this._removeVideoBubble('self');
-        await this._attachOrReplaceVideoTrack(this.screenStream || null);
+        this._ensureCamRelayLoop();
         this._emitVoiceState(true);
+        await this._attachOrReplaceVideoTrack(this.screenStream || null);
         this.onStateChange?.();
         toast('📷 Kamera kapatıldı');
         return false;
@@ -1356,7 +1510,13 @@ export class Voice {
       const callSeq = this._callSessionSeq;
       try {
         this._isAvatarCam = false;
-        const freshCam = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 320 }, height: { ideal: 240 }, facingMode: 'user' }, audio: false });
+        let freshCam = null;
+        try {
+          freshCam = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 480 }, height: { ideal: 360 }, facingMode: 'user' }, audio: false });
+        } catch (camErr) {
+          if (camErr?.name === 'NotAllowedError' || camErr?.name === 'SecurityError') throw camErr;
+          freshCam = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        }
         if (this.destroyed || this._callSessionSeq !== callSeq) { freshCam.getTracks().forEach((t) => t.stop()); return false; }
         if (this.camStream && this.camStream !== freshCam) {
           this.camStream.getTracks().forEach((t) => t.stop());
@@ -1378,11 +1538,13 @@ export class Voice {
       }
       this.camOn = true;
       this.inCall = true;
+      this._camActivatedAt = Date.now();
       this.lastLocalVoiceAt = Date.now();
+      this._emitVoiceState(true);
       this._activateCallAudio();
       this._attachVideoBubble('self', this.camStream, `📷 ${this.getSelfProfile().name || 'Sen'}`, false);
       await this._attachOrReplaceVideoTrack(this.screenStream || this.camStream);
-      this._emitVoiceState(true);
+      this._ensureCamRelayLoop();
       this.onStateChange?.();
       return true;
     } finally {
@@ -1401,8 +1563,9 @@ export class Voice {
         this.screenOn = false;
         this.lastLocalVoiceAt = Date.now();
         this._removeVideoBubble('self-screen');
-        await this._attachOrReplaceVideoTrack(this.camStream || null);
+        this._ensureCamRelayLoop();
         this._emitVoiceState(true);
+        await this._attachOrReplaceVideoTrack(this.camStream || null);
         this.onStateChange?.();
         toast('🖥️ Ekran yansıtma durduruldu');
         return false;
@@ -1475,12 +1638,14 @@ export class Voice {
       }
       this.screenOn = true;
       this.inCall = true;
+      this._camActivatedAt = Date.now();
       this.lastLocalVoiceAt = Date.now();
+      this._emitVoiceState(true);
       this._activateCallAudio();
       this._attachVideoBubble('self-screen', this.screenStream, `🖥️ ${this.getSelfProfile().name || 'Sen'} · Ekran (${prof.short})`, true);
       screenVideoTrack?.addEventListener('ended', () => { if (this.screenOn) this.toggleScreenShare(); });
       await this._attachOrReplaceVideoTrack(this.screenStream);
-      this._emitVoiceState(true);
+      this._ensureCamRelayLoop();
       this.onStateChange?.();
       toast(`🖥️ Ekran yansıtma başlatıldı (${prof.label} · ${prof.short}) — odadaki herkes ekranını görebilir`);
       return true;
@@ -1684,14 +1849,15 @@ export class Voice {
       }
       this.micOn = true;
       this.inCall = true;
+      this._emitVoiceState(true);
       try { if (window.isWatchlivoNativeIOS) window.watchlivoNativeAudioSession?.('playAndRecord'); } catch (_) {}
       this._activateCallAudio();
       const aTrack = this.stream?.getAudioTracks?.()[0];
       if (aTrack) {
         for (const [id, st] of this.peers.entries()) {
           try {
-            const allTrs = st.pc.getTransceivers?.() || [];
-            const aTr = st.audioTransceiver
+            const allTrs = (st.pc.getTransceivers?.() || []).filter((t) => !t.stopped);
+            const aTr = (st.audioTransceiver && !st.audioTransceiver.stopped ? st.audioTransceiver : null)
               || allTrs.find((t) => t.mid !== null && (t.receiver?.track?.kind === 'audio' || t.sender?.track?.kind === 'audio'))
               || allTrs.find((t) => t.receiver?.track?.kind === 'audio' || t.sender?.track?.kind === 'audio');
             if (aTr) {
@@ -1702,16 +1868,14 @@ export class Voice {
               if (aTr.sender.track !== aTrack) await aTr.sender.replaceTrack(aTrack);
               if (needsDirNegotiation) await this._negotiate(id, st);
             } else {
-              st.audioTransceiver = st.pc.addTransceiver('audio', { direction: 'sendrecv' });
+              st.audioTransceiver = st.pc.addTransceiver(aTrack, { direction: 'sendrecv', streams: [this.stream] });
               st.audioSender = st.audioTransceiver.sender;
-              await st.audioSender.replaceTrack(aTrack);
               await this._negotiate(id, st);
             }
           } catch (err) { /* ignore */ }
         }
       }
       this._ensureRelayLoops();
-      this._emitVoiceState(true);
       this.onStateChange?.();
       toast('🎙️ Mikrofon açıldı — sesin odaya iletiliyor');
       return true;
@@ -1725,6 +1889,8 @@ export class Voice {
 
   _activateCallAudio() {
     this._ensureRelayPlayCtx();
+    const aTrack = (this.micOn && this.stream?.getAudioTracks?.()[0]) ? this.stream.getAudioTracks()[0] : null;
+    const wantADir = aTrack ? 'sendrecv' : 'recvonly';
     for (const p of this._orderedPeerTargets()) {
       const st = this.peer(p.id);
       if (st && st.pc.signalingState === 'stable' && st.pc.connectionState === 'new') {
@@ -1732,19 +1898,24 @@ export class Voice {
       }
     }
     for (const [id, st] of this.peers.entries()) {
-      if (st?.audio) {
-        const volPct = this.getPeerVolume(id);
-        const effVol = this.deafened ? 0 : volPct;
-        let boosted = false;
-        if (st.audio.srcObject) {
-          boosted = Boolean(applyStreamBoost(st.audio, st.audio.srcObject, effVol));
-          st.audio.play?.().catch(() => {});
+      this._applyPeerAudioState(id, st);
+      try {
+        const allTrs = (st.pc?.getTransceivers?.() || []).filter((t) => !t.stopped);
+        const aTr = (st.audioTransceiver && !st.audioTransceiver.stopped ? st.audioTransceiver : null)
+          || allTrs.find((t) => t.mid !== null && (t.receiver?.track?.kind === 'audio' || t.sender?.track?.kind === 'audio'))
+          || allTrs.find((t) => t.receiver?.track?.kind === 'audio' || t.sender?.track?.kind === 'audio');
+        if (aTr) {
+          st.audioTransceiver = aTr;
+          st.audioSender = aTr.sender;
+          if (aTr.direction === 'inactive' || aTr.currentDirection === 'inactive' || (aTrack && aTr.currentDirection !== 'sendrecv')) {
+            aTr.direction = wantADir;
+            if (aTrack && aTr.sender.track !== aTrack) {
+              aTr.sender.replaceTrack(aTrack).catch(() => {});
+            }
+            this._negotiate(id, st);
+          }
         }
-        st.audio.muted = Boolean(this.deafened) || volPct === 0 || boosted;
-        if (!boosted) {
-          st.audio.volume = Math.min(1.0, Math.max(0, effVol / 100));
-        }
-      }
+      } catch (_) {}
     }
     this._ensureRelayLoops();
   }
@@ -1759,6 +1930,7 @@ export class Voice {
       prepareAudioSessionForMic();
     }
     this.inCall = true;
+    this._emitVoiceState(true);
     this.onStateChange?.();
     if (wantMicNow) {
       await this.toggleMic();
@@ -1796,6 +1968,8 @@ export class Voice {
     this.screenSynthTimer = null;
     clearInterval(this.relayPollTimer);
     this.relayPollTimer = null;
+    clearInterval(this.camRelayTimer);
+    this.camRelayTimer = null;
     this.relayNextPlayAtByPeer.clear();
 
     try { this.camStream?.getTracks?.().forEach((t) => t.stop()); } catch (_) {}
@@ -1858,7 +2032,23 @@ export class Voice {
     const pcOk = cs === 'connected' || ics === 'connected' || ics === 'completed';
     if (!pcOk) return false;
     const p = (this.participants || []).find((x) => x.id === peerId);
-    if (p && p.inCall && !p.muted && !st.audio?.srcObject) return false;
+    if (p && p.inCall && !p.muted && !st.audio?.srcObject && !st.remoteAudioStream) return false;
+    return true;
+  }
+
+  _isPeerP2pVideoConnected(peerId) {
+    const st = this.peers.get(peerId);
+    if (!st?.pc) return false;
+    const cs = st.pc.connectionState;
+    const ics = st.pc.iceConnectionState;
+    const pcOk = cs === 'connected' || ics === 'connected' || ics === 'completed';
+    if (!pcOk) return false;
+    const p = (this.participants || []).find((x) => x && x.id === peerId);
+    if (p && (p.cam || p.screen)) {
+      const escPid = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(String(peerId || '')) : String(peerId || '').replace(/["\\]/g, '\\$&');
+      const v = document.querySelector(`#vortex-cam-dock [data-cam-id="${escPid}"] video`);
+      if (!v || v.videoWidth <= 0 || v.readyState < 2) return false;
+    }
     return true;
   }
 
@@ -1866,10 +2056,89 @@ export class Voice {
     const selfId = this.getSelfId();
     for (const p of (this.participants || [])) {
       if (!p || !p.id || p.id === selfId || p.transport === 'bot') continue;
-      const active = Boolean(p.inCall || p.speaking);
+      const active = Boolean(p.inCall || !p.muted || p.speaking);
       if (active && !this._isPeerP2pConnected(p.id)) return true;
     }
     return false;
+  }
+
+  _hasUnconnectedVisualPeers(forSend = false) {
+    const selfId = this.getSelfId();
+    const list = this.participants || [];
+    if (forSend) {
+      if (!this.camOn && !this.screenOn) return false;
+      const camGracePassed = !this._camActivatedAt || (Date.now() - this._camActivatedAt > 1800);
+      for (const p of list) {
+        if (!p || !p.id || p.id === selfId || p.transport === 'bot') continue;
+        const st = this.peers.get(p.id);
+        const cs = st?.pc?.connectionState;
+        const ics = st?.pc?.iceConnectionState;
+        const pcOk = cs === 'connected' || ics === 'connected' || ics === 'completed';
+        if (!pcOk) {
+          const failedNow = cs === 'failed' || ics === 'failed' || ics === 'disconnected';
+          if (camGracePassed || failedNow) return true;
+        }
+      }
+      return false;
+    }
+    for (const p of list) {
+      if (!p || !p.id || p.id === selfId || p.transport === 'bot') continue;
+      if ((p.cam || p.screen) && !this._isPeerP2pVideoConnected(p.id)) return true;
+    }
+    return false;
+  }
+
+  _ensureCamRelayLoop() {
+    if (this.destroyed || (!this.camOn && !this.screenOn)) {
+      if (this.camRelayTimer) {
+        clearInterval(this.camRelayTimer);
+        this.camRelayTimer = null;
+      }
+      return;
+    }
+    if (this.camRelayTimer) return;
+    this.camRelayTimer = setInterval(() => {
+      if (this.destroyed || (!this.camOn && !this.screenOn) || this._camRelayInFlight) return;
+      if (!this._hasUnconnectedVisualPeers(true)) return;
+      const roomId = this.getRoomId?.();
+      const selfId = this.getSelfId?.();
+      if (!roomId || !selfId) return;
+      const srcSel = this.screenOn
+        ? '#vortex-cam-dock [data-cam-id="self-screen"] video'
+        : '#vortex-cam-dock [data-cam-id="self"] video';
+      const srcVid = document.querySelector(srcSel);
+      if (!srcVid || srcVid.videoWidth <= 0 || srcVid.videoHeight <= 0 || srcVid.readyState < 2) return;
+      try {
+        if (!this._camRelayCanvas) {
+          this._camRelayCanvas = document.createElement('canvas');
+        }
+        const c = this._camRelayCanvas;
+        const tw = this.screenOn ? 320 : 240;
+        const th = Math.max(90, Math.round(tw * (srcVid.videoHeight / srcVid.videoWidth)));
+        if (c.width !== tw || c.height !== th) {
+          c.width = tw;
+          c.height = th;
+        }
+        const ctx2d = c.getContext('2d');
+        ctx2d.drawImage(srcVid, 0, 0, tw, th);
+        const dataUrl = c.toDataURL('image/jpeg', this.screenOn ? 0.55 : 0.58);
+        const commaIdx = dataUrl.indexOf(',');
+        const b64 = commaIdx > 0 ? dataUrl.slice(commaIdx + 1) : '';
+        if (!b64 || b64.length > 44000) return;
+        this._camRelayInFlight = true;
+        this.relaySeq += 1;
+        const clientToken = this._getClientToken(roomId);
+        fetch(`/api/rave/voice-relay/${encodeURIComponent(roomId)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ clientId: selfId, clientToken, seq: this.relaySeq, mime: 'image/jpeg', b64 }),
+        })
+          .catch(() => {})
+          .finally(() => { this._camRelayInFlight = false; });
+      } catch (_) {
+        this._camRelayInFlight = false;
+      }
+    }, 260);
   }
 
   _getClientToken(roomId) {
@@ -1897,7 +2166,9 @@ export class Voice {
   }
 
   _ensureRelayLoops() {
-    if (this.destroyed || !this.inCall) {
+    const selfId = this.getSelfId?.();
+    const anyRemoteVisual = (this.participants || []).some((p) => p && p.id !== selfId && (p.cam || p.screen));
+    if (this.destroyed || (!this.inCall && !anyRemoteVisual)) {
       if (this.relayPollTimer) {
         clearInterval(this.relayPollTimer);
         this.relayPollTimer = null;
@@ -1906,14 +2177,16 @@ export class Voice {
     }
     if (this.relayPollTimer) return;
     this.relayPollTimer = setInterval(() => {
-      if (this.destroyed || !this.inCall || this.deafened) return;
-      if (!this._hasUnconnectedCallPeers()) return;
+      if (this.destroyed) return;
+      const needAudio = Boolean(this.inCall && !this.deafened && this._hasUnconnectedCallPeers());
+      const needVisual = Boolean(this._hasUnconnectedVisualPeers(false));
+      if (!needAudio && !needVisual) return;
       const roomId = this.getRoomId?.();
-      const selfId = this.getSelfId?.();
-      if (!roomId || !selfId || this._relayFetching) return;
+      const curSelfId = this.getSelfId?.();
+      if (!roomId || !curSelfId || this._relayFetching) return;
       this._relayFetching = true;
       const ctok = this._getClientToken(roomId);
-      fetch(`/api/rave/voice-relay/${encodeURIComponent(roomId)}?clientId=${encodeURIComponent(selfId)}&sinceTs=${this.relaySinceTs || 0}${ctok ? `&clientToken=${encodeURIComponent(ctok)}` : ''}`, { cache: 'no-store' })
+      fetch(`/api/rave/voice-relay/${encodeURIComponent(roomId)}?clientId=${encodeURIComponent(curSelfId)}&sinceTs=${this.relaySinceTs || 0}${ctok ? `&clientToken=${encodeURIComponent(ctok)}` : ''}`, { cache: 'no-store' })
         .then((r) => (r.ok ? r.json() : null))
         .then(async (res) => {
           if (!res?.ok || !Array.isArray(res.packets)) return;
@@ -1925,17 +2198,24 @@ export class Voice {
             if (pts > this.relaySinceTs) this.relaySinceTs = pts;
             if (!pkt.id || this.relaySeenIds.has(pkt.id)) continue;
             this.relaySeenIds.add(pkt.id);
-            if (this.relaySeenIds.size > 80) {
+            if (this.relaySeenIds.size > 120) {
               const first = this.relaySeenIds.values().next().value;
               this.relaySeenIds.delete(first);
             }
-            if (!pkt.fromId || pkt.fromId === selfId || this._isPeerP2pConnected(pkt.fromId)) continue;
-            await this._playRelayPacket(pkt);
+            if (!pkt.fromId || pkt.fromId === curSelfId) continue;
+            const isCam = pkt.kind === 'cam' || String(pkt.mime || '').startsWith('image/');
+            if (isCam) {
+              if (!this._isPeerP2pVideoConnected(pkt.fromId)) {
+                this._renderRelayCamFrame(pkt.fromId, pkt.mime, pkt.b64);
+              }
+            } else if (this.inCall && !this.deafened && !this._isPeerP2pConnected(pkt.fromId)) {
+              await this._playRelayPacket(pkt);
+            }
           }
         })
         .catch(() => {})
         .finally(() => { this._relayFetching = false; });
-    }, 680);
+    }, 320);
   }
 
   async _playRelayPacket(pkt) {
@@ -1971,6 +2251,7 @@ export class Voice {
       try { this._relayProc?.disconnect?.(); this._relaySrc?.disconnect?.(); this._relayMute?.disconnect?.(); } catch (_) {}
       this.audioCtx?.close?.().catch(() => {});
       this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (this.audioCtx.state === 'suspended') this.audioCtx.resume().catch(() => {});
       const src = this.audioCtx.createMediaStreamSource(this.stream);
       const an = this.audioCtx.createAnalyser();
       an.fftSize = 256;
@@ -1988,7 +2269,7 @@ export class Voice {
       let relayFrames = 0;
       let relayMaxRms = 0;
       let relayTailCount = 0;
-      const targetFrames = Math.round(srcRate * 0.72);
+      const targetFrames = Math.round(srcRate * 0.38);
       relayProc.onaudioprocess = (ev) => {
         if (!this.micOn || !this.inCall || this.destroyed) {
           relayChunks = [];
@@ -2012,8 +2293,8 @@ export class Voice {
         relayChunks.push(copy);
         relayFrames += copy.length;
         if (relayFrames >= targetFrames) {
-          const hasSpeech = relayMaxRms > 0.008;
-          if (hasSpeech) relayTailCount = 1;
+          const hasSpeech = relayMaxRms > 0.0025;
+          if (hasSpeech) relayTailCount = 2;
           if (hasSpeech || relayTailCount > 0) {
             if (!hasSpeech) relayTailCount -= 1;
             const merged = new Float32Array(relayFrames);
@@ -2093,6 +2374,9 @@ export class Voice {
     clearInterval(this.screenSynthTimer);
     clearInterval(this.relayPollTimer);
     this.relayPollTimer = null;
+    clearInterval(this.camRelayTimer);
+    this.camRelayTimer = null;
+    this._camRelayCanvas = null;
     window.removeEventListener('pointerdown', this._unlockBound);
     window.removeEventListener('keydown', this._unlockBound);
     if (this._onResizeBound) {

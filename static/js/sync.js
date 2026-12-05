@@ -1,10 +1,10 @@
 // Port of Rave's VideoPlayerSync (common.deobf.js @587800/@730900), adapter-agnostic.
 // Mesh state is authoritative: {meshStateStatus, meshStatePosition, meshStateTime, meshStatePlaybackSpeed}.
-import { isRoomMediaPlaying } from './store.js?v=20261202_v295';
+import { isRoomMediaPlaying } from './store.js?v=20261202_v296';
 
 const CYCLE_MS = 1000;
-const JUMP_DELTA = 5.2;
-const IN_SYNC = 5.2;
+const JUMP_DELTA = 5.5;
+const IN_SYNC = 5.5;
 const STARVE_CEILING = 55.0;  // Max behind before forcing jump
 const DEFER_MAX_MS = 35000;   // Max defer window while buffer builds
 const SEEK_SETTLE_MS = 12000;
@@ -206,7 +206,7 @@ export class SyncEngine {
       this.mediaIdSig = mediaIdSig;
       this.loadedAt = now;
       this.initialSyncReadyAt = 0;
-      const needsImmediateViewerSnap = !leader && expected >= 0.8 && Math.abs(curr - expected) > 1.5 && !(this.seekUntil > now);
+      const needsImmediateViewerSnap = !leader && expected >= 1.5 && Math.abs(curr - expected) > 3.5 && !(this.seekUntil > now);
       this.seekUntil = needsImmediateViewerSnap ? 0 : Math.max(this.seekUntil || 0, now + (leader ? 1800 : 1600));
       this.lastSeekTarget = needsImmediateViewerSnap ? curr : expected;
       this.lastSeekWallAt = needsImmediateViewerSnap ? 0 : now;
@@ -335,9 +335,9 @@ export class SyncEngine {
       }
       const initElapsedMs = this.initialSyncReadyAt ? (now - this.initialSyncReadyAt) : 0;
       const attempts = this.initialSyncAttempts || 0;
-      if ((abs <= 1.5 && curr >= Math.max(0, expected - 1.5)) || (attempts >= 1 && abs <= JUMP_DELTA) || attempts >= 2 || (this.initialSyncReadyAt && initElapsedMs > 12000)) {
+      if ((abs <= 3.5 && curr >= Math.max(0, expected - 3.5)) || (attempts >= 1 && abs <= JUMP_DELTA) || attempts >= 2 || (this.initialSyncReadyAt && initElapsedMs > 12000)) {
         this.didInitialSync = true;
-      } else if (expected >= 0.8 && abs > 1.5 && now >= this.seekUntil) {
+      } else if (expected >= 1.5 && abs > 3.5 && now >= this.seekUntil) {
         const inBufInit = buffered(expected);
         this.initialSyncAttempts = attempts + 1;
         this.deferStartedAt = 0;
@@ -387,16 +387,14 @@ export class SyncEngine {
         return 1200;
       }
       const fwdBuf = (Number(ad.getBuffered?.() || 0)) - curr;
-      if (!stateChanged && delta < 0 && abs < 12.0 && fwdBuf > 6.0 && ad.caps?.rate !== false) {
+      if (!stateChanged && delta < 0 && abs < 10.0 && fwdBuf > 4.0) {
+        // Viewer is slightly ahead of Host: never distort playbackRate (resampling causes A/V stutter on phones/viewers).
+        // Let natural drift settle unless > 10s ahead.
         this.deferStartedAt = 0;
-        this.isRateNudging = true;
-        const targetRate = Number((base * 0.96).toFixed(3));
-        if (Math.abs(ad.getRate() - targetRate) >= 0.01 && (now - (this._lastRateNudgeAt || 0) >= 12000)) {
-          ad.setRate(targetRate);
-          this._lastRateNudgeAt = now;
-        }
-        this.mode = 'rateNudge';
-        this.onStatus({ mode: 'rateNudge', delta, curr, expected, rate: ad.getRate() });
+        this.isRateNudging = false;
+        if (Math.abs(ad.getRate() - base) >= 0.005) ad.setRate(base);
+        this.mode = 'inSync';
+        this.onStatus({ mode: 'inSync', delta: 0, curr, expected: curr, rate: base });
         return 1200;
       }
       const inBuf = buffered(expected);
@@ -435,30 +433,10 @@ export class SyncEngine {
       this.mode = 'jumpSync';
     } else {
       this.deferStartedAt = 0;
-      const fwdBuf = (Number(ad.getBuffered?.() || 0)) - curr;
-      const isMob = isMobilePlaybackDevice();
-      const nudgeEnter = 1.8;
-      const rateCooldownOk = (now - (this._lastRateNudgeAt || 0)) >= 8000;
-      const shouldNudge = abs >= nudgeEnter
-        && abs <= JUMP_DELTA
-        && buffered(expected)
-        && fwdBuf > 5.0
-        && ad.caps?.rate !== false;
-      if (shouldNudge) {
-        this.isRateNudging = true;
-        const nudgeStep = abs >= 3.0 ? 0.04 : 0.03;
-        const targetRate = Number((base + Math.sign(delta) * nudgeStep).toFixed(3));
-        if (Math.abs(ad.getRate() - targetRate) >= 0.02 && rateCooldownOk) {
-          ad.setRate(targetRate);
-          this._lastRateNudgeAt = now;
-        }
-        timeout = isMob ? 2200 : 1800;
-      } else {
-        this.isRateNudging = false;
-        if (Math.abs(ad.getRate() - base) >= 0.005 && rateCooldownOk) {
-          ad.setRate(base);
-          this._lastRateNudgeAt = now;
-        }
+      // v296: Never distort Viewer playbackRate (1.03x/0.97x forces audio pitch-resampling & 24fps judder on Viewers).
+      this.isRateNudging = false;
+      if (Math.abs(ad.getRate() - base) >= 0.005) {
+        ad.setRate(base);
       }
       this.inSyncCount += 1;
       if (this.inSyncCount >= 4) this.flipCount = 0;
