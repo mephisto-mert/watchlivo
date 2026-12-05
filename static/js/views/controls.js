@@ -3525,6 +3525,7 @@ export function buildControls(frame, ctx) {
           revealControls(3200);
         }
       } else if (ev === 'ready' || ev === 'play' || (ev === 'buffering' && !arg) || ev === 'loaded') {
+        if (errorBox._autoRetryTimer) { clearTimeout(errorBox._autoRetryTimer); errorBox._autoRetryTimer = null; }
         loading.classList.add('hidden');
         errorBox.classList.add('hidden');
         applyVideoFilter();
@@ -3532,6 +3533,7 @@ export function buildControls(frame, ctx) {
         host.adapter?.subs?.onTimeUpdate?.(position(), true);
         if ((ev === 'ready' || ev === 'loaded') && mRevealKey && mRevealKey !== lastRevealedMediaKey) {
           lastRevealedMediaKey = mRevealKey;
+          errorBox._autoRetryCount = 0;
           revealControls(3000);
         }
       }
@@ -3546,23 +3548,39 @@ export function buildControls(frame, ctx) {
       if (ev === 'unmuted') unmute.classList.add('hidden');
       if (ev === 'autoplay-blocked') unmute.classList.remove('hidden');
       if (ev === 'error') {
+        if (errorBox._autoRetryTimer) { clearTimeout(errorBox._autoRetryTimer); errorBox._autoRetryTimer = null; }
         const mErr = state.mesh?.media;
         const canRefresh = Boolean(mErr && !mErr.isMusic && !mErr.live && !state.mesh?.curated && (mErr.tmdbId || mErr.imdbId || mErr.title));
         const hasAltServers = Boolean(mErr && !mErr.isMusic && !mErr.live && !state.mesh?.curated && ((mErr.servers?.length || 0) > 1 || (mErr.altUrls?.length || 0) > 0));
+        const errKey = String(mErr?.tmdbId || mErr?.id || mErr?.url || '');
+        if (errorBox._autoRetryKey !== errKey) { errorBox._autoRetryKey = errKey; errorBox._autoRetryCount = 0; }
+        const willAutoRetry = canRefresh && (errorBox._autoRetryCount || 0) < 2;
+        const subNote = willAutoRetry
+          ? `${arg ? `${arg} — ` : ''}6 saniye içinde otomatik yenileniyor…`
+          : (arg || '');
         fill(
           errorBox,
           h('b', {}, 'Oynatıcı hatası'),
-          h('div', { class: 'dim' }, arg || ''),
+          h('div', { class: 'dim' }, subNote),
           h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center', marginTop: '6px' } },
-            hasAltServers ? h('button', { class: 'btn primary', onclick: (e) => { e.stopPropagation(); toggleMenu('servers'); } }, '📡 Sunucu Değiştir') : null,
-            canRefresh ? h('button', { class: hasAltServers ? 'btn' : 'btn primary', onclick: () => refreshCurrentStreamSources() }, '🔄 Yayını Yenile') : null,
-            canSelectVideo() ? h('button', { class: 'btn', onclick: () => { if (isFullscreenActive()) toggleFullscreen(); setView('left', 'Search'); ctx.layout.update(); } }, 'Başka video seç') : null,
+            hasAltServers ? h('button', { class: 'btn primary', onclick: (e) => { e.stopPropagation(); if (errorBox._autoRetryTimer) { clearTimeout(errorBox._autoRetryTimer); errorBox._autoRetryTimer = null; } toggleMenu('servers'); } }, '📡 Sunucu Değiştir') : null,
+            canRefresh ? h('button', { class: hasAltServers ? 'btn' : 'btn primary', onclick: () => { if (errorBox._autoRetryTimer) { clearTimeout(errorBox._autoRetryTimer); errorBox._autoRetryTimer = null; } refreshCurrentStreamSources(); } }, '🔄 Yayını Yenile') : null,
+            canSelectVideo() ? h('button', { class: 'btn', onclick: () => { if (errorBox._autoRetryTimer) { clearTimeout(errorBox._autoRetryTimer); errorBox._autoRetryTimer = null; } if (isFullscreenActive()) toggleFullscreen(); setView('left', 'Search'); ctx.layout.update(); } }, 'Başka video seç') : null,
             isFullscreenActive() ? h('button', { class: 'btn', onclick: () => toggleFullscreen() }, '⛶ Tam Ekrandan Çık') : null,
           ),
         );
         errorBox.classList.remove('hidden');
+        if (willAutoRetry) {
+          errorBox._autoRetryCount = (errorBox._autoRetryCount || 0) + 1;
+          errorBox._autoRetryTimer = setTimeout(() => {
+            errorBox._autoRetryTimer = null;
+            if (!errorBox.classList.contains('hidden') && state.mesh?.media) {
+              refreshCurrentStreamSources();
+            }
+          }, 6000);
+        }
       }
-      if (ev === 'loading' || ev === 'empty') { errorBox.classList.add('hidden'); unmute.classList.add('hidden'); subOverlay.classList.add('hidden'); }
+      if (ev === 'loading' || ev === 'empty') { if (errorBox._autoRetryTimer) { clearTimeout(errorBox._autoRetryTimer); errorBox._autoRetryTimer = null; } errorBox.classList.add('hidden'); unmute.classList.add('hidden'); subOverlay.classList.add('hidden'); }
       update();
     },
     showUnmute: (b) => {

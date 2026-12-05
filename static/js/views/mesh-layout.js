@@ -4,7 +4,7 @@ import { state, set, subscribe, setView, canSelectVideo, isHostOnly } from '../s
 import { profileSetup } from '../profile.js?v=20261202_v299';
 import { navIcon, logo } from './home.js?v=20261202_v299';
 import { createSelection } from './selection.js?v=20261202_v299';
-import { buildControls } from './controls.js?v=20261202_v299';
+import { buildControls } from './controls.js?v=20261202_v301';
 import { buildChat } from './chat.js?v=20261202_v299';
 import { PANELS } from './panels.js?v=20261202_v255';
 

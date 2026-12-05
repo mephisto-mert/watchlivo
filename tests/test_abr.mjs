@@ -323,3 +323,25 @@ test('v286 Turkish Dublaj: extractDizipalRest parses Montana 1080p dual audio + 
   const deRes = await extractDizipalRest({ title: 'Shrek', originalTitle: 'Shrek', year: '2001', mtype: 'movie' }, mockGermanOnly);
   assert.equal(deRes, null, 'German-only Montana film must return null');
 });
+
+test('v301 ABR: fake-low CDN BANDWIDTH on 1080p is floored and proactive downshift triggers early at buf < 7.5s', () => {
+  const abr = new AdaptiveQualityController({
+    isMobileScreen: false,
+    netSnap: { effectiveType: '4g', downlinkMbps: 10, rttMs: 40, isFast: true, isSlow: false, isVerySlow: false },
+  });
+  // Upstream CDN lies and labels 1080p as 1.5 Mbps while real 1080p needs ~5.2 Mbps (floored to >= 3.74 Mbps)
+  const fakeLowLevels = [
+    { width: 854, height: 480, bitrate: 700_000 },
+    { width: 1280, height: 720, bitrate: 1_100_000 },
+    { width: 1920, height: 1080, bitrate: 1_500_000 },
+  ];
+  const t0 = 500_000;
+  abr.setLevels(fakeLowLevels, { now: t0 });
+  // User speed drops to 3.0 Mbps and buffer drains to 6.0s (< 7.5s)
+  abr.fastEwmaBps = 3_000_000;
+  abr.slowEwmaBps = 3_000_000;
+  const down = abr.evaluateTick({ now: t0 + 6000, playing: true, bufAheadSec: 6.0, currentHlsLevel: 2, hlsBwEstimate: 3_000_000 });
+  assert.equal(down.changed, true, 'Must proactively downshift before buffer empties even with fake-low 1080p BANDWIDTH');
+  assert.equal(down.direction, 'down');
+  assert.equal(down.targetHlsIndex, 1, 'Should step down from 1080p (idx 2) to 720p (idx 1)');
+});

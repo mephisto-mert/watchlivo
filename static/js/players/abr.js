@@ -170,9 +170,9 @@ export function buildHlsAbrConfig({ isMobileScreen = false, isAndroidWebView = f
     maxLoadingDelay: 4,
     // Keep fast abort on slow 2G links (12s) so ABR downshifts quickly; give normal links headroom for heavy 1080p keyframes & retry transient blips.
     fragLoadingTimeOut: net.isVerySlow ? 12000 : (net.isSlow ? 16000 : (isMobileScreen ? 20000 : 25000)),
-    fragLoadingMaxRetry: 4,
-    fragLoadingRetryDelay: 350,
-    fragLoadingMaxRetryTimeout: 10000,
+    fragLoadingMaxRetry: 5,
+    fragLoadingRetryDelay: 700,
+    fragLoadingMaxRetryTimeout: 12000,
     manifestLoadingTimeOut: 10000,
     manifestLoadingMaxRetry: 3,
     levelLoadingTimeOut: 10000,
@@ -240,7 +240,10 @@ export class AdaptiveQualityController {
     this.ladder = rawItems
       .map((item) => {
         const estBw = estimateBitrateForHeight(item.height, item.width);
-        const effBitrate = (!hasBogusBitrates && item.bitrate > 120_000) ? item.bitrate : estBw;
+        // Floor reported BANDWIDTH by 72% of resolution estimate so fake-low CDN headers on 1080p/720p never block downshifts.
+        const effBitrate = (!hasBogusBitrates && item.bitrate > 120_000)
+          ? Math.max(item.bitrate, Math.round(estBw * 0.72))
+          : estBw;
         const effHeight = item.height || (item.width > 0 ? Math.round(item.width * 9 / 16) : Math.round(effBitrate / 4500));
         return {
           ...item,
@@ -396,8 +399,10 @@ export class AdaptiveQualityController {
     const curPos = this._posForHlsIndex(currentHlsLevel);
     const curLevel = this.ladder[curPos];
 
-    // 1. Proactive downshift BEFORE hitting empty buffer when buffer is draining & speed < current tier bitrate.
-    if (curPos > 0 && bufAheadSec < 4.2 && curLevel && estBps > 0 && estBps < curLevel.effBitrate * 1.05 && now - this.lastSwitchAt > 5000) {
+    // 1. Proactive downshift BEFORE hitting empty buffer when buffer is draining OR measured throughput is far below current tier bitrate.
+    const drainingBuf = bufAheadSec < 7.5 && estBps > 0 && estBps < curLevel.effBitrate * 1.15;
+    const severeBwDeficit = this.sampleCount >= 2 && bufAheadSec < 18.0 && estBps > 0 && estBps < curLevel.effBitrate * 0.85;
+    if (curPos > 0 && curLevel && (drainingBuf || severeBwDeficit) && now - this.lastSwitchAt > 4000) {
       const nextPos = Math.max(0, curPos - 1);
       if (this.capPos >= 0 && nextPos >= this.capPos) {
         return { changed: false };
@@ -405,7 +410,7 @@ export class AdaptiveQualityController {
       this.capPos = Math.min(this.capPos >= 0 ? this.capPos : nextPos, nextPos);
       this.lastSwitchAt = now;
       this.smoothSince = now;
-      this.cooldownUntil = Math.max(this.cooldownUntil, now + 18_000);
+      this.cooldownUntil = Math.max(this.cooldownUntil, now + 22_000);
       const target = this.ladder[this.capPos];
       const evt = {
         changed: true,
@@ -415,7 +420,7 @@ export class AdaptiveQualityController {
         targetHlsIndex: target.hlsIndex,
         height: target.effHeight,
         tag: target.tag,
-        abortCurrent: bufAheadSec < 1.0,
+        abortCurrent: bufAheadSec < 2.0,
       };
       this.onAutoChange?.(evt);
       return evt;

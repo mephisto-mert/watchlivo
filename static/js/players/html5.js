@@ -5,7 +5,7 @@ import { expectedPosition } from '../sync.js?v=20261202_v299';
 import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v299';
 import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v299';
 import { ensureHlsJs } from './hls-loader.js?v=20261202_v299';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v299';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v301';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;
@@ -910,30 +910,59 @@ export class Html5Adapter {
               if (this.subs) this.subs.subtitleTracks = mergedSubs;
             }
             const freshList = [fresh.url, ...(fresh.altUrls || []), ...((fresh.servers || []).map((s) => s?.url))].filter(Boolean);
-            const normDedupUrl = (u) => String(u || '').replace(/([?&])proxy_segs=1(&|$)/g, '$1').replace(/[?&]$/, '');
-            const curNorm = normDedupUrl(this.currentUrl);
-            const seenNorm = new Set([...seenUrls].map(normDedupUrl));
-            seenNorm.add(curNorm);
+            const rcStamp = Date.now();
+            const withRefreshBust = (u) => {
+              const s = String(u || '').trim();
+              if (!s || !/\/api\/rave\/stream/i.test(s)) return s;
+              const cleaned = s.replace(/([?&])rc=\d+(&?)/g, (_m, p1, p2) => (p1 === '?' && p2 ? '?' : (p2 ? p1 : '')));
+              return cleaned.includes('&ext=.m3u8')
+                ? cleaned.replace('&ext=.m3u8', `&rc=${rcStamp}&ext=.m3u8`)
+                : `${cleaned}${cleaned.includes('?') ? '&' : '?'}rc=${rcStamp}`;
+            };
             const prevLen = alts.length;
+            const localFreshSeen = new Set();
             for (const fu of freshList) {
-              const fn = normDedupUrl(fu);
-              if (fn && !seenNorm.has(fn)) {
-                seenNorm.add(fn);
-                pushAlt(fu);
+              const busted = withRefreshBust(fu);
+              if (busted && !localFreshSeen.has(busted)) {
+                localFreshSeen.add(busted);
+                seenUrls.add(busted);
+                alts.push(busted);
               }
             }
             const addedAny = alts.length > prevLen;
-            if (addedAny && nativeAltIdx < alts.length) {
+            if (addedAny) {
               triedProxySegs = false;
+              nativeAltIdx = prevLen;
               loadCandidateUrl(alts[nativeAltIdx++], doneCb);
               return;
             }
           }
         } catch (err) { /* ignore and fall through */ }
       }
-      // v297: Never show permanent "Akış yüklenemedi" if a stream had already been playing smoothly and hit a transient 5xx/resource hiccup — auto-retry same URL at saved position up to 2x!
+      // v301: If browser is currently offline, wait for connectivity to return and resume cleanly instead of flashing "Oynatıcı hatası".
+      if (typeof navigator !== 'undefined' && navigator.onLine === false && this.currentUrl) {
+        if (!this._waitingOnlineResume) {
+          this._waitingOnlineResume = true;
+          const retryUrl = this.currentUrl;
+          const onBackOnline = () => {
+            this._waitingOnlineResume = false;
+            window.removeEventListener('online', onBackOnline);
+            if (this._destroyed || this.video !== v) return;
+            const posBack = Math.max(this.getTime() || 0, this.highestPlayedPos || 0);
+            if (posBack >= 1) {
+              this.initialSeekPending = posBack;
+              this.lastSeekTarget = posBack;
+              this.lastSeekAt = Date.now();
+            }
+            loadCandidateUrl(retryUrl, doneCb);
+          };
+          window.addEventListener('online', onBackOnline, { once: true });
+        }
+        return;
+      }
+      // v297/v301: Never show permanent "Akış yüklenemedi" if a stream had already been playing smoothly and hit a transient 5xx/resource hiccup — auto-retry same URL at saved position up to 3x!
       const resumePos = Math.max(this.getTime() || 0, this.highestPlayedPos || 0);
-      if (resumePos >= 10 && this.currentUrl && (this._midMovieFinalRetries || 0) < 2) {
+      if (resumePos >= 10 && this.currentUrl && (this._midMovieFinalRetries || 0) < 3) {
         this._midMovieFinalRetries = (this._midMovieFinalRetries || 0) + 1;
         const retryUrl = this.currentUrl;
         setTimeout(() => {
@@ -1223,6 +1252,12 @@ export class Html5Adapter {
           consecutiveAudioFragErrors = 0;
         }
         const curPos = Number(v.currentTime || 0);
+        if (curPos > 10 && (!this._lastHealthyResetPos || curPos - this._lastHealthyResetPos >= 12)) {
+          this._lastHealthyResetPos = curPos;
+          this._midMovieFinalRetries = 0;
+          this._progNetRetries = 0;
+          this._progWatchRetries = 0;
+        }
         if (lastMediaErrPos >= 0 && curPos - lastMediaErrPos >= 2.0) {
           mediaRetries = 0;
           lastMediaErrPos = -1;
@@ -1385,15 +1420,31 @@ export class Html5Adapter {
             this.lastSeekAt = Date.now();
           }
           if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) {
+            if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+              if (!this._waitingOnlineResume) {
+                this._waitingOnlineResume = true;
+                const onOnlineHls = () => {
+                  this._waitingOnlineResume = false;
+                  window.removeEventListener('online', onOnlineHls);
+                  if (this._destroyed || this.video !== v) return;
+                  try { this.hls?.startLoad(curResume >= 5 ? curResume : -1); } catch (_) {}
+                  if (this.wantPlaying && v.paused) this.tryPlay();
+                };
+                window.addEventListener('online', onOnlineHls, { once: true });
+              }
+              return;
+            }
             netRetries += 1;
-            const allowTransientRetry = !isPermUpstreamDead && netRetries <= (curResume >= 5 ? 3 : (nativeAltIdx < alts.length ? 1 : 2));
+            const maxNetRetries = curResume >= 5 ? 5 : (nativeAltIdx < alts.length ? 1 : 2);
+            const allowTransientRetry = !isPermUpstreamDead && netRetries <= maxNetRetries;
             if (allowTransientRetry) {
               clearTimeout(this._hlsRetryTimer);
+              const delayMs = curResume >= 5 ? Math.min(6000, 900 * netRetries) : 600 * netRetries;
               this._hlsRetryTimer = setTimeout(() => {
                 if (this._destroyed || this.video !== v) return;
                 try { this.hls?.startLoad(curResume >= 5 ? curResume : -1); } catch (err) { /* ignore */ }
                 if (this.wantPlaying && v.paused) this.tryPlay();
-              }, 600 * netRetries);
+              }, delayMs);
             } else if (nativeAltIdx < alts.length) {
               netRetries = 0;
               this._reportStreamHealth?.(srcUrl, false, { stalled: false, status: errCode || undefined });
@@ -2450,25 +2501,36 @@ export class Html5Adapter {
   _applyAbrDecision(decision) {
     if (!decision?.changed || !this.hls) return;
     try {
-      this.hls.autoLevelCapping = decision.targetHlsIndex;
+      const lvls = this.hls.levels || [];
+      let isAsc = true;
+      for (let i = 1; i < lvls.length; i += 1) {
+        const prevH = Number(lvls[i - 1]?.height || 0);
+        const curH = Number(lvls[i]?.height || 0);
+        if (prevH > 0 && curH > 0 && curH < prevH) { isAsc = false; break; }
+      }
+      if (isAsc) {
+        this.hls.autoLevelCapping = decision.targetHlsIndex;
+      }
       if (decision.direction === 'down') {
         this.abrGraceUntil = performance.now() + 9000;
         clearTimeout(this._abrRestoreAutoTimer);
         const bufAhead = this._getBufferAheadSec();
-        if (decision.abortCurrent && bufAhead < 0.3) {
-          // Immediately abort stuck high-bitrate fragment only when buffer is empty
+        if (decision.abortCurrent && bufAhead < 1.8) {
+          // Immediately abort stuck high-bitrate fragment before buffer empties and freezes
           this.hls.currentLevel = decision.targetHlsIndex;
         } else {
           this.hls.nextLevel = decision.targetHlsIndex;
           this.hls.loadLevel = decision.targetHlsIndex;
           this.hls.nextAutoLevel = decision.targetHlsIndex;
         }
-        this._abrRestoreAutoTimer = setTimeout(() => {
-          if (this._destroyed || !this.hls || this.abr?.manualLocked) return;
-          try { this.hls.nextLevel = -1; } catch (_) {}
-        }, 180);
+        if (isAsc) {
+          this._abrRestoreAutoTimer = setTimeout(() => {
+            if (this._destroyed || !this.hls || this.abr?.manualLocked) return;
+            try { this.hls.nextLevel = -1; } catch (_) {}
+          }, 180);
+        }
       } else if (decision.direction === 'up') {
-        this.hls.nextLevel = -1;
+        this.hls.nextLevel = isAsc ? -1 : decision.targetHlsIndex;
       }
     } catch (_) {}
     this.events.onQualityAutoChanged?.(decision);
