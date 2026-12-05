@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
 import { SubtitleDubController } from './subtitles.js?v=20261202_v255';
 import { api } from '../api.js?v=20261202_v255';
-import { expectedPosition } from '../sync.js?v=20261202_v297';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v297';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v297';
-import { ensureHlsJs } from './hls-loader.js?v=20261202_v297';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v297';
+import { expectedPosition } from '../sync.js?v=20261202_v299';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v299';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v299';
+import { ensureHlsJs } from './hls-loader.js?v=20261202_v299';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v299';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;
@@ -1903,11 +1903,28 @@ export class Html5Adapter {
               } catch (_) {}
             }
           }
+        } else if (consecutiveMidStalls === 6 && this.hls) {
+          // v298: Unstick MSE decoder wedged at readyState <= 2 despite bufferedAhead > 0.5s (bad keyframe/timestamp seam)
+          try {
+            const bufNow = this._getBufferAheadSec();
+            if (bufNow > 0.5 && v.readyState <= 2) {
+              v.currentTime = curT + 0.35;
+              if (this.wantPlaying && v.paused) this.tryPlay();
+            }
+          } catch (_) {}
         } else if (consecutiveMidStalls === 8 && this.hls) {
           try {
             if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
             this.hls.recoverMediaError();
             this.hls.startLoad(Math.max(0, curT));
+            if (this.wantPlaying && v.paused) this.tryPlay();
+          } catch (_) {}
+        } else if (consecutiveMidStalls === 12 && this.hls) {
+          try {
+            if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
+            this.hls.swapAudioCodec?.();
+            this.hls.recoverMediaError();
+            this.hls.startLoad(Math.max(0, curT + 0.5));
             if (this.wantPlaying && v.paused) this.tryPlay();
           } catch (_) {}
         } else if (consecutiveMidStalls === 10 && this.hls) {
