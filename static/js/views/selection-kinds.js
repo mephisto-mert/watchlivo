@@ -4,7 +4,7 @@ import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261202_
 import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v299';
 import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261202_v299';
 import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261202_v255';
-import { profileSetup } from '../profile.js?v=20261202_v299';
+import { profileSetup } from '../profile.js?v=20261202_v302';
 import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v299';
 import {
   getFavorites, isFavoriteMedia, toggleFavoriteMedia, getMusicHistory, saveMusicHistory, clearMusicHistory,

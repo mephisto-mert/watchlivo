@@ -1248,6 +1248,9 @@ function applyRoomAction(rm, cid, body, opts = {}) {
       }
       rm.rev = (rm.rev || 1) + 1;
       dirty = true;
+      const leaveEv = { id: `ev_${Date.now()}_${makeHexNonce(3)}`, cid, user: uname, username: uname, ts: t, type: "user_left" };
+      rm.events = [...(rm.events || []).slice(-49), leaveEv];
+      pushedEvents.push({ ev: leaveEv, attachRoom: true });
     }
     return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError, rateLimitedError };
   }

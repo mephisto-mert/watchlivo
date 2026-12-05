@@ -3117,16 +3117,21 @@ export async function handleEdgePoster(url, env) {
   if (target && /image\.tmdb\.org\/t\/p\/original\//i.test(target)) {
     target = target.replace(/\/t\/p\/original\//i, "/t/p/w500/");
   }
+  const tid = (url.searchParams.get("tid") || url.searchParams.get("tmdbId") || "").trim();
+  const title = (url.searchParams.get("t") || url.searchParams.get("ot") || "").trim();
+  if (target && !isPublicHttpUrl(target) && !tid && !title) {
+    return new Response("Blocked poster URL", { status: 403, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+  }
   if (target && isPublicHttpUrl(target)) {
     try {
       const ref = inferStreamReferer(target);
       const hdrs = { "User-Agent": UA_CHROME, Accept: "image/avif,image/webp,image/png,image/jpeg,image/gif" };
       if (ref) {
-    hdrs.Referer = ref;
-    if (subUrl.includes("mntplayer.com")) {
-      try { hdrs.Origin = new URL(ref).origin; } catch {}
-    }
-  }
+        hdrs.Referer = ref;
+        if (target.includes("mntplayer.com")) {
+          try { hdrs.Origin = new URL(ref).origin; } catch {}
+        }
+      }
       const { resp: r } = await fetchPublicWithRedirects(target, hdrs, 4, 6000, { cacheTtl: 86400, cacheEverything: true });
       const ct = r.headers.get("Content-Type") || "";
       if (r.ok && isSafeRasterImageType(ct)) {
@@ -3146,8 +3151,6 @@ export async function handleEdgePoster(url, env) {
   }
 
   // Fallback: resolve poster via TMDB ID or Title
-  const tid = (url.searchParams.get("tid") || url.searchParams.get("tmdbId") || "").trim();
-  const title = (url.searchParams.get("t") || url.searchParams.get("ot") || "").trim();
   const mt = (url.searchParams.get("mt") || "movie").trim().toLowerCase() === "tv" ? "tv" : "movie";
   const apiKey = String(env?.TMDB_API_KEY || DEFAULT_TMDB_KEY).trim();
   try {

@@ -979,6 +979,9 @@ export class Voice {
         p.catch(() => {
           // Autoplay-blocked <audio> fallback: route remote WebRTC MediaStream through pre-unlocked relayPlayCtx
           try {
+            // Chromium bug #933677: a muted <audio>.play() MUST run on the remote WebRTC stream so Chrome pumps real PCM into WebAudio!
+            st.audio.muted = true;
+            st.audio.play?.().catch(() => {});
             const ctx = this._ensureRelayPlayCtx();
             if (ctx && ctx.state !== 'closed' && st.remoteAudioStream && !st._waFallbackSrc) {
               if (ctx.state === 'suspended') ctx.resume().catch(() => {});
@@ -1210,7 +1213,7 @@ export class Voice {
             if (pc.signalingState !== 'have-local-offer') return;
           }
           const collision = desc.type === 'offer' && (st.makingOffer || pc.signalingState !== 'stable');
-          const staleLocalOffer = pc.signalingState === 'have-local-offer' && !st.makingOffer && st._lastNegAt && (Date.now() - st._lastNegAt > 3500);
+          const staleLocalOffer = pc.signalingState === 'have-local-offer' && !st.makingOffer && (!pc.currentRemoteDescription || (st._lastNegAt && (Date.now() - st._lastNegAt > 1500)));
           st.ignoreOffer = !polite && collision && !staleLocalOffer;
           if (st.ignoreOffer) return;
           st._applyingSignal = true;
@@ -1912,6 +1915,18 @@ export class Voice {
           this.stream = freshStream;
           this._usingSynthStream = false;
           realMicAcquired = true;
+          const liveMicTrk = freshStream?.getAudioTracks?.()[0];
+          if (liveMicTrk) {
+            liveMicTrk.onended = () => {
+              if (this.destroyed || !this.micOn || this.stream !== freshStream) return;
+              // OS / Bluetooth headset killed active mic track — re-acquire transparently so mic never looks "on" while dead
+              setTimeout(() => {
+                if (this.destroyed || !this.micOn || this.stream !== freshStream) return;
+                this.micOn = false;
+                this.toggleMic().catch(() => {});
+              }, 350);
+            };
+          }
           this.watchSpeaking();
         } catch (err) {
           realMicAcquired = false;
@@ -2070,6 +2085,8 @@ export class Voice {
     this._relayLoopGen += 1;
     clearTimeout(this.relayPollTimer);
     this.relayPollTimer = null;
+    clearInterval(this._p2pStatsTimer);
+    this._p2pStatsTimer = null;
     clearInterval(this.camRelayTimer);
     this.camRelayTimer = null;
     this._callActivatedAt = 0;
@@ -2128,6 +2145,55 @@ export class Voice {
     return false;
   }
 
+  _ensureP2pStatsMonitor() {
+    if (this.destroyed || !this.inCall) {
+      if (this._p2pStatsTimer) { clearInterval(this._p2pStatsTimer); this._p2pStatsTimer = null; }
+      return;
+    }
+    if (this._p2pStatsTimer) return;
+    const sampleOnce = () => {
+      if (this.destroyed || !this.inCall) {
+        if (this._p2pStatsTimer) { clearInterval(this._p2pStatsTimer); this._p2pStatsTimer = null; }
+        return;
+      }
+      const nowMs = Date.now();
+      for (const st of this.peers.values()) {
+        if (!st?.pc || st.pc.connectionState === 'closed' || st._statsBusy) continue;
+        const pcOk = st.pc.connectionState === 'connected' || st.pc.iceConnectionState === 'connected' || st.pc.iceConnectionState === 'completed';
+        if (!pcOk) {
+          st._audioOutFlowing = false;
+          st._audioInFlowing = false;
+          continue;
+        }
+        st._statsBusy = true;
+        st.pc.getStats().then((stats) => {
+          let outB = 0;
+          let inB = 0;
+          stats.forEach((r) => {
+            if (r.type === 'outbound-rtp' && r.kind === 'audio') outB += (r.bytesSent || 0);
+            if (r.type === 'inbound-rtp' && r.kind === 'audio') inB += (r.bytesReceived || 0);
+          });
+          if (typeof st._prevOutAudB === 'number' && outB > st._prevOutAudB + 250) {
+            st._lastOutAudAt = nowMs;
+            st._audioOutFlowing = true;
+          } else if (!st._lastOutAudAt || (nowMs - st._lastOutAudAt) > 5500) {
+            st._audioOutFlowing = false;
+          }
+          if (typeof st._prevInAudB === 'number' && inB > st._prevInAudB + 200) {
+            st._lastInAudAt = nowMs;
+            st._audioInFlowing = true;
+          } else if (!st._lastInAudAt || (nowMs - st._lastInAudAt) > 5500) {
+            st._audioInFlowing = false;
+          }
+          st._prevOutAudB = outB;
+          st._prevInAudB = inB;
+        }).catch(() => {}).finally(() => { st._statsBusy = false; });
+      }
+    };
+    sampleOnce();
+    this._p2pStatsTimer = setInterval(sampleOnce, 2200);
+  }
+
   _isPeerP2pConnected(peerId, forSend = false) {
     const st = this.peers.get(peerId);
     if (!st?.pc) return false;
@@ -2140,13 +2206,17 @@ export class Voice {
       if (!aTr) return false;
       const dirOk = aTr.currentDirection === 'sendrecv' || aTr.currentDirection === 'sendonly';
       const trk = aTr.sender?.track;
-      return Boolean(dirOk && trk && trk.readyState === 'live' && trk.enabled);
+      if (!dirOk || !trk || trk.readyState !== 'live' || !trk.enabled) return false;
+      // Require proven outbound audio RTP flow before suppressing Cloudflare DO Audio Relay!
+      return Boolean(st._audioOutFlowing);
     }
     const p = (this.participants || []).find((x) => x.id === peerId);
     if (p && (p.inCall || !p.muted)) {
       if (aTr && aTr.currentDirection !== 'sendrecv' && aTr.currentDirection !== 'recvonly') return false;
       const hasAudioOut = Boolean(st._waFallbackSrc || (st.audio?.srcObject && !st.audio.paused && !st.audio.muted));
       if (!hasAudioOut) return false;
+      // If remote peer is actively unmuted/speaking, require proven inbound audio RTP before suppressing relay playback!
+      if (!p.muted || p.speaking) return Boolean(st._audioInFlowing);
     }
     return true;
   }
@@ -2294,8 +2364,13 @@ export class Voice {
         clearTimeout(this.relayPollTimer);
         this.relayPollTimer = null;
       }
+      if (this._p2pStatsTimer) {
+        clearInterval(this._p2pStatsTimer);
+        this._p2pStatsTimer = null;
+      }
       return;
     }
+    this._ensureP2pStatsMonitor();
     if (this._relayLoopActive) return;
     this._relayLoopActive = true;
     const myGen = ++this._relayLoopGen;
@@ -2560,6 +2635,8 @@ export class Voice {
     this._relayLoopGen += 1;
     clearTimeout(this.relayPollTimer);
     this.relayPollTimer = null;
+    clearInterval(this._p2pStatsTimer);
+    this._p2pStatsTimer = null;
     clearInterval(this.camRelayTimer);
     this.camRelayTimer = null;
     this._camRelayCanvas = null;

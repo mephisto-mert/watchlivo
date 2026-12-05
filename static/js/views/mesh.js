@@ -3,13 +3,13 @@ import { h, popup, toast, setBackground } from '../ui.js?v=20261202_v299';
 import { api } from '../api.js?v=20261202_v255';
 import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261202_v299';
 import { resolveMusicItem } from './selection-kinds.js?v=20261202_v299';
-import { MeshConnection } from '../realtime.js?v=20261202_v255';
-import { PlayerHost, mediaKey } from '../players/host.js?v=20261202_v301';
+import { MeshConnection } from '../realtime.js?v=20261202_v302';
+import { PlayerHost, mediaKey } from '../players/host.js?v=20261202_v302';
 import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261202_v299';
-import { buildLayout } from './mesh-layout.js?v=20261202_v301';
+import { buildLayout } from './mesh-layout.js?v=20261202_v302';
 import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261202_v255';
-import { Voice } from '../voice.js?v=20261202_v299';
-import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261202_v299';
+import { Voice } from '../voice.js?v=20261202_v302';
+import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261202_v302';
 import { ensureHlsJs } from '../players/hls-loader.js?v=20261202_v299';
 import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261202_v299';
 
@@ -181,6 +181,11 @@ function applyRoom(room, { reload = false, viaPoll = false, fromInit = false } =
         localCtx.conn?.send('change_media', { ...curRoom.media, currentTime: curPos });
       }, 120);
     }
+  }
+  if (ctx && curRoom && viaPoll && isTimeKeeper() && ctx.lastMediaPickKey && ctx.lastMediaPickAt && (Date.now() - ctx.lastMediaPickAt < 5000) && nextKey && nextKey !== ctx.lastMediaPickKey) {
+    // Ignore stale HTTP poll carrying previous episode/movie while Host's newly picked episode is propagating
+    room = { ...room, media: curRoom.media };
+    nextKey = mediaKey(room.media);
   }
   if (ctx && curRoom) {
     const prevHost = (curRoom.participants || []).find((p) => p?.isHost)?.id || curRoom.hostId || curRoom.host_id || '';
@@ -438,7 +443,9 @@ function applyRoom(room, { reload = false, viaPoll = false, fromInit = false } =
     }
   } catch (_) {}
   if (ctx?.conn) ctx.conn.lastRoom = room;
-  if (room?.media) room.media = normalizeRoomMediaState(curRoom?.media, room.media);
+  // v302: Only merge previous media fields when it is the SAME movie/episode; never bleed S1E1 position/servers/alts onto S1E2!
+  const sameMediaKey = Boolean(nextKey && prevKey && nextKey === prevKey);
+  if (room?.media) room.media = normalizeRoomMediaState(sameMediaKey ? curRoom?.media : null, room.media);
   saveChat(room);
   rememberRoom(room);
   reconcileSelfVoiceState(room);
@@ -1089,6 +1096,15 @@ function onMessage(data) {
           ctx?.layout?.update?.();
           ctx?.voice?.syncPeers?.(nextParts);
         }
+        // v302: If another peer starts speaking while local viewer hasn't joined voice channel yet, surface a clear hint
+        if (data.cid !== state.clientId && (!nextMuted || nextSpeaking) && ctx?.voice && !ctx.voice.inCall && !ctx.voice.deafened) {
+          const nowHint = Date.now();
+          if (!ctx._lastVoiceJoinHintAt || (nowHint - ctx._lastVoiceJoinHintAt) > 45000) {
+            ctx._lastVoiceJoinHintAt = nowHint;
+            const speakerName = prevP?.name || 'Bir katılımcı';
+            toast(`🎙️ ${speakerName} konuşuyor — duymak için "Sesliye Katıl"a tıkla`);
+          }
+        }
       }
       break;
     case 'host_action':
@@ -1353,6 +1369,8 @@ const actions = {
       if (isActiveTimeKeeper()) ctx.lastLeaderActionAt = Date.now();
       const startPos = Number.isFinite(Number(media.currentTime)) && Number(media.currentTime) > 0 ? Number(media.currentTime) : 0;
       const nextMedia = { ...media, playing: true, currentTime: startPos, meshStateStatus: 'PLAYING', meshStatePosition: startPos, meshStateTime: clock.now() };
+      ctx.lastMediaPickAt = Date.now();
+      ctx.lastMediaPickKey = mediaKey(nextMedia);
       if (state.mesh) {
         const nextName = (!state.mesh.curated && nextMedia.title) ? String(nextMedia.title).trim().slice(0, 80) : state.mesh.name;
         const updatedRoom = { ...state.mesh, name: nextName || state.mesh.name, media: nextMedia };

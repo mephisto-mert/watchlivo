@@ -4,7 +4,7 @@ import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsa
 import { api, qs, humanApiError } from '../api.js?v=20261202_v255';
 import { renderSearchKind, renderLinkKind, renderUploadKind, renderDesktopKind, renderCatalogKind, resolveCatalogItem, renderMusicKind, resolveMusicItem, renderDriveKind, renderRaveDjKind, openVizyonModal, openTvSeriesModal as openCatalogTvSeriesModal } from './selection-kinds.js?v=20261202_v299';
 import { fetchAccounts, getAccount, openProviderLoginModal, openNetflixLoginModal, renderSeriesPicker } from '../accounts.js?v=20261202_v255';
-import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261202_v299';
+import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261202_v302';
 import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v299';
 import {
   state, subscribe, isCloudAuthenticated, syncCloudUserMedia,

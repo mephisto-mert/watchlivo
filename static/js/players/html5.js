@@ -1310,6 +1310,20 @@ export class Html5Adapter {
               return;
             }
           }
+          if ((data?.details === 'fragLoadError' || data?.details === 'fragLoadTimeOut') && (typeof navigator !== 'undefined' && navigator.onLine === false || v.readyState < 3)) {
+            if (!this._waitingNonFatalOnline && typeof window !== 'undefined') {
+              this._waitingNonFatalOnline = true;
+              const onOnlineQuick = () => {
+                this._waitingNonFatalOnline = false;
+                window.removeEventListener('online', onOnlineQuick);
+                if (this._destroyed || this.video !== v) return;
+                const posQuick = Math.max(Number(v.currentTime || 0), this.highestPlayedPos || 0);
+                try { this.hls?.startLoad(posQuick >= 2 ? posQuick : -1); } catch (_) {}
+                if (this.wantPlaying && v.paused) this.tryPlay();
+              };
+              window.addEventListener('online', onOnlineQuick, { once: true });
+            }
+          }
           if (data?.details === 'fragLoadError') {
             if (isTransient5xx) {
               transientFrag5xx += 1;
@@ -3098,6 +3112,12 @@ export class Html5Adapter {
       } catch (e) { /* ignore */ }
       this.iosPipVideo = null;
     }
+    // v302: Always detach & destroy hls.js BEFORE clearing <video> so Chromium MSE decoder handles never dangle across episode switches
+    if (this.hls) {
+      try { this.hls.detachMedia(); } catch (e) { /* ignore */ }
+      try { this.hls.destroy(); } catch (e) { /* ignore */ }
+      this.hls = null;
+    }
     if (this.video) {
       try {
         this.video._hls = null;
@@ -3106,11 +3126,6 @@ export class Html5Adapter {
         this.video.removeAttribute('src');
         this.video.load();
       } catch (e) { /* ignore */ }
-    }
-    if (this.hls) {
-      try { this.hls.detachMedia(); } catch (e) { /* ignore */ }
-      try { this.hls.destroy(); } catch (e) { /* ignore */ }
-      this.hls = null;
     }
     this.video = null;
     this.container.replaceChildren();

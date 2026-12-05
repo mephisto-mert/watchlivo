@@ -9,7 +9,7 @@ import { thumbFor } from './lobby.js?v=20261202_v255';
 import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v255';
 import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v299';
 import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v255';
-import { avatar } from '../profile.js?v=20261202_v299';
+import { avatar } from '../profile.js?v=20261202_v302';
 import { unlockSfxAudio } from './chat.js?v=20261202_v299';
 
 const VIDEO_FILTERS = {
@@ -874,6 +874,8 @@ export function buildControls(frame, ctx) {
           mediaType: 'tv',
           season: targetSeason,
           episode: targetEp,
+          currentTime: 0,
+          meshStatePosition: 0,
           seriesTitle: cleanTitle,
           originalTitle: prevMedia.originalTitle || cleanOrigTitle,
           sourceUrl: prevMedia.sourceUrl || safeSrcUrl || '',
@@ -988,6 +990,8 @@ export function buildControls(frame, ctx) {
           mediaType: 'tv',
           season: targetSeason,
           episode: targetEp,
+          currentTime: 0,
+          meshStatePosition: 0,
           seriesTitle: cleanTitle,
           originalTitle: nextMedia.originalTitle || cleanOrigTitle,
           sourceUrl: nextMedia.sourceUrl || safeSrcUrl || '',

@@ -1329,7 +1329,7 @@ body.vortex-fs .video-frame .ctl-fs-reactions { display: inline-flex; }
 .music-eq-bars span:nth-child(3n) { animation-duration: .9s; }
 @keyframes kinoxEq { from { height: 5px; } to { height: 22px; } }
 .music-mode-float-btn {
-  position: absolute; top: 68px; right: 18px; z-index: 28; padding: 6px 13px;
+  position: absolute; top: 68px; right: 18px; z-index: 45; padding: 6px 13px;
   border-radius: 999px; font-size: .76em; font-weight: 800; cursor: pointer;
   background: rgba(11, 14, 24, .88); border: 1.5px solid rgba(99, 102, 241, .55); color: #f8fafc;
   -webkit-backdrop-filter: blur(10px);
@@ -6314,7 +6314,6 @@ html.is-android-pip .rave-subtitle-cue {
   .video-frame .ctl-bar-row #ctl-back10,
   .video-frame .ctl-bar-row #ctl-fwd10,
   .video-frame .ctl-bar-row .vol-wrap input[type="range"],
-  .video-frame .ctl-bar-row #ctl-skip,
   .video-frame .ctl-bar-row #ctl-snap {
     display: none !important;
   }
@@ -6331,8 +6330,21 @@ html.is-android-pip .rave-subtitle-cue {
     flex: 0 0 auto !important;
     white-space: nowrap !important;
     overflow: visible !important;
-    font-size: 0.66rem !important;
-    padding: 3px 6px !important;
+    font-size: 0.62rem !important;
+    padding: 2px 4px !important;
+  }
+}
+@media (max-width: 400px) and (orientation: portrait) {
+  .video-frame .ctl-bar-row .ctl-action {
+    width: 30px !important;
+    height: 30px !important;
+    min-width: 30px !important;
+    padding: 0 !important;
+  }
+  .video-frame .ctl-bar-row .ctl-time {
+    font-size: 0.58rem !important;
+    padding: 2px 3px !important;
+    letter-spacing: -0.02em !important;
   }
 }
 

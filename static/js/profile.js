@@ -1619,10 +1619,14 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
             h('input', {
               type: 'checkbox',
               id: 'wl-low-bw-chk',
-              checked: localStorage.getItem('vortex_low_bw') === '1' ? 'checked' : null,
+              checked: (localStorage.getItem('vortex_low_bw_mode') === 'on' || localStorage.getItem('vortex_low_bw') === '1') ? 'checked' : null,
               onchange: (e) => {
                 const on = e.target.checked;
-                try { localStorage.setItem('vortex_low_bw', on ? '1' : '0'); } catch (_) {}
+                try {
+                  localStorage.setItem('vortex_low_bw_mode', on ? 'on' : 'off');
+                  localStorage.setItem('vortex_low_bw', on ? '1' : '0');
+                } catch (_) {}
+                try { window.__kinoxHost?.adapter?.setLowBandwidthPref?.(on); } catch (_) {}
                 toast(on ? '📶 Veri tasarrufu (Maks 480p) açıldı' : '📶 Normal otomatik kalite (1080p) açıldı');
               },
             }),

@@ -942,12 +942,18 @@ export class MeshConnection {
     clearInterval(this.pingTimer); clearInterval(this.pollTimer); clearTimeout(this.pollTimer); clearTimeout(this.wsRetryTimer);
     try { this.bc?.close(); } catch (e) { /* ignore */ }
     if (this.ws) {
-      this.ws.onopen = null;
-      this.ws.onmessage = null;
-      this.ws.onclose = null;
-      this.ws.onerror = null;
-      try { this.ws.close(); } catch (e) { /* ignore */ }
+      const closingWs = this.ws;
       this.ws = null;
+      closingWs.onopen = null;
+      closingWs.onmessage = null;
+      closingWs.onclose = null;
+      closingWs.onerror = null;
+      // v302: Give an explicit leave/close_room WS frame 120ms to flush to WatchlivoRoomDO before closing TCP socket so Host's participant list updates immediately!
+      if (explicitLeave && closingWs.readyState === 1) {
+        setTimeout(() => { try { closingWs.close(); } catch (e) { /* ignore */ } }, 120);
+      } else {
+        try { closingWs.close(); } catch (e) { /* ignore */ }
+      }
     }
   }
 }

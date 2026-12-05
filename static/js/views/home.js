@@ -6,7 +6,7 @@ import {
   syncCloudUserMedia, syncSocialState,
   getRecentRoomsKey,
 } from '../store.js?v=20261202_v299';
-import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v299';
+import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v302';
 import { api } from '../api.js?v=20261202_v255';
 import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v299';
 import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v299';

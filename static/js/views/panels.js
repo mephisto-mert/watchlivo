@@ -5,7 +5,7 @@ import {
   getWatchHistory, getMusicHistory,
   syncSocialState, sendFriendRequest, updateFriendAction, sendRoomInvite,
 } from '../store.js?v=20261202_v299';
-import { avatar } from '../profile.js?v=20261202_v299';
+import { avatar } from '../profile.js?v=20261202_v302';
 import { clock } from '../sync.js?v=20261202_v299';
 import { fetchRooms, meshThumb, thumbFor, openFriendsManagerModal, openRoomInviteModal } from './lobby.js?v=20261202_v255';
 import { copyInvite, inviteUrl } from './chat.js?v=20261202_v299';
