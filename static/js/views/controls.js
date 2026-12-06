@@ -1,21 +1,23 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v319';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v322';
 import { api, qs as buildQs } from '../api.js?v=20261202_v255';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v319';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v299';
-import { getProvider } from '../providers.js?v=20261202_v319';
-import { expectedPosition } from '../sync.js?v=20261202_v319';
-import { thumbFor } from './lobby.js?v=20261202_v319';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v319';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v319';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v255';
-import { avatar } from '../profile.js?v=20261202_v319';
-import { unlockSfxAudio } from './chat.js?v=20261202_v319';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v322';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261202_v322';
+import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261202_v322';
+import { getProvider } from '../providers.js?v=20261202_v322';
+import { expectedPosition } from '../sync.js?v=20261202_v322';
+import { thumbFor } from './lobby.js?v=20261202_v322';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v322';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v322';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v322';
+import { avatar } from '../profile.js?v=20261202_v322';
+import { unlockSfxAudio } from './chat.js?v=20261202_v322';
 
 const VIDEO_FILTERS = {
   normal: { label: '🎬 Standart (Orijinal)', css: 'none' },
   hdr:    { label: '✨ Sinema HDR (Canlı Kontrast)', css: 'contrast(1.14) saturate(1.22) brightness(1.03)' },
   vivid:  { label: '💎 IMAX Canlı & Keskin', css: 'contrast(1.18) saturate(1.3) brightness(1.05)' },
+  anime:  { label: '🎨 Anime & Çizgi Dizi Canlı', css: 'contrast(1.12) saturate(1.36) brightness(1.04)' },
   night:  { label: '🌙 Gece Modu (Göz Koruma)', css: 'sepia(0.18) brightness(0.88) contrast(0.96)' },
   vhs:    { label: '📼 Retro VHS / 90lar', css: 'contrast(1.15) saturate(0.82) sepia(0.22) hue-rotate(-6deg)' },
 };
@@ -476,25 +478,83 @@ export function buildControls(frame, ctx) {
     }
     toast('Tarayıcı menüsünden "Yansıt / Cast" veya AirPlay seçeneğini kullanabilirsiniz.');
   };
+  // v321: Night Mode Loudness Normalizer, A-B Loop, Sleep Timer & Keyboard Help Modal
+  let nightAudioOn = (() => { try { return localStorage.getItem('vortex_night_audio') === 'on'; } catch (_) { return false; } })();
+  let pttEnabled = (() => { try { return localStorage.getItem('vortex_ptt_mode') === 'on'; } catch (_) { return false; } })();
+  let pttHeld = false;
+  let dndEnabled = (() => { try { return localStorage.getItem('vortex_dnd_mode') === 'on'; } catch (_) { return false; } })();
+  let abLoopA = null;
+  let abLoopB = null;
+  let sleepTimerId = null;
+  let sleepMode = 'off'; // 'off' | '15' | '30' | '60' | 'episode'
+  const setSleepTimer = (mode) => {
+    clearTimeout(sleepTimerId);
+    sleepTimerId = null;
+    sleepMode = mode || 'off';
+    if (mode === '15' || mode === '30' || mode === '60') {
+      const mins = Number(mode);
+      sleepTimerId = setTimeout(() => {
+        sleepTimerId = null;
+        sleepMode = 'off';
+        if (isLeader()) actions.pause?.();
+        else host.adapter?.pause?.();
+        toast(`🌙 Uyku zamanlayıcısı (${mins} dk) tamamlandı — oynatma duraklatıldı.`);
+      }, mins * 60_000);
+      showOverlay(`🌙 Uyku Zamanlayıcısı: ${mins} dk sonra durdur`, 2200);
+    } else if (mode === 'episode') {
+      showOverlay('🌙 Uyku Zamanlayıcısı: Bu bölüm bitince durdur', 2200);
+    } else {
+      showOverlay('🌙 Uyku Zamanlayıcısı: Kapalı', 1600);
+    }
+  };
+  const openShortcutsModal = () => {
+    const rows = [
+      ['Boşluk / K', 'Oynat / Duraklat'],
+      ['← / → veya J / L', '10 saniye geri / ileri sar'],
+      ['0 – 9', 'Videonun %0 – %90 noktasına atla'],
+      ['↑ / ↓', 'Ses seviyesi (±5%) · Shift ile parlaklık'],
+      ['F', 'Tam ekran aç / kapat'],
+      ['T', 'Sinema (Tiyatro) modu'],
+      ['P', 'Pencere içinde pencere (PiP)'],
+      ['M', 'Sesi kapat / aç'],
+      ['V', 'Mikrofonu aç / kapat'],
+      ['[ / ] veya , / .', 'Altyazı senkron ayarı (±0.5 sn / ±0.2 sn)'],
+      ['C', 'Altyazı senkronunu sıfırla'],
+      ['?', 'Bu kısayol rehberini aç'],
+    ];
+    popup({
+      title: '⌨️ Watchlivo Klavye Kısayolları',
+      content: h('div', { style: { display: 'grid', gap: '6px', padding: '4px 0' } },
+        ...rows.map(([k, d]) => h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', padding: '6px 10px', borderRadius: '9px', background: 'rgba(255,255,255,0.04)' } },
+          h('kbd', { style: { padding: '2px 8px', borderRadius: '6px', background: 'rgba(255,255,255,0.1)', fontWeight: '700', fontSize: '.78rem', fontFamily: 'monospace' } }, k),
+          h('span', { style: { fontSize: '.82rem', color: 'rgba(248,250,252,0.88)' } }, d)))),
+      dismissable: true,
+      options: [{ label: 'Kapat', class: 'btn primary' }],
+    });
+  };
   const toggleFitMode = () => {
     if (!host.adapter?.video) {
       toast('Ekran oranı yalnızca doğrudan video oynatıcıda değiştirilebilir.');
       return;
     }
-    const nextFit = frame.dataset.fit === 'cover' ? 'contain' : 'cover';
+    const curFit = frame.dataset.fit || 'contain';
+    const nextFit = curFit === 'contain' ? 'cover' : (curFit === 'cover' ? 'zoom21' : 'contain');
     frame.dataset.fit = nextFit;
     try { localStorage.setItem('vortex_video_fit', nextFit); } catch (_) {}
-    fitBtn.classList.toggle('on', nextFit === 'cover');
+    fitBtn.classList.toggle('on', nextFit !== 'contain');
     syncVideoStageBounds(true);
-    showOverlay(nextFit === 'cover' ? '▭ Ekranı Doldur (Tam Çerçeve)' : '▭ Ekrana Sığdır (Orijinal Oran)', 1600);
+    const msg = nextFit === 'zoom21'
+      ? '▭ 21:9 Sinema Kırpma (Siyah Bantları Kaldır)'
+      : (nextFit === 'cover' ? '▭ Ekranı Doldur (Tam Çerçeve)' : '▭ Ekrana Sığdır (Orijinal Oran)');
+    showOverlay(msg, 1800);
   };
   const castBtn = h('button', { class: 'ctl-action hidden', id: 'ctl-cast', 'data-tip': "TV'ye Yansıt (AirPlay / Cast)", 'aria-label': "TV'ye Yansıt", ...trustedTapProps(() => triggerCast()) }, ico('cast'));
   const fitBtn = h('button', { type: 'button', class: 'ctl-action', id: 'ctl-fit', 'data-tip': 'Ekran Oranı: Sığdır / Doldur', 'aria-label': 'Ekran Oranı', ...tapProps(() => toggleFitMode()) }, h('span', { html: SN_ICONS.fit, style: { display: 'contents' } }));
   try {
     const savedFit = localStorage.getItem('vortex_video_fit');
-    if (savedFit === 'cover' || savedFit === 'contain') {
+    if (savedFit === 'cover' || savedFit === 'contain' || savedFit === 'zoom21') {
       frame.dataset.fit = savedFit;
-      fitBtn.classList.toggle('on', savedFit === 'cover');
+      fitBtn.classList.toggle('on', savedFit !== 'contain');
     }
   } catch (_) {}
   const pipBtn = h('button', { class: 'ctl-action', id: 'ctl-pip', 'data-tip': 'Pencere İçinde Pencere / PiP (P)', 'aria-label': 'Pencere İçinde Pencere', ...trustedTapProps(() => togglePiP()) }, ico('pip'));
@@ -1195,12 +1255,14 @@ export function buildControls(frame, ctx) {
       lastTapTime = 0;
       if (ratio < 0.38) {
         if (!isLeader()) { toast('Videoyu yalnızca oda başkanı sarabilir'); return; }
+        try { navigator.vibrate?.(12); } catch (_) {}
         accumulatedSeek = (accumulatedSeek <= 0 ? accumulatedSeek : 0) - 10;
         seekStep(-10);
         triggerSeekRipple('left', accumulatedSeek);
         revealControls(4500);
       } else if (ratio > 0.62) {
         if (!isLeader()) { toast('Videoyu yalnızca oda başkanı sarabilir'); return; }
+        try { navigator.vibrate?.(12); } catch (_) {}
         accumulatedSeek = (accumulatedSeek >= 0 ? accumulatedSeek : 0) + 10;
         seekStep(10);
         triggerSeekRipple('right', accumulatedSeek);
@@ -1366,8 +1428,88 @@ export function buildControls(frame, ctx) {
       revealControls(4500);
     }
   }, { passive: true });
+  const musicSpectrumCanvas = h('canvas', { class: 'wl-music-spectrum hidden', width: '240', height: '44', 'aria-hidden': 'true' });
+  let musicSpecRaf = 0;
+  const stopMusicSpectrum = () => {
+    if (musicSpecRaf) { cancelAnimationFrame(musicSpecRaf); musicSpecRaf = 0; }
+    musicSpectrumCanvas.classList.add('hidden');
+  };
+  const syncMusicSpectrum = () => {
+    const m = state.mesh?.media;
+    const v = host.adapter?.video;
+    if (destroyed || document.hidden || !m?.isMusic || !v || v.paused || v.ended) {
+      stopMusicSpectrum();
+      return;
+    }
+    const analyser = getElementAnalyser(v);
+    if (!analyser) {
+      stopMusicSpectrum();
+      return;
+    }
+    musicSpectrumCanvas.classList.remove('hidden');
+    if (musicSpecRaf) return;
+    const ctx2d = musicSpectrumCanvas.getContext('2d');
+    if (!ctx2d) return;
+    const bins = new Uint8Array(analyser.frequencyBinCount);
+    let lastDraw = 0;
+    const drawFrame = (ts) => {
+      musicSpecRaf = 0;
+      const curM = state.mesh?.media;
+      const curV = host.adapter?.video;
+      if (destroyed || document.hidden || !curM?.isMusic || !curV || curV.paused || curV.ended) {
+        stopMusicSpectrum();
+        return;
+      }
+      if (ts - lastDraw >= 33) {
+        lastDraw = ts;
+        analyser.getByteFrequencyData(bins);
+        const w = musicSpectrumCanvas.width;
+        const hgt = musicSpectrumCanvas.height;
+        ctx2d.clearRect(0, 0, w, hgt);
+        const barCount = Math.min(24, bins.length);
+        const barW = Math.floor(w / barCount) - 3;
+        for (let i = 0; i < barCount; i++) {
+          const vNorm = (bins[i] || 0) / 255;
+          const bh = Math.max(3, Math.round(vNorm * (hgt - 4)));
+          ctx2d.fillStyle = i % 2 === 0 ? 'rgba(56, 189, 248, 0.85)' : 'rgba(139, 92, 246, 0.85)';
+          ctx2d.fillRect(i * (barW + 3) + 1, hgt - bh, barW, bh);
+        }
+      }
+      musicSpecRaf = requestAnimationFrame(drawFrame);
+    };
+    musicSpecRaf = requestAnimationFrame(drawFrame);
+  };
+
   frame.prepend(stageBackdrop, ambilightCanvas);
-  frame.append(brightnessVeil, empty, loading, danmakuLayer, cinemaSeatsBar, subOverlay, rippleLeft, rippleRight, skipIntroBtn, nextEpBanner, breakBanner, embedTouchHudBtn, controls, miniBar, errorBox, unmute, overlayMsg);
+  frame.append(brightnessVeil, musicSpectrumCanvas, empty, loading, danmakuLayer, cinemaSeatsBar, subOverlay, rippleLeft, rippleRight, skipIntroBtn, nextEpBanner, breakBanner, embedTouchHudBtn, controls, miniBar, errorBox, unmute, overlayMsg);
+
+  // v321: Drag-and-drop external .srt / .vtt subtitle file directly onto video frame
+  frame.addEventListener('dragover', (e) => {
+    if (e.dataTransfer?.types?.includes?.('Files')) {
+      e.preventDefault();
+      frame.classList.add('wl-sub-drop-hover');
+    }
+  });
+  frame.addEventListener('dragleave', () => frame.classList.remove('wl-sub-drop-hover'));
+  frame.addEventListener('drop', async (e) => {
+    frame.classList.remove('wl-sub-drop-hover');
+    const files = Array.from(e.dataTransfer?.files || []);
+    const subFile = files.find((f) => /\.(?:srt|vtt|ass|ssa)$/i.test(String(f.name || '')));
+    if (!subFile) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (host.adapter?.subs?.loadLocalSubtitleFile) {
+      try {
+        await host.adapter.subs.loadLocalSubtitleFile(subFile);
+        showOverlay(`💬 Harici altyazı yüklendi: ${subFile.name}`, 2400);
+        update();
+      } catch (_) {
+        toast('Altyazı dosyası okunamadı.');
+      }
+    } else {
+      toast('Harici altyazı yalnızca doğrudan video oynatıcısında desteklenir.');
+    }
+  });
 
   const onKeyDown = (e) => {
     if (document.body.classList.contains('mesh-minimized')) return;
@@ -1393,13 +1535,24 @@ export function buildControls(frame, ctx) {
       togglePlayPause();
       revealControls();
     }
-    else if (e.key === 'ArrowLeft') {
+    else if (e.key === 'ArrowLeft' || e.key === 'j' || e.key === 'J') {
       e.preventDefault();
       seekStep(-10);
     }
-    else if (e.key === 'ArrowRight') {
+    else if (e.key === 'ArrowRight' || e.key === 'l' || e.key === 'L') {
       e.preventDefault();
       seekStep(10);
+    }
+    else if (/^[0-9]$/.test(e.key)) {
+      const dur = duration();
+      if (dur > 10 && canSeekNow()) {
+        e.preventDefault();
+        const pct = Number(e.key) * 10;
+        const target = Math.max(0, Math.min(dur - 1, (dur * pct) / 100));
+        actions.seek(target);
+        showOverlay(`⏩ %${pct} (${fmtTime(target)})`, 1200);
+        revealControls();
+      }
     }
     else if (e.key === 'ArrowUp') {
       e.preventDefault();
@@ -1436,6 +1589,19 @@ export function buildControls(frame, ctx) {
       }
       revealControls();
     }
+    else if (pttEnabled && e.code === 'Backquote' && !e.repeat) {
+      e.preventDefault();
+      if (!pttHeld && ctx.voice && !ctx.voice.micOn) {
+        pttHeld = true;
+        ctx.voice.toggleMic?.().then?.(() => update()).catch?.(() => {});
+        showOverlay('🎙️ Bas-Konuş Aktif', 900);
+      }
+      return;
+    }
+    else if (e.key === '?' || (e.key === '/' && e.shiftKey)) {
+      e.preventDefault();
+      openShortcutsModal();
+    }
     else if (e.key === '\\' || e.key === 'c' || e.key === 'C') {
       e.preventDefault();
       host.adapter?.subs?.setSubtitleOffset?.(0, true);
@@ -1445,6 +1611,13 @@ export function buildControls(frame, ctx) {
     }
   };
   window.addEventListener('keydown', onKeyDown);
+  const onKeyUp = (e) => {
+    if (pttEnabled && pttHeld && e.code === 'Backquote') {
+      pttHeld = false;
+      if (ctx.voice?.micOn) ctx.voice.toggleMic?.().then?.(() => update()).catch?.(() => {});
+    }
+  };
+  window.addEventListener('keyup', onKeyUp);
 
   // Timeline seek & drag scrubbing (leader only — Rave timeline-container-non-leader hides the knob).
   let scrubbing = false;
@@ -1657,6 +1830,18 @@ export function buildControls(frame, ctx) {
       lastProgressSavedAt = Date.now();
       saveWatchProgress({ ...m, poster: m.poster || thumbFor(m) || m.thumbnail || '' }, p, d);
     }
+    // v321: A-B Loop enforcement & Sleep Timer (episode-end pause)
+    if (abLoopA !== null && abLoopB !== null && p >= abLoopB && abLoopB > abLoopA + 0.8) {
+      if (isLeader()) actions.seek?.(abLoopA);
+      else if (host.adapter?.video) host.adapter.video.currentTime = abLoopA;
+    }
+    if (sleepMode === 'episode' && d > 30 && (d - p) <= 1.5 && (d - p) > 0) {
+      sleepMode = 'off';
+      if (isLeader()) actions.pause?.();
+      else host.adapter?.pause?.();
+      toast('🌙 Bölüm sona erdi — uyku zamanlayıcısı oynatmayı duraklattı.');
+      return;
+    }
     const activeIntro = getActiveIntro();
     skipIntroBtn.classList.toggle('hidden', !(activeIntro && p >= Number(activeIntro.start || 0) && p <= Number(activeIntro.end || 0) - 2));
     const rem = d > 300 ? d - p : 9999;
@@ -1726,6 +1911,20 @@ export function buildControls(frame, ctx) {
               h('div', { class: 'next-ep-progress' },
                 h('div', { class: 'next-ep-progress-bar', style: { transform: `scaleX(${(pctCountdown / 100).toFixed(4)})` } }),
               ),
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: '4px', margin: '4px 0 2px' } },
+                h('span', { class: 'dim', style: { fontSize: '.72em', marginRight: '2px' } }, 'Puanla:'),
+                ...[1, 2, 3, 4, 5].map((st) => h('button', {
+                  type: 'button',
+                  class: 'btn sm ghost',
+                  style: { padding: '2px 5px', fontSize: '.82em', minWidth: '24px' },
+                  title: `${st}/5 yıldız ver`,
+                  onclick: (ev) => {
+                    ev.stopPropagation();
+                    actions.chat?.(`⭐ ${'★'.repeat(st)}${'☆'.repeat(5 - st)} (${st}/5) — ${cleanSeries} S${m.season || 1}:B${m.episode || 1}`);
+                    toast(`⭐ ${st}/5 puanın sohbete paylaşıldı!`);
+                    ev.currentTarget.parentElement?.remove?.();
+                  },
+                }, '★'))),
               h('div', { class: 'next-ep-actions' },
                 (isLeader() || canSelectVideo())
                   ? h('button', {
@@ -2285,6 +2484,18 @@ export function buildControls(frame, ctx) {
         }, txt))),
       );
       const scrollBox = h('div', { class: 'ctl-menu-scroll' },
+        h('div', { class: 'ctl-pref-group' },
+          h('div', { class: 'dim', style: { fontSize: '.74em', marginBottom: '4px' } }, 'Hazır Stil Şablonları'),
+          h('div', { class: 'ctl-pref-pills' },
+            ...[
+              ['Netflix Sarı', { color: 'yellow', size: 1.0, font: 'sans-serif', bgOpacity: 0, edgeStyle: 'outline', shadow: true }],
+              ['Sinema Beyaz', { color: 'white', size: 1.0, font: 'sans-serif', bgOpacity: 0.4, edgeStyle: 'drop', shadow: true }],
+              ['Yüksek Kontrast', { color: 'white', size: 1.25, font: 'sans-serif', bgOpacity: 0.92, edgeStyle: 'outline', shadow: true }],
+              ['Minimal', { color: 'white', size: 0.85, font: 'sans-serif', bgOpacity: 0, edgeStyle: 'drop', shadow: true }],
+            ].map(([name, preset]) => h('button', {
+              class: 'ctl-pref-pill',
+              onclick: (e) => { e.stopPropagation(); setSubPrefs(preset); applySubPrefsStyle(); showOverlay(`💬 Altyazı Stili: ${name}`, 1500); renderMenuView('subtitlePreferences'); },
+            }, name)))),
         segRow('Yazı Rengi', [['white', '⚪ Beyaz'], ['yellow', '🟡 Sarı'], ['cyan', '🔵 Turkuaz'], ['green', '🟢 Yeşil'], ['pink', '🩷 Pembe']], prefs.color, (v) => setSubPrefs({ color: v })),
         segRow('Yazı Boyutu', [[0.75, '%75'], [0.85, '%85'], [1.0, '%100'], [1.25, '%125'], [1.5, '%150']], prefs.size, (v) => setSubPrefs({ size: v })),
         segRow('Yazı Tipi', [['sans-serif', 'Sans'], ['serif', 'Serif'], ['monospace', 'Mono'], ['cursive', 'El Yazısı']], prefs.font, (v) => setSubPrefs({ font: v })),
@@ -2306,7 +2517,7 @@ export function buildControls(frame, ctx) {
           'div',
           { class: 'ctl-menu-scroll' },
           h('div', { class: 'dim', style: { fontSize: '.75em', padding: '.3em .7em' } }, isLeader() ? 'Oynatma hızı' : 'Oynatma hızını yalnızca lider değiştirebilir'),
-          ...[0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => h('div', { class: `opt ${r === rate ? 'on' : ''}`, onclick: () => { if (!isLeader()) { toast('Oynatma hızını yalnızca oda lideri değiştirebilir'); return; } closeMenu(); actions.setRate(r); } }, h('span', {}, `${r}x`), r === rate ? h('span', {}, '✓') : null)),
+          ...[0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((r) => h('div', { class: `opt ${r === rate ? 'on' : ''}`, onclick: () => { if (!isLeader()) { toast('Oynatma hızını yalnızca oda lideri değiştirebilir'); return; } closeMenu(); actions.setRate(r); } }, h('span', {}, `${r}x`), r === rate ? h('span', {}, '✓') : null)),
         ),
       );
       return;
@@ -2315,6 +2526,7 @@ export function buildControls(frame, ctx) {
     if (view === 'servers') {
       const srvRows = rawServers.map((srv) => {
         const isOn = curSrvObj ? curSrvObj.id === srv.id : cleanSrvUrl(srv.url) === curStreamClean;
+        const healthDot = srv.streamType === 'youtube' || /drive|cizgimax|dizilife/i.test(String(srv.label || '')) ? '🟢 ' : '🟡 ';
         return h('div', {
           class: `opt ${isOn ? 'on' : ''}`,
           onclick: (e) => {
@@ -2373,8 +2585,37 @@ export function buildControls(frame, ctx) {
             closeMenu();
             update();
           },
-        }, h('span', {}, srv.label), isOn ? h('span', {}, '✓') : null);
+        }, h('span', {}, `${healthDot}${srv.label}`), isOn ? h('span', {}, '✓') : null);
       });
+      const reportRow = h('div', {
+        class: 'opt ctl-menu-switch-tab',
+        onclick: async (e) => {
+          e.stopPropagation();
+          const curSrc = curSrvObj?.source || '';
+          try {
+            await api('/api/rave/report-broken-source', {
+              method: 'POST',
+              body: {
+                tmdbId: m.tmdbId || m.id || '',
+                mediaType: m.mediaType || 'movie',
+                season: m.season || 1,
+                episode: m.episode || 1,
+                source: curSrc || 'unknown',
+              },
+            });
+          } catch (_) {}
+          const alt = rawServers.find((sv) => sv && sv.id !== curSrvObj?.id && sv.url);
+          if (alt) {
+            toast('⚠️ Kaynak bildirildi — yedek sunucuya geçiliyor...');
+            const idxAlt = rawServers.indexOf(alt);
+            const optEls = menu.querySelectorAll('.ctl-menu-scroll .opt');
+            if (optEls[idxAlt]) optEls[idxAlt].click();
+          } else {
+            toast('⚠️ Bozuk kaynak bildirildi — kaynaklar canlı yenileniyor...');
+            refreshCurrentStreamSources();
+          }
+        },
+      }, h('span', {}, '⚠️ Bu Kaynak Bozuk / Dublaj Yok Bildir'), h('span', {}, '›'));
       const refreshRow = h('div', {
         class: 'opt ctl-menu-switch-tab',
         onclick: (e) => { e.stopPropagation(); refreshCurrentStreamSources(); },
@@ -2382,6 +2623,7 @@ export function buildControls(frame, ctx) {
       menu.replaceChildren(
         backHeader('Yayın Sunucusu Seçimi', 'list'),
         h('div', { class: 'ctl-menu-scroll' }, ...srvRows),
+        reportRow,
         refreshRow,
       );
       return;
@@ -2570,13 +2812,107 @@ export function buildControls(frame, ctx) {
             },
           }, h('span', {}, '💬 Akan Sohbet (Danmaku)'), h('span', {}, danmakuEnabled ? 'Açık' : 'Kapalı')),
           h('div', {
-            class: `opt ${frame.dataset.fit === 'cover' ? 'on' : ''}`,
+            class: `opt ${(localStorage.getItem('vortex_emoji_fx') || 'on') !== 'off' ? 'on' : ''}`,
+            onclick: (e) => {
+              e.stopPropagation();
+              const curFx = localStorage.getItem('vortex_emoji_fx') || 'on';
+              const nextFx = curFx === 'on' ? 'minimal' : (curFx === 'minimal' ? 'off' : 'on');
+              try { localStorage.setItem('vortex_emoji_fx', nextFx); } catch (_) {}
+              showOverlay(`✨ Uçan Tepkiler: ${nextFx === 'on' ? 'Açık' : (nextFx === 'minimal' ? 'Minimal' : 'Kapalı')}`, 1600);
+              renderMenuView('effects');
+            },
+          }, h('span', {}, '✨ Uçan Tepki Emojileri'), h('span', {}, (() => { const fx = localStorage.getItem('vortex_emoji_fx') || 'on'; return fx === 'off' ? 'Kapalı' : (fx === 'minimal' ? 'Minimal' : 'Açık'); })())),
+          h('div', {
+            class: `opt ${nightAudioOn ? 'on' : ''}`,
+            onclick: (e) => {
+              e.stopPropagation();
+              nightAudioOn = !nightAudioOn;
+              try { localStorage.setItem('vortex_night_audio', nightAudioOn ? 'on' : 'off'); } catch (_) {}
+              if (host.adapter?.video) setElementNightMode(host.adapter.video, nightAudioOn);
+              showOverlay(nightAudioOn ? '🔊 Gece Modu Ses Dengeleyici: Açık' : '🔊 Gece Modu Ses Dengeleyici: Kapalı', 1800);
+              renderMenuView('effects');
+            },
+          }, h('span', {}, '🔊 Gece Modu Ses Dengeleyici'), h('span', {}, nightAudioOn ? 'Açık' : 'Kapalı')),
+          h('div', {
+            class: `opt ${isLowBandwidthMode() ? 'on' : ''}`,
+            onclick: (e) => {
+              e.stopPropagation();
+              const nextLow = !isLowBandwidthMode();
+              setLowBandwidthMode(nextLow);
+              if (host.adapter?.abr) host.adapter.abr.lowBwMode = nextLow;
+              if (nextLow && host.adapter?.hls?.levels?.length > 1) host.adapter.hls.autoLevelCapping = 0;
+              else if (!nextLow && host.adapter?.hls) host.adapter.hls.autoLevelCapping = -1;
+              showOverlay(nextLow ? '📶 Veri Tasarrufu Modu: Açık (Düşük Veri)' : '📶 Veri Tasarrufu Modu: Kapalı (Oto HD)', 1900);
+              renderMenuView('effects');
+            },
+          }, h('span', {}, '📶 Veri Tasarrufu Modu'), h('span', {}, isLowBandwidthMode() ? 'Açık' : 'Kapalı')),
+          h('div', {
+            class: `opt ${abLoopA !== null && abLoopB !== null ? 'on' : ''}`,
+            onclick: (e) => {
+              e.stopPropagation();
+              const cur = Math.max(0, Number(position() || 0));
+              if (abLoopA === null) {
+                abLoopA = cur;
+                abLoopB = null;
+                showOverlay(`🔁 A-B Döngü · A noktası: ${fmtTime(cur)}`, 1600);
+              } else if (abLoopB === null) {
+                if (cur > abLoopA + 1) {
+                  abLoopB = cur;
+                  showOverlay(`🔁 A-B Döngü Aktif: ${fmtTime(abLoopA)} → ${fmtTime(abLoopB)}`, 2000);
+                } else {
+                  abLoopA = cur;
+                  showOverlay(`🔁 A noktası güncellendi: ${fmtTime(cur)}`, 1500);
+                }
+              } else {
+                abLoopA = null;
+                abLoopB = null;
+                showOverlay('🔁 A-B Döngü Kapatıldı', 1500);
+              }
+              renderMenuView('effects');
+            },
+          }, h('span', {}, '🔁 A-B Sahne Döngüsü'), h('span', {}, abLoopA === null ? 'Kapalı' : (abLoopB === null ? `A: ${fmtTime(abLoopA)}` : `${fmtTime(abLoopA)}–${fmtTime(abLoopB)}`))),
+          h('div', {
+            class: `opt ${sleepMode !== 'off' ? 'on' : ''}`,
+            onclick: (e) => {
+              e.stopPropagation();
+              const order = ['off', '15', '30', '60', 'episode'];
+              const nextM = order[(order.indexOf(sleepMode) + 1) % order.length];
+              setSleepTimer(nextM);
+              renderMenuView('effects');
+            },
+          }, h('span', {}, '🌙 Uyku Zamanlayıcısı'), h('span', {}, sleepMode === 'off' ? 'Kapalı' : (sleepMode === 'episode' ? 'Bölüm Sonu' : `${sleepMode} dk`))),
+          h('div', {
+            class: `opt ${pttEnabled ? 'on' : ''}`,
+            onclick: (e) => {
+              e.stopPropagation();
+              pttEnabled = !pttEnabled;
+              try { localStorage.setItem('vortex_ptt_mode', pttEnabled ? 'on' : 'off'); } catch (_) {}
+              showOverlay(pttEnabled ? '🎙️ Bas-Konuş Açık (` / " tuşuna basılı tut)' : '🎙️ Bas-Konuş Kapalı', 2000);
+              renderMenuView('effects');
+            },
+          }, h('span', {}, '🎙️ Bas-Konuş Modu (` tuşu)'), h('span', {}, pttEnabled ? 'Açık' : 'Kapalı')),
+          h('div', {
+            class: `opt ${dndEnabled ? 'on' : ''}`,
+            onclick: (e) => {
+              e.stopPropagation();
+              dndEnabled = !dndEnabled;
+              try { localStorage.setItem('vortex_dnd_mode', dndEnabled ? 'on' : 'off'); } catch (_) {}
+              showOverlay(dndEnabled ? '🔕 Rahatsız Etme Modu: Açık (Bildirimler sessiz)' : '🔔 Rahatsız Etme Modu: Kapalı', 1900);
+              renderMenuView('effects');
+            },
+          }, h('span', {}, '🔕 Rahatsız Etme (DND)'), h('span', {}, dndEnabled ? 'Açık' : 'Kapalı')),
+          h('div', {
+            class: 'opt',
+            onclick: (e) => { e.stopPropagation(); closeMenu(); openShortcutsModal(); },
+          }, h('span', {}, '⌨️ Klavye Kısayolları (?)'), h('span', {}, '›')),
+          h('div', {
+            class: `opt ${frame.dataset.fit && frame.dataset.fit !== 'contain' ? 'on' : ''}`,
             onclick: (e) => {
               e.stopPropagation();
               toggleFitMode();
               renderMenuView('effects');
             },
-          }, h('span', {}, '▭ Ekran Oranı (Sığdır / Doldur)'), h('span', {}, frame.dataset.fit === 'cover' ? 'Doldur' : 'Sığdır')),
+          }, h('span', {}, '▭ Ekran Oranı (Sığdır / Doldur / 21:9)'), h('span', {}, frame.dataset.fit === 'zoom21' ? '21:9 Kırp' : (frame.dataset.fit === 'cover' ? 'Doldur' : 'Sığdır'))),
           ...(typeof desktopAotFn === 'function' ? [
             h('div', {
               class: 'opt',
@@ -2773,7 +3109,9 @@ export function buildControls(frame, ctx) {
       v.style.maxHeight = '100%';
       v.style.top = '0px';
       v.style.left = '0px';
-      v.style.objectFit = frame.dataset.fit === 'cover' ? 'cover' : 'contain';
+      v.style.objectFit = (frame.dataset.fit === 'cover' || frame.dataset.fit === 'zoom21') ? 'cover' : 'contain';
+      v.style.transform = frame.dataset.fit === 'zoom21' ? 'scale(1.32)' : '';
+      if (nightAudioOn) setElementNightMode(v, true);
       v.style.objectPosition = 'center center';
       v.removeAttribute('width');
       v.removeAttribute('height');
@@ -3488,6 +3826,7 @@ export function buildControls(frame, ctx) {
         saveWatchProgress({ ...state.mesh.media, poster: state.mesh.media.poster || thumbFor(state.mesh.media) || state.mesh.media.thumbnail || '' }, smoothPos, duration(), { forceCloud: true });
       }
       clearInterval(tickTimer);
+      stopMusicSpectrum();
       clearTimeout(uiTimer);
       clearTimeout(breakBannerTimer);
       clearTimeout(overlayTimer);
@@ -3700,7 +4039,8 @@ export function buildControls(frame, ctx) {
           }, 6000);
         }
       }
-      if (ev === 'loading' || ev === 'empty') { if (errorBox._autoRetryTimer) { clearTimeout(errorBox._autoRetryTimer); errorBox._autoRetryTimer = null; } errorBox.classList.add('hidden'); unmute.classList.add('hidden'); subOverlay.classList.add('hidden'); }
+      if (ev === 'loading' || ev === 'empty') { if (errorBox._autoRetryTimer) { clearTimeout(errorBox._autoRetryTimer); errorBox._autoRetryTimer = null; } errorBox.classList.add('hidden'); unmute.classList.add('hidden'); subOverlay.classList.add('hidden'); stopMusicSpectrum(); }
+      if (ev === 'playing' || ev === 'play' || ev === 'pause' || ev === 'ended') { syncMusicSpectrum(); }
       update();
     },
     showUnmute: (b) => {
@@ -3712,9 +4052,13 @@ export function buildControls(frame, ctx) {
         seatReactions.set(String(senderName), { emoji, at: Date.now() });
         renderCinemaSeats();
       }
+      let fxMode = 'on';
+      try { fxMode = localStorage.getItem('vortex_emoji_fx') || 'on'; } catch (_) {}
+      if (fxMode === 'off') return;
       const existing = frame.querySelectorAll('.float-emoji');
-      if (existing.length >= 16) existing[0].remove();
-      const el = h('div', { class: 'float-emoji', style: { left: `${10 + Math.random() * 80}%` } }, emoji);
+      const maxCount = fxMode === 'minimal' ? 4 : 16;
+      if (existing.length >= maxCount) existing[0].remove();
+      const el = h('div', { class: 'float-emoji', style: { left: fxMode === 'minimal' ? `${75 + Math.random() * 18}%` : `${10 + Math.random() * 80}%` } }, emoji);
       frame.append(el); setTimeout(() => el.remove(), 2500);
     },
   };

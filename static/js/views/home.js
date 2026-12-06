@@ -1,17 +1,17 @@
 // Home (Rave Home: NavBar · Selection (provider grid + SuperSearch) · Lobby sections).
-import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261202_v319';
+import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261202_v322';
 import {
   state, set, subscribe, getFriends, getWatchHistory,
   THEME_SCHEMAS, setUiPref, transitionTheme,
   syncCloudUserMedia, syncSocialState,
   getRecentRoomsKey,
-} from '../store.js?v=20261202_v319';
-import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v319';
+} from '../store.js?v=20261202_v322';
+import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v322';
 import { api } from '../api.js?v=20261202_v255';
-import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v319';
+import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v322';
 import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v299';
-import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261202_v319';
-import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261202_v319';
+import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261202_v322';
+import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261202_v322';
 
 let refreshTimer = null;
 let homeDrawTimer = null;
@@ -81,6 +81,8 @@ export function openCreateRoomModal(media = null, defaults = {}) {
     ? String(cleanMedia.title).trim().slice(0, 64)
     : `${self.name || 'İzleyici'} odası`;
   let selectedPrivacy = ['public', 'friends', 'private'].includes(defaults?.privacy) ? defaults.privacy : 'private';
+  let optBlockLinks = Boolean(defaults?.blockLinks);
+  let optLobbyMode = Boolean(defaults?.lobbyMode);
 
   const nameInp = h('input', {
     class: 'input',
@@ -89,6 +91,32 @@ export function openCreateRoomModal(media = null, defaults = {}) {
     value: String(defaults?.name || defaultName).slice(0, 64),
     placeholder: 'Örn: Gece Sineması',
   });
+  const roomPresets = [
+    { icon: '🎬', label: 'Film Gecesi', name: 'Gece Sineması 🎬', privacy: 'friends' },
+    { icon: '📺', label: 'Dizi Maratonu', name: 'Dizi Maratonu 📺', privacy: 'private' },
+    { icon: '🎵', label: 'Müzik Odası', name: 'Gece Müzik Odası 🎵', privacy: 'public' },
+    { icon: '🎌', label: 'Anime Kulübü', name: 'Anime Kulübü 🎌', privacy: 'public' },
+  ];
+  const presetStrip = !cleanMedia?.title ? h('div', { class: 'wl-room-presets', style: { display: 'flex', flexWrap: 'wrap', gap: '6px' } },
+    ...roomPresets.map((pr) => h('button', {
+      type: 'button',
+      class: 'btn sm',
+      style: { fontSize: '.74rem', padding: '5px 10px' },
+      onclick: () => {
+        nameInp.value = pr.name;
+        selectedPrivacy = pr.privacy;
+        privBtns.forEach((btn) => btn.classList.toggle('on', btn.dataset.privacy === pr.privacy));
+      },
+    }, `${pr.icon} ${pr.label}`))
+  ) : null;
+  const modRow = h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '10px', fontSize: '.78rem', color: 'var(--t2)' } },
+    h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' } },
+      h('input', { type: 'checkbox', checked: optBlockLinks, onchange: (e) => { optBlockLinks = Boolean(e.target.checked); } }),
+      '🔗 Link Engeli'),
+    h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', cursor: 'pointer' } },
+      h('input', { type: 'checkbox', checked: optLobbyMode, onchange: (e) => { optLobbyMode = Boolean(e.target.checked); } }),
+      '🚪 Kapı Zili Onayı')
+  );
   const pwdInp = h('input', {
     class: 'input',
     id: 'wl-create-room-password',
@@ -153,12 +181,14 @@ export function openCreateRoomModal(media = null, defaults = {}) {
   const content = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
     cleanMedia?.title ? h('div', { class: 'dim', style: { fontSize: '.82rem' } }, `Seçilen içerik: ${cleanMedia.title}`) : null,
     statusEl,
+    presetStrip,
     h('label', { for: 'wl-create-room-name', style: { fontSize: '.8rem', fontWeight: '700' } }, 'Oda Adı'),
     nameInp,
     h('label', { style: { fontSize: '.8rem', fontWeight: '700' } }, 'Oda Gizliliği'),
     privSeg,
     h('label', { for: 'wl-create-room-password', style: { fontSize: '.8rem', fontWeight: '700' } }, 'Oda Şifresi (İsteğe Bağlı)'),
     pwdInp,
+    modRow,
     errEl
   );
 
@@ -203,6 +233,8 @@ export function openCreateRoomModal(media = null, defaults = {}) {
               customName,
               privacy: selectedPrivacy,
               password,
+              blockLinks: optBlockLinks,
+              lobbyMode: optLobbyMode,
               confirmed: true,
             });
             return false;
@@ -267,6 +299,8 @@ export async function createRoomWithMedia(media, roomOpts = {}) {
       customName,
       privacy,
       password,
+      blockLinks: Boolean(roomOpts?.blockLinks),
+      lobbyMode: Boolean(roomOpts?.lobbyMode),
       playMode,
       voipMode,
       creator: self.name || 'İzleyici',
@@ -525,8 +559,9 @@ export function renderHome(app) {
   const makeDockLabel = (id) => ({
     home: 'Keşfet',
     cinema: 'Sinema+',
-    rooms: 'Canlı Odalar',
-    tv: '7/24 Canlı TV',
+    rooms: 'Odalar',
+    history: 'Geçmiş',
+    tv: 'Canlı TV',
     profile: 'Profil',
   }[id] || id);
 
@@ -572,6 +607,9 @@ export function renderHome(app) {
     }),
     makeDockBtn('tv', '7/24 Canlı TV & Radyolar', '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 1.99-.9 1.99-2L23 5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z"/></svg>', false, () => {
       openLiveTvView();
+    }),
+    makeDockBtn('history', 'İzleme Geçmişi & Listem', icons.clock, false, () => {
+      openWatchHistoryModal('all', createRoomWithMedia);
     }),
     makeDockBtn('profile', 'Profilim & Ayarlar', icons.friends, false, () => {
       const openProfile = document.querySelector('.popup-backdrop[data-popup-kind="profile"]:not(.is-closing)');
@@ -893,6 +931,14 @@ export function renderHome(app) {
   } catch (_) {}
   initCookieConsentBanner();
   let emptyStreak = 0;
+  // v322: Stale-While-Revalidate room list cache for 0ms perceived return to Home
+  try {
+    const cachedSwr = JSON.parse(sessionStorage.getItem('wl_rooms_swr_v1') || 'null');
+    if (cachedSwr && Array.isArray(cachedSwr.rooms) && cachedSwr.rooms.length && (Date.now() - Number(cachedSwr.ts || 0)) < 180000) {
+      rooms = cachedSwr.rooms;
+      draw(true);
+    }
+  } catch (_) {}
   const load = async () => {
     try {
       const next = await fetchRooms();
@@ -902,12 +948,16 @@ export function renderHome(app) {
       }
       emptyStreak = 0;
       rooms = next;
+      try { sessionStorage.setItem('wl_rooms_swr_v1', JSON.stringify({ ts: Date.now(), rooms: next.slice(0, 60) })); } catch (_) {}
       draw();
     } catch (e) { if (!rooms.length) lobbyBox.replaceChildren(h('div', { class: 'lobby-empty' }, 'Odalar yüklenemedi.')); }
   };
-  lobbyBox.append(h('div', { style: { display: 'flex', justifyContent: 'center', padding: '1.5em' } }, h('div', { class: 'spinner' })));
+  if (!rooms.length) lobbyBox.append(h('div', { style: { display: 'flex', justifyContent: 'center', padding: '1.5em' } }, h('div', { class: 'spinner' })));
   load();
-  refreshTimer = setInterval(load, 8000);
+  refreshTimer = setInterval(() => {
+    if (document.hidden) return;
+    load();
+  }, 8000);
 }
 
 export function destroyHome() {

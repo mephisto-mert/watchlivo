@@ -1,7 +1,7 @@
 // Rave Account Login, In-App WebSelection Auth & TV Season/Episode Selector.
-import { h, toast, popup, proxyPosterUrl, healPosterError } from './ui.js?v=20261202_v319';
+import { h, toast, popup, proxyPosterUrl, healPosterError } from './ui.js?v=20261202_v322';
 import { api, qs } from './api.js?v=20261202_v255';
-import { state, set, setView, findSavedProgress } from './store.js?v=20261202_v319';
+import { state, set, setView, findSavedProgress } from './store.js?v=20261202_v322';
 
 const LS_KEY = 'vortex_accounts_v7';
 
@@ -1656,7 +1656,9 @@ export async function renderSeriesPicker(item, prov, container, onBack, onPick, 
           const epProgSec = Number(epProg?.currentTime ?? epProg?.position ?? 0) > 3 && Number(epProg?.percent || 0) < 96
             ? Math.floor(Number(epProg.currentTime ?? epProg.position ?? 0))
             : 0;
-          const isSavedEp = !unaired && epProgSec > 3;
+          const epPct = Math.max(0, Math.min(100, Math.round(Number(epProg?.percent || 0))));
+          const isCompletedEp = !unaired && Boolean(epProg && (epProg.completed || epPct >= 95));
+          const isSavedEp = !unaired && !isCompletedEp && epProgSec > 3;
           const epStartSec = isSavedEp ? epProgSec : 0;
           const epRuntime = Number(ep.runtime || 0) || (isAnimeProv ? 24 : 45);
           const rawDesc = String(ep.overview || '').trim();
@@ -1665,7 +1667,7 @@ export async function renderSeriesPicker(item, prov, container, onBack, onPick, 
             : rawDesc;
           const epThumbSrc = ep.still ? proxyPosterUrl(ep.still, posterMeta) : backdrop;
           return h('div', {
-            class: `episode-card ${isSavedEp ? 'is-saved-resume' : ''} ${unaired ? 'is-unaired is-unavailable' : ''}`.trim(),
+            class: `episode-card ${isSavedEp ? 'is-saved-resume' : ''} ${isCompletedEp ? 'is-ep-completed' : ''} ${unaired ? 'is-unaired is-unavailable' : ''}`.trim(),
             role: 'button',
             tabindex: '0',
             'aria-disabled': unaired ? 'true' : undefined,
@@ -1701,8 +1703,18 @@ export async function renderSeriesPicker(item, prov, container, onBack, onPick, 
               class: 'episode-season-badge',
               style: { position: 'absolute', top: '8px', left: '8px', background: 'rgba(15,23,42,.88)', color: '#e0e7ff', border: '1px solid rgba(99,102,241,.45)', borderRadius: '8px', padding: '3px 8px', fontSize: '.72rem', fontWeight: '700', backdropFilter: 'blur(6px)' },
             }, `${curSeason}. Sezon · ${ep.episode}. Bölüm`),
+            isCompletedEp ? h('span', {
+              class: 'episode-watched-badge',
+              style: { position: 'absolute', top: '8px', right: '8px', background: 'rgba(16,185,129,.92)', color: '#fff', borderRadius: '8px', padding: '2px 7px', fontSize: '.68rem', fontWeight: '800', boxShadow: '0 2px 8px rgba(0,0,0,.35)' },
+            }, '✓ İzlendi') : null,
             h('span', { class: 'episode-dur' }, isSavedEp ? `⏱ ${fmtClock(epStartSec)} / ${epRuntime} dk` : `${epRuntime} dk`),
-            h('span', { class: 'episode-play' }, unaired ? (airDateStr ? `⏳ Yakında (${airDateStr})` : '⏳ Henüz Yayınlanmadı') : (isSavedEp ? `▶ ${fmtClock(epStartSec)}'ten Devam Et` : '▶ Bölümü Başlat'))),
+            h('span', { class: 'episode-play' }, unaired ? (airDateStr ? `⏳ Yakında (${airDateStr})` : '⏳ Henüz Yayınlanmadı') : (isSavedEp ? `▶ ${fmtClock(epStartSec)}'ten Devam Et` : (isCompletedEp ? '↺ Tekrar İzle' : '▶ Bölümü Başlat'))),
+            (isSavedEp || isCompletedEp) ? h('div', {
+              class: 'episode-progress-bar',
+              style: { position: 'absolute', left: '0', right: '0', bottom: '0', height: '4px', background: 'rgba(15,23,42,.72)', zIndex: '3' },
+            }, h('div', {
+              style: { width: `${isCompletedEp ? 100 : Math.max(4, epPct)}%`, height: '100%', background: isCompletedEp ? '#10b981' : 'linear-gradient(90deg,#6366f1,#38bdf8)', transition: 'width .2s ease' },
+            })) : null),
           h('div', { class: 'episode-info' },
             h('div', { class: 'episode-title' }, epTitleText),
             h('div', { class: 'episode-desc' }, cleanDesc)));

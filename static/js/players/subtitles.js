@@ -422,11 +422,22 @@ export class SubtitleDubController {
     return `vortex_sub_sync:${idPart}:${media.season || 1}:${media.episode || 1}:${trkPart}`;
   }
 
+  _seriesSyncStorageKey(media = this.media, trackId = this.selectedSubId) {
+    if (!media || media.mediaType !== 'tv') return '';
+    const idPart = media.tmdbId || media.imdbId || (media.seriesTitle || media.title || '').slice(0, 32);
+    if (!idPart) return '';
+    const trkPart = String(trackId || 'default').replace(/[^a-z0-9_-]/gi, '').slice(0, 28) || 'default';
+    return `vortex_sub_sync_series:${idPart}:${trkPart}`;
+  }
+
   _loadMediaSyncPrefs(media, trackId = this.selectedSubId) {
     this.offsetSec = 0;
     this.fpsScale = 1.0;
     try {
-      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(this._syncStorageKey(media, trackId)) : null;
+      if (typeof localStorage === 'undefined') return;
+      const epRaw = localStorage.getItem(this._syncStorageKey(media, trackId));
+      const seriesKey = !epRaw ? this._seriesSyncStorageKey(media, trackId) : '';
+      const raw = epRaw || (seriesKey ? localStorage.getItem(seriesKey) : null);
       if (raw) {
         const parsed = JSON.parse(raw);
         if (Number.isFinite(Number(parsed.offsetSec))) {
@@ -448,10 +459,13 @@ export class SubtitleDubController {
   _saveMediaSyncPrefs(trackId = this.selectedSubId) {
     try {
       if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(this._syncStorageKey(this.media, trackId), JSON.stringify({
+        const payload = JSON.stringify({
           offsetSec: this.offsetSec,
           fpsScale: this.fpsScale,
-        }));
+        });
+        localStorage.setItem(this._syncStorageKey(this.media, trackId), payload);
+        const seriesKey = this._seriesSyncStorageKey(this.media, trackId);
+        if (seriesKey) localStorage.setItem(seriesKey, payload);
       }
     } catch (e) { /* ignore */ }
   }

@@ -1,6 +1,6 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
-import { toast } from './ui.js?v=20261202_v319';
-import { state, isLeader } from './store.js?v=20261202_v319';
+import { toast } from './ui.js?v=20261202_v322';
+import { state, isLeader } from './store.js?v=20261202_v322';
 import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261202_v299';
 import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261202_v299';
 
@@ -1186,7 +1186,7 @@ export class Voice {
             if (!this.destroyed && this.peers.get(id) === st && pc.iceConnectionState === 'disconnected') {
               recoverPeer();
             }
-          }, 5000);
+          }, 3000);
         }
       } else if (pc.iceConnectionState === 'failed') {
         recoverPeer();

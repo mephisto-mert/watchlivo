@@ -349,6 +349,10 @@ function makeRoomSkeleton(roomId, opts = {}) {
     voipMode,
     isMature: Boolean(opts.isMature),
     locked: isCur ? false : Boolean(opts.locked),
+    blockLinks: isCur ? false : Boolean(opts.blockLinks),
+    lobbyMode: isCur ? false : Boolean(opts.lobbyMode),
+    pendingKnocks: [],
+    approvedCids: [],
     hideWatching,
     hideLocation,
     hideFriends,
@@ -528,6 +532,8 @@ async function serializeEdgeRoom(rm, viewerCid = "", env = null) {
     voipMode: rm.voipMode || "all",
     creatorUid: rm.creatorUid || "",
     locked: Boolean(!isCur && rm.locked),
+    blockLinks: Boolean(!isCur && rm.blockLinks),
+    lobbyMode: Boolean(!isCur && rm.lobbyMode),
     hideWatching: Boolean(!isCur && rm.hideWatching),
     hideLocation: Boolean(!isCur && rm.hideLocation),
     hideFriends: Boolean(!isCur && rm.hideFriends),
@@ -557,6 +563,11 @@ async function serializeEdgeRoom(rm, viewerCid = "", env = null) {
     voipMode: rm.voipMode || "all",
     isMature: Boolean(rm.isMature),
     locked: Boolean(!isCur && rm.locked),
+    blockLinks: Boolean(!isCur && rm.blockLinks),
+    lobbyMode: Boolean(!isCur && rm.lobbyMode),
+    pendingKnocks: (!isCur && (isViewerHost || isViewerCreator || (rm.co_hosts || []).includes(viewerCid)))
+      ? (Array.isArray(rm.pendingKnocks) ? rm.pendingKnocks.slice(-20) : [])
+      : [],
     hideWatching: Boolean(!isCur && rm.hideWatching),
     hideLocation: Boolean(!isCur && rm.hideLocation),
     hideFriends: Boolean(!isCur && rm.hideFriends),
@@ -622,6 +633,28 @@ function serializePublicSummary(roomOut) {
 
 function isHostOrCreator(rm, cid) {
   return Boolean(cid && (cid === rm.host_id || cid === rm.creatorCid));
+}
+
+function checkLobbyModeGate(rm, cid, uname, isExistingOrCreator) {
+  if (!rm || rm.curated || !rm.lobbyMode || isExistingOrCreator) {
+    return { blocked: false, added: false };
+  }
+  const approved = Array.isArray(rm.approvedCids) ? rm.approvedCids : [];
+  if (approved.includes(cid)) {
+    return { blocked: false, added: false };
+  }
+  const knocks = Array.isArray(rm.pendingKnocks) ? rm.pendingKnocks : [];
+  const cleanName = String(uname || "Misafir").trim().slice(0, 40) || "Misafir";
+  const existingIdx = knocks.findIndex((k) => k && k.cid === cid);
+  let added = false;
+  if (existingIdx >= 0) {
+    knocks[existingIdx] = { cid, username: cleanName, ts: nowSec() };
+  } else {
+    knocks.push({ cid, username: cleanName, ts: nowSec() });
+    added = true;
+  }
+  rm.pendingKnocks = knocks.slice(-20);
+  return { blocked: true, added, username: cleanName };
 }
 
 function isPrivilegedInRoom(rm, cid) {
@@ -1567,6 +1600,37 @@ function applyRoomAction(rm, cid, body, opts = {}) {
     const cleanGif = sanitizeChatGif(body.gif);
     const cleanSnap = sanitizeChatSnapshot(body.snapshot);
     const cleanAudio = sanitizeChatAudioNote(body.audioNote);
+    const senderPriv = isPrivilegedInRoom(rm, cid);
+    // v322: Host-toggleable link filter + public-room chat flood guard (max 6 msgs / 4s)
+    if (cleanText && rm.blockLinks && !senderPriv && /(?:https?:\/\/|www\.)\S+/i.test(cleanText)) {
+      return {
+        dirty: false,
+        pushedEvents: [],
+        privateSignals: [],
+        kickedTargets: [],
+        roomClosed: false,
+        forbiddenError: "Bu odada bağlantı paylaşımı kapalı.",
+        rateLimitedError: "",
+        rateLimitedClientMsgId: "",
+        batchErrors: [],
+      };
+    }
+    if (rm.privacy === "public" && !senderPriv && (cleanText || cleanGif || cleanSnap || cleanAudio)) {
+      const recentMine = (rm.chat || []).filter((x) => x && x.cid === cid && (t - Number(x.ts || 0)) <= 4.0);
+      if (recentMine.length >= 6) {
+        return {
+          dirty: false,
+          pushedEvents: [],
+          privateSignals: [],
+          kickedTargets: [],
+          roomClosed: false,
+          forbiddenError: "",
+          rateLimitedError: "Çok hızlı mesaj gönderiyorsun, birkaç saniye bekle.",
+          rateLimitedClientMsgId: String(body?.clientMsgId || ""),
+          batchErrors: [],
+        };
+      }
+    }
     if (cleanText || cleanGif || cleanSnap || cleanAudio) {
       const msgId = String(body.clientMsgId || body.id || `m_${Date.now()}_${makeHexNonce(3)}`).slice(0, 64);
       if (!(rm.chat || []).some((x) => x && x.id === msgId)) {
@@ -1802,6 +1866,15 @@ function applyRoomAction(rm, cid, body, opts = {}) {
         rm.locked = Boolean(body.locked);
         changed = true;
       }
+      if (body.blockLinks !== undefined) {
+        rm.blockLinks = Boolean(body.blockLinks);
+        changed = true;
+      }
+      if (body.lobbyMode !== undefined) {
+        rm.lobbyMode = Boolean(body.lobbyMode);
+        if (!rm.lobbyMode) rm.pendingKnocks = [];
+        changed = true;
+      }
       if (Array.isArray(body.invitedUids)) {
         rm.invitedUids = Array.from(new Set(body.invitedUids.map((x) => String(x || "").trim().slice(0, 64)).filter(Boolean))).slice(0, 100);
         changed = true;
@@ -1818,8 +1891,14 @@ function applyRoomAction(rm, cid, body, opts = {}) {
         changed = true;
       }
       if (changed) {
-        pushEv({ type: "host_action", subAction: "set_privacy", privacy: rm.privacy, playMode: rm.playMode, voipMode: rm.voipMode, locked: Boolean(rm.locked), name: rm.name }, { attachRoom: true });
+        pushEv({ type: "host_action", subAction: "set_privacy", privacy: rm.privacy, playMode: rm.playMode, voipMode: rm.voipMode, locked: Boolean(rm.locked), blockLinks: Boolean(rm.blockLinks), lobbyMode: Boolean(rm.lobbyMode), name: rm.name }, { attachRoom: true });
       }
+    } else if ((subAct === "approve_knock" || subAct === "reject_knock") && targetCid && !rm.curated) {
+      rm.pendingKnocks = (Array.isArray(rm.pendingKnocks) ? rm.pendingKnocks : []).filter((k) => k && k.cid !== targetCid);
+      if (subAct === "approve_knock") {
+        rm.approvedCids = Array.from(new Set([...(Array.isArray(rm.approvedCids) ? rm.approvedCids : []), targetCid])).slice(-100);
+      }
+      pushEv({ type: "host_action", subAction: subAct, targetCid }, { attachRoom: true });
     } else if ((subAct === "toggle_lock" || subAct === "set_locked") && !rm.curated) {
       rm.locked = subAct === "toggle_lock" ? !Boolean(rm.locked) : Boolean(body.locked ?? true);
       pushEv({ type: "host_action", subAction: subAct, locked: rm.locked }, { attachRoom: true });
@@ -2053,6 +2132,8 @@ async function serializeRoomInfo(rm, tokenVerified = false, env = null) {
     stage_speakers: shouldMask ? [] : (Array.isArray(rm.stage_speakers) ? [...rm.stage_speakers] : []),
     isMature: Boolean(rm.isMature),
     locked: Boolean(!isCur && rm.locked),
+    blockLinks: Boolean(!isCur && rm.blockLinks),
+    lobbyMode: Boolean(!isCur && rm.lobbyMode),
     hideWatching: Boolean(!isCur && rm.hideWatching),
     hideLocation: Boolean(!isCur && rm.hideLocation),
     hideFriends: Boolean(!isCur && rm.hideFriends),
@@ -2424,6 +2505,14 @@ export class WatchlivoRoomDO {
       if (rm.locked && !rm.curated && !isExistingOrCreator) {
         return Response.json({ ok: false, error: "room_locked", message: "Oda kilitli." }, { status: 403 });
       }
+      const wsKnock = checkLobbyModeGate(rm, cid, u.searchParams.get("username") || u.searchParams.get("name"), isExistingOrCreator);
+      if (wsKnock.blocked) {
+        await this._save();
+        if (wsKnock.added) {
+          await this._broadcastRoomEvent(rm, { ev: { type: "knock_request", cid, username: wsKnock.username }, attachRoom: true }, null);
+        }
+        return Response.json({ ok: false, error: "lobby_pending", pendingApproval: true, clientId: cid, message: "Oda sahibinin giriş onayı bekleniyor..." }, { status: 403 });
+      }
       if (!tokVerified && isCidOccupiedOrReferenced(rm, cid)) {
         do {
           cid = `h_${makeHexNonce(4)}`;
@@ -2661,6 +2750,14 @@ export class WatchlivoRoomDO {
     );
     if (rm.locked && !rm.curated && !isExistingOrCreator) {
       return Response.json({ ok: false, error: "room_locked", message: "Oda kilitli." }, { status: 403 });
+    }
+    const doKnock = checkLobbyModeGate(rm, cid, body.username || body.name, isExistingOrCreator);
+    if (doKnock.blocked) {
+      await this._save();
+      if (doKnock.added) {
+        await this._broadcastRoomEvent(rm, { ev: { type: "knock_request", cid, username: doKnock.username }, attachRoom: true }, null);
+      }
+      return Response.json({ ok: false, error: "lobby_pending", pendingApproval: true, clientId: cid, message: "Oda sahibinin giriş onayı bekleniyor..." }, { status: 403 });
     }
     if (!tokenVerified && isCidOccupiedOrReferenced(rm, cid)) {
       do {
@@ -3165,6 +3262,11 @@ export async function handleEdgeRoomSync(roomId, request, env, jsonResp, curated
   if (rm.locked && !rm.curated && !isExistingOrCreator) {
     return jsonResp({ ok: false, error: "room_locked", message: "Oda kilitli." }, 403);
   }
+  const fbKnock = checkLobbyModeGate(rm, cid, body.username || body.name, isExistingOrCreator);
+  if (fbKnock.blocked) {
+    memSetRoom(roomId, rm);
+    return jsonResp({ ok: false, error: "lobby_pending", pendingApproval: true, clientId: cid, message: "Oda sahibinin giriş onayı bekleniyor..." }, 403);
+  }
   if (!tokenVerified && isCidOccupiedOrReferenced(rm, cid)) {
     do {
       cid = `h_${makeHexNonce(4)}`;
@@ -3373,6 +3475,8 @@ export async function handleEdgeRoomWs(roomId, request, url, env, curatedMap = n
     return new Response("WS fallback to HTTP poll", { status: 503 });
   }
 }
+
+export { makeRoomSkeleton, applyRoomAction, checkLobbyModeGate };
 
 export async function handleEdgeRoomVoiceRelay(roomId, request, env, jsonResp, curatedMap = null, relayHdrs = {}) {
   if (!canUseRoomDo(env)) return null;

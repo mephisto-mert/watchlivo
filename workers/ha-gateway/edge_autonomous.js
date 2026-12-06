@@ -12,6 +12,7 @@ import {
   detectSubtitleTextLang,
   isCorruptOrForeignSubtitleText,
   decodeSubtitleBytes,
+  reportBrokenStreamSource,
 } from "./edge_streams.js";
 import {
   DEFAULT_CURATED_LIVE_ROOMS,
@@ -619,7 +620,7 @@ async function getBootstrap(env) {
     } catch {}
   }
   _curatedMap = new Map(DEFAULT_CURATED_LIVE_ROOMS.map((rm) => [rm.id, rm]));
-  return { version: "20261202_v319", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
+  return { version: "20261202_v322", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
 }
 
 function makeNonce() {
@@ -3191,7 +3192,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
 
   // 4. Health & Diagnostics
   if (safePath === "/health" || safePath === "/api/health" || safePath === "/api/rave/server-health") {
-    const resp = edgeJson({ ok: true, version: "20261202_v319", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
+    const resp = edgeJson({ ok: true, version: "20261202_v322", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
     return request.method === "HEAD" ? new Response(null, { status: 200, headers: resp.headers }) : resp;
   }
 
@@ -3268,8 +3269,46 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     }
     return edgeJson(res);
   }
+  if (safePath === "/api/rave/report-broken-source" && request.method === "POST") {
+    let body = {};
+    try { body = await request.json(); } catch {}
+    const mt = body?.mediaType === "tv" ? "tv" : "movie";
+    const tid = String(body?.tmdbId || body?.id || "").trim();
+    const s = Number(body?.season || 1) || 1;
+    const e = Number(body?.episode || 1) || 1;
+    const src = String(body?.source || "").trim().toLowerCase();
+    const recorded = reportBrokenStreamSource({ tmdbId: tid, mtype: mt, season: s, episode: e, source: src });
+    if (recorded && tid && typeof caches !== "undefined" && caches?.default) {
+      const origin = (url.hostname === "watchlivo.online" || url.hostname === "www.watchlivo.online") ? "https://watchlivo.online" : `${url.protocol}//${url.host}`;
+      for (const audV of ["", "tr", "orig"]) {
+        const k = new Request(`${origin}/__wl_edge_cache__/v320/res?mt=${mt}&id=${encodeURIComponent(tid)}&s=${s}&e=${e}&a=${audV}`, { method: "GET" });
+        caches.default.delete(k).catch(() => {});
+      }
+    }
+    return edgeJson({ ok: true, recorded, source: src });
+  }
   if (safePath === "/api/rave/supersearch") {
-    const rawQ = (url.searchParams.get("q") || url.searchParams.get("query") || "").trim();
+    const rawQOrig = (url.searchParams.get("q") || url.searchParams.get("query") || "").trim();
+    const TYPO_MAP = [
+      [/\badenture\b/gi, "adventure"],
+      [/\bpoyrz\b/gi, "poyraz"],
+      [/\bkaryel\b/gi, "karayel"],
+      [/\bbrkng\b/gi, "breaking"],
+      [/\bstrangr\b/gi, "stranger"],
+      [/\bgumbal\b/gi, "gumball"],
+      [/\bpeky\b/gi, "peaky"],
+      [/\bkurtlar\s+vadsi\b/gi, "kurtlar vadisi"],
+      [/\brick\s+morti\b/gi, "rick and morty"],
+      [/\bsurekl\s+dizi\b/gi, "sürekli dizi"],
+      [/\besrarengz\b/gi, "esrarengiz"],
+      [/\bavngers\b/gi, "avengers"],
+      [/\binterstelar\b/gi, "interstellar"],
+      [/\bincepton\b/gi, "inception"],
+      [/\bpunishr\b/gi, "punisher"],
+    ];
+    let rawQ = rawQOrig;
+    for (const [reT, repT] of TYPO_MAP) rawQ = rawQ.replace(reT, repT);
+    const effSearchUrl = rawQ !== rawQOrig ? (() => { const u2 = new URL(url.toString()); u2.searchParams.set("q", rawQ); return u2; })() : url;
     const normQ = normalizeSearchText(rawQ);
     if (!rawQ || !normQ) {
       return edgeJson({ query: rawQ, tmdb: [], justwatch: [], youtube: [], items: [] });
@@ -3281,7 +3320,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
         ])
       : Promise.resolve([]);
     const [res, ytItems] = await Promise.all([
-      handleEdgeCatalogSearch(boot, url, env),
+      handleEdgeCatalogSearch(boot, effSearchUrl, env),
       ytPromise,
     ]);
     const filtered = blockedSet.size ? (res.items || []).filter((it) => !isItemBlocked(it, blockedSet)) : (res.items || []);

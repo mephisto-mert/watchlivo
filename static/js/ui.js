@@ -1,5 +1,5 @@
 // VORTEX UI core: element helper, icons, popups (Rave PopUp parity), toasts, and Dark Theme/Schema studio.
-import { state, setUiPref, transitionTheme, THEME_SCHEMAS } from './store.js?v=20261202_v319';
+import { state, setUiPref, transitionTheme, THEME_SCHEMAS } from './store.js?v=20261202_v322';
 
 const SVG = (d, extra = '') => `<svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" ${extra}>${d}</svg>`;
 
@@ -488,7 +488,12 @@ export function proxyPosterUrl(rawUrl, meta = null) {
     return raw && !BAD_TMDB_POSTER_RE.test(rawInput) ? raw : buildLookup();
   }
   if (/^(?:data:|blob:|\/api\/|\/static\/)/i.test(raw)) return raw;
-  const norm = raw.startsWith('//') ? `https:${raw}` : raw;
+  let norm = raw.startsWith('//') ? `https:${raw}` : raw;
+  // v320: Downsize oversized TMDB card posters (original / w500 -> w342, or w780 for hiRes hero backdrops) to cut home transfer by ~60%.
+  if (/^https?:\/\/image\.tmdb\.org\/t\/p\/(?:original|w500)\//i.test(norm)) {
+    const targetSize = meta?.hiRes ? 'w780' : 'w342';
+    norm = norm.replace(/\/t\/p\/(?:original|w500)\//i, `/t/p/${targetSize}/`);
+  }
   if (/^https?:\/\/(?:[^/]+\.)?(?:tmdb\.org|fullhdfilmizlesene\.[^/]+|hdfilmcehennemi\.[^/]+|diziyou\.[^/]+|dizipal[^/]*|filmmodu[^/]*|jetfilmizle[^/]*|yabancidizi[^/]*|sezonlukdizi[^/]*|dizilla[^/]*|dizigom[^/]*|cdnimg[^/]*|rapidvid[^/]*|rapidrame[^/]*|hdfilmizle[^/]*|webteizle[^/]*|sinemalar\.[^/]+|beyazperde\.[^/]+)\//i.test(norm)) {
     const p = new URLSearchParams({ url: norm });
     if (tid) p.set('tid', tid);

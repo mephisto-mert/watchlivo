@@ -12,6 +12,28 @@ import {
 const UA_CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36";
 const DEFAULT_TMDB_KEY = "4f042878f22ef63cb94f25e60cb4ec6e";
 const _TMDB_TR_META_CACHE = new Map();
+const _BROKEN_SOURCE_UNTIL = new Map();
+
+export function reportBrokenStreamSource({ tmdbId = "", mtype = "movie", season = 1, episode = 1, source = "" } = {}) {
+  const tid = String(tmdbId || "").trim();
+  const src = String(source || "").trim().toLowerCase();
+  if (!tid || !src) return false;
+  const key = `${mtype === "tv" ? "tv" : "movie"}:${tid}:${Number(season || 1)}:${Number(episode || 1)}:${src}`;
+  if (_BROKEN_SOURCE_UNTIL.size > 500) _BROKEN_SOURCE_UNTIL.clear();
+  _BROKEN_SOURCE_UNTIL.set(key, Date.now() + 6 * 3600_000);
+  return true;
+}
+
+export function isBrokenStreamSource({ tmdbId = "", mtype = "movie", season = 1, episode = 1, source = "" } = {}) {
+  const tid = String(tmdbId || "").trim();
+  const src = String(source || "").trim().toLowerCase();
+  if (!tid || !src) return false;
+  const key = `${mtype === "tv" ? "tv" : "movie"}:${tid}:${Number(season || 1)}:${Number(episode || 1)}:${src}`;
+  const until = Number(_BROKEN_SOURCE_UNTIL.get(key) || 0);
+  if (until > Date.now()) return true;
+  if (until) _BROKEN_SOURCE_UNTIL.delete(key);
+  return false;
+}
 
 function fnv1aBucket(key, buckets = 64) {
   let h = 0x811c9dc5;
@@ -1076,8 +1098,9 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       const isVmpxCand = (u) => /(?:vmpx\.|vidmoly\.|vmbox\.|vmnow\.|vmget\.)/i.test(String(u || ""));
       const isCfVmpxCand = (u) => /vmpx\./i.test(String(u || "")) && /(?:[?&])asn=(?:132892|13335)\b/i.test(String(u || ""));
       const hasNonVmpx = rawCandList.some((c) => c?.url && isPublicHttpUrl(c.url) && !isVmpxCand(c.url));
+      const isBrokenCand = (c) => isBrokenStreamSource({ tmdbId: tmdbId || id, mtype, season: s, episode: e, source: c?.source || "" });
       const candList = (hasNonVmpx ? rawCandList.filter((c) => !isCfVmpxCand(c?.url)) : [...rawCandList])
-        .sort((a, b) => (isVmpxCand(a?.url) ? 1 : 0) - (isVmpxCand(b?.url) ? 1 : 0));
+        .sort((a, b) => (isBrokenCand(a) ? 10 : 0) - (isBrokenCand(b) ? 10 : 0) || (isVmpxCand(a?.url) ? 1 : 0) - (isVmpxCand(b?.url) ? 1 : 0));
       const trUrls = [];
       const trServers = [];
       for (const cItem of candList) {
@@ -1158,7 +1181,9 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
               return 0;
             };
             const sections = ytJson?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
+            const officialChRe = /(?:kanal\s*d|atv|show\s*tv|star\s*tv|trt\s*1|now|fox\s*tv|ay\s*yapim|limon\s*film|medyapim|surec\s*film|ogm|pana\s*film|tims|gold\s*film|d\s*productions|poyraz\s*karayel|ezel|kurtlar\s*vadisi|behzat|leyla\s*ile\s*mecnun|kuzey\s*guney|ask-i\s*memnu)/i;
             let bestYt = null;
+            let bestScore = -1;
             for (const sec of sections) {
               for (const item of (sec?.itemSectionRenderer?.contents || [])) {
                 const vr = item?.videoRenderer;
@@ -1172,10 +1197,15 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
                 if (badRe.test(nTitle)) continue;
                 if (!epRe.test(nTitle)) continue;
                 if (wantWords.length && !wantWords.every((w) => nTitle.includes(w))) continue;
-                bestYt = { vid, title: titleTxt, durTxt };
-                break;
+                const chTxt = normTr((vr?.ownerText?.runs || []).map((x) => x.text || "").join("") || "");
+                let sc = 10 + (officialChRe.test(chTxt) ? 10 : 0) + (/\bfull\b|\btam\b|\bhd\b/i.test(nTitle) ? 3 : 0);
+                if (sc > bestScore) {
+                  bestScore = sc;
+                  bestYt = { vid, title: titleTxt, durTxt };
+                  if (sc >= 20) break;
+                }
               }
-              if (bestYt) break;
+              if (bestScore >= 20) break;
             }
             if (bestYt) {
               trServers.push({
@@ -1652,16 +1682,26 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
     const targetSegCount = Math.max(12, Math.min(360, Math.round(durSec / 8)));
     const rawSegBytes = Math.floor((alignedTotal / targetSegCount) / 188) * 188;
     const segBytes = Math.max(188 * 2200, Math.min(188 * 14000, rawSegBytes));
+    // v320: Fast ~3.5s opening chunk so playback starts in <1s, followed by ~8s chunks with 2-chunk Edge lookahead hints (&nbr=).
+    const firstSegBytes = Math.min(segBytes, Math.max(188 * 1400, Math.floor((segBytes / 2) / 188) * 188));
     const baseProxy = await buildSignedProxyPath(target, "", ".ts", env);
+    const chunks = [];
+    for (let off = 0; off < alignedTotal;) {
+      const step = off === 0 ? firstSegBytes : segBytes;
+      const end = Math.min(alignedTotal - 1, off + step - 1);
+      chunks.push({ off, end, len: end - off + 1 });
+      off = end + 1;
+    }
     const segLines = [];
     let maxSegDur = 1;
-    for (let off = 0; off < alignedTotal; off += segBytes) {
-      const end = Math.min(alignedTotal - 1, off + segBytes - 1);
-      const chunkLen = end - off + 1;
-      const segDur = Math.max(0.25, (chunkLen / alignedTotal) * durSec);
+    for (let i = 0; i < chunks.length; i++) {
+      const c = chunks[i];
+      const segDur = Math.max(0.25, (c.len / alignedTotal) * durSec);
       if (segDur > maxSegDur) maxSegDur = segDur;
-      const tspQ = (off > 0 && tspParam) ? `&tsp=${encodeURIComponent(tspParam)}` : "";
-      segLines.push(`#EXTINF:${segDur.toFixed(3)},`, `${baseProxy}&br=${off}-${end}${tspQ}`);
+      const tspQ = tspParam ? `&tsp=${encodeURIComponent(tspParam)}` : "";
+      const nextPairs = chunks.slice(i + 1, i + 3).map((nc) => `${nc.off}-${nc.end}`).join(",");
+      const nbrQ = nextPairs ? `&nbr=${nextPairs}` : "";
+      segLines.push(`#EXTINF:${segDur.toFixed(3)},`, `${baseProxy}&br=${c.off}-${c.end}${tspQ}${nbrQ}`);
     }
     const lines = [
       "#EXTM3U",
@@ -2291,6 +2331,7 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
   const brEnd = brMatch ? Number(brMatch[2]) : -1;
   const hasSyntheticBr = Boolean(brMatch && brStart >= 0 && brEnd >= brStart && (brEnd - brStart) <= 8_000_000);
   const tspParam = hasSyntheticBr ? (url.searchParams.get("tsp") || "").trim() : "";
+  const nbrParam = hasSyntheticBr ? (url.searchParams.get("nbr") || "").trim() : "";
   const rangeHdr = hasSyntheticBr ? `bytes=${brStart}-${brEnd}` : request?.headers?.get("Range");
   const isUnrangedGet = reqMethod === "GET" && (!request?.headers?.get("Range") || hasSyntheticBr);
   const phParam = (url.searchParams.get("ph") || "").trim();
@@ -2311,6 +2352,68 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
   const cacheOrigin = getOnZoneCacheOrigin(url);
   if (phParam && Number.isInteger(siParam) && siParam >= 0 && isUnrangedGet && isHlsMediaSeg && edgeCache && ctx && !/mntplayer\.com/i.test(target)) {
     triggerEdgeLookaheadPrefetch(phParam, siParam, cacheOrigin, edgeCache, ctx, 3);
+  }
+  // v320: Background 2-chunk Edge Cache lookahead prefetch for synthetic Google Drive MPEG-TS HLS segments!
+  if (hasSyntheticBr && nbrParam && reqMethod === "GET" && edgeCache && ctx?.waitUntil) {
+    const nextRanges = nbrParam.split(",").slice(0, 2).map((p) => p.match(/^(\d+)-(\d+)$/)).filter(Boolean);
+    if (nextRanges.length) {
+      let patPrefixBytes = null;
+      if (tspParam) {
+        try {
+          const norm = tspParam.replace(/-/g, "+").replace(/_/g, "/");
+          const pad = norm + "=".repeat((4 - (norm.length % 4)) % 4);
+          const bin = atob(pad);
+          if (bin.length === 188 || bin.length === 376) {
+            const arr = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+            if (arr[0] === 0x47) patPrefixBytes = arr;
+          }
+        } catch {}
+      }
+      ctx.waitUntil((async () => {
+        for (const m of nextRanges) {
+          const ns = Number(m[1]), ne = Number(m[2]);
+          if (ne < ns || ne - ns > 8_000_000) continue;
+          const nKeyStr = `${target}|br=${ns}-${ne}`;
+          if (_INFLIGHT_PREFETCH.has(nKeyStr) || _INFLIGHT_PREFETCH.size >= 40) continue;
+          const nCacheKey = new Request(`${cacheOrigin}/__wl_edge_cache__/v237/seg?u=${encodeURIComponent(target)}&br=${ns}-${ne}${tspParam ? "&p=1" : ""}`, { method: "GET" });
+          try {
+            if (await edgeCache.match(nCacheKey)) continue;
+          } catch {}
+          const pfP = (async () => {
+            try {
+              const pHdrs = new Headers({ "User-Agent": UA_CHROME, Accept: "*/*", Range: `bytes=${ns}-${ne}` });
+              const { resp: pr } = await fetchPublicWithRedirects(target, pHdrs, 4, 8000, undefined, true, "GET");
+              if (!pr || (pr.status !== 200 && pr.status !== 206)) { pr?.body?.cancel?.(); return; }
+              let pBuf = new Uint8Array(await pr.arrayBuffer());
+              if (ns > 0 && patPrefixBytes && pBuf.length >= 188) {
+                const hasPat = pBuf[0] === 0x47 && (pBuf[1] & 0x1f) === 0 && pBuf[2] === 0;
+                if (!hasPat) {
+                  const comb = new Uint8Array(patPrefixBytes.length + pBuf.length);
+                  comb.set(patPrefixBytes, 0);
+                  comb.set(pBuf, patPrefixBytes.length);
+                  pBuf = comb;
+                }
+              }
+              await edgeCache.put(nCacheKey, new Response(pBuf, {
+                status: 200,
+                headers: {
+                  "Content-Type": "video/mp2t",
+                  "Content-Length": String(pBuf.length),
+                  "Access-Control-Allow-Origin": "*",
+                  "Access-Control-Expose-Headers": "Content-Length, X-Watchlivo-Seg-Cache",
+                  "Cache-Control": "public, max-age=3600, s-maxage=86400, stale-while-revalidate=3600",
+                  "X-Watchlivo-Seg-Cache": "HIT",
+                },
+              }));
+            } catch {}
+          })();
+          _INFLIGHT_PREFETCH.set(nKeyStr, pfP);
+          pfP.finally(() => { if (_INFLIGHT_PREFETCH.get(nKeyStr) === pfP) _INFLIGHT_PREFETCH.delete(nKeyStr); });
+          await pfP;
+        }
+      })());
+    }
   }
   // Key segment cache by upstream target URL on active Cloudflare zone (ignoring per-user sig/exp) so Host + all Guests hit Edge Cache!
   const segCacheKey = (edgeCache && isUnrangedGet && isHlsMediaSeg)
@@ -3313,7 +3416,7 @@ export async function handleEdgeSubtitle(url, env, ctx = null) {
     "Content-Type": "text/vtt; charset=utf-8",
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Expose-Headers": "X-Watchlivo-Sub-Lang, X-Watchlivo-Sub-Translated, X-Watchlivo-Sub-Fallback",
-    "Cache-Control": translationFallback ? "no-store" : "public, max-age=3600",
+    "Cache-Control": translationFallback ? "no-store" : (translatedOk ? "public, max-age=86400, s-maxage=604800" : "public, max-age=3600, s-maxage=86400"),
     "X-Content-Type-Options": "nosniff",
   };
   if (detectedLang) respHdrs["X-Watchlivo-Sub-Lang"] = detectedLang;
@@ -3340,7 +3443,7 @@ function isSafeRasterImageType(ct) {
 export async function handleEdgePoster(url, env) {
   let target = (url.searchParams.get("u") || url.searchParams.get("url") || "").trim();
   if (target && /image\.tmdb\.org\/t\/p\/original\//i.test(target)) {
-    target = target.replace(/\/t\/p\/original\//i, "/t/p/w500/");
+    target = target.replace(/\/t\/p\/original\//i, "/t/p/w342/");
   }
   const tid = (url.searchParams.get("tid") || url.searchParams.get("tmdbId") || "").trim();
   const title = (url.searchParams.get("t") || url.searchParams.get("ot") || "").trim();
@@ -3396,7 +3499,7 @@ export async function handleEdgePoster(url, env) {
       }
     }
     if (posterPath) {
-      const imgResp = await fetch(`https://image.tmdb.org/t/p/w500${posterPath}`, { cf: { cacheTtl: 86400, cacheEverything: true }, signal: AbortSignal.timeout(5000) });
+      const imgResp = await fetch(`https://image.tmdb.org/t/p/w342${posterPath}`, { cf: { cacheTtl: 86400, cacheEverything: true }, signal: AbortSignal.timeout(5000) });
       const ict = imgResp.headers.get("Content-Type") || "";
       if (imgResp.ok && isSafeRasterImageType(ict)) {
         return new Response(imgResp.body, {

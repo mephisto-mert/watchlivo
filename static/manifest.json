@@ -33,5 +33,28 @@
       "type": "image/svg+xml",
       "purpose": "any"
     }
-  ]
+  ],
+  "shortcuts": [
+    {
+      "name": "İzleme Geçmişim",
+      "short_name": "Geçmiş",
+      "url": "/?history=1",
+      "icons": [{ "src": "/static/watchlivo-icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "Keşfet & Odalar",
+      "short_name": "Keşfet",
+      "url": "/",
+      "icons": [{ "src": "/static/watchlivo-icon-192.png", "sizes": "192x192" }]
+    }
+  ],
+  "share_target": {
+    "action": "/",
+    "method": "GET",
+    "params": {
+      "title": "share_title",
+      "text": "share_text",
+      "url": "share_url"
+    }
+  }
 }

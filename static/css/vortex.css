@@ -5725,6 +5725,37 @@ html.is-native-apk .wl-btn-apk-dl,
   padding-left: 8px !important;
   padding-right: 8px !important;
 }
+/* v321: Pure OLED #000000 Theme + Content-Visibility Perf + Smart TV / WCAG Focus Rings */
+html.wl-oled-mode,
+html.wl-oled-mode body,
+html.wl-oled-mode .home-shell,
+html.wl-oled-mode .selection-root,
+html.wl-oled-mode .mesh-shell {
+  background: #000000 !important;
+  --bg: #000000 !important;
+  --surface: #070709 !important;
+  --card-surface: #09090c !important;
+}
+html.wl-oled-mode .wl-continue-card,
+html.wl-oled-mode .wl-trend-card,
+html.wl-oled-mode .provider-tile,
+html.wl-oled-mode .room-card {
+  background: #08080b !important;
+  border-color: rgba(255, 255, 255, 0.09) !important;
+}
+.wl-trend-card,
+.catalog-card,
+.room-card {
+  content-visibility: auto;
+  contain-intrinsic-size: 200px 290px;
+}
+button:focus-visible,
+[role="button"]:focus-visible,
+a:focus-visible,
+input:focus-visible {
+  outline: 2px solid var(--accent, #27dcc8) !important;
+  outline-offset: 2px !important;
+}
 .wl-continue-card {
   flex: 0 0 218px;
   display: flex;

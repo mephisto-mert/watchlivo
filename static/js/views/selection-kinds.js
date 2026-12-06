@@ -1,16 +1,16 @@
 // Provider selection views by kind (Rave YouTubeSelection / WebSelection / Catalog / upload).
-import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v319';
+import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v322';
 import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261202_v255';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v319';
-import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261202_v319';
-import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261202_v319';
-import { profileSetup } from '../profile.js?v=20261202_v319';
+import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v322';
+import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261202_v322';
+import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261202_v322';
+import { profileSetup } from '../profile.js?v=20261202_v322';
 import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v299';
 import {
   getFavorites, isFavoriteMedia, toggleFavoriteMedia, getMusicHistory, saveMusicHistory, clearMusicHistory,
   getWatchHistory, clearWatchHistory, saveWatchProgress, findSavedProgress,
   getYtPrefs, recordYtSearchQuery, fetchPersonalizedYtFeed, subscribe, state,
-} from '../store.js?v=20261202_v319';
+} from '../store.js?v=20261202_v322';
 
 const _resolveMemCache = new Map();
 const _resolveInflight = new Map();
@@ -742,6 +742,39 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
   const mainWrap = h('div', { class: 'catalog-main' });
   const detailWrap = h('div', { class: 'catalog-detail hidden' });
   const catBar = h('div', { class: 'cat-tabs-bar', id: 'catalog-cat-bar' });
+  let filterMinYear = 0;
+  let filterMinRating = 0;
+  const advFilterBar = h('div', { class: 'wl-cat-adv-filters', id: 'wl-cat-adv-filters', style: { display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', margin: '4px 0 8px' } });
+  const renderAdvFilters = () => {
+    const yearOpts = [[0, '📅 Tüm Yıllar'], [2024, '2024+'], [2020, '2020+'], [2010, '2010+']];
+    const rateOpts = [[0, '⭐ Tüm Puanlar'], [7, 'IMDb 7+'], [8, 'IMDb 8+']];
+    advFilterBar.replaceChildren(
+      ...yearOpts.map(([y, lbl]) => h('button', {
+        type: 'button',
+        class: `btn sm ${filterMinYear === y ? 'primary' : 'ghost'}`,
+        style: { fontSize: '.72rem', padding: '3px 9px' },
+        onclick: () => { filterMinYear = y; renderAdvFilters(); renderCategoryView(); },
+      }, lbl)),
+      h('span', { style: { opacity: '0.28' } }, '|'),
+      ...rateOpts.map(([r, lbl]) => h('button', {
+        type: 'button',
+        class: `btn sm ${filterMinRating === r ? 'primary' : 'ghost'}`,
+        style: { fontSize: '.72rem', padding: '3px 9px' },
+        onclick: () => { filterMinRating = r; renderAdvFilters(); renderCategoryView(); },
+      }, lbl))
+    );
+  };
+  const passesAdvFilter = (it) => {
+    if (filterMinYear > 0) {
+      const y = Number(String(it?.year || '').slice(0, 4)) || 0;
+      if (y < filterMinYear) return false;
+    }
+    if (filterMinRating > 0) {
+      const r = parseFloat(String(it?.rating || it?.vote_average || '0')) || 0;
+      if (r < filterMinRating) return false;
+    }
+    return true;
+  };
   const contentArea = h('div', { class: 'catalog-sections-wrap' });
   let seq = 0;
   let catSeq = 0;
@@ -1137,8 +1170,8 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
       return wrap;
     };
 
-    if (activeCat !== 'all' || currentQuery) {
-      const filtered = currentItems.filter((it) => itemMatchesCat(it, activeCat));
+    if (activeCat !== 'all' || currentQuery || filterMinYear > 0 || filterMinRating > 0) {
+      const filtered = currentItems.filter((it) => (activeCat === 'all' || itemMatchesCat(it, activeCat)) && passesAdvFilter(it));
       const catMeta = CATALOG_CATEGORIES.find((c) => c.id === activeCat) || CATALOG_CATEGORIES[0];
       if (!filtered.length) {
         contentArea.replaceChildren(h('div', { class: 'lobby-empty' }, catalogLoaded ? 'Bu kategoride eşleşen içerik bulunamadı.' : 'Bu kategoride içerik yükleniyor...'));
@@ -1367,7 +1400,9 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
       }, isAdminUser ? 'Vizyon & Yeni Ekle' : 'Vizyon & Yeni Bölümler'),
       clearBtn),
     catBar,
+    advFilterBar,
     contentArea);
+  renderAdvFilters();
   body.append(authHolder, mainWrap, detailWrap);
   refreshAuth();
 }

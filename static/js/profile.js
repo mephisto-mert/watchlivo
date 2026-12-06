@@ -1,12 +1,12 @@
 // Watchlivo Auth, Account & Profile System (Supabase Auth + Watchlivo Cloud — Zero Guest Mode).
-import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261202_v319';
+import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261202_v322';
 import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261202_v255';
 import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261202_v299';
 import {
   state, set, setUiPref, getFriends, isFriend, getWatchHistory,
   syncCloudUserMedia, resetCloudSyncState, pushYtPrefsAction, invalidateYtFeedCache,
   syncSocialState, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
-} from './store.js?v=20261202_v319';
+} from './store.js?v=20261202_v322';
 
 const KEY = 'vortex_profile_v2';
 const VAULT_KEY = 'watchlivo_accounts_vault';
@@ -1464,6 +1464,75 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
           liveWatchingBox,
           liveFriendsBox),
 
+        // v322: Personal Watch Stats Summary Card
+        (() => {
+          const hist = getWatchHistory();
+          const totalItems = hist.length;
+          const completedItems = hist.filter((x) => x && (x.completed || Number(x.percent || 0) >= 95)).length;
+          const tvItems = hist.filter((x) => x && (x.mediaType === 'tv' || /s\d+:b\d+|sezon/i.test(String(x.title || '')))).length;
+          const movieItems = Math.max(0, totalItems - tvItems);
+          const mins = Math.max(Number(current?.watchMinutes ?? state.self?.watchMinutes ?? 0), hist.reduce((acc, x) => acc + Math.round(Number(x?.currentTime || 0) / 60), 0));
+          const hrsStr = mins >= 60 ? `${(mins / 60).toFixed(1)} sa` : `${mins} dk`;
+          const seriesFreq = new Map();
+          for (const x of hist) {
+            const st = String(x?.seriesTitle || x?.title || '').split(' — ')[0].trim();
+            if (st) seriesFreq.set(st, (seriesFreq.get(st) || 0) + 1);
+          }
+          let topSeries = '';
+          let topCnt = 0;
+          for (const [k, v] of seriesFreq.entries()) {
+            if (v > topCnt) { topCnt = v; topSeries = k; }
+          }
+          return h('div', { id: 'wl-profile-watch-stats', style: { background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.24)', borderRadius: '14px', padding: '10px 12px', marginBottom: '10px' } },
+            h('div', { style: { fontSize: '.78rem', fontWeight: '800', color: '#e0e7ff', marginBottom: '7px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
+              h('span', {}, '📊 İzleme İstatistiklerim'),
+              topSeries ? h('span', { style: { fontSize: '.7rem', color: '#94a3b8', fontWeight: '600' } }, `Favori: ${topSeries.slice(0, 22)}`) : null),
+            h('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '6px', textAlign: 'center' } },
+              ...[
+                [hrsStr, 'Toplam Süre'],
+                [String(totalItems), 'İzlenen'],
+                [String(completedItems), 'Biten'],
+                [`${movieItems}/${tvItems}`, 'Film/Dizi'],
+              ].map(([val, lbl]) => h('div', { style: { background: 'rgba(15,23,42,.55)', borderRadius: '10px', padding: '6px 4px' } },
+                h('div', { style: { fontSize: '.92rem', fontWeight: '800', color: '#f8fafc' } }, val),
+                h('div', { style: { fontSize: '.66rem', color: '#94a3b8' } }, lbl)))));
+        })(),
+
+        // v322: Preferred Default Audio & Subtitle Profile
+        (() => {
+          let curPref = 'tr_dub';
+          try { curPref = localStorage.getItem('vortex_media_lang_profile') || 'tr_dub'; } catch (_) {}
+          const prefBtns = [];
+          const applyLangProfile = (pid) => {
+            try {
+              localStorage.setItem('vortex_media_lang_profile', pid);
+              if (pid === 'tr_dub') {
+                localStorage.setItem('vortex_audio_lang', 'tr');
+                localStorage.setItem('vortex_sub_pref', 'off');
+              } else if (pid === 'tr_sub') {
+                localStorage.setItem('vortex_audio_lang', 'orig');
+                localStorage.setItem('vortex_sub_pref', 'tr');
+              } else {
+                localStorage.setItem('vortex_audio_lang', 'orig');
+                localStorage.setItem('vortex_sub_pref', 'en');
+              }
+            } catch (_) {}
+            prefBtns.forEach((b) => b.classList.toggle('on', b.dataset.lp === pid));
+            toast(pid === 'tr_dub' ? '🇹🇷 Varsayılan: Türkçe Dublaj' : (pid === 'tr_sub' ? '💬 Varsayılan: Türkçe Altyazı' : '🎬 Varsayılan: Orijinal Ses'));
+          };
+          return h('div', { style: { marginBottom: '8px' } },
+            h('label', { class: 'wl-field-label' }, '🎧 Varsayılan Dil & Altyazı Profili'),
+            h('div', { class: 'seg', id: 'wl-lang-profile-seg' }, [
+              ['tr_dub', '🇹🇷 TR Dublaj', 'Önce dublaj aç'],
+              ['tr_sub', '💬 TR Altyazı', 'Orijinal + TR alt'],
+              ['orig', '🎬 Orijinal', 'Orijinal + EN'],
+            ].map(([pid, lbl, dsc]) => {
+              const b = h('button', { type: 'button', class: curPref === pid ? 'on' : '', 'data-lp': pid, onclick: () => applyLangProfile(pid) }, lbl, h('small', {}, dsc));
+              prefBtns.push(b);
+              return b;
+            })));
+        })(),
+
         // Photo Upload & GIF Picker
         h('label', { class: 'wl-field-label' }, '📷 Profil Fotoğrafı Seç / Yükle'),
         h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '6px' } },
@@ -1618,6 +1687,82 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
               },
             }),
             h('span', {}, '📱 Kilit Ekranı & Arka Plan Oynatma')),
+          h('label', { class: 'wl-chk-row', style: { display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontSize: '.8rem', color: '#f8fafc', minHeight: '36px' } },
+            h('input', {
+              type: 'checkbox',
+              id: 'wl-oled-mode-chk',
+              checked: localStorage.getItem('vortex_oled_mode') === 'on' ? 'checked' : null,
+              onchange: (e) => {
+                const on = e.target.checked;
+                try { localStorage.setItem('vortex_oled_mode', on ? 'on' : 'off'); } catch (_) {}
+                document.documentElement.classList.toggle('wl-oled-mode', on);
+                toast(on ? '🖤 Saf Siyah (OLED) Tema açıldı' : '🎨 Standart koyu temaya dönüldü');
+              },
+            }),
+            h('span', {}, '🖤 Saf Siyah (OLED) Pil Tasarrufu Teması')),
+          h('label', { class: 'wl-chk-row', style: { display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontSize: '.8rem', color: '#f8fafc', minHeight: '36px' } },
+            h('input', {
+              type: 'checkbox',
+              id: 'wl-dnd-mode-chk',
+              checked: localStorage.getItem('vortex_dnd_mode') === 'on' ? 'checked' : null,
+              onchange: (e) => {
+                const on = e.target.checked;
+                try { localStorage.setItem('vortex_dnd_mode', on ? 'on' : 'off'); } catch (_) {}
+                toast(on ? '🔕 Rahatsız Etme (DND) açıldı' : '🔔 Bildirimler tekrar açıldı');
+              },
+            }),
+            h('span', {}, '🔕 Rahatsız Etme Modu (Filmde bildirimleri gizle)')),
+          h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', marginTop: '4px' } },
+            h('button', {
+              type: 'button',
+              class: 'btn sm ghost',
+              onclick: () => {
+                try {
+                  const dump = {};
+                  for (let i = 0; i < localStorage.length; i++) {
+                    const k = localStorage.key(i);
+                    if (k && /^(?:vortex_|wl_)/.test(k) && !/token|auth|secret/i.test(k)) {
+                      dump[k] = localStorage.getItem(k);
+                    }
+                  }
+                  const blob = new Blob([JSON.stringify({ app: 'watchlivo', exportedAt: new Date().toISOString(), data: dump }, null, 2)], { type: 'application/json' });
+                  const a = document.createElement('a');
+                  a.href = URL.createObjectURL(blob);
+                  a.download = `watchlivo-yedek-${new Date().toISOString().slice(0, 10)}.json`;
+                  a.click();
+                  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+                  toast('💾 Hesap tercihlerin ve geçmişin JSON olarak indirildi');
+                } catch (_) { toast('Yedek oluşturulamadı'); }
+              },
+            }, '💾 Verilerimi Yedekle (JSON)'),
+            h('button', {
+              type: 'button',
+              class: 'btn sm ghost',
+              onclick: () => {
+                const inp = document.createElement('input');
+                inp.type = 'file';
+                inp.accept = 'application/json,.json';
+                inp.onchange = async () => {
+                  const f = inp.files?.[0];
+                  if (!f) return;
+                  try {
+                    const parsed = JSON.parse(await f.text());
+                    const data = parsed?.data || parsed;
+                    if (!data || typeof data !== 'object') throw new Error('invalid');
+                    let restored = 0;
+                    for (const [k, v] of Object.entries(data)) {
+                      if (/^(?:vortex_|wl_)/.test(k) && !/token|auth|secret/i.test(k) && typeof v === 'string') {
+                        localStorage.setItem(k, v);
+                        restored += 1;
+                      }
+                    }
+                    toast(`✅ ${restored} ayar/kayıt geri yüklendi — sayfa yenileniyor...`);
+                    setTimeout(() => location.reload(), 900);
+                  } catch (_) { toast('Geçersiz Watchlivo yedek dosyası'); }
+                };
+                inp.click();
+              },
+            }, '📥 Yedekten Geri Yükle')),
           h('label', { class: 'wl-chk-row', style: { display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', fontSize: '.8rem', color: '#f8fafc', minHeight: '36px' } },
             h('input', {
               type: 'checkbox',

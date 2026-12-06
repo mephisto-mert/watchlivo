@@ -1122,3 +1122,70 @@ test("v240 worker audit regressions: forged room_invite blocked on friends room,
   assert.equal(closeRes.status, 200);
   assert.ok(d1ClosedIds.includes(roomId), "WatchlivoRoomDO._closeRoom must mark room closed in D1 ROOMS_DB");
 });
+
+test("v322 room moderation: blockLinks rejects guest URLs (403) while allowing host, public chat flood guard returns 429, and lobbyMode knock -> approve_knock grants access", async () => {
+  const env = makeMemEnv();
+  const cRes = await handleEdgeRoomCreate(
+    new Request("https://watchlivo.online/api/rooms", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "v322 Mod Test", username: "Host", clientId: "h_mod322", privacy: "public", blockLinks: true, lobbyMode: true }),
+    }),
+    env,
+    jsonResp
+  );
+  assert.equal(cRes.status, 200);
+  const created = await cRes.json();
+  const roomId = created.room.id;
+  const hostCid = created.clientId;
+  const hostTok = created.clientToken;
+  assert.equal(created.room.blockLinks, true, "blockLinks must persist on create");
+  assert.equal(created.room.lobbyMode, true, "lobbyMode must persist on create");
+
+  // 1. Guest trying to enter lobbyMode room is held at doorbell (403 lobby_pending)
+  const guestKnock = await syncPost(env, roomId, { type: "init", clientId: "g_knock1", username: "Ali" });
+  assert.equal(guestKnock.status, 403, "lobbyMode must hold unapproved guest");
+  assert.equal(guestKnock.data.error, "lobby_pending");
+  assert.equal(guestKnock.data.pendingApproval, true);
+
+  // 2. Host sees pendingKnocks and approves guest
+  const hostPoll = await syncPost(env, roomId, { type: "poll", clientId: hostCid, clientToken: hostTok });
+  assert.ok(Array.isArray(hostPoll.data.room.pendingKnocks) && hostPoll.data.room.pendingKnocks.some((k) => k.cid === "g_knock1"), "Host must see guest in pendingKnocks");
+  const approveRes = await syncPost(env, roomId, { type: "host_action", subAction: "approve_knock", targetId: "g_knock1", clientId: hostCid, clientToken: hostTok });
+  assert.equal(approveRes.status, 200);
+  assert.equal(approveRes.data.room.pendingKnocks.length, 0, "Approved knock must clear from pendingKnocks");
+
+  // 3. Approved guest now enters cleanly
+  const guestJoin = await syncPost(env, roomId, { type: "init", clientId: "g_knock1", username: "Ali" });
+  assert.equal(guestJoin.status, 200, "Approved guest must enter room");
+  const guestCid = guestJoin.data.clientId;
+  const guestTok = guestJoin.data.clientToken;
+
+  // 4. Guest link is rejected with 403 while normal message succeeds and host link succeeds
+  const guestLink = await syncPost(env, roomId, { type: "chat", clientId: guestCid, clientToken: guestTok, text: "Bak şuna https://spam.example.com" });
+  assert.equal(guestLink.status, 403, "Guest link must be blocked when blockLinks=true");
+  const guestOk = await syncPost(env, roomId, { type: "chat", clientId: guestCid, clientToken: guestTok, text: "Selam millet!" });
+  assert.equal(guestOk.status, 200, "Normal guest message must succeed");
+  const hostLink = await syncPost(env, roomId, { type: "chat", clientId: hostCid, clientToken: hostTok, text: "Resmi link https://watchlivo.online" });
+  assert.equal(hostLink.status, 200, "Host link must be allowed even when blockLinks=true");
+
+  // 5. Public room chat flood guard (>= 6 msgs in 4s) returns 429 (test directly via applyRoomAction so 2s bucket doesn't mask 4s guard)
+  const { makeRoomSkeleton, applyRoomAction } = await import("../workers/ha-gateway/edge_rooms.js");
+  const floodRm = makeRoomSkeleton("rm_flood", { privacy: "public", clientId: "h_fl" });
+  applyRoomAction(floodRm, "h_fl", { type: "init", username: "Host" });
+  applyRoomAction(floodRm, "g_fl", { type: "init", username: "Flooder" });
+  const nowTs = Date.now() / 1000;
+  floodRm.chat = Array.from({ length: 6 }, (_, i) => ({ id: `m${i}`, cid: "g_fl", text: `hi ${i}`, ts: nowTs - 1 }));
+  const floodRes = applyRoomAction(floodRm, "g_fl", { type: "chat", text: "7th msg" });
+  assert.ok(Boolean(floodRes.rateLimitedError), "7th message in 4s in public room must trigger rateLimitedError");
+  assert.ok(Array.isArray(floodRes.pushedEvents), "applyRoomAction rateLimited return must preserve pushedEvents array contract");
+});
+
+test("v322 stream resilience: reportBrokenStreamSource demotes broken sources for 6h", async () => {
+  const { reportBrokenStreamSource, isBrokenStreamSource } = await import("../workers/ha-gateway/edge_streams.js");
+  assert.equal(isBrokenStreamSource({ tmdbId: "15260", mtype: "tv", season: 8, episode: 1, source: "VidMoly" }), false);
+  const ok = reportBrokenStreamSource({ tmdbId: "15260", mtype: "tv", season: 8, episode: 1, source: "VidMoly" });
+  assert.equal(ok, true);
+  assert.equal(isBrokenStreamSource({ tmdbId: "15260", mtype: "tv", season: 8, episode: 1, source: "VidMoly" }), true, "Reported source must be flagged broken");
+  assert.equal(isBrokenStreamSource({ tmdbId: "15260", mtype: "tv", season: 8, episode: 1, source: "Drive HD 1" }), false, "Other healthy sources on same episode must remain unaffected");
+});

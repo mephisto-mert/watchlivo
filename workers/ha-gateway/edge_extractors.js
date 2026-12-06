@@ -340,13 +340,35 @@ function parseRapidvidHtml(rhtml) {
   return { url: "", subs };
 }
 
+const _EXTRACTOR_HOST_FAILS = new Map();
+const _EXTRACTOR_HOST_OPEN_UNTIL = new Map();
+const _CIRCUIT_ELIGIBLE_RE = /(?:sezonlukdizi\.|dizibox\.|diziyou\.|ddizimag\.|filmmodu\.|fullhdfilmizlesene\.|hdfilmcehennemi\.)/i;
+
 async function fetchTextSafe(targetUrl, hdrs, fetchPublicFn, timeoutMs = 4500) {
+  let hostKey = "";
+  try {
+    const h = new URL(targetUrl).hostname.toLowerCase();
+    if (_CIRCUIT_ELIGIBLE_RE.test(h)) hostKey = h;
+  } catch {}
+  if (hostKey && Number(_EXTRACTOR_HOST_OPEN_UNTIL.get(hostKey) || 0) > Date.now()) {
+    return "";
+  }
   try {
     const { resp } = await fetchPublicFn(targetUrl, hdrs, 4, timeoutMs);
     if (!resp || !resp.ok) {
+      const st = Number(resp?.status || 0);
       resp?.body?.cancel?.();
+      if (hostKey && (st === 403 || (st >= 520 && st <= 530))) {
+        const nextFails = (Number(_EXTRACTOR_HOST_FAILS.get(hostKey) || 0)) + 1;
+        _EXTRACTOR_HOST_FAILS.set(hostKey, nextFails);
+        if (nextFails >= 2) {
+          _EXTRACTOR_HOST_OPEN_UNTIL.set(hostKey, Date.now() + 300_000);
+          _EXTRACTOR_HOST_FAILS.set(hostKey, 0);
+        }
+      }
       return "";
     }
+    if (hostKey) _EXTRACTOR_HOST_FAILS.delete(hostKey);
     return await resp.text();
   } catch {
     return "";
@@ -2419,6 +2441,12 @@ async function extractAnimecix({ title, displayTitle, originalTitle, tmdbId = ""
     }
   }
   if (!streams.length) return null;
+  const driveDubStreams = streams.filter((x) => /Drive HD\)/.test(String(x.label || "")));
+  if (driveDubStreams.length > 1) {
+    driveDubStreams.forEach((st, idx) => {
+      st.label = String(st.label).replace(/\(Drive HD\)/, `(Drive HD ${idx + 1})`);
+    });
+  }
   return { url: streams[0].url, referer: streams[0].referer, subs: [], streams, tag: streams[0].tag };
 }
 
@@ -3240,6 +3268,12 @@ export async function extractSezonlukDizi({ title, displayTitle, originalTitle, 
     } catch {}
   }
   if (!streams.length) return null;
+  const driveDubStreams = streams.filter((x) => /Drive HD\)/.test(String(x.label || "")));
+  if (driveDubStreams.length > 1) {
+    driveDubStreams.forEach((st, idx) => {
+      st.label = String(st.label).replace(/\(Drive HD\)/, `(Drive HD ${idx + 1})`);
+    });
+  }
   return {
     url: streams[0].url,
     referer: streams[0].referer,
@@ -3695,15 +3729,44 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
     for (const t of reqTitles) {
       const sl = slugifyAscii(t);
       pushSlug(sl);
-      if (sl === "gumballin-muhtesem-dunyasi" || sl === "the-amazing-world-of-gumball") pushSlug("gumball");
-      if (sl === "regular-show") pushSlug("surekli-dizi");
-      if (sl === "gravity-falls") pushSlug("esrarengiz-kasaba");
-      if (sl === "genc-titanlar") pushSlug("teen-titans");
-      if (sl === "sungerbob-karepantolon") pushSlug("sunger-bob-kare-pantolon");
-      if (sl === "macera-zamani") pushSlug("adventure-time");
-      if (sl === "rick-ve-morty") pushSlug("rick-and-morty");
-      if (sl === "avatar-son-havabukucu" || sl === "avatar-the-last-airbender") pushSlug("avatar-the-last-airbender");
-      if (sl === "samuray-jack") pushSlug("samurai-jack");
+      const CM_ALIASES = {
+        "gumballin-muhtesem-dunyasi": "gumball",
+        "the-amazing-world-of-gumball": "gumball",
+        "regular-show": "surekli-dizi",
+        "gravity-falls": "esrarengiz-kasaba",
+        "genc-titanlar": "teen-titans",
+        "genc-titanlar-is-basinda": "teen-titans-go",
+        "sungerbob-karepantolon": "sunger-bob-kare-pantolon",
+        "spongebob-squarepants": "sunger-bob-kare-pantolon",
+        "macera-zamani": "adventure-time",
+        "rick-ve-morty": "rick-and-morty",
+        "avatar-son-havabukucu": "avatar-the-last-airbender",
+        "korra-efsanesi": "the-legend-of-korra",
+        "samuray-jack": "samurai-jack",
+        "kafadar-ayilar": "we-bare-bears",
+        "bahce-duvarinin-otesinde": "over-the-garden-wall",
+        "cesur-korkak-kopek": "courage-the-cowardly-dog",
+        "dexterin-laboratuvari": "dexters-laboratory",
+        "powerpuff-girls": "the-powerpuff-girls",
+        "fosterin-hayali-dostlar-mekani": "fosters-home-for-imaginary-friends",
+        "fineas-ve-forb": "phineas-and-ferb",
+        "ed-edd-ve-eddy": "ed-edd-n-eddy",
+        "kamp-lazlo": "camp-lazlo",
+        "kod-adi-afacanlar": "codename-kids-next-door",
+        "simpsonlar": "the-simpsons",
+        "aile-babasi": "family-guy",
+        "yildiz-savaslari-klon-savaslari": "star-wars-the-clone-wars",
+        "ejderha-prens": "the-dragon-prince",
+        "baykus-evi": "the-owl-house",
+        "amfibya": "amphibia",
+        "ben-10-alien-force": "ben-10-alien-force",
+        "ben-10-ultimate-alien": "ben-10-ultimate-alien",
+        "ben-10-omniverse": "ben-10-omniverse",
+        "steven-evreni": "steven-universe",
+        "trollhunters": "trollhunters-tales-of-arcadia",
+        "bojack-horseman": "bojack-horseman",
+      };
+      if (CM_ALIASES[sl]) pushSlug(CM_ALIASES[sl]);
     }
     const directHits = await Promise.all(
       rawSlugs.slice(0, 3).map(async (sl) => {
@@ -4112,6 +4175,12 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
     }
   }
   if (!streams.length) return null;
+  const driveDubStreams = streams.filter((x) => /Drive HD\)/.test(String(x.label || "")));
+  if (driveDubStreams.length > 1) {
+    driveDubStreams.forEach((st, idx) => {
+      st.label = String(st.label).replace(/\(Drive HD\)/, `(Drive HD ${idx + 1})`);
+    });
+  }
   return {
     url: streams[0].url,
     referer: streams[0].referer,

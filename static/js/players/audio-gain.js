@@ -206,6 +206,50 @@ export function setElementBassCutDb(el, db = 0) {
   }
 }
 
+// v322: Expose lightweight AnalyserNode for Music Room real-time spectrum visualizer (non-iOS)
+export function getElementAnalyser(el) {
+  if (!el || isIosWebKit()) return null;
+  const graph = _mediaNodes.get(el) || _attachElementGraph(el, { enableDjEq: true }, el.volume || 1.0);
+  if (!graph?.ctx || !graph?.limiter) return null;
+  if (graph.analyser) return graph.analyser;
+  try {
+    const analyser = graph.ctx.createAnalyser();
+    analyser.fftSize = 64;
+    analyser.smoothingTimeConstant = 0.78;
+    graph.limiter.connect(analyser);
+    graph.analyser = analyser;
+    return analyser;
+  } catch (_) {
+    return null;
+  }
+}
+
+// v321: Night Mode Loudness Normalizer — compresses whispers & explosions via DynamicsCompressorNode
+export function setElementNightMode(el, enabled = false) {
+  if (!el || isIosWebKit()) return false;
+  const graph = enabled ? (_mediaNodes.get(el) || _attachElementGraph(el, { enableDjEq: true }, el.volume || 1.0)) : _mediaNodes.get(el);
+  if (!graph?.limiter) return false;
+  try {
+    const t = graph.ctx.currentTime;
+    if (enabled) {
+      graph.limiter.threshold.setTargetAtTime(-24, t, 0.04);
+      graph.limiter.knee.setTargetAtTime(28, t, 0.04);
+      graph.limiter.ratio.setTargetAtTime(12, t, 0.04);
+      graph.limiter.attack.setTargetAtTime(0.004, t, 0.04);
+      graph.limiter.release.setTargetAtTime(0.22, t, 0.04);
+    } else {
+      graph.limiter.threshold.setTargetAtTime(-2.5, t, 0.04);
+      graph.limiter.knee.setTargetAtTime(10, t, 0.04);
+      graph.limiter.ratio.setTargetAtTime(10, t, 0.04);
+      graph.limiter.attack.setTargetAtTime(0.003, t, 0.04);
+      graph.limiter.release.setTargetAtTime(0.14, t, 0.04);
+    }
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 export function applyElementVolume(el, effectivePct, muted = false, opts = {}) {
   if (!el) return false;
   ensureIosPlaybackAudioSession();

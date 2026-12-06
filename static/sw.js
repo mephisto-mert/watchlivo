@@ -1,5 +1,6 @@
-// Watchlivo Service Worker v20261202_v319
-// Watchlivo Rave-Parity Service Worker (Zero-Cache Network-Only + Offline Fallback + Push & OS Notifications)
+// Watchlivo Service Worker v20261202_v322
+// Watchlivo Rave-Parity Service Worker (Versioned Static Cache + Network-Only HTML/API + Offline Fallback + Push)
+const STATIC_CACHE = 'watchlivo-static-20261202_v322';
 const OFFLINE_HTML = `<!doctype html>
 <html lang="tr">
 <head>
@@ -24,18 +25,13 @@ const OFFLINE_HTML = `<!doctype html>
 </html>`;
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
-      .then(() => self.skipWaiting())
-      .catch(() => self.skipWaiting())
-  );
+  event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k !== STATIC_CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
       .catch(() => {})
   );
@@ -43,13 +39,32 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   const req = event.request;
-  if (!req || req.method !== 'GET' || req.mode !== 'navigate') return;
-  event.respondWith(
-    fetch(req).catch(() => new Response(OFFLINE_HTML, {
-      status: 503,
-      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
-    }))
-  );
+  if (!req || req.method !== 'GET') return;
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req).catch(() => new Response(OFFLINE_HTML, {
+        status: 503,
+        headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+      }))
+    );
+    return;
+  }
+  try {
+    const u = new URL(req.url);
+    if (u.origin === self.location.origin && u.pathname.startsWith('/static/') && u.searchParams.has('v')) {
+      event.respondWith(
+        caches.open(STATIC_CACHE).then(async (cache) => {
+          const hit = await cache.match(req);
+          if (hit) return hit;
+          const resp = await fetch(req);
+          if (resp && resp.ok && resp.status === 200) {
+            cache.put(req, resp.clone()).catch(() => {});
+          }
+          return resp;
+        })
+      );
+    }
+  } catch (_) {}
 });
 
 function buildNotificationOptions(payload = {}) {

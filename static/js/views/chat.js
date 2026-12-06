@@ -1,12 +1,12 @@
 // Chat panel (Rave Chat/Message/ChatBar + onboarding chat cards: invite, quick search, select privacy).
-import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261202_v319';
-import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261202_v319';
-import { avatar } from '../profile.js?v=20261202_v319';
+import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261202_v322';
+import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261202_v322';
+import { avatar } from '../profile.js?v=20261202_v322';
 import { api, qs, humanApiError } from '../api.js?v=20261202_v255';
-import { resolveMusicItem } from './selection-kinds.js?v=20261202_v319';
+import { resolveMusicItem } from './selection-kinds.js?v=20261202_v322';
 import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261202_v299';
 import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v299';
-import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v319';
+import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v322';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
 const SOUNDBOARD = [
@@ -839,7 +839,51 @@ export function buildChat(ctx) {
     onclick: () => toggleVoiceNoteRecording(),
   }, h('span', { html: icons.mic, style: { display: 'contents' } }));
   const bar = h('div', { class: 'chatbar' }, h('div', { class: 'chat-input' }, toolsBtn, input, voiceRecOverlay, voiceRecBtn, gifBtn, sendBtn), toolsPopover, gifPanel);
-  const el = h('div', { class: 'chat' }, discordCallBar, quickAccessZone, musicSimilarBar, list, newMsgPill, typing, reactions, replyDraftBar, bar);
+  // v321: Pinned message bar & live chat search filter
+  let pinnedMsgObj = null;
+  const pinnedTextEl = h('span', { class: 'chat-pinned-text' }, '');
+  const pinnedBar = h('div', { class: 'chat-pinned-bar hidden' },
+    h('span', {}, '📌'),
+    pinnedTextEl,
+    h('button', {
+      type: 'button',
+      class: 'btn sm ghost',
+      style: { padding: '2px 6px', fontSize: '.7rem' },
+      title: 'Sabitlemeyi kaldır',
+      onclick: () => { pinnedMsgObj = null; pinnedBar.classList.add('hidden'); },
+    }, '✕'));
+  const pinChatMessage = (m) => {
+    if (!m) return;
+    pinnedMsgObj = m;
+    pinnedTextEl.textContent = `${m.user || 'Üye'}: ${String(m.text || '(Medya)').slice(0, 120)}`;
+    pinnedBar.classList.remove('hidden');
+    toast('📌 Mesaj sohbetin tepesine sabitlendi');
+  };
+  let chatSearchQuery = '';
+  const applyChatSearchFilter = () => {
+    const q = chatSearchQuery.trim().toLowerCase();
+    list.querySelectorAll('.msg').forEach((node) => {
+      if (!q) { node.style.display = ''; return; }
+      const hay = (node.textContent || '').toLowerCase();
+      node.style.display = hay.includes(q) ? '' : 'none';
+    });
+  };
+  const chatSearchInput = h('input', {
+    type: 'search',
+    class: 'chat-search-input',
+    placeholder: '🔍 Sohbette ara...',
+    'aria-label': 'Sohbette ara',
+    oninput: (e) => { chatSearchQuery = e.target.value || ''; applyChatSearchFilter(); },
+  });
+  const chatSearchBar = h('div', { class: 'chat-search-bar hidden', id: 'chat-search-bar' },
+    chatSearchInput,
+    h('button', {
+      type: 'button',
+      class: 'btn sm ghost',
+      style: { padding: '3px 7px', fontSize: '.72rem' },
+      onclick: () => { chatSearchInput.value = ''; chatSearchQuery = ''; applyChatSearchFilter(); chatSearchBar.classList.add('hidden'); },
+    }, '✕'));
+  const el = h('div', { class: 'chat' }, discordCallBar, quickAccessZone, musicSimilarBar, pinnedBar, chatSearchBar, list, newMsgPill, typing, reactions, replyDraftBar, bar);
   const rendered = new Set();
   let lastUser = null;
   let onboarding = false;
@@ -1769,7 +1813,7 @@ export function buildChat(ctx) {
   function renderRichMessageText(rawText) {
     const text = String(rawText || '');
     if (!text) return [];
-    const re = /(https?:\/\/[^\s<>"'`]+)|(\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b)|((?:^|[^\w@])@[a-zA-Z0-9_.\-]{2,32})/g;
+    const re = /(\|\|[^|]{1,400}\|\|)|(https?:\/\/[^\s<>"'`]+)|(\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b)|((?:^|[^\w@])@[a-zA-Z0-9_.\-]{2,32})/g;
     const normSelfHandle = String(state.self?.handle || '').replace(/^@/, '').trim().toLowerCase();
     const normSelfName = String(state.self?.name || '').trim().toLowerCase();
     const out = [];
@@ -1780,7 +1824,14 @@ export function buildChat(ctx) {
         out.push(text.slice(lastIdx, match.index));
       }
       if (match[1]) {
-        const rawUrl = match[1];
+        const inner = match[1].slice(2, -2);
+        out.push(h('span', {
+          class: 'chat-spoiler',
+          title: 'Spoiler — görmek için tıkla',
+          onclick: (e) => { e.stopPropagation(); e.currentTarget.classList.toggle('revealed'); },
+        }, inner));
+      } else if (match[2]) {
+        const rawUrl = match[2];
         let safeUrl = rawUrl;
         let trailing = '';
         const punctM = rawUrl.match(/([.,!?;:)\]]+)$/);
@@ -1800,8 +1851,8 @@ export function buildChat(ctx) {
         } else {
           out.push(rawUrl);
         }
-      } else if (match[2]) {
-        const stamp = match[2];
+      } else if (match[3]) {
+        const stamp = match[3];
         const sec = parseStampToSec(stamp);
         if (sec !== null) {
           out.push(h('button', {
@@ -1816,8 +1867,8 @@ export function buildChat(ctx) {
         } else {
           out.push(stamp);
         }
-      } else if (match[3]) {
-        const fullMent = match[3];
+      } else if (match[4]) {
+        const fullMent = match[4];
         const atPos = fullMent.indexOf('@');
         const prefix = atPos > 0 ? fullMent.slice(0, atPos) : '';
         const mentionTok = fullMent.slice(atPos);
@@ -2078,6 +2129,33 @@ export function buildChat(ctx) {
           setReplyTo(m);
         },
       }, '↩'),
+      h('button', {
+        type: 'button',
+        class: 'msg-act-reply',
+        style: { '--i': String(MSG_QUICK_EMOJIS.length + 1) },
+        title: 'Mesajı sabitle',
+        'aria-label': 'Mesajı sabitle',
+        onclick: (e) => {
+          e.stopPropagation();
+          e.currentTarget?.blur?.();
+          closeAllMsgActions(row);
+          pinChatMessage(m);
+        },
+      }, '📌'),
+      h('button', {
+        type: 'button',
+        class: 'msg-act-reply',
+        style: { '--i': String(MSG_QUICK_EMOJIS.length + 2) },
+        title: 'Sohbette ara',
+        'aria-label': 'Sohbette ara',
+        onclick: (e) => {
+          e.stopPropagation();
+          e.currentTarget?.blur?.();
+          closeAllMsgActions(row);
+          chatSearchBar.classList.toggle('hidden');
+          if (!chatSearchBar.classList.contains('hidden')) chatSearchInput.focus();
+        },
+      }, '🔍'),
       ...extraMsgBtns);
 
     const hasStrongMsgIdentity = Boolean(m.uid || mHandle);
@@ -2313,7 +2391,28 @@ export function buildChat(ctx) {
             if (!isHostOnly()) { toast('Bu ayarı yalnızca oda lideri değiştirebilir'); return; }
             actions.hostAction('set_privacy', { privacy: k });
           },
-        }, h('span', { html: icons[ic], style: { display: 'flex', width: '12px', height: '12px' } }), h('span', { class: 'priv-opt-lbl' }, cur === k && k === 'friends' ? 'Sadece Arkadaşlar' : label)))),
+        }, h('span', { html: icons[ic], style: { display: 'flex', width: '12px', height: '12px' } }), h('span', { class: 'priv-opt-lbl' }, cur === k && k === 'friends' ? 'Sadece Arkadaşlar' : label))),
+        h('button', {
+          type: 'button',
+          class: `chat-q-pill mod-opt ${state.mesh?.blockLinks ? 'on' : ''}`,
+          'data-mod-opt': 'blockLinks',
+          title: 'Misafirlerin sohbete link atmasını engelle',
+          onclick: () => {
+            if (!isHostOnly()) { toast('Bu ayarı yalnızca oda lideri değiştirebilir'); return; }
+            actions.hostAction('set_privacy', { blockLinks: !state.mesh?.blockLinks });
+          },
+        }, '🔗 Link Engeli'),
+        h('button', {
+          type: 'button',
+          class: `chat-q-pill mod-opt ${state.mesh?.lobbyMode ? 'on' : ''}`,
+          'data-mod-opt': 'lobbyMode',
+          title: 'Kapı zili onay modu — yeni misafirler onayını bekler',
+          onclick: () => {
+            if (!isHostOnly()) { toast('Bu ayarı yalnızca oda lideri değiştirebilir'); return; }
+            actions.hostAction('set_privacy', { lobbyMode: !state.mesh?.lobbyMode });
+          },
+        }, '🚪 Kapı Zili')),
+      h('div', { class: 'wl-knock-bar hidden', id: 'wl-knock-bar' }),
       h('button', { type: 'button', class: 'chat-q-close', 'aria-label': 'Kapat', onclick: () => { quickAccessZone.classList.add('hidden'); dShareQuickBtn.classList.remove('on'); } }, '✕'));
     return barEl;
   }
@@ -2567,6 +2666,30 @@ export function buildChat(ctx) {
             lbl.textContent = isOn ? 'Sadece Arkadaşlar' : 'Arkadaşlar';
           }
         });
+        card.querySelectorAll('.mod-opt').forEach((btn) => {
+          const key = btn.dataset.modOpt;
+          if (key === 'blockLinks') btn.classList.toggle('on', Boolean(state.mesh?.blockLinks));
+          if (key === 'lobbyMode') btn.classList.toggle('on', Boolean(state.mesh?.lobbyMode));
+        });
+        const knockBar = card.querySelector('#wl-knock-bar');
+        if (knockBar) {
+          const knocks = Array.isArray(state.mesh?.pendingKnocks) ? state.mesh.pendingKnocks : [];
+          if (knocks.length > 0 && (isHostOnly() || (state.mesh?.co_hosts || []).includes(state.clientId))) {
+            knockBar.classList.remove('hidden');
+            quickAccessZone.classList.remove('hidden');
+            knockBar.replaceChildren(
+              h('div', { style: { fontSize: '.74rem', fontWeight: '700', color: '#fbbf24', marginBottom: '4px' } }, `🚪 Kapı Zili (${knocks.length})`),
+              ...knocks.map((k) => h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', padding: '4px 6px', borderRadius: '8px', background: 'rgba(255,255,255,.06)', marginBottom: '3px', fontSize: '.76rem' } },
+                h('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${k.username || 'Misafir'} girmek istiyor`),
+                h('span', { style: { display: 'flex', gap: '4px', flexShrink: '0' } },
+                  h('button', { type: 'button', class: 'btn primary sm', style: { padding: '2px 8px', fontSize: '.72rem' }, onclick: () => actions.hostAction('approve_knock', { targetId: k.cid }) }, '✓ Onayla'),
+                  h('button', { type: 'button', class: 'btn sm', style: { padding: '2px 8px', fontSize: '.72rem' }, onclick: () => actions.hostAction('reject_knock', { targetId: k.cid }) }, '✕'))))
+            );
+          } else {
+            knockBar.classList.add('hidden');
+            knockBar.replaceChildren();
+          }
+        }
       }
     },
     showOnboarding() {
