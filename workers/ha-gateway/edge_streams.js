@@ -1067,7 +1067,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       }
     }
 
-    const buildTrLiveResp = async (trRes, dispTitleOverride = "", origTitleOverride = "") => {
+    const buildTrLiveResp = async (trRes, dispTitleOverride = "", origTitleOverride = "", origLangOverride = "") => {
       if (!trRes?.url || !isPublicHttpUrl(trRes.url)) return null;
       const rawCandList = Array.isArray(trRes.streams) && trRes.streams.length
         ? trRes.streams
@@ -1101,7 +1101,8 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       }
       if (!trUrls.length) return null;
       const reqAud = (url.searchParams.get("aud") || "").trim().toLowerCase();
-      const trAudioTracks = buildEdgeAudioTracks(trServers, trUrls[0], reqOrigLang);
+      const effOrigLang = String(origLangOverride || reqOrigLang || "").trim().toLowerCase();
+      const trAudioTracks = buildEdgeAudioTracks(trServers, trUrls[0], effOrigLang);
       let chosenUrl = trUrls[0];
       let chosenStreamType = trServers[0].streamType;
       if (reqAud === "tr" || reqAud === "tr-dub" || reqAud === "dub") {
@@ -1121,13 +1122,72 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       const trSubs = formatStreamSubTracks(trRes.subs || [], primarySubSource);
       const effDisp = dispTitleOverride || reqDisplayTitle || reqTitle;
       const effOrig = origTitleOverride || reqOrigTitle || reqTitle;
+      // v318: For Turkish TV series with only 1 server (e.g. rate-limited single-bitrate vod.mntplayer.com), attach Official YouTube Full Episode (>=35 min) as Server 2!
+      if (mtype === "tv" && effOrigLang === "tr" && trServers.length <= 1 && effDisp) {
+        try {
+          const ytQ = s > 1 ? `${effDisp} ${s}. Sezon ${e}. Bölüm Full` : `${effDisp} ${e}. Bölüm Full Bölüm`;
+          const ytR = await fetch("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "User-Agent": UA_CHROME, "Accept-Language": "tr-TR,tr;q=0.9" },
+            body: JSON.stringify({ context: { client: { clientName: "WEB", clientVersion: "2.20250201.01.00", hl: "tr", gl: "TR" } }, query: ytQ }),
+            signal: AbortSignal.timeout(2200),
+          });
+          if (ytR.ok) {
+            const ytJson = await ytR.json().catch(() => null);
+            const normTr = (str) => String(str || "").toLowerCase().replace(/ı/g, "i").replace(/İ/g, "i").replace(/ğ/g, "g").replace(/ü/g, "u").replace(/ş/g, "s").replace(/ö/g, "o").replace(/ç/g, "c");
+            const wantWords = normTr(effDisp).split(/\s+/).filter((w) => w.length >= 3);
+            const epRe = new RegExp(`(?:^|\\D)${e}\\s*\\.?\\s*bolum\\b`, "i");
+            const badRe = /\b(fragman|ozet|sahne|klip|tepki|reaksiyon|kesit|short|shorts|teaser|trailer|ozel\s+bolum)\b/i;
+            const parseDurSec = (dStr) => {
+              const parts = String(dStr || "").trim().split(":").map((n) => Number(n));
+              if (parts.some((n) => !Number.isFinite(n))) return 0;
+              if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+              if (parts.length === 2) return parts[0] * 60 + parts[1];
+              return 0;
+            };
+            const sections = ytJson?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
+            let bestYt = null;
+            for (const sec of sections) {
+              for (const item of (sec?.itemSectionRenderer?.contents || [])) {
+                const vr = item?.videoRenderer;
+                const vid = String(vr?.videoId || "").trim();
+                if (!/^[A-Za-z0-9_-]{11}$/.test(vid)) continue;
+                const titleTxt = (vr?.title?.runs || []).map((x) => x.text || "").join("") || vr?.title?.simpleText || "";
+                const nTitle = normTr(titleTxt);
+                const durTxt = vr?.lengthText?.simpleText || "";
+                const durSec = parseDurSec(durTxt);
+                if (durSec < 2100) continue; // Must be >= 35 minutes (real full Turkish TV episode, never a clip/trailer)
+                if (badRe.test(nTitle)) continue;
+                if (!epRe.test(nTitle)) continue;
+                if (wantWords.length && !wantWords.every((w) => nTitle.includes(w))) continue;
+                bestYt = { vid, title: titleTxt, durTxt };
+                break;
+              }
+              if (bestYt) break;
+            }
+            if (bestYt) {
+              trServers.push({
+                id: `srv-${trServers.length + 1}`,
+                label: `▶ Sunucu ${trServers.length + 1} · YouTube Resmi HD (${bestYt.durTxt})`,
+                url: `https://www.youtube.com/watch?v=${bestYt.vid}`,
+                videoId: bestYt.vid,
+                streamType: "youtube",
+                source: "youtube_official",
+                audioLangs: ["tr"],
+              });
+            }
+          } else {
+            ytR.body?.cancel?.();
+          }
+        } catch {}
+      }
       return jsonResp({
         id: tmdbId || id,
         provider: "netflix",
         catalogProvider: "cinema",
         tmdbId,
         imdbId: (url.searchParams.get("imdbId") || url.searchParams.get("imdb_id") || "").trim(),
-        origLang: reqOrigLang || "",
+        origLang: effOrigLang,
         mediaType: mtype,
         season: mtype === "tv" ? s : 0,
         episode: mtype === "tv" ? e : 0,
@@ -1153,7 +1213,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
     let preTmdbMeta = null;
     const needsBilingualPreEnrich =
       /^\d+$/.test(tmdbId) &&
-      (!reqOrigTitle || !reqTitle || reqOrigTitle.toLowerCase() === reqTitle.toLowerCase());
+      (!reqOrigTitle || !reqTitle || !reqOrigLang || reqOrigTitle.toLowerCase() === reqTitle.toLowerCase());
     if (needsBilingualPreEnrich) {
       try {
         const tmKey = `${mtype}:${tmdbId}`;
@@ -1172,6 +1232,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
               preTmdbMeta = {
                 trTitle: String(tj?.title || tj?.name || "").trim(),
                 origTitle: String(tj?.original_title || tj?.original_name || "").trim(),
+                origLang: String(tj?.original_language || "").trim().toLowerCase(),
                 year: String(tj?.release_date || tj?.first_air_date || "").slice(0, 4),
                 isJaOrAnim:
                   tj?.original_language === "ja" ||
@@ -1207,7 +1268,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       tmdbId,
       fetchPublicFn: fetchPublicWithRedirects,
     });
-    const trPrimaryResp = await buildTrLiveResp(trLive, preTmdbMeta?.trTitle || "", effTrOrig);
+    const trPrimaryResp = await buildTrLiveResp(trLive, preTmdbMeta?.trTitle || "", effTrOrig, preTmdbMeta?.origLang || "");
     if (trPrimaryResp) return trPrimaryResp;
 
     if (!hit && /^\d+$/.test(tmdbId)) {
@@ -1623,7 +1684,8 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
     ({ resp: up, finalUrl: finalBase } = await fetchPublicWithRedirects(target, hdrs, 4, 14000));
     const isOkcdnHost = /okcdn\.ru/i.test(target);
     const isSprintHost = /sprintcdn|r66nv9ed|owphbf24|filemoon|byse/i.test(target);
-    const maxRetries = isOkcdnHost ? 3 : (isSprintHost ? 2 : 1);
+    const isRateLimitHost = /mntplayer\.com/i.test(target);
+    const maxRetries = (isOkcdnHost || isRateLimitHost || up.status === 429) ? 3 : (isSprintHost ? 2 : 1);
     for (let rTry = 0; rTry < maxRetries; rTry++) {
       const shouldRetry = isOkcdnHost
         ? (up.status === 400 || up.status === 403 || up.status === 429 || (up.status >= 500 && up.status <= 504))
@@ -1631,8 +1693,11 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
           ? (up.status === 404 || up.status === 429 || (up.status >= 500 && up.status <= 504))
           : (up.status === 429 || (up.status >= 500 && up.status <= 504)));
       if (!shouldRetry) break;
+      const is429 = up.status === 429;
       up.body?.cancel?.();
-      await new Promise((r) => setTimeout(r, 160 * (rTry + 1)));
+      const baseWait = is429 ? [380, 920, 1700][rTry] || 1700 : 180 * (rTry + 1);
+      const jitter = Math.floor(Math.random() * 140);
+      await new Promise((r) => setTimeout(r, baseWait + jitter));
       ({ resp: up, finalUrl: finalBase } = await fetchPublicWithRedirects(target, hdrs, 4, 14000));
     }
   } catch (err) {
@@ -1640,8 +1705,16 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
     return new Response(msg, { status: msg.startsWith("Blocked") ? 403 : 502, headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
   }
   if (!up.ok) {
+    const failStatus = up.status;
     up.body?.cancel?.();
-    return new Response(`Upstream HLS ${up.status}`, { status: 502, headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
+    return new Response(`Upstream HLS ${failStatus}`, {
+      status: 502,
+      headers: {
+        "Cache-Control": "no-store",
+        "Access-Control-Allow-Origin": "*",
+        "X-Watchlivo-Upstream-Status": String(failStatus),
+      },
+    });
   }
   if (!isPublicHttpUrl(finalBase)) {
     up.body?.cancel?.();
@@ -2229,21 +2302,32 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
       await new Promise((r) => setTimeout(r, 220));
       ({ resp: up } = await fetchPublicWithRedirects(target, hdrs, 4, 18000, undefined, true, reqMethod));
     }
-    const isTransientSegErr =
-      (isHlsMediaSeg && (up.status === 429 || (up.status >= 500 && up.status <= 504))) ||
-      (up.status === 404 && isHlsMediaSeg && /sprintcdn|r66nv9ed|owphbf24|filemoon|byse|vmbox/i.test(target)) ||
-      (up.status === 400 && /okcdn\.ru/i.test(target));
-    if (isTransientSegErr) {
-      // v306: Retry transient 429/5xx blips once across ALL HLS movie CDNs (Dizilife/SinemaCC/Vidzee/SprintCDN/MntPlayer) bypassing CF subrequest cache.
+    const isTransientSegErr = (st) =>
+      (isHlsMediaSeg && (st === 429 || (st >= 500 && st <= 504))) ||
+      (st === 404 && isHlsMediaSeg && /sprintcdn|r66nv9ed|owphbf24|filemoon|byse|vmbox/i.test(target)) ||
+      (st === 400 && /okcdn\.ru/i.test(target));
+    // v317: On 429 rate-limit bursts (e.g. vod.mntplayer.com:8443 1080p Turkish series), retry up to 3x with jittered backoff before failing over!
+    const segMaxRetries = (up.status === 429 || /mntplayer\.com/i.test(target)) ? 3 : 1;
+    for (let sTry = 0; sTry < segMaxRetries && isTransientSegErr(up.status); sTry++) {
+      const was429 = up.status === 429;
       up.body?.cancel?.();
-      const backoffMs = up.status === 429 ? 360 : (/mntplayer\.com/i.test(target) ? 320 : 180);
-      await new Promise((r) => setTimeout(r, backoffMs));
+      const baseWait = was429 ? ([420, 1050, 1900][sTry] || 1900) : (/mntplayer\.com/i.test(target) ? 320 * (sTry + 1) : 180);
+      const jitter = Math.floor(Math.random() * 160);
+      await new Promise((r) => setTimeout(r, baseWait + jitter));
       ({ resp: up } = await fetchPublicWithRedirects(target, hdrs, 4, 18000, undefined, true, reqMethod));
     }
     const upCt = (up.headers.get("Content-Type") || "").toLowerCase();
-    if (!up.ok && (upCt.includes("html") || upCt.includes("javascript") || upCt.includes("ecmascript") || upCt.includes("xml") || upCt.includes("text/plain"))) {
+    if (!up.ok && (up.status === 429 || upCt.includes("html") || upCt.includes("javascript") || upCt.includes("ecmascript") || upCt.includes("xml") || upCt.includes("text/plain"))) {
+      const failStatus = up.status;
       up.body?.cancel?.();
-      return new Response(`Upstream ${up.status}`, { status: 502, headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
+      return new Response(`Upstream ${failStatus}`, {
+        status: 502,
+        headers: {
+          "Cache-Control": "no-store",
+          "Access-Control-Allow-Origin": "*",
+          "X-Watchlivo-Upstream-Status": String(failStatus),
+        },
+      });
     }
     if (upCt.includes("application/xhtml+xml") || upCt.includes("image/svg+xml")) {
       up.body?.cancel?.();

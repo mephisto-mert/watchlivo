@@ -1,10 +1,10 @@
 // Rave Selection parity: provider grid + SuperSearch → provider selection view → onPick(media).
-import { h, icons, popup, toast, fill, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v316';
-import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsable } from '../providers.js?v=20261202_v316';
+import { h, icons, popup, toast, fill, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v318';
+import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsable } from '../providers.js?v=20261202_v318';
 import { api, qs, humanApiError } from '../api.js?v=20261202_v255';
-import { renderSearchKind, renderLinkKind, renderUploadKind, renderDesktopKind, renderCatalogKind, resolveCatalogItem, renderMusicKind, resolveMusicItem, renderDriveKind, renderRaveDjKind, openVizyonModal, openTvSeriesModal as openCatalogTvSeriesModal } from './selection-kinds.js?v=20261202_v316';
-import { fetchAccounts, getAccount, openProviderLoginModal, openNetflixLoginModal, renderSeriesPicker } from '../accounts.js?v=20261202_v316';
-import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261202_v316';
+import { renderSearchKind, renderLinkKind, renderUploadKind, renderDesktopKind, renderCatalogKind, resolveCatalogItem, renderMusicKind, resolveMusicItem, renderDriveKind, renderRaveDjKind, openVizyonModal, openTvSeriesModal as openCatalogTvSeriesModal } from './selection-kinds.js?v=20261202_v318';
+import { fetchAccounts, getAccount, openProviderLoginModal, openNetflixLoginModal, renderSeriesPicker } from '../accounts.js?v=20261202_v318';
+import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261202_v318';
 import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v299';
 import {
   state, subscribe, isCloudAuthenticated, syncCloudUserMedia,
@@ -13,7 +13,7 @@ import {
   getMusicHistory, clearMusicHistory, getAccountStorageScope,
   getYtPrefs, isYtChannelFollowed, toggleYtChannelFollow, isYtVideoLiked, toggleYtVideoLike,
   dismissYtVideo, undoDismissYtVideo, blockYtChannel, fetchPersonalizedYtFeed, invalidateYtFeedCache,
-} from '../store.js?v=20261202_v316';
+} from '../store.js?v=20261202_v318';
 
 function checkProviderAuthGate(itemOrProv, defaultProv) {
   return true;

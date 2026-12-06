@@ -319,6 +319,25 @@ async function fetchOriginBase(baseOrigin, request, url, bodyBuf, env, originTag
   });
 }
 
+async function fetchSecondaryFast429(request, url, bodyBuf, env, originTag = "render-eu-429-failover", timeoutMs = 8500) {
+  const secondaryBase = (env.SECONDARY_ORIGIN || "").trim().replace(/\/+$/, "");
+  if (!secondaryBase) return null;
+  const cleanSearch = new URLSearchParams(url.search);
+  cleanSearch.delete("__simulate_vercel_pause");
+  const safePath = normalizeSafePath(url.pathname);
+  const secUrl = buildSafeOriginUrl(secondaryBase, safePath, cleanSearch.toString());
+  const clientIp = request.headers.get("CF-Connecting-IP") || "";
+  const headers = buildForwardHeaders(request.headers, clientIp, "watchlivo.online", secUrl.host, env, false);
+  const init = { method: request.method, headers, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) };
+  if (bodyBuf !== null && request.method !== "GET" && request.method !== "HEAD") init.body = bodyBuf;
+  const resp = await fetch(secUrl.toString(), init);
+  if (!resp.ok) { resp.body?.cancel?.(); return null; }
+  const outHeaders = new Headers(resp.headers);
+  outHeaders.set("X-Watchlivo-Origin", originTag);
+  const safeBody = NULL_BODY_STATUSES.has(resp.status) || request.method === "HEAD" ? null : resp.body;
+  return new Response(safeBody, { status: resp.status, statusText: resp.statusText, headers: outHeaders });
+}
+
 async function fetchSecondary(request, url, bodyBuf, env, originTag = "render-eu-failover") {
   const secondaryBase = (env.SECONDARY_ORIGIN || DEFAULT_SECONDARY_ORIGIN).replace(/\/+$/, "");
   const tertiaryBase = (env.TERTIARY_ORIGIN || "").trim().replace(/\/+$/, "");
@@ -687,7 +706,18 @@ export default {
         }
         if (bypassWorker) {
           if (hasAutonomousEdge(env) && (env.EDGE_PRIMARY === "1" || Date.now() < tunnelOfflineUntil || env.FORCE_SECONDARY === "1")) {
-            return await runAutonomousFallback(request, url, safePath, null, env, ctx);
+            const edgeResp = await runAutonomousFallback(request, url, safePath, null, env, ctx);
+            // v318: Fast 8.5s single-attempt failover to Secondary Origin on 429 (never hangs 35s+ on sleeping Render!).
+            if (edgeResp.status === 502 && edgeResp.headers.get("X-Watchlivo-Upstream-Status") === "429" && env.SECONDARY_ORIGIN) {
+              try {
+                const secResp = await fetchSecondaryFast429(request, url, null, env, "render-eu-429-failover", 8500);
+                if (secResp) {
+                  edgeResp.body?.cancel?.();
+                  return secResp;
+                }
+              } catch {}
+            }
+            return edgeResp;
           }
           return await safeFetchSecondary(request, url, null, env, "tunnel-stream-proxy", ctx, false);
         }
@@ -894,7 +924,17 @@ export default {
 
       const isLargeUploadPath = safePath === "/api/upload" || safePath.startsWith("/uploads/");
       if (hasAutonomousEdge(env) && (edgeOnlyHttp || isDirectEdgeAuthRoute || (env.EDGE_PRIMARY === "1" && !isLargeUploadPath) || Date.now() < tunnelOfflineUntil)) {
-        return await runAutonomousFallback(request, url, safePath, bodyBuf, env, ctx);
+        const edgeResp = await runAutonomousFallback(request, url, safePath, bodyBuf, env, ctx);
+        if (safePath === "/api/rave/stream" && edgeResp.status === 502 && edgeResp.headers.get("X-Watchlivo-Upstream-Status") === "429" && env.SECONDARY_ORIGIN) {
+          try {
+            const secResp = await fetchSecondaryFast429(request, url, bodyBuf, env, "render-eu-stream-429-failover", 8500);
+            if (secResp) {
+              edgeResp.body?.cancel?.();
+              return secResp;
+            }
+          } catch {}
+        }
+        return edgeResp;
       }
 
       let alreadyTriedSecondary = false;

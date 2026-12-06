@@ -1,6 +1,6 @@
 // Port of Rave's VideoPlayerSync (common.deobf.js @587800/@730900), adapter-agnostic.
 // Mesh state is authoritative: {meshStateStatus, meshStatePosition, meshStateTime, meshStatePlaybackSpeed}.
-import { isRoomMediaPlaying } from './store.js?v=20261202_v316';
+import { isRoomMediaPlaying } from './store.js?v=20261202_v318';
 
 const CYCLE_MS = 1000;
 const JUMP_DELTA = 5.5;
@@ -403,10 +403,11 @@ export class SyncEngine {
         this.onStatus({ mode: 'buffering', delta, curr, expected, rate: base });
         return 1200;
       }
-      const behindAct = (this.didInitialSync && delta > 0 && delta < 18.0 && !stateChanged)
+      // v317: Never force an unbuffered hard-seek death spiral on guests watching high-bitrate 1080p streams (defer up to STARVE_CEILING/DEFER_MAX_MS unless host explicitly jumped).
+      const behindAct = (this.didInitialSync && delta > 0 && delta < STARVE_CEILING && !stateChanged)
         ? this.decideBehindAction(ad, curr, expected, delta)
         : 'jump';
-      if (behindAct === 'defer' && (!this.deferStartedAt || now - this.deferStartedAt < Math.min(DEFER_MAX_MS, 20000))) {
+      if (behindAct === 'defer' && (!this.deferStartedAt || now - this.deferStartedAt < DEFER_MAX_MS)) {
         if (!this.deferStartedAt) this.deferStartedAt = now;
         const showBuf = abs > JUMP_DELTA;
         this.mode = showBuf ? 'buffering' : 'inSync';

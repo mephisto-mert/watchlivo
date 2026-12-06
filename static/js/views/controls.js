@@ -1,16 +1,16 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v316';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v318';
 import { api, qs as buildQs } from '../api.js?v=20261202_v255';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v316';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v318';
 import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v299';
-import { getProvider } from '../providers.js?v=20261202_v316';
-import { expectedPosition } from '../sync.js?v=20261202_v316';
-import { thumbFor } from './lobby.js?v=20261202_v316';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v316';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v316';
+import { getProvider } from '../providers.js?v=20261202_v318';
+import { expectedPosition } from '../sync.js?v=20261202_v318';
+import { thumbFor } from './lobby.js?v=20261202_v318';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v318';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v318';
 import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v255';
-import { avatar } from '../profile.js?v=20261202_v316';
-import { unlockSfxAudio } from './chat.js?v=20261202_v316';
+import { avatar } from '../profile.js?v=20261202_v318';
+import { unlockSfxAudio } from './chat.js?v=20261202_v318';
 
 const VIDEO_FILTERS = {
   normal: { label: '🎬 Standart (Orijinal)', css: 'none' },
@@ -2346,15 +2346,28 @@ export function buildControls(frame, ctx) {
               }
             }
             const shouldPlay = Boolean(isRoomMediaPlaying(m) || !host.adapter?.isPaused?.());
-            m.url = nextSrvUrl;
-            host.loadedUrl = nextSrvUrl;
-            if (host.adapter) host.adapter.wantPlaying = shouldPlay;
-            host.adapter?.switchStreamSource?.(nextSrvUrl);
-            if (shouldPlay) host.adapter?.tryPlay?.();
-            host.adapter?.subs?.onStreamFallbackUrl?.(nextSrvUrl);
-            if (isLeader() && !state.mesh?.curated) {
-              const curPos = Number(position() || m.currentTime || 0);
-              ctx.conn?.send('resolve_media', { ...m, url: nextSrvUrl, currentTime: curPos, playing: shouldPlay });
+            const curPos = Number(position() || m.currentTime || 0);
+            const wantYtSrv = Boolean(srv.streamType === 'youtube' || (srv.videoId && /youtube\.com|youtu\.be/i.test(nextSrvUrl)));
+            const isCurrentlyYt = Boolean(m.provider === 'youtube' || m.streamType === 'youtube' || host.adapter?.constructor?.name === 'YouTubeAdapter');
+            if (wantYtSrv || isCurrentlyYt) {
+              const nextMedia = wantYtSrv
+                ? { ...m, provider: 'youtube', videoId: srv.videoId || '', url: nextSrvUrl, streamType: 'youtube', currentTime: curPos, playing: shouldPlay }
+                : { ...m, provider: 'netflix', videoId: '', url: nextSrvUrl, streamType: srv.streamType || 'hls', currentTime: curPos, playing: shouldPlay };
+              Object.assign(m, nextMedia);
+              host.setMedia(nextMedia, curPos, shouldPlay);
+              if (isLeader() && !state.mesh?.curated) {
+                ctx.conn?.send('resolve_media', nextMedia);
+              }
+            } else {
+              m.url = nextSrvUrl;
+              host.loadedUrl = nextSrvUrl;
+              if (host.adapter) host.adapter.wantPlaying = shouldPlay;
+              host.adapter?.switchStreamSource?.(nextSrvUrl);
+              if (shouldPlay) host.adapter?.tryPlay?.();
+              host.adapter?.subs?.onStreamFallbackUrl?.(nextSrvUrl);
+              if (isLeader() && !state.mesh?.curated) {
+                ctx.conn?.send('resolve_media', { ...m, url: nextSrvUrl, currentTime: curPos, playing: shouldPlay });
+              }
             }
             showOverlay(srv.label, 2200);
             closeMenu();
