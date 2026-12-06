@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
 import { SubtitleDubController } from './subtitles.js?v=20261202_v255';
 import { api } from '../api.js?v=20261202_v255';
-import { expectedPosition } from '../sync.js?v=20261202_v305';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v305';
+import { expectedPosition } from '../sync.js?v=20261202_v307';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v307';
 import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v299';
 import { ensureHlsJs } from './hls-loader.js?v=20261202_v299';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v301';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v307';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;
@@ -64,10 +64,17 @@ export class Html5Adapter {
     this._lastVideoFreezeFrames = -1;
     this._videoFreezeStartPos = -1;
     this._videoFreezeNudged = false;
+    this._videoFreezeStrikes = 0;
+    this._lastVideoRecoverAt = 0;
     this._lastAudioDecodedBytes = -1;
+    this._audioSeenDecodedBytes = false;
+    this._audioSilentStartPos = -1;
     this._audioFreezeStartPos = -1;
     this._audioFreezeStrikes = 0;
+    this._audStarveTicks = 0;
     this._lastAudioRecoverAt = 0;
+    this._hlsQuotaFlushes = 0;
+    this._nativeMidReloads = 0;
     this._hlsStoppedForBg = false;
     this._lastHlsAudioSig = '';
     this._abrTickTimer = null;
@@ -109,10 +116,17 @@ export class Html5Adapter {
     this._lastVideoFreezeFrames = -1;
     this._videoFreezeStartPos = -1;
     this._videoFreezeNudged = false;
+    this._videoFreezeStrikes = 0;
+    this._lastVideoRecoverAt = 0;
     this._lastAudioDecodedBytes = -1;
+    this._audioSeenDecodedBytes = false;
+    this._audioSilentStartPos = -1;
     this._audioFreezeStartPos = -1;
     this._audioFreezeStrikes = 0;
+    this._audStarveTicks = 0;
     this._lastAudioRecoverAt = 0;
+    this._hlsQuotaFlushes = 0;
+    this._nativeMidReloads = 0;
     this._hlsStoppedForBg = false;
     this._lastHlsAudioSig = '';
     this._nativeAbrCapHeight = isLowBandwidthMode() ? 480 : 0;
@@ -836,6 +850,31 @@ export class Html5Adapter {
 
     let nativeAltIdx = 0;
     let triedProxySegs = false;
+    const extractStreamSid = (u) => {
+      const m = String(u || '').match(/[?&]sid=([^&#]+)/);
+      return m ? m[1] : '';
+    };
+    const popNextFallbackAlt = () => {
+      const curSid = extractStreamSid(this.currentUrl);
+      let deferredIdx = -1;
+      while (nativeAltIdx < alts.length) {
+        const idx = nativeAltIdx++;
+        const cand = alts[idx];
+        if (!cand) continue;
+        const candSid = extractStreamSid(cand);
+        if (curSid && candSid && candSid === curSid) {
+          if (deferredIdx < 0) deferredIdx = idx;
+          continue;
+        }
+        return cand;
+      }
+      if (deferredIdx >= 0) {
+        const sameCand = alts[deferredIdx];
+        alts[deferredIdx] = '';
+        return sameCand || '';
+      }
+      return '';
+    };
     let initialCandidate = (rawInitialUrl && !isDrmUrl(rawInitialUrl) && !isDemoTestUrl(rawInitialUrl)) ? rawInitialUrl : '';
     if (initialCandidate && isHevcUrl(initialCandidate)) {
       if (!canBrowserPlayHevc) {
@@ -1096,8 +1135,22 @@ export class Html5Adapter {
       this.currentUrl = nextUrl;
       this._currentIsDirectProxy = Boolean(/\/api\/rave\//i.test(String(nextUrl || '')));
       this._zeroDimPlayStartAt = 0;
+      this._lastVideoFreezeFrames = -1;
+      this._videoFreezeStartPos = -1;
+      this._videoFreezeStrikes = 0;
+      this._lastVideoRecoverAt = 0;
+      this._lastAudioDecodedBytes = -1;
+      this._audioSeenDecodedBytes = false;
+      this._audioSilentStartPos = -1;
+      this._audioFreezeStartPos = -1;
+      this._audioFreezeStrikes = 0;
+      this._audStarveTicks = 0;
+      this._lastAudioRecoverAt = 0;
+      this._hlsQuotaFlushes = 0;
+      this._seekingSinceMs = 0;
       this.subs?.onStreamFallbackUrl?.(nextUrl);
-      syncVideoCors(nextUrl, useNativeHls && isUrlHls(nextUrl));
+      const effNativeHls = Boolean(useNativeHls || this.useNativeHls);
+      syncVideoCors(nextUrl, effNativeHls && isUrlHls(nextUrl));
       if (this.isMusic) {
         this._setMusicVisualMode?.(isAudioOnlyUrl(nextUrl) ? 'vinyl' : 'clip');
         if (isIosWebKit() && isAudioOnlyUrl(nextUrl)) {
@@ -1111,15 +1164,16 @@ export class Html5Adapter {
         doneCb?.();
       };
       if (isUrlHls(nextUrl)) {
-        const allowHlsJsHere = canHlsJsNow() && !useNativeHls && (!isApple || !canNativeHls || Boolean(this._canAppleMseHls) || Boolean(this._forceIosMseInline));
+        const allowHlsJsHere = canHlsJsNow() && !effNativeHls && (!isApple || !canNativeHls || Boolean(this._canAppleMseHls) || Boolean(this._forceIosMseInline));
         if (allowHlsJsHere) {
           if (isApple) this._ensureIosPipStandby?.(nextUrl);
           attachHlsJs(nextUrl, doneCb, resumePos);
           return;
         }
-        if (!canNativeHls) {
-          if (nativeAltIdx < alts.length) {
-            loadCandidateUrl(alts[nativeAltIdx++], doneCb);
+        if (!canNativeHls && !effNativeHls) {
+          const nextAlt = popNextFallbackAlt();
+          if (nextAlt) {
+            loadCandidateUrl(nextAlt, doneCb);
           } else {
             handleExhaustedCandidates(nextUrl, doneCb);
           }
@@ -1278,11 +1332,13 @@ export class Html5Adapter {
       let transientFrag5xx = 0;
       let transientAud5xx = 0;
       let consecutiveAudioFragErrors = 0;
+      let consecutiveFragTimeouts = 0;
       const failedAudioTrackIndices = new Set();
       this.hls.on(window.Hls.Events.FRAG_BUFFERED, (_e, data) => {
         markHlsActivity();
         netRetries = 0;
         transientFrag5xx = 0;
+        consecutiveFragTimeouts = 0;
         if (data?.frag?.type === 'audio') {
           transientAud5xx = 0;
           consecutiveAudioFragErrors = 0;
@@ -1293,6 +1349,7 @@ export class Html5Adapter {
           this._midMovieFinalRetries = 0;
           this._progNetRetries = 0;
           this._progWatchRetries = 0;
+          this._nativeMidReloads = 0;
         }
         if (lastMediaErrPos >= 0 && curPos - lastMediaErrPos >= 2.0) {
           mediaRetries = 0;
@@ -1311,13 +1368,42 @@ export class Html5Adapter {
         const isTransient5xx = [500, 502, 503, 504, 520, 522, 524].includes(errCode);
         const isHardUpstreamDead = isPermUpstreamDead || isTransient5xx;
         if (!data?.fatal) {
+          // v306: Proactively flush old MSE back-buffer on QuotaExceededError / bufferFullError during 2-3h high-bitrate movies!
+          const isQuotaOrFullErr = data?.details === 'bufferFullError'
+            || (data?.details === 'bufferAppendError' && /quota|full/i.test(String(data?.err?.message || data?.err?.name || data?.reason || '')));
+          if (isQuotaOrFullErr && this.hls && (this._hlsQuotaFlushes || 0) < 4) {
+            this._hlsQuotaFlushes = (this._hlsQuotaFlushes || 0) + 1;
+            const curQ = Number(v.currentTime || 0);
+            try {
+              if (this.hls.config) {
+                this.hls.config.backBufferLength = 3;
+                this.hls.config.maxBufferLength = Math.max(12, Math.floor((this.hls.config.maxBufferLength || 24) * 0.7));
+                this.hls.config.maxMaxBufferLength = Math.max(20, Math.floor((this.hls.config.maxMaxBufferLength || 36) * 0.7));
+              }
+              if (curQ > 5 && window.Hls?.Events?.BUFFER_FLUSHING) {
+                this.hls.trigger(window.Hls.Events.BUFFER_FLUSHING, { startOffset: 0, endOffset: Math.max(0, curQ - 4), type: null });
+              }
+              this.hls.startLoad(Math.max(0, curQ));
+            } catch (_) {}
+            return;
+          }
           if (data?.frag?.type === 'audio' && (data?.details === 'fragLoadError' || data?.details === 'fragLoadTimeOut' || data?.details === 'bufferAppendError' || data?.details === 'fragParsingError')) {
             consecutiveAudioFragErrors += 1;
             const curAudT = Number(v.currentTime || 0);
             if (data?.details === 'bufferAppendError' || data?.details === 'fragParsingError' || consecutiveAudioFragErrors >= 2) {
-              consecutiveAudioFragErrors = 0;
-              try { this.hls?.audioStreamController?.startLoad?.(curAudT); } catch (_) {}
-              try { this.hls?.startLoad?.(curAudT); } catch (_) {}
+              const shouldRecoverMedia = consecutiveAudioFragErrors >= 3 || data?.details === 'fragParsingError';
+              if (shouldRecoverMedia) consecutiveAudioFragErrors = 0;
+              try {
+                if (shouldRecoverMedia) {
+                  this.hls?.recoverMediaError?.();
+                  const durA = Number(v.duration || 0);
+                  const nextA = (Number.isFinite(durA) && durA > 5) ? Math.min(durA - 1, curAudT + 0.5) : (curAudT + 0.5);
+                  this.hls?.startLoad?.(nextA);
+                } else {
+                  // v306: hls.startLoad() reloads BOTH video and audio controllers (hls.audioStreamController is undefined in hls.js v1.5+).
+                  this.hls?.startLoad?.(Math.max(0, curAudT));
+                }
+              } catch (_) {}
             }
           }
           if (data?.details === 'audioTrackLoadError' || data?.details === 'audioTrackLoadTimeOut' || data?.details === 'audioTrackLoadTimeout') {
@@ -1368,8 +1454,9 @@ export class Html5Adapter {
             }
             if (isPermUpstreamDead || transientFrag5xx >= 3) {
               this._reportStreamHealth?.(srcUrl, false, { stalled: false, status: errCode });
-              if (nativeAltIdx < alts.length) {
-                loadCandidateUrl(alts[nativeAltIdx++], doneCb);
+              const nextAlt = popNextFallbackAlt();
+              if (nextAlt) {
+                loadCandidateUrl(nextAlt, doneCb);
                 return;
               }
               handleExhaustedCandidates(srcUrl, doneCb);
@@ -1387,7 +1474,23 @@ export class Html5Adapter {
           }
           if ((data?.details === 'bufferAppendError' || data?.details === 'fragParsingError' || data?.details === 'bufferIncompatibleCodecsError')) {
             totalMediaErrors += 1;
-            lastMediaErrPos = Number(v.currentTime || 0);
+            const curME = Number(v.currentTime || 0);
+            lastMediaErrPos = curME;
+            if (totalMediaErrors === 1) {
+              try {
+                this.hls?.recoverMediaError?.();
+                this.hls?.startLoad?.(Math.max(0, curME));
+              } catch (_) {}
+              return;
+            }
+            if (totalMediaErrors === 2) {
+              try {
+                this.hls?.swapAudioCodec?.();
+                this.hls?.recoverMediaError?.();
+                this.hls?.startLoad?.(Math.max(0, curME + 0.4));
+              } catch (_) {}
+              return;
+            }
             if (totalMediaErrors >= 3) {
               if (nativeAltIdx < alts.length) {
                 loadCandidateUrl(alts[nativeAltIdx++], doneCb);
@@ -1401,9 +1504,29 @@ export class Html5Adapter {
             loadCandidateUrl(alts[nativeAltIdx++], doneCb);
             return;
           }
-          if (data?.details === 'fragLoadTimeOut' && this.hls?.levels?.length > 1 && this.abr) {
-            const curLvl = this.hls.currentLevel >= 0 ? this.hls.currentLevel : (this.hls.loadLevel ?? -1);
-            this._applyAbrDecision(this.abr.handleStall({ reason: 'timeout', bufAheadSec: this._getBufferAheadSec(), currentHlsLevel: curLvl }));
+          if (data?.details === 'fragLoadTimeOut') {
+            consecutiveFragTimeouts += 1;
+            if (this.hls?.levels?.length > 1 && this.abr) {
+              const curLvl = this.hls.currentLevel >= 0 ? this.hls.currentLevel : (this.hls.loadLevel ?? -1);
+              this._applyAbrDecision(this.abr.handleStall({ reason: 'timeout', bufAheadSec: this._getBufferAheadSec(), currentHlsLevel: curLvl }));
+            }
+            const curTo = Number(v.currentTime || 0);
+            if (consecutiveFragTimeouts === 2) {
+              try {
+                this.hls?.stopLoad?.();
+                this.hls?.startLoad?.(Math.max(0, curTo));
+              } catch (_) {}
+            } else if (consecutiveFragTimeouts >= 3 && (this.hls?.levels?.length <= 1 || this._getBufferAheadSec() < 1.0)) {
+              consecutiveFragTimeouts = 0;
+              this._reportStreamHealth?.(srcUrl, false, { stalled: true, status: 504 });
+              const nextAlt = popNextFallbackAlt();
+              if (nextAlt) {
+                loadCandidateUrl(nextAlt, doneCb);
+                return;
+              }
+              handleExhaustedCandidates(srcUrl, doneCb);
+              return;
+            }
           }
           if (data?.details === 'bufferStalledError' && this.wantPlaying) {
             if (v.paused) {
@@ -1417,9 +1540,10 @@ export class Html5Adapter {
                 for (let i = 0; i < v.buffered.length; i += 1) {
                   const bStart = v.buffered.start(i);
                   const bEnd = v.buffered.end(i);
-                  if (bStart > cur + 0.05 && bStart - cur <= 3.0 && bEnd > bStart + 1.0) {
+                  // v306: Jump single missing/evicted long-movie segment gaps up to 10.5s (e.g. 5s video / 10s audio HLS chunks).
+                  if (bStart > cur + 0.05 && bStart - cur <= 10.5 && bEnd > bStart + 1.2) {
                     this._lastGapJumpAt = nowMs;
-                    v.currentTime = bStart + 0.05;
+                    v.currentTime = bStart + 0.06;
                     return;
                   }
                 }
@@ -1838,17 +1962,58 @@ export class Html5Adapter {
     clearInterval(this.playbackWatchdog);
     let lastWatchdogPos = -1;
     let consecutiveMidStalls = 0;
+    const getDecodedVideoFrames = () => {
+      try {
+        if (typeof v.getVideoPlaybackQuality === 'function') {
+          const qf = v.getVideoPlaybackQuality()?.totalVideoFrames;
+          if (typeof qf === 'number' && Number.isFinite(qf) && qf >= 0) return qf;
+        }
+      } catch (_) {}
+      if (typeof v.webkitDecodedFrameCount === 'number' && Number.isFinite(v.webkitDecodedFrameCount) && v.webkitDecodedFrameCount >= 0) {
+        return v.webkitDecodedFrameCount;
+      }
+      return -1;
+    };
+    const clampSafeSeek = (targetPos) => {
+      const dur = Number(v.duration || 0);
+      if (Number.isFinite(dur) && dur > 3) return Math.max(0, Math.min(dur - 0.8, targetPos));
+      return Math.max(0, targetPos);
+    };
+    const findBufferedJumpAhead = (ranges, curPos, maxGapSec = 11.5) => {
+      if (!ranges || !ranges.length) return -1;
+      try {
+        for (let i = 0; i < ranges.length; i += 1) {
+          const bStart = ranges.start(i);
+          const bEnd = ranges.end(i);
+          if (bStart > curPos + 0.08 && bStart - curPos <= maxGapSec && bEnd > bStart + 1.2) {
+            return bStart + 0.06;
+          }
+        }
+      } catch (_) {}
+      return -1;
+    };
     this.playbackWatchdog = setInterval(() => {
       if (this._destroyed || this.video !== v || this.hasEnded || v.ended) return;
       const curT = Number(v.currentTime || 0);
-      if (!v.paused && !v.seeking && v.readyState >= 3 && Math.abs(curT - lastWatchdogPos) > 0.15) {
+      const isHiddenNow = typeof document !== 'undefined' && document.hidden;
+      if (v.seeking) {
+        if (!this._seekingSinceMs) this._seekingSinceMs = Date.now();
+      } else {
+        this._seekingSinceMs = 0;
+      }
+      const stuckSeekingMs = this._seekingSinceMs ? (Date.now() - this._seekingSinceMs) : 0;
+      // v307: If v.seeking stays stuck >= 5s (hung CDN socket after user/sync/recovery seek), NEVER blind the watchdog!
+      const isStuckSeek = Boolean(v.seeking && stuckSeekingMs >= 5000);
+      // v306: Check A/V liveness whenever time advances at readyState >= 2 (closes the readyState === 2 video-freeze dead zone!).
+      if (!v.paused && !v.seeking && v.readyState >= 2 && Math.abs(curT - lastWatchdogPos) > 0.15) {
         consecutiveMidStalls = 0;
         lastWatchdogPos = curT;
-        clearBuf();
-        if (!v.muted && v.volume > 0) {
+        if (v.readyState >= 3) clearBuf();
+        const isAudibleNow = Boolean(!v.muted && v.volume > 0 && !this.userExplicitMuted);
+        if (isAudibleNow) {
           if (hasWebAudioGraph(v)) {
             const sharedCtx = getSharedAudioContext(false);
-            if (sharedCtx && sharedCtx.state !== 'running' && !(typeof document !== 'undefined' && document.hidden)) {
+            if (sharedCtx && sharedCtx.state !== 'running' && !isHiddenNow) {
               resumeSharedAudioContext();
             }
           }
@@ -1869,7 +2034,25 @@ export class Html5Adapter {
               } catch (_) {}
             }
           }
-          // HLS.js separate-audio track guard: ensure audioTrack is selected and audio SourceBuffer isn't genuinely starved.
+          // v306: Continuously track decoded audio bytes on every advancing tick so dead/silent audio is caught even if aBuf looks buffered or on muxed/native streams.
+          const hasAudBytesMetric = typeof v.webkitAudioDecodedByteCount === 'number' && Number.isFinite(v.webkitAudioDecodedByteCount);
+          const curAudBytes = hasAudBytesMetric ? v.webkitAudioDecodedByteCount : -1;
+          if (curAudBytes > 0) this._audioSeenDecodedBytes = true;
+          let audBytesAdvancing = false;
+          if (hasAudBytesMetric) {
+            if (this._lastAudioDecodedBytes < 0) {
+              this._lastAudioDecodedBytes = curAudBytes;
+              this._audioSilentStartPos = curT;
+              audBytesAdvancing = curAudBytes > 0;
+            } else if (curAudBytes - this._lastAudioDecodedBytes >= 256) {
+              this._lastAudioDecodedBytes = curAudBytes;
+              this._audioSilentStartPos = curT;
+              this._audioFreezeStrikes = 0;
+              this._audStarveTicks = 0;
+              audBytesAdvancing = true;
+            }
+          }
+          // HLS.js separate-audio track guard: catch BOTH missing/empty audio SourceBuffer AND silent audio decoder stalls!
           let hlsAudioStarved = false;
           if (this.hls && Array.isArray(this.hls.audioTracks) && this.hls.audioTracks.length > 0) {
             if (typeof this.hls.audioTrack !== 'number' || this.hls.audioTrack < 0) {
@@ -1881,20 +2064,19 @@ export class Html5Adapter {
             try {
               const audSb = this.hls.bufferController?.sourceBuffer?.audio;
               const audRanges = audSb?.buffered;
-              if (audRanges && audRanges.length > 0 && curT > 2.5) {
+              if (audSb && curT > 2.5) {
                 let audCoversNow = false;
-                for (let bi = 0; bi < audRanges.length; bi += 1) {
-                  if (audRanges.start(bi) - 1.2 <= curT && audRanges.end(bi) + 1.2 >= curT) {
-                    audCoversNow = true;
-                    break;
+                if (audRanges && audRanges.length > 0) {
+                  for (let bi = 0; bi < audRanges.length; bi += 1) {
+                    if (audRanges.start(bi) - 1.2 <= curT && audRanges.end(bi) + 1.2 >= curT) {
+                      audCoversNow = true;
+                      break;
+                    }
                   }
                 }
                 if (!audCoversNow) {
                   this._audStarveTicks = (this._audStarveTicks || 0) + 1;
-                  const audAdvancing = typeof v.webkitAudioDecodedByteCount === 'number'
-                    && this._lastAudioDecodedBytes >= 0
-                    && (v.webkitAudioDecodedByteCount - this._lastAudioDecodedBytes) >= 512;
-                  if (this._audStarveTicks >= 2 && !audAdvancing) hlsAudioStarved = true;
+                  if (this._audStarveTicks >= 2 && !audBytesAdvancing) hlsAudioStarved = true;
                 } else {
                   this._audStarveTicks = 0;
                 }
@@ -1903,192 +2085,282 @@ export class Html5Adapter {
               }
             } catch (_) {}
           }
+          const decoderAudioDead = Boolean(
+            hasAudBytesMetric
+            && this._audioSeenDecodedBytes
+            && curT > 3.0
+            && this._audioSilentStartPos >= 0
+            && (curT - this._audioSilentStartPos) >= 5.0
+            && !audBytesAdvancing
+          );
           const triggerAudioRecovery = () => {
             const nowMs = Date.now();
-            if (this._lastAudioRecoverAt && nowMs - this._lastAudioRecoverAt <= 15000) return;
+            if (this._lastAudioRecoverAt && nowMs - this._lastAudioRecoverAt <= 6000) return;
             this._lastAudioRecoverAt = nowMs;
             this._audioFreezeStartPos = curT;
-            if (typeof v.webkitAudioDecodedByteCount === 'number' && v.webkitAudioDecodedByteCount > 0) {
-              this._lastAudioDecodedBytes = v.webkitAudioDecodedByteCount;
-            }
-            if (this._audioFreezeStrikes === 0) {
-              this._audioFreezeStrikes = 1;
-              try { this.hls?.audioStreamController?.startLoad?.(curT); } catch (_) {}
-            } else if (this._audioFreezeStrikes === 1) {
-              this._audioFreezeStrikes = 2;
-              try { this.hls?.recoverMediaError?.(); } catch (_) {}
-            } else {
-              this._audioFreezeStrikes = 0;
-              try { this.hls?.audioStreamController?.startLoad?.(curT); } catch (_) {}
-            }
+            this._audioSilentStartPos = curT;
+            if (hasAudBytesMetric && curAudBytes >= 0) this._lastAudioDecodedBytes = curAudBytes;
+            const strike = this._audioFreezeStrikes || 0;
+            this._audioFreezeStrikes = strike + 1;
+            try {
+              if (hasWebAudioGraph(v)) resumeSharedAudioContext();
+              if (this.hls) {
+                if (strike === 0) {
+                  // Stage 1: Reload HLS audio/main loader + micro-seek to re-lock audio PTS!
+                  const nextA = clampSafeSeek(curT + 0.25);
+                  this.hls.startLoad(nextA);
+                  v.currentTime = nextA;
+                } else if (strike === 1) {
+                  // Stage 2: Full MSE media recovery at curT + 0.35s
+                  const nextA = clampSafeSeek(curT + 0.35);
+                  this.hls.recoverMediaError();
+                  this.hls.startLoad(nextA);
+                  v.currentTime = nextA;
+                } else if (strike === 2) {
+                  // Stage 3: Swap audio codec + MSE recover (handles AAC/sample-rate mismatch)
+                  const nextA = clampSafeSeek(curT + 0.5);
+                  this.hls.swapAudioCodec?.();
+                  this.hls.recoverMediaError();
+                  this.hls.startLoad(nextA);
+                  v.currentTime = nextA;
+                } else {
+                  // Stage 4: Clean MSE teardown & reload / alt server at curT
+                  this._audioFreezeStrikes = 0;
+                  const nextAlt = popNextFallbackAlt();
+                  if (nextAlt) {
+                    loadCandidateUrl(nextAlt);
+                  } else if (this.currentUrl) {
+                    loadCandidateUrl(this.currentUrl);
+                  }
+                }
+              } else {
+                // Native HLS (iOS Safari) / direct video audio-drop recovery
+                if (strike === 0) {
+                  if (v.audioTracks && v.audioTracks.length > 0) {
+                    let activeIdx = 0;
+                    for (let ai = 0; ai < v.audioTracks.length; ai += 1) {
+                      if (v.audioTracks[ai]?.enabled) { activeIdx = ai; break; }
+                    }
+                    v.audioTracks[activeIdx].enabled = false;
+                    v.audioTracks[activeIdx].enabled = true;
+                  }
+                  v.currentTime = clampSafeSeek(curT + 0.25);
+                } else if (strike === 1 && this.currentUrl) {
+                  loadCandidateUrl(this.currentUrl);
+                } else {
+                  this._audioFreezeStrikes = 0;
+                  const nextAlt = popNextFallbackAlt();
+                  if (nextAlt) loadCandidateUrl(nextAlt);
+                  else if (this.currentUrl) loadCandidateUrl(this.currentUrl);
+                }
+              }
+            } catch (_) {}
           };
-          if (hlsAudioStarved && !(typeof document !== 'undefined' && document.hidden)) {
+          if ((hlsAudioStarved || decoderAudioDead) && !isHiddenNow) {
             triggerAudioRecovery();
           }
         } else {
           this._lastAudioDecodedBytes = -1;
+          this._audioSilentStartPos = -1;
           this._audioFreezeStartPos = -1;
           this._audioFreezeStrikes = 0;
+          this._audStarveTicks = 0;
         }
-        if (!this.isMusic && !(typeof document !== 'undefined' && document.hidden) && v.videoWidth > 0 && typeof v.getVideoPlaybackQuality === 'function') {
-          const totalFrames = Number(v.getVideoPlaybackQuality()?.totalVideoFrames ?? -1);
+        // v306: Fast 3-stage video-frozen-while-audio-plays detector & escalator (works on both hls.js AND iOS Native HLS!)
+        if (!this.isMusic && !isHiddenNow && v.videoWidth > 0) {
+          const totalFrames = getDecodedVideoFrames();
           if (totalFrames >= 0) {
             if (this._lastVideoFreezeFrames < 0 || totalFrames !== this._lastVideoFreezeFrames) {
               this._lastVideoFreezeFrames = totalFrames;
               this._videoFreezeStartPos = curT;
               this._videoFreezeNudged = false;
-            } else if (this._videoFreezeStartPos >= 0 && (curT - this._videoFreezeStartPos) > 8.0) {
-              if (!this._videoFreezeNudged) {
-                this._videoFreezeNudged = true;
-                try { v.currentTime = curT + 0.15; } catch (_) {}
-              } else if ((curT - this._videoFreezeStartPos) > 14.0) {
-                this._videoFreezeNudged = false;
+              this._videoFreezeStrikes = 0;
+            } else if (this._videoFreezeStartPos >= 0 && (curT - this._videoFreezeStartPos) >= 3.5) {
+              const nowMs = Date.now();
+              if (!this._lastVideoRecoverAt || nowMs - this._lastVideoRecoverAt >= 4000) {
+                this._lastVideoRecoverAt = nowMs;
+                const vStrike = this._videoFreezeStrikes || 0;
+                this._videoFreezeStrikes = vStrike + 1;
                 this._videoFreezeStartPos = curT;
-                try { this.hls?.recoverMediaError(); } catch (_) {}
+                const vidSbRanges = this.hls?.bufferController?.sourceBuffer?.video?.buffered || v.buffered;
+                const holeJump = findBufferedJumpAhead(vidSbRanges, curT, 12.0);
+                try {
+                  if (vStrike === 0) {
+                    // Stage 1 (~3.5s): Jump past stuck GOP / segment seam (1.25s or buffered hole end) + kick loader
+                    const targetV = holeJump > curT ? clampSafeSeek(holeJump) : clampSafeSeek(curT + 1.25);
+                    this._videoFreezeNudged = true;
+                    v.currentTime = targetV;
+                    this.hls?.startLoad?.(targetV);
+                    if (this.wantPlaying && v.paused) this.tryPlay();
+                  } else if (vStrike === 1) {
+                    // Stage 2 (~7.5s): Flush stuck video SourceBuffer + recoverMediaError (hls.js) OR clean reload at curT+1s (native HLS)
+                    const targetV = holeJump > curT ? clampSafeSeek(holeJump) : clampSafeSeek(curT + 1.2);
+                    if (this.hls) {
+                      try {
+                        if (window.Hls?.Events?.BUFFER_FLUSHING) {
+                          this.hls.trigger(window.Hls.Events.BUFFER_FLUSHING, {
+                            startOffset: Math.max(0, curT - 1.0),
+                            endOffset: curT + 2.0,
+                            type: 'video',
+                          });
+                        }
+                      } catch (_) {}
+                      this.hls.recoverMediaError();
+                      this.hls.startLoad(targetV);
+                      v.currentTime = targetV;
+                    } else if (this.currentUrl) {
+                      loadCandidateUrl(this.currentUrl);
+                    }
+                  } else {
+                    // Stage 3 (~12s): Clean stream reload / alt server switch so video NEVER stays frozen while audio plays!
+                    this._videoFreezeStrikes = 0;
+                    const nextAlt = popNextFallbackAlt();
+                    if (nextAlt) {
+                      loadCandidateUrl(nextAlt);
+                    } else if (this.currentUrl && (this._nativeMidReloads || 0) < 2) {
+                      this._nativeMidReloads = (this._nativeMidReloads || 0) + 1;
+                      loadCandidateUrl(this.currentUrl);
+                    } else {
+                      handleExhaustedCandidates(this.currentUrl);
+                    }
+                  }
+                } catch (_) {}
               }
             }
           }
         }
         return;
       }
-      if (!this.wantPlaying || v.seeking || document.hidden || this.isPiP() || (typeof window !== 'undefined' && window.__kinoxHost?._nativeIosPipActive)) {
+      if (!this.wantPlaying || (v.seeking && !isStuckSeek) || isHiddenNow || this.isPiP() || (typeof window !== 'undefined' && window.__kinoxHost?._nativeIosPipActive)) {
         consecutiveMidStalls = 0;
         lastWatchdogPos = curT;
         this._lastVideoFreezeFrames = -1;
         this._videoFreezeStartPos = -1;
         this._videoFreezeNudged = false;
+        this._videoFreezeStrikes = 0;
         this._lastAudioDecodedBytes = -1;
+        this._audioSilentStartPos = -1;
         this._audioFreezeStartPos = -1;
         this._audioFreezeStrikes = 0;
+        this._audStarveTicks = 0;
         return;
       }
       const isStartupStall = v.readyState < 2 && Date.now() - (this.loadedAtMs || 0) > 8000;
-      if ((Math.abs(curT - lastWatchdogPos) < 0.08 && curT > 0.5) || isStartupStall) {
+      if ((Math.abs(curT - lastWatchdogPos) < 0.08 && curT > 0.5) || isStartupStall || isStuckSeek) {
         consecutiveMidStalls += 1;
         if (v.paused && v.readyState >= 2) {
           this.tryPlay();
         }
-        if (consecutiveMidStalls >= 3 && !this.isBuffered(curT + 0.25) && Date.now() - (this._lastGapJumpAt || 0) > 8000) {
-          try {
-            for (let i = 0; i < v.buffered.length; i += 1) {
-              const bStart = v.buffered.start(i);
-              const bEnd = v.buffered.end(i);
-              if (bStart > curT + 0.08 && bStart - curT <= 2.2 && bEnd > bStart + 1.5) {
-                this._lastGapJumpAt = Date.now();
-                v.currentTime = bStart + 0.06;
-                consecutiveMidStalls = 0;
-                return;
-              }
-            }
-          } catch (err) { /* ignore */ }
+        // v306: Jump single missing/evicted 4-10s segment gaps (up to 11.5s) as early as ~4s stall!
+        if (!isStuckSeek && consecutiveMidStalls >= 2 && !this.isBuffered(curT + 0.25) && Date.now() - (this._lastGapJumpAt || 0) > 6000) {
+          const jumpT = findBufferedJumpAhead(v.buffered, curT, 11.5);
+          if (jumpT > curT) {
+            this._lastGapJumpAt = Date.now();
+            try { v.currentTime = clampSafeSeek(jumpT); } catch (_) {}
+            consecutiveMidStalls = 0;
+            return;
+          }
         }
+        const bufNow = this._getBufferAheadSec();
         if (consecutiveMidStalls === 2 && (this.hls || this.useNativeHls)) {
           try {
             if (this.hls && this.abr && this.hls.levels?.length > 1) {
               const curLvl = this.hls.currentLevel >= 0 ? this.hls.currentLevel : (this.hls.nextAutoLevel ?? this.hls.loadLevel ?? 0);
-              this._applyAbrDecision(this.abr.handleStall({ reason: 'stall', bufAheadSec: this._getBufferAheadSec(), currentHlsLevel: curLvl }));
+              this._applyAbrDecision(this.abr.handleStall({ reason: 'stall', bufAheadSec: bufNow, currentHlsLevel: curLvl }));
             } else if (this.useNativeHls) {
               this._handleNativeHlsStall('stall');
             }
+            // v307: If seek is stuck on a hung CDN socket (>6.5s silent), immediately abort & retry load at tick 2!
+            if (isStuckSeek && this.hls && Date.now() - (this._hlsLastActivityAt || 0) > 6500) {
+              this.hls.stopLoad?.();
+              this.hls.startLoad(Math.max(0, curT));
+            }
           } catch (err) { /* ignore */ }
-        } else if (consecutiveMidStalls === 3 && this.hls) {
+        } else if (consecutiveMidStalls === 3) {
           try {
-            const curLvl = this.hls.currentLevel >= 0 ? this.hls.currentLevel : (this.hls.nextAutoLevel ?? this.hls.loadLevel ?? 0);
-            if (this.hls.levels?.length > 1 && this.abr) {
-              this._applyAbrDecision(this.abr.handleStall({ reason: 'timeout', bufAheadSec: this._getBufferAheadSec(), currentHlsLevel: curLvl }));
-            } else if (this.hls.levels?.length > 1 && curLvl > 0) {
-              this.hls.nextAutoLevel = 0;
+            if (this.hls) {
+              const curLvl = this.hls.currentLevel >= 0 ? this.hls.currentLevel : (this.hls.nextAutoLevel ?? this.hls.loadLevel ?? 0);
+              if (this.hls.levels?.length > 1 && this.abr) {
+                this._applyAbrDecision(this.abr.handleStall({ reason: 'timeout', bufAheadSec: bufNow, currentHlsLevel: curLvl }));
+              } else if (this.hls.levels?.length > 1 && curLvl > 0) {
+                this.hls.nextAutoLevel = 0;
+              }
+            }
+            // v306: Unstick wedged MSE or Native AVPlayer decoder at readyState <= 2 when data IS buffered ahead (bad keyframe/PTS seam)
+            if (bufNow >= 0.4 && v.readyState <= 2) {
+              v.currentTime = clampSafeSeek(curT + 0.5);
+              if (this.wantPlaying && v.paused) this.tryPlay();
             }
           } catch (err) { /* ignore */ }
         } else if (consecutiveMidStalls === 4) {
           const nowMs = Date.now();
-          if (!this._lastHlsKickAt || nowMs - this._lastHlsKickAt > 12000) {
+          if (!this._lastHlsKickAt || nowMs - this._lastHlsKickAt > 6000) {
             this._lastHlsKickAt = nowMs;
             if (this.hls) {
               try {
                 if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
                 const hlsState = String(this.hls.streamController?.state || '');
-                if (hlsState !== 'FRAG_LOADING') {
+                const hlsSilentMs = nowMs - (this._hlsLastActivityAt || 0);
+                // v307: Abort wedged FRAG_LOADING sockets silent > 6.5s instead of waiting 100s+!
+                if (hlsState !== 'FRAG_LOADING' || hlsSilentMs > 6500 || isStuckSeek) {
+                  this.hls.stopLoad?.();
                   this.hls.startLoad(Math.max(0, curT));
                 }
                 if (this.wantPlaying && v.paused) this.tryPlay();
               } catch (_) {}
-            } else if (this.currentUrl && curT > 1 && v.readyState <= 1 && (this._progWatchRetries || 0) < 3) {
-              // v297: Recover progressive/native video stuck at readyState <= 1 after transient 502!
+            } else if (this.currentUrl && curT > 1 && v.readyState <= 2 && (this._progWatchRetries || 0) < 3) {
+              // v307: Recover Native HLS (iPhone Safari) / progressive video stuck at readyState <= 2 (~8s stall!)
               this._progWatchRetries = (this._progWatchRetries || 0) + 1;
               try {
-                this.initialSeekPending = curT;
-                this._bindInitSeekIfNeeded?.();
-                v.src = this.currentUrl;
-                v.load();
-                if (this.wantPlaying) this.tryPlay();
+                loadCandidateUrl(this.currentUrl);
               } catch (_) {}
             }
           }
-        } else if (consecutiveMidStalls === 6 && this.hls) {
-          // v298: Unstick MSE decoder wedged at readyState <= 2 despite bufferedAhead > 0.5s (bad keyframe/timestamp seam)
+        } else if (consecutiveMidStalls === 6) {
           try {
-            const bufNow = this._getBufferAheadSec();
-            if (bufNow > 0.5 && v.readyState <= 2) {
-              v.currentTime = curT + 0.35;
+            if (this.hls) {
+              if (isStuckSeek && Date.now() - (this._hlsLastActivityAt || 0) > 10000) {
+                // v307: Hung CDN socket during seek for >17s -> jump straight to a genuinely distinct backup server!
+                consecutiveMidStalls = 0;
+                const nextAlt = popNextFallbackAlt();
+                if (nextAlt) {
+                  loadCandidateUrl(nextAlt);
+                  return;
+                }
+              }
+              if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
+              const nextR = clampSafeSeek(curT + 0.5);
+              this.hls.recoverMediaError();
+              this.hls.startLoad(nextR);
+              if (bufNow >= 0.4) v.currentTime = nextR;
               if (this.wantPlaying && v.paused) this.tryPlay();
+            } else {
+              const nextAlt = popNextFallbackAlt();
+              if (nextAlt) {
+                consecutiveMidStalls = 0;
+                loadCandidateUrl(nextAlt);
+              } else if (this.currentUrl && (this._nativeMidReloads || 0) < 2) {
+                this._nativeMidReloads = (this._nativeMidReloads || 0) + 1;
+                loadCandidateUrl(this.currentUrl);
+              }
             }
           } catch (_) {}
         } else if (consecutiveMidStalls === 8 && this.hls) {
           try {
             if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
-            const bufNow = this._getBufferAheadSec();
-            const hlsState = String(this.hls.streamController?.state || '');
-            if (bufNow >= 0.5) {
-              this.hls.recoverMediaError();
-              this.hls.startLoad(Math.max(0, curT));
-            } else if (hlsState !== 'FRAG_LOADING') {
-              this.hls.startLoad(Math.max(0, curT));
-            }
+            const nextR = clampSafeSeek(curT + 1.0);
+            this.hls.swapAudioCodec?.();
+            this.hls.recoverMediaError();
+            this.hls.startLoad(nextR);
+            v.currentTime = nextR;
             if (this.wantPlaying && v.paused) this.tryPlay();
           } catch (_) {}
-        } else if (consecutiveMidStalls === 12 && this.hls) {
-          try {
-            if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
-            const bufNow = this._getBufferAheadSec();
-            const hlsState = String(this.hls.streamController?.state || '');
-            if (bufNow >= 0.5) {
-              this.hls.swapAudioCodec?.();
-              this.hls.recoverMediaError();
-              this.hls.startLoad(Math.max(0, curT + 0.5));
-            } else if (hlsState !== 'FRAG_LOADING') {
-              this.hls.startLoad(Math.max(0, curT));
-            }
-            if (this.wantPlaying && v.paused) this.tryPlay();
-          } catch (_) {}
-        } else if (consecutiveMidStalls === 10 && this.hls) {
-          const nowMs = Date.now();
-          if (!this._lastHlsKickAt || nowMs - this._lastHlsKickAt > 25000) {
-            this._lastHlsKickAt = nowMs;
-            try {
-              if (this.hls.levels?.length > 1) {
-                this.hls.nextAutoLevel = 0;
-              }
-              let bufAhead = 0;
-              for (let i = 0; i < v.buffered.length; i += 1) {
-                if (v.buffered.start(i) <= curT + 0.5 && v.buffered.end(i) > curT) {
-                  bufAhead = v.buffered.end(i) - curT;
-                  break;
-                }
-              }
-              if (bufAhead < 0.1) {
-                this.hls.startLoad(Math.max(0, curT));
-              }
-            } catch (err) { /* ignore */ }
-          }
-        } else if (consecutiveMidStalls >= 18) {
+        } else if (consecutiveMidStalls >= 10) {
+          // v307: Escalate cleanly at ~20s — switch to a genuinely distinct backup server or refresh expired upstream CDN tokens!
           consecutiveMidStalls = 0;
-          if (nativeAltIdx < alts.length) {
-            loadCandidateUrl(alts[nativeAltIdx++]);
-          } else if (this.hls && !this._watchdogMediaRecovered) {
-            this._watchdogMediaRecovered = true;
-            try { this.hls.recoverMediaError(); } catch (err) { /* ignore */ }
-            return;
+          const nextAlt = popNextFallbackAlt();
+          if (nextAlt) {
+            loadCandidateUrl(nextAlt);
           } else {
             handleExhaustedCandidates(this.currentUrl);
           }
@@ -2097,7 +2369,7 @@ export class Html5Adapter {
         consecutiveMidStalls = 0;
         lastWatchdogPos = curT;
       }
-    }, 2500);
+    }, 2000);
 
     // YouTube-style periodic ABR evaluator (proactive buffer-low downshift + smooth bandwidth-recovery upshift)
     clearInterval(this._abrTickTimer);
@@ -2382,6 +2654,14 @@ export class Html5Adapter {
     this.lastSeekTarget = target;
     this.highestPlayedPos = target;
     this.lastSeekAt = Date.now();
+    this._lastVideoFreezeFrames = -1;
+    this._videoFreezeStartPos = -1;
+    this._videoFreezeStrikes = 0;
+    this._lastAudioDecodedBytes = -1;
+    this._audioSilentStartPos = -1;
+    this._audioFreezeStrikes = 0;
+    this._audStarveTicks = 0;
+    this._seekingSinceMs = 0;
     this.subs?.stopDubAudio?.();
     if (v) {
       const notSeekableYet = Boolean(v.readyState < 1 || (this.useNativeHls && v.seekable && v.seekable.length === 0));
@@ -3142,10 +3422,17 @@ export class Html5Adapter {
     this._lastVideoFreezeFrames = -1;
     this._videoFreezeStartPos = -1;
     this._videoFreezeNudged = false;
+    this._videoFreezeStrikes = 0;
+    this._lastVideoRecoverAt = 0;
     this._lastAudioDecodedBytes = -1;
+    this._audioSeenDecodedBytes = false;
+    this._audioSilentStartPos = -1;
     this._audioFreezeStartPos = -1;
     this._audioFreezeStrikes = 0;
+    this._audStarveTicks = 0;
     this._lastAudioRecoverAt = 0;
+    this._hlsQuotaFlushes = 0;
+    this._nativeMidReloads = 0;
     this._hlsStoppedForBg = false;
     this._lastHlsAudioSig = '';
     this._syncAndroidPipState(false);

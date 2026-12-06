@@ -1,12 +1,12 @@
 // Chat panel (Rave Chat/Message/ChatBar + onboarding chat cards: invite, quick search, select privacy).
-import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261202_v305';
-import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261202_v305';
-import { avatar } from '../profile.js?v=20261202_v305';
+import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261202_v307';
+import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261202_v307';
+import { avatar } from '../profile.js?v=20261202_v307';
 import { api, qs, humanApiError } from '../api.js?v=20261202_v255';
-import { resolveMusicItem } from './selection-kinds.js?v=20261202_v305';
+import { resolveMusicItem } from './selection-kinds.js?v=20261202_v307';
 import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261202_v299';
 import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v299';
-import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v305';
+import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v307';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
 const SOUNDBOARD = [

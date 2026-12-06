@@ -345,3 +345,32 @@ test('v301 ABR: fake-low CDN BANDWIDTH on 1080p is floored and proactive downshi
   assert.equal(down.direction, 'down');
   assert.equal(down.targetHlsIndex, 1, 'Should step down from 1080p (idx 2) to 720p (idx 1)');
 });
+
+test('v306 long-movie resilience: tight MSE buffers, fast frag timeout, no dead audioStreamController calls, and universal edge retries', async () => {
+  const fs = await import('node:fs');
+  const fastDesktop = buildHlsAbrConfig({
+    isMobileScreen: false,
+    netSnap: { effectiveType: '4g', downlinkMbps: 25, rttMs: 40, saveData: false, lowBwPref: false, rememberedBps: 0, isVerySlow: false, isSlow: false, isFast: true },
+  });
+  const mobileCfg = buildHlsAbrConfig({
+    isMobileScreen: true,
+    netSnap: { effectiveType: '4g', downlinkMbps: 10, rttMs: 60, saveData: false, lowBwPref: false, rememberedBps: 0, isVerySlow: false, isSlow: false, isFast: true },
+  });
+  assert.ok(fastDesktop.maxMaxBufferLength <= 48, 'Desktop maxMaxBufferLength capped to avoid 3h movie MSE quota evictions');
+  assert.ok(fastDesktop.backBufferLength <= 12, 'Desktop backBufferLength trimmed for long 1080p movies');
+  assert.ok(mobileCfg.maxMaxBufferLength <= 36, 'Mobile maxMaxBufferLength capped for long movies');
+  assert.ok(fastDesktop.fragLoadingTimeOut <= 16000, 'Desktop fragLoadingTimeOut capped at 16s to avoid 100s+ dead-CDN hangs');
+  assert.ok(fastDesktop.maxBufferHole >= 1.2, 'maxBufferHole >= 1.2s tolerates long-movie segment-seam PTS gaps');
+
+  const html5Src = fs.readFileSync(new URL('../static/js/players/html5.js', import.meta.url), 'utf8');
+  assert.equal(html5Src.includes('audioStreamController?.startLoad'), false, 'Dead hls.audioStreamController.startLoad() no-op must be removed');
+  assert.ok(html5Src.includes('isQuotaOrFullErr'), 'Proactive MSE QuotaExceededError / bufferFullError back-buffer flush must exist');
+  assert.ok(html5Src.includes('decoderAudioDead'), 'Continuous decoded audio byte watchdog must detect silent audio while video plays');
+  assert.ok(html5Src.includes('getDecodedVideoFrames'), 'Video-freeze detector must support both getVideoPlaybackQuality and webkitDecodedFrameCount');
+  assert.ok(html5Src.includes('consecutiveMidStalls >= 10'), 'Total-freeze recovery must escalate within ~20s instead of waiting 45s');
+  assert.ok(html5Src.includes('isStuckSeek'), 'v307 stuck-seek guard must prevent hung CDN seeks from blinding playbackWatchdog');
+  assert.ok(html5Src.includes('popNextFallbackAlt'), 'v307 failover must skip same-sid dead mirrors before trying audio variants');
+
+  const edgeStreamsSrc = fs.readFileSync(new URL('../workers/ha-gateway/edge_streams.js', import.meta.url), 'utf8');
+  assert.ok(edgeStreamsSrc.includes('isTransientSegErr'), 'Edge stream proxy must retry transient 429/5xx across all HLS movie CDNs');
+});
