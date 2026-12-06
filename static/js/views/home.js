@@ -1,17 +1,17 @@
 // Home (Rave Home: NavBar · Selection (provider grid + SuperSearch) · Lobby sections).
-import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261202_v308';
+import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261202_v312';
 import {
   state, set, subscribe, getFriends, getWatchHistory,
   THEME_SCHEMAS, setUiPref, transitionTheme,
   syncCloudUserMedia, syncSocialState,
   getRecentRoomsKey,
-} from '../store.js?v=20261202_v308';
-import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v308';
+} from '../store.js?v=20261202_v312';
+import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v312';
 import { api } from '../api.js?v=20261202_v255';
-import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v308';
+import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v312';
 import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v299';
-import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261202_v308';
-import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261202_v308';
+import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261202_v312';
+import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261202_v312';
 
 let refreshTimer = null;
 let homeDrawTimer = null;

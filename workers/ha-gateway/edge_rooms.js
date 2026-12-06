@@ -543,7 +543,7 @@ async function serializeEdgeRoom(rm, viewerCid = "", env = null) {
   const isViewerHost = Boolean(!isCur && viewerCid && viewerCid === rm.host_id);
   const filteredSignals = (rm.signals || [])
     .filter((s) => s && (t - Number(s.ts || 0)) < 25 && viewerCid && (s.targetId === viewerCid || s.fromId === viewerCid))
-    .slice(-120);
+    .slice(-220);
   const humanCount = Object.entries(rm.participants || {}).filter(([pid, p]) => !isBotParticipant(pid, p)).length;
   const skipNeeded = Math.max(1, Math.floor(humanCount / 2) + 1);
   const skipVotes = Array.isArray(rm.skip_votes) ? rm.skip_votes : [];
@@ -2011,7 +2011,7 @@ function applyRoomAction(rm, cid, body, opts = {}) {
       ts: t,
     };
     const freshSigs = (rm.signals || []).filter((s) => s && (t - Number(s.ts || 0)) < 25);
-    rm.signals = [...freshSigs.slice(-179), sig];
+    rm.signals = [...freshSigs.slice(-399), sig];
     rm.rev = (rm.rev || 1) + 1;
     privateSignals.push(sig);
     dirty = true;

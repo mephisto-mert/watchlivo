@@ -1,6 +1,6 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
-import { toast } from './ui.js?v=20261202_v308';
-import { state, isLeader } from './store.js?v=20261202_v308';
+import { toast } from './ui.js?v=20261202_v312';
+import { state, isLeader } from './store.js?v=20261202_v312';
 import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261202_v299';
 import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261202_v299';
 
@@ -552,8 +552,8 @@ export class Voice {
     const fh = Math.max(150, frame.clientHeight || 210);
     const isMob = fw <= 640 || window.innerWidth <= 960;
     const padX = isMob ? 8 : 14;
-    const topY = isMob ? 56 : 52;
-    const botSafe = isMob ? 38 : 54;
+    const topY = isMob ? (bubbles.length > 3 ? 10 : 56) : 52;
+    const botSafe = isMob ? (bubbles.length > 3 ? 10 : 38) : 54;
     bubbles.forEach((b, idx) => {
       if (b.classList.contains('spotlight')) return;
       const bw = b.offsetWidth || (isMob ? 104 : 136);
@@ -1022,7 +1022,7 @@ export class Voice {
     audio.playsInline = true;
     audio.setAttribute('playsinline', '');
     this._ensureAudioHost().appendChild(audio);
-    const st = { pc, dc: null, makingOffer: false, ignoreOffer: false, needsNegotiation: false, iceRestartPending: false, _recovering: false, _applyingSignal: false, iceQueue: [], sigChain: Promise.resolve(), audio, audioSender: null, videoSender: null, audioTransceiver: null, videoTransceiver: null, remoteAudioStream: null, remoteVideoStream: null };
+    const st = { pc, dc: null, makingOffer: false, ignoreOffer: false, needsNegotiation: false, iceRestartPending: false, _recovering: false, _applyingSignal: false, _createdAt: Date.now(), _stuckNewRetries: 0, iceQueue: [], sigChain: Promise.resolve(), audio, audioSender: null, videoSender: null, audioTransceiver: null, videoTransceiver: null, remoteAudioStream: null, remoteVideoStream: null };
     this.peers.set(id, st);
     const activeVid = this.screenStream || this.camStream;
     const isScreenVid = Boolean(this.screenStream && activeVid === this.screenStream);
@@ -1049,7 +1049,8 @@ export class Voice {
           st.videoSender = st.videoTransceiver.sender;
           this._applyVideoSenderParams(st.videoSender, isScreenVid).catch(() => {});
         } else {
-          st.videoTransceiver = pc.addTransceiver('video', { direction: 'recvonly' });
+          // v309: Pre-negotiate video transceiver as sendrecv for active callers so enabling/disabling camera uses instant zero-renegotiation replaceTrack()!
+          st.videoTransceiver = pc.addTransceiver('video', { direction: (this.inCall || this.micOn) ? 'sendrecv' : 'recvonly' });
           st.videoSender = st.videoTransceiver.sender;
         }
       } catch (e) {
@@ -1076,22 +1077,42 @@ export class Voice {
     pc.ontrack = (e) => {
       if (e.track.kind === 'video') {
         const vStream = new MediaStream([e.track]);
-        st.remoteVideoStream = vStream;
+        const curTracks = st.remoteVideoStream?.getVideoTracks?.() || [];
+        const curHasUnmuted = curTracks.some((t) => t.readyState === 'live' && !t.muted);
+        // v311: Never overwrite an active unmuted video track with a secondary muted transceiver track.
+        if (!st.remoteVideoStream || !e.track.muted || !curHasUnmuted) {
+          st.remoteVideoStream = vStream;
+        }
         const p = (this.participants || []).find((x) => x.id === id);
         if (p?.cam || p?.screen || !e.track.muted) {
-          this._attachVideoBubble(id, vStream, p?.name || 'Katılımcı', Boolean(p?.screen));
+          this._attachVideoBubble(id, st.remoteVideoStream, p?.name || 'Katılımcı', Boolean(p?.screen));
         }
-        e.track.onended = () => this._removeVideoBubble(id);
+        e.track.onended = () => {
+          const fallbackTrack = (pc.getReceivers?.() || []).map((r) => r.track).find((t) => t && t.kind === 'video' && t.readyState === 'live' && t !== e.track);
+          if (fallbackTrack) {
+            st.remoteVideoStream = new MediaStream([fallbackTrack]);
+            const curP = (this.participants || []).find((x) => x.id === id);
+            if (curP?.cam || curP?.screen) this._attachVideoBubble(id, st.remoteVideoStream, curP?.name || 'Katılımcı', Boolean(curP?.screen));
+            return;
+          }
+          this._removeVideoBubble(id);
+        };
         e.track.onunmute = () => {
           const curP = (this.participants || []).find((x) => x.id === id);
           if (curP && !curP.cam && !curP.screen && e.track.muted) return;
+          st.remoteVideoStream = vStream;
           this._attachVideoBubble(id, vStream, curP?.name || 'Katılımcı', Boolean(curP?.screen));
         };
       } else if (e.track.kind === 'audio') {
         const aStream = new MediaStream([e.track]);
-        st.remoteAudioStream = aStream;
+        const curATracks = st.remoteAudioStream?.getAudioTracks?.() || [];
+        const curAUnmuted = curATracks.some((t) => t.readyState === 'live' && !t.muted);
+        if (!st.remoteAudioStream || !e.track.muted || !curAUnmuted) {
+          st.remoteAudioStream = aStream;
+        }
         this._applyPeerAudioState(id, st);
         e.track.onunmute = () => {
+          st.remoteAudioStream = aStream;
           if (this.inCall && !this.destroyed) {
             this._applyPeerAudioState(id, st);
           }
@@ -1184,14 +1205,30 @@ export class Voice {
     }
     if (!this.peers.has(from) && this.peers.size >= 12) return;
     if (data.type === 'webrtc_offer' && this.peers.has(from)) {
-      // Only replace a peer if it is actually closed/failed (NEVER destroy live PCs on normal ICE restart ufrag changes — setRemoteDescription handles ICE restarts in-place!).
+      // v310: Replace existing PC if dead, OR if incoming offer has a brand-new SDP o= session ID (remote peer recreated its PC -> setRemoteDescription on old PC throws InvalidModificationError!), OR if old PC was only pre-created locally with unassociated transceivers.
       const old = this.peers.get(from);
+      const extractSdpSessId = (sdpStr) => {
+        const m = String(sdpStr || '').match(/^o=\S+\s+(\S+)/m);
+        return m ? m[1] : '';
+      };
+      const inSessId = extractSdpSessId(data.sdp?.sdp);
+      const curRemSessId = extractSdpSessId(old.pc.remoteDescription?.sdp || old.pc.currentRemoteDescription?.sdp);
+      const remoteRecreatedPc = Boolean(inSessId && curRemSessId && inSessId !== curRemSessId);
+      const isFreshUnnegotiatedLocal = Boolean(
+        old.pc.connectionState !== 'connected'
+        && old.pc.signalingState === 'stable'
+        && !old.pc.localDescription
+        && !old.pc.remoteDescription
+        && !old.makingOffer
+      );
       this._peerRecreateAt = this._peerRecreateAt || new Map();
       const lastRec = this._peerRecreateAt.get(from) || 0;
       const isDead = old.pc.connectionState === 'closed'
-        || (old.pc.connectionState === 'failed' && (Date.now() - lastRec > 15000));
+        || (old.pc.connectionState === 'failed' && (Date.now() - lastRec > 15000))
+        || (remoteRecreatedPc && (Date.now() - lastRec > 3000))
+        || isFreshUnnegotiatedLocal;
       if (isDead) {
-        this._peerRecreateAt.set(from, Date.now());
+        if (!isFreshUnnegotiatedLocal) this._peerRecreateAt.set(from, Date.now());
         try { old.pc.close(); } catch (e) { /* ignore */ }
         try { releaseStreamBoost(old.audio); old.audio.srcObject = null; old.audio.remove(); } catch (e) { /* ignore */ }
         this._removeVideoBubble(from);
@@ -1221,17 +1258,8 @@ export class Voice {
           try {
             if (collision) {
               st.iceQueue = [];
+              // v309: Standard Perfect Negotiation rollback only — NEVER call transceiver.stop() here (stopping creates rejected port-0 m-lines that break remote BUNDLE/ICE!).
               try { await pc.setLocalDescription({ type: 'rollback' }); } catch (e) { /* ignore */ }
-              if (!pc.currentRemoteDescription) {
-                for (const t of (pc.getTransceivers?.() || [])) {
-                  if (t.mid === null) {
-                    try { await t.sender?.replaceTrack?.(null); } catch (_) {}
-                    try { t.stop(); } catch (_) {}
-                  }
-                }
-                if (st.audioTransceiver?.stopped) { st.audioTransceiver = null; st.audioSender = null; }
-                if (st.videoTransceiver?.stopped) { st.videoTransceiver = null; st.videoSender = null; }
-              }
             }
             await pc.setRemoteDescription(new RTCSessionDescription(desc));
             const allTrs = (pc.getTransceivers?.() || []).filter((t) => !t.stopped);
@@ -1262,10 +1290,14 @@ export class Voice {
               const isScreenVid = Boolean(this.screenStream && activeLocalVid === this.screenStream);
               const vTrack = activeLocalVid?.getVideoTracks?.()[0] || null;
               if (vTr) {
-                const wantVDir = vTrack ? 'sendrecv' : 'recvonly';
+                // v309: Keep already-negotiated sendrecv video transceiver open so future camera OFF/ON uses zero-renegotiation replaceTrack()!
+                const keepSendRecv = vTr.direction === 'sendrecv' || vTr.currentDirection === 'sendrecv';
+                const wantVDir = (vTrack || keepSendRecv) ? 'sendrecv' : 'recvonly';
                 if (vTr.direction !== wantVDir) vTr.direction = wantVDir;
                 if (vTrack && vTr.sender.track !== vTrack) {
                   try { await vTr.sender.replaceTrack(vTrack); } catch (_) {}
+                } else if (!vTrack && vTr.sender?.track) {
+                  try { await vTr.sender.replaceTrack(null); } catch (_) {}
                 }
                 if (vTrack) {
                   await this._applyVideoSenderParams(vTr.sender, isScreenVid);
@@ -1315,7 +1347,26 @@ export class Voice {
             try { await pc.addIceCandidate(new RTCIceCandidate(data.candidate)); } catch (e) { if (!st.ignoreOffer) console.warn('[voice] ice', e); }
           }
         }
-      } catch (e) { console.warn('[voice] signal', e); }
+      } catch (e) {
+        console.warn('[voice] signal', e);
+        // v312: If m-line mismatch / InvalidAccessError / InvalidModificationError hits a non-connected PC, recreate cleanly on initiator side instead of staying wedged.
+        const errName = e?.name || '';
+        if ((errName === 'InvalidAccessError' || errName === 'InvalidModificationError') && pc.connectionState !== 'connected') {
+          this._peerRecreateAt = this._peerRecreateAt || new Map();
+          const lastRec = this._peerRecreateAt.get(from) || 0;
+          if (Date.now() - lastRec > 4000) {
+            this._peerRecreateAt.set(from, Date.now());
+            try { pc.close(); } catch (_) {}
+            try { releaseStreamBoost(st.audio); st.audio.srcObject = null; st.audio.remove(); } catch (_) {}
+            this._removeVideoBubble(from);
+            this.peers.delete(from);
+            if (String(this.getSelfId()) < String(from)) {
+              const fresh = this.peer(from);
+              if (fresh) this._negotiate(from, fresh);
+            }
+          }
+        }
+      }
     }).catch(() => {});
     return st.sigChain;
   }
@@ -1357,8 +1408,19 @@ export class Voice {
             const existingSt = this.peers.get(p.id);
             const curBubble = document.querySelector(`#vortex-cam-dock [data-cam-id="${escPid}"]`);
             const curVid = curBubble?.querySelector('video');
-            if (existingSt?.remoteVideoStream && (!curBubble || !curVid?.srcObject || curVid.videoWidth === 0)) {
-              this._attachVideoBubble(p.id, existingSt.remoteVideoStream, p.name || 'Katılımcı', Boolean(p.screen));
+            if (existingSt && (!curBubble || !curVid?.srcObject || curVid.videoWidth === 0)) {
+              // v311: Always prefer a live unmuted video receiver track if multiple transceivers exist after glare.
+              const liveVidTrack = (existingSt.pc?.getReceivers?.() || [])
+                .map((r) => r.track)
+                .find((t) => t && t.kind === 'video' && t.readyState === 'live' && !t.muted)
+                || existingSt.remoteVideoStream?.getVideoTracks?.()[0];
+              if (liveVidTrack) {
+                const curTrack = existingSt.remoteVideoStream?.getVideoTracks?.()[0];
+                if (!existingSt.remoteVideoStream || curTrack !== liveVidTrack) {
+                  existingSt.remoteVideoStream = new MediaStream([liveVidTrack]);
+                }
+                this._attachVideoBubble(p.id, existingSt.remoteVideoStream, p.name || 'Katılımcı', Boolean(p.screen));
+              }
             }
             const peerBubble = document.querySelector(`#vortex-cam-dock [data-cam-id="${escPid}"]`);
             if (peerBubble) {
@@ -1412,16 +1474,59 @@ export class Voice {
             }
             continue;
           }
-          const shouldInitiate = (iHaveVisual && String(selfId) < String(p.id))
-            || (iHaveVisual && !peerVisualActive)
-            || (iAmActive && peerActive && String(selfId) < String(p.id))
-            || (peerVisualActive && !iHaveVisual && String(selfId) < String(p.id));
+          // v309: Strict deterministic initiator tie-breaking: when both peers are active, ONLY smaller ID initiates (prevents 5-way simultaneous glare storms).
+          const shouldInitiate = (iAmActive && peerActive)
+            ? (String(selfId) < String(p.id))
+            : (iHaveVisual && !peerActive)
+              || (peerVisualActive && !iHaveVisual && String(selfId) < String(p.id));
           if (!had && !shouldInitiate) continue;
           const st = this.peer(p.id);
           if (!had && shouldInitiate) {
             this._negotiate(p.id, st);
-          } else if (had && st && iAmActive && peerActive && st.pc.connectionState === 'new' && st.pc.signalingState === 'stable' && !st.makingOffer && !st.pc.remoteDescription && !st.pc.localDescription && (!st._lastNegAt || Date.now() - st._lastNegAt > 8000) && String(selfId) < String(p.id)) {
-            this._negotiate(p.id, st);
+          } else if (had && st && iAmActive && peerActive && !st.makingOffer && !st._applyingSignal) {
+            const pcSt = st.pc;
+            // v312: Check connectionState !== 'connected' (catches DTLS-stalled ice=connected/conn=connecting AND conn=failed!).
+            const notConnected = pcSt.connectionState !== 'connected';
+            const nowMs = Date.now();
+            const lastActivityAt = Math.max(Number(st._lastNegAt || 0), Number(st._createdAt || 0));
+            const stuckMs = nowMs - lastActivityAt;
+            const isSmallId = String(selfId) < String(p.id);
+            const activeTrCount = (pcSt.getTransceivers?.() || []).filter((t) => !t.stopped).length;
+            const recreateFresh = () => {
+              this._peerRecreateAt = this._peerRecreateAt || new Map();
+              this._peerRecreateAt.set(p.id, nowMs);
+              try { pcSt.close(); } catch (_) {}
+              try { releaseStreamBoost(st.audio); st.audio.srcObject = null; st.audio.remove(); } catch (_) {}
+              this._removeVideoBubble(p.id);
+              this.peers.delete(p.id);
+              const fresh = this.peer(p.id);
+              if (fresh) this._negotiate(p.id, fresh);
+            };
+            if (isSmallId && pcSt.connectionState === 'failed' && stuckMs > 3500) {
+              // v312: Failed PC -> recreate cleanly immediately instead of wasting 19s on broken transceivers.
+              recreateFresh();
+            } else if (isSmallId && notConnected && activeTrCount > 2 && stuckMs > 4500) {
+              // v312: Duplicated transceivers from simultaneous glare -> clean 2-transceiver PC recreate.
+              recreateFresh();
+            } else if (notConnected && pcSt.signalingState === 'have-local-offer' && stuckMs > 5500) {
+              // v312: Unanswered offer stuck >5.5s -> 1 ICE-restart re-offer, then clean recreate on initiator.
+              st._stuckNewRetries = (st._stuckNewRetries || 0) + 1;
+              if (st._stuckNewRetries <= 1) {
+                st.iceRestartPending = true;
+                this._negotiate(p.id, st);
+              } else if (isSmallId) {
+                recreateFresh();
+              }
+            } else if (notConnected && (pcSt.iceConnectionState === 'new' || pcSt.iceConnectionState === 'checking' || pcSt.connectionState === 'connecting') && pcSt.signalingState === 'stable' && stuckMs > 6500 && isSmallId) {
+              // v312: Peer stuck at new/checking/connecting (including DTLS stall) >6.5s -> ICE restart once, then clean PC recreate.
+              st._stuckNewRetries = (st._stuckNewRetries || 0) + 1;
+              if (st._stuckNewRetries <= 1) {
+                st.iceRestartPending = true;
+                this._negotiate(p.id, st);
+              } else if (st._stuckNewRetries <= 3) {
+                recreateFresh();
+              }
+            }
           }
         }
       }
@@ -1481,7 +1586,17 @@ export class Voice {
   async _attachOrReplaceVideoTrack(stream) {
     const vTrack = stream?.getVideoTracks?.()[0] || null;
     const isScreen = Boolean(this.screenStream && stream === this.screenStream);
-    for (const p of this._orderedPeerTargets()) this.peer(p.id);
+    const selfId = this.getSelfId();
+    if (vTrack) {
+      for (const p of this._orderedPeerTargets()) {
+        const peerActive = Boolean(p.inCall || !p.muted || p.cam || p.screen || p.speaking);
+        // v310: Only pre-create PC for smaller ID (initiator), or for genuinely idle pure viewers after 5s grace — prevents duplicate 4-transceiver races on simultaneous join!
+        const allowIdleViewerInit = !peerActive && this._camActivatedAt && (Date.now() - this._camActivatedAt > 5000);
+        if (this.peers.has(p.id) || String(selfId) < String(p.id) || allowIdleViewerInit) {
+          this.peer(p.id);
+        }
+      }
+    }
     for (const [id, st] of this.peers.entries()) {
       try {
         const allTrs = (st.pc.getTransceivers?.() || []).filter((t) => !t.stopped);
@@ -1491,12 +1606,17 @@ export class Voice {
         if (vTr) {
           st.videoTransceiver = vTr;
           st.videoSender = vTr.sender;
-          const wantDir = vTrack ? 'sendrecv' : 'recvonly';
-          const needsDirNegotiation = vTr.currentDirection !== wantDir;
-          if (vTr.direction !== wantDir) vTr.direction = wantDir;
-          if (vTr.sender.track !== vTrack) await vTr.sender.replaceTrack(vTrack);
-          if (vTrack) await this._applyVideoSenderParams(vTr.sender, isScreen);
-          if (needsDirNegotiation) await this._negotiate(id, st);
+          if (!vTrack) {
+            // v309: Turning camera OFF uses zero-renegotiation replaceTrack(null) — keeps audio & video transceiver stable with ZERO SDP offer glare!
+            if (vTr.sender.track !== null) await vTr.sender.replaceTrack(null);
+          } else {
+            const alreadySending = vTr.currentDirection === 'sendrecv' || vTr.currentDirection === 'sendonly';
+            if (vTr.direction !== 'sendrecv') vTr.direction = 'sendrecv';
+            if (vTr.sender.track !== vTrack) await vTr.sender.replaceTrack(vTrack);
+            await this._applyVideoSenderParams(vTr.sender, isScreen);
+            // Only renegotiate if video transceiver was previously recvonly/inactive (never renegotiate an already-active sendrecv video track!).
+            if (!alreadySending) await this._negotiate(id, st);
+          }
         } else if (vTrack) {
           if (!st.audioSender && !st.audioTransceiver) {
             try {
