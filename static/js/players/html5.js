@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
 import { SubtitleDubController } from './subtitles.js?v=20261202_v255';
 import { api } from '../api.js?v=20261202_v255';
-import { expectedPosition } from '../sync.js?v=20261202_v315';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v315';
+import { expectedPosition } from '../sync.js?v=20261202_v316';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v316';
 import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v299';
 import { ensureHlsJs } from './hls-loader.js?v=20261202_v299';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v315';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v316';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;
@@ -1902,9 +1902,18 @@ export class Html5Adapter {
       }
     };
     onV('timeupdate', checkZeroDimAudioOnly);
+    let startupSeekingSince = 0;
     const checkUniversalStall = () => {
       if (this.video !== v) return;
-      if (!this.wantPlaying || this.autoplayHardBlocked || v.seeking || document.hidden || this.isPiP() || (typeof window !== 'undefined' && window.__kinoxHost?._nativeIosPipActive)) {
+      const nowChk = Date.now();
+      if (v.seeking) {
+        if (!startupSeekingSince) startupSeekingSince = nowChk;
+      } else {
+        startupSeekingSince = 0;
+      }
+      // v316: Never let a hung cold mid-episode seek (v.seeking stuck >= 9s with readyState < 2) blind the startup watchdog.
+      const stuckStartupSeek = Boolean(v.seeking && v.readyState < 2 && startupSeekingSince && (nowChk - startupSeekingSince) >= 9000);
+      if (!this.wantPlaying || this.autoplayHardBlocked || (v.seeking && !stuckStartupSeek) || document.hidden || this.isPiP() || (typeof window !== 'undefined' && window.__kinoxHost?._nativeIosPipActive)) {
         this.watchdogTimer = setTimeout(checkUniversalStall, stallWindowMs);
         return;
       }
@@ -1928,7 +1937,7 @@ export class Html5Adapter {
       if (this.wantPlaying && v.paused && v.readyState >= 2) {
         this.tryPlay();
       }
-      const isStuck = v.readyState < 2 || (this.wantPlaying && !v.paused && v.currentTime <= 0.15 && v.readyState < 3);
+      const isStuck = stuckStartupSeek || v.readyState < 2 || (this.wantPlaying && !v.paused && v.currentTime <= 0.15 && v.readyState < 3);
       if (isStuck && stallChecks < 6) {
         stallChecks += 1;
         const hasAnyBuffer = Boolean(v.buffered && v.buffered.length > 0);
@@ -1939,7 +1948,14 @@ export class Html5Adapter {
         const isActivelyLoading = hasAnyBuffer || isNativeLoading || isHlsLoading;
         if (stallChecks <= (isMobViewport ? 3 : 2) && isActivelyLoading) {
           try {
-            if (this.hls && this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
+            if (this.hls) {
+              if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
+              // v316: If cold mid-episode seek or initial fragment fetch stalled with no buffer, kick startLoad on a fresh socket!
+              if (stuckStartupSeek || (stallChecks >= 2 && !hasAnyBuffer)) {
+                const kickPos = Number(v.currentTime || this.initialSeekPending || 0);
+                this.hls.startLoad(kickPos > 0.5 ? kickPos : -1);
+              }
+            }
             if (v.readyState >= 2 && this.wantPlaying && v.paused) this.tryPlay();
           } catch (e) { /* ignore */ }
           this.watchdogTimer = setTimeout(checkUniversalStall, stallWindowMs);

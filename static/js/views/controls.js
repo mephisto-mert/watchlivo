@@ -1,16 +1,16 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v315';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v316';
 import { api, qs as buildQs } from '../api.js?v=20261202_v255';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v315';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v316';
 import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v299';
-import { getProvider } from '../providers.js?v=20261202_v315';
-import { expectedPosition } from '../sync.js?v=20261202_v315';
-import { thumbFor } from './lobby.js?v=20261202_v315';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v315';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v315';
+import { getProvider } from '../providers.js?v=20261202_v316';
+import { expectedPosition } from '../sync.js?v=20261202_v316';
+import { thumbFor } from './lobby.js?v=20261202_v316';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v316';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v316';
 import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v255';
-import { avatar } from '../profile.js?v=20261202_v315';
-import { unlockSfxAudio } from './chat.js?v=20261202_v315';
+import { avatar } from '../profile.js?v=20261202_v316';
+import { unlockSfxAudio } from './chat.js?v=20261202_v316';
 
 const VIDEO_FILTERS = {
   normal: { label: '🎬 Standart (Orijinal)', css: 'none' },
@@ -1724,7 +1724,7 @@ export function buildControls(frame, ctx) {
               h('div', { class: 'next-ep-kicker' }, `SIRADAKİ BÖLÜM · ${Math.ceil(rem)} SN`),
               h('div', { class: 'next-ep-title' }, `${cleanSeries} · S${curSeason}:B${nextEp}`),
               h('div', { class: 'next-ep-progress' },
-                h('div', { class: 'next-ep-progress-bar', style: { width: `${pctCountdown.toFixed(1)}%` } }),
+                h('div', { class: 'next-ep-progress-bar', style: { transform: `scaleX(${(pctCountdown / 100).toFixed(4)})` } }),
               ),
               h('div', { class: 'next-ep-actions' },
                 (isLeader() || canSelectVideo())
@@ -1746,9 +1746,11 @@ export function buildControls(frame, ctx) {
         );
       } else {
         const kickerEl = nextEpBanner.querySelector('.next-ep-kicker');
-        if (kickerEl) kickerEl.textContent = `SIRADAKİ BÖLÜM · ${Math.ceil(rem)} SN`;
+        const nextKicker = `SIRADAKİ BÖLÜM · ${Math.ceil(rem)} SN`;
+        if (kickerEl && kickerEl.textContent !== nextKicker) kickerEl.textContent = nextKicker;
         const progEl = nextEpBanner.querySelector('.next-ep-progress-bar');
-        if (progEl) progEl.style.width = `${pctCountdown.toFixed(1)}%`;
+        const nextScaleX = `scaleX(${(pctCountdown / 100).toFixed(4)})`;
+        if (progEl && progEl.style.transform !== nextScaleX) progEl.style.transform = nextScaleX;
       }
       if (rem <= 1.2 && isLeader() && queueEmpty) triggerNextEpisode();
     } else {

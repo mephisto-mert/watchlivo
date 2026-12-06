@@ -1711,9 +1711,12 @@ body.mesh-minimized #mesh-root .mini-player-bar {
   margin: 2px 0;
 }
 .next-ep-progress-bar {
+  width: 100%;
   height: 100%;
   background: linear-gradient(90deg, #6366f1, #6366f1);
-  transition: width .4s linear;
+  transform-origin: left center;
+  will-change: transform;
+  transition: transform .4s linear;
 }
 .next-ep-actions {
   display: flex;
