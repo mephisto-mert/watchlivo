@@ -619,7 +619,7 @@ async function getBootstrap(env) {
     } catch {}
   }
   _curatedMap = new Map(DEFAULT_CURATED_LIVE_ROOMS.map((rm) => [rm.id, rm]));
-  return { version: "20261202_v303", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
+  return { version: "20261202_v305", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
 }
 
 function makeNonce() {
@@ -2287,9 +2287,25 @@ async function ytSearchEdge(q) {
   const cleanQ = cleanStr(q, 200);
   if (!cleanQ) return [];
   const items = [];
+  let explicitlyEmpty = false;
+  const checkExplicitNoResults = (data) => {
+    if (!data || typeof data !== "object") return false;
+    if (data.estimatedResults !== undefined && String(data.estimatedResults).trim() === "0") return true;
+    const secs = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
+    for (const sec of secs) {
+      for (const it of sec?.itemSectionRenderer?.contents || []) {
+        if (it?.backgroundPromoRenderer) return true;
+        if (it?.messageRenderer) {
+          const msgTxt = JSON.stringify(it.messageRenderer).toLowerCase();
+          if (msgTxt.includes("no results") || msgTxt.includes("sonuç bulunamadı")) return true;
+        }
+      }
+    }
+    return false;
+  };
   try {
     const r = await fetch(`https://www.youtube.com/results?${new URLSearchParams({ search_query: cleanQ, hl: "tr", gl: "TR" })}`, {
-      headers: { "User-Agent": EDGE_UA, "Accept-Language": "tr-TR,tr;q=0.9" },
+      headers: { "User-Agent": EDGE_UA, "Accept-Language": "tr-TR,tr;q=0.9", "Cookie": "SOCS=CAI; CONSENT=YES+cb" },
       signal: AbortSignal.timeout(4200),
     });
     if (r.ok) {
@@ -2300,43 +2316,48 @@ async function ytSearchEdge(q) {
         const end = html.indexOf(";</script>", start);
         if (start >= 0 && end > start) {
           const data = JSON.parse(html.slice(start, end));
-          const sections = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
-          for (const sec of sections) {
-            for (const it of sec?.itemSectionRenderer?.contents || []) {
-              const vr = it?.videoRenderer;
-              if (!vr?.videoId) continue;
-              const vid = vr.videoId;
-              const title = (vr.title?.runs || []).map((x) => x.text || "").join("") || "Video";
-              const ownerRuns = vr.ownerText?.runs || vr.longBylineText?.runs || [];
-              const channel = ownerRuns.map((x) => x.text || "").join("") || "YouTube";
-              const chId = ownerRuns[0]?.navigationEndpoint?.browseEndpoint?.browseId || "";
-              const thumbs = vr.channelThumbnailSupportedRenderers?.channelThumbnailWithLinkRenderer?.thumbnail?.thumbnails || [];
-              const chAvatar = thumbs.length ? (thumbs[thumbs.length - 1]?.url || "") : "";
-              const views = vr.shortViewCountText?.simpleText || vr.viewCountText?.simpleText || "";
-              const published = vr.publishedTimeText?.simpleText || "";
-              const dur = vr.lengthText?.simpleText || "";
-              const live = JSON.stringify(vr.badges || []).toUpperCase().includes("LIVE") || JSON.stringify(vr.badges || []).toUpperCase().includes("CANLI");
-              items.push({
-                videoId: vid,
-                title,
-                channel,
-                channelId: chId,
-                channelAvatar: chAvatar,
-                views,
-                published,
-                duration: dur,
-                live,
-                thumbnail: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
-                url: `https://www.youtube.com/watch?v=${vid}`,
-              });
+          if (checkExplicitNoResults(data)) {
+            explicitlyEmpty = true;
+          } else {
+            const sections = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
+            for (const sec of sections) {
+              for (const it of sec?.itemSectionRenderer?.contents || []) {
+                const vr = it?.videoRenderer;
+                if (!vr?.videoId) continue;
+                const vid = vr.videoId;
+                const title = (vr.title?.runs || []).map((x) => x.text || "").join("") || "Video";
+                const ownerRuns = vr.ownerText?.runs || vr.longBylineText?.runs || [];
+                const channel = ownerRuns.map((x) => x.text || "").join("") || "YouTube";
+                const chId = ownerRuns[0]?.navigationEndpoint?.browseEndpoint?.browseId || "";
+                const thumbs = vr.channelThumbnailSupportedRenderers?.channelThumbnailWithLinkRenderer?.thumbnail?.thumbnails || [];
+                const chAvatar = thumbs.length ? (thumbs[thumbs.length - 1]?.url || "") : "";
+                const views = vr.shortViewCountText?.simpleText || vr.viewCountText?.simpleText || "";
+                const published = vr.publishedTimeText?.simpleText || "";
+                const dur = vr.lengthText?.simpleText || "";
+                const live = JSON.stringify(vr.badges || []).toUpperCase().includes("LIVE") || JSON.stringify(vr.badges || []).toUpperCase().includes("CANLI");
+                items.push({
+                  videoId: vid,
+                  title,
+                  channel,
+                  channelId: chId,
+                  channelAvatar: chAvatar,
+                  views,
+                  published,
+                  duration: dur,
+                  live,
+                  thumbnail: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+                  url: `https://www.youtube.com/watch?v=${vid}`,
+                });
+                if (items.length >= 24) break;
+              }
               if (items.length >= 24) break;
             }
-            if (items.length >= 24) break;
           }
         }
       }
     }
   } catch {}
+  if (explicitlyEmpty) return [];
   if (!items.length) {
     try {
       const r2 = await fetch("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", {
@@ -2350,6 +2371,7 @@ async function ytSearchEdge(q) {
       });
       if (r2.ok) {
         const d2 = await r2.json().catch(() => null);
+        if (checkExplicitNoResults(d2)) return [];
         const secs = d2?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
         for (const sec of secs) {
           for (const it of sec?.itemSectionRenderer?.contents || []) {
@@ -2378,6 +2400,16 @@ async function ytSearchEdge(q) {
         }
       }
     } catch {}
+  }
+  // Guard against YouTube returning unrelated trending/recommendation videos for pure gibberish queries (e.g. zxqwkj99999)
+  if (items.length && /^[a-z0-9]{8,}$/i.test(cleanQ) && /\d{3,}/.test(cleanQ)) {
+    const qLow = cleanQ.toLowerCase();
+    const qPrefix = qLow.slice(0, 5);
+    const anyMatch = items.some((x) => {
+      const hay = `${x.title || ""} ${x.channel || ""}`.toLowerCase();
+      return hay.includes(qLow) || hay.includes(qPrefix);
+    });
+    if (!anyMatch) return [];
   }
   return items;
 }
@@ -3159,7 +3191,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
 
   // 4. Health & Diagnostics
   if (safePath === "/health" || safePath === "/api/health" || safePath === "/api/rave/server-health") {
-    const resp = edgeJson({ ok: true, version: "20261202_v303", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
+    const resp = edgeJson({ ok: true, version: "20261202_v305", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
     return request.method === "HEAD" ? new Response(null, { status: 200, headers: resp.headers }) : resp;
   }
 
@@ -3771,7 +3803,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
           runtime: acDefaultRt,
         };
       }
-      const isFallback = !seasons.length && !episodes.length;
+      const isFallback = !seasons.length || !episodes.length;
       const fbCount = episodes.length || 1;
       const out = {
         ok: true,
@@ -3787,7 +3819,9 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
         backdrop: tvMeta.backdrop || "",
         runtime: tvMeta.runtime || 45,
         seasons: seasons.length ? seasons : [{ season: 1, name: "1. Sezon", count: fbCount, episodeCount: fbCount }],
-        episodes: episodes.length ? episodes : [{ episode: 1, season: sNum, name: "1. Bölüm", runtime: tvMeta.runtime || 45, airDate: "" }],
+        episodes: episodes.length
+          ? episodes
+          : (seasons.length ? [] : [{ episode: 1, season: sNum, name: "1. Bölüm", runtime: tvMeta.runtime || 45, airDate: "" }]),
         ...(isFallback ? { isFallback: true } : {}),
       };
       if (env?.WATCHLIVO_KV && !isFallback) {
@@ -6906,41 +6940,113 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       return edgeJson({ ok: false, error: "Geçerli bir YouTube Playlist bağlantısı veya ID'si girin." }, 400);
     }
     const items = [];
+    const seenVids = new Set();
     let playlistTitle = `YouTube Playlist (${listId.slice(0, 12)})`;
+    const decodeXmlEntities = (s) => String(s || "")
+      .replace(/&amp;/g, "&")
+      .replace(/&lt;/g, "<")
+      .replace(/&gt;/g, ">")
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'");
+    const pushPlItem = (vid, vTitle, ch, durSec = 210) => {
+      if (!vid || !/^[A-Za-z0-9_-]{11}$/.test(vid) || seenVids.has(vid) || items.length >= 30) return;
+      seenVids.add(vid);
+      items.push({
+        provider: "youtube",
+        videoId: vid,
+        url: `https://www.youtube.com/watch?v=${vid}`,
+        title: cleanStr(vTitle, 140) || `YouTube #${items.length + 1}`,
+        channel: cleanStr(ch, 100) || playlistTitle,
+        thumbnail: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
+        duration: Math.max(0, Math.min(86400, Number(durSec) || 210)),
+      });
+    };
+    // 1. Primary: InnerTube browse API (works cleanly from Cloudflare edge without GDPR HTML consent wall)
     try {
-      const r = await fetch(`https://www.youtube.com/playlist?${new URLSearchParams({ list: listId, hl: "tr" })}`, {
-        headers: { "User-Agent": EDGE_UA, "Accept-Language": "tr-TR,tr;q=0.9" },
+      const rApi = await fetch("https://www.youtube.com/youtubei/v1/browse?prettyPrint=false", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": EDGE_UA,
+          "Accept-Language": "tr-TR,tr;q=0.9",
+        },
+        body: JSON.stringify({
+          context: { client: { clientName: "WEB", clientVersion: "2.20250201.01.00", hl: "tr", gl: "TR" } },
+          browseId: listId.startsWith("VL") ? listId : `VL${listId}`,
+        }),
         signal: AbortSignal.timeout(4500),
       });
-      if (r.ok) {
-        const html = (await r.text()).slice(0, 650000);
-        const tm = html.match(/<meta property="og:title" content="([^"]+)"/i);
-        if (tm) playlistTitle = cleanStr(tm[1], 120);
-        const seenVids = new Set();
-        for (const blk of html.split('"playlistVideoRenderer":{').slice(1)) {
-          const chunk = blk.slice(0, 2400);
+      if (rApi.ok) {
+        const dApi = await rApi.json().catch(() => null);
+        const hTitle = dApi?.metadata?.playlistMetadataRenderer?.title
+          || dApi?.header?.playlistHeaderRenderer?.title?.simpleText
+          || (dApi?.header?.pageHeaderRenderer?.pageTitle || "");
+        if (hTitle) playlistTitle = cleanStr(hTitle, 120);
+        const rawJson = JSON.stringify(dApi || {});
+        for (const blk of rawJson.split('"playlistVideoRenderer":{').slice(1)) {
+          const chunk = blk.slice(0, 2600);
           const vm = chunk.match(/"videoId":"([A-Za-z0-9_-]{11})"/);
-          if (!vm || seenVids.has(vm[1])) continue;
-          const vid = vm[1];
-          seenVids.add(vid);
+          if (!vm) continue;
           const vtM = chunk.match(/"title":\{"runs":\[\{"text":"((?:\\.|[^"\\])*)"\}/) || chunk.match(/"title":\{"simpleText":"((?:\\.|[^"\\])*)"\}/);
           let vTitle = vtM ? vtM[1] : "";
           try { if (vTitle) vTitle = JSON.parse(`"${vTitle}"`); } catch {}
+          const chM = chunk.match(/"shortBylineText":\{"runs":\[\{"text":"((?:\\.|[^"\\])*)"\}/);
+          let vCh = chM ? chM[1] : "";
+          try { if (vCh) vCh = JSON.parse(`"${vCh}"`); } catch {}
           const lsM = chunk.match(/"lengthSeconds":"(\d+)"/);
-          const durSec = lsM ? Math.max(0, Math.min(86400, Number(lsM[1]) || 210)) : 210;
-          items.push({
-            provider: "youtube",
-            videoId: vid,
-            url: `https://www.youtube.com/watch?v=${vid}`,
-            title: cleanStr(vTitle, 140) || `YouTube #${items.length + 1}`,
-            channel: playlistTitle,
-            thumbnail: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
-            duration: durSec,
-          });
+          pushPlItem(vm[1], vTitle, vCh, lsM ? Number(lsM[1]) : 210);
           if (items.length >= 30) break;
         }
       }
     } catch {}
+    // 2. Fallback: YouTube HTML with GDPR consent cookie & 2MB read window
+    if (!items.length) {
+      try {
+        const r = await fetch(`https://www.youtube.com/playlist?${new URLSearchParams({ list: listId, hl: "tr" })}`, {
+          headers: { "User-Agent": EDGE_UA, "Accept-Language": "tr-TR,tr;q=0.9", "Cookie": "SOCS=CAI; CONSENT=YES+cb" },
+          signal: AbortSignal.timeout(4500),
+        });
+        if (r.ok) {
+          const html = (await r.text()).slice(0, 2000000);
+          const tm = html.match(/<meta property="og:title" content="([^"]+)"/i);
+          if (tm) playlistTitle = cleanStr(decodeXmlEntities(tm[1]), 120);
+          for (const blk of html.split('"playlistVideoRenderer":{').slice(1)) {
+            const chunk = blk.slice(0, 2600);
+            const vm = chunk.match(/"videoId":"([A-Za-z0-9_-]{11})"/);
+            if (!vm) continue;
+            const vtM = chunk.match(/"title":\{"runs":\[\{"text":"((?:\\.|[^"\\])*)"\}/) || chunk.match(/"title":\{"simpleText":"((?:\\.|[^"\\])*)"\}/);
+            let vTitle = vtM ? vtM[1] : "";
+            try { if (vTitle) vTitle = JSON.parse(`"${vTitle}"`); } catch {}
+            const lsM = chunk.match(/"lengthSeconds":"(\d+)"/);
+            pushPlItem(vm[1], vTitle, playlistTitle, lsM ? Number(lsM[1]) : 210);
+            if (items.length >= 30) break;
+          }
+        }
+      } catch {}
+    }
+    // 3. Fallback: YouTube public Atom RSS feed (zero bot/consent wall)
+    if (!items.length) {
+      try {
+        const rFeed = await fetch(`https://www.youtube.com/feeds/videos.xml?playlist_id=${encodeURIComponent(listId)}`, {
+          headers: { "User-Agent": EDGE_UA },
+          signal: AbortSignal.timeout(3500),
+        });
+        if (rFeed.ok) {
+          const xml = (await rFeed.text()).slice(0, 500000);
+          const ftM = xml.match(/<feed[\s\S]*?<title>([\s\S]*?)<\/title>/i);
+          if (ftM) playlistTitle = cleanStr(decodeXmlEntities(ftM[1]), 120);
+          const entries = xml.split("<entry>").slice(1);
+          for (const ent of entries) {
+            const vm = ent.match(/<yt:videoId>([A-Za-z0-9_-]{11})<\/yt:videoId>/i);
+            if (!vm) continue;
+            const tm = ent.match(/<title>([\s\S]*?)<\/title>/i);
+            const am = ent.match(/<author>[\s\S]*?<name>([\s\S]*?)<\/name>/i);
+            pushPlItem(vm[1], decodeXmlEntities(tm?.[1] || ""), decodeXmlEntities(am?.[1] || playlistTitle), 210);
+            if (items.length >= 30) break;
+          }
+        }
+      } catch {}
+    }
     return edgeJson({ ok: true, playlistId: listId, title: playlistTitle, count: items.length, items });
   }
 

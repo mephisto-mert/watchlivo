@@ -1,6 +1,6 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
-import { toast } from './ui.js?v=20261202_v299';
-import { state, isLeader } from './store.js?v=20261202_v299';
+import { toast } from './ui.js?v=20261202_v305';
+import { state, isLeader } from './store.js?v=20261202_v305';
 import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261202_v299';
 import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261202_v299';
 
@@ -1213,9 +1213,10 @@ export class Voice {
             if (pc.signalingState !== 'have-local-offer') return;
           }
           const collision = desc.type === 'offer' && (st.makingOffer || pc.signalingState !== 'stable');
-          const staleLocalOffer = pc.signalingState === 'have-local-offer' && !st.makingOffer && (!pc.currentRemoteDescription || (st._lastNegAt && (Date.now() - st._lastNegAt > 1500)));
+          const staleLocalOffer = pc.signalingState === 'have-local-offer' && !st.makingOffer && Boolean(st._lastNegAt && (Date.now() - st._lastNegAt > 5000));
           st.ignoreOffer = !polite && collision && !staleLocalOffer;
           if (st.ignoreOffer) return;
+          if (desc.type === 'offer') st.ignoreOffer = false;
           st._applyingSignal = true;
           try {
             if (collision) {
@@ -1306,7 +1307,7 @@ export class Voice {
             this._negotiate(from, st);
           }
         } else if (data.type === 'webrtc_ice' && data.candidate) {
-          if (st.ignoreOffer) return;
+          if (st.ignoreOffer && pc.signalingState !== 'stable') return;
           if (!pc.remoteDescription || !pc.remoteDescription.type) {
             st.iceQueue = st.iceQueue || [];
             if (st.iceQueue.length < 60) st.iceQueue.push(data.candidate);
@@ -1996,15 +1997,32 @@ export class Voice {
     this._ensureRelayPlayCtx();
     const aTrack = (this.micOn && this.stream?.getAudioTracks?.()[0]) ? this.stream.getAudioTracks()[0] : null;
     const wantADir = aTrack ? 'sendrecv' : 'recvonly';
+    const selfIdNow = String(this.getSelfId?.() || '');
+    const freshlyNegotiated = new Set();
     for (const p of this._orderedPeerTargets()) {
       const had = this.peers.has(p.id);
       const st = this.peer(p.id);
       if (!had && st && st.pc.signalingState === 'stable' && st.pc.connectionState === 'new') {
-        this._negotiate(p.id, st);
+        const isInitiator = selfIdNow < String(p.id);
+        if (isInitiator) {
+          freshlyNegotiated.add(p.id);
+          this._negotiate(p.id, st);
+        } else {
+          freshlyNegotiated.add(p.id);
+          const pid = p.id;
+          setTimeout(() => {
+            if (this.destroyed || this.peers.get(pid) !== st) return;
+            if (!this.inCall && !this.micOn && !this.camOn && !this.screenOn) return;
+            if (st.pc.signalingState === 'stable' && st.pc.connectionState === 'new' && !st.makingOffer && !st._applyingSignal && !st.pc.currentRemoteDescription) {
+              this._negotiate(pid, st);
+            }
+          }, 700);
+        }
       }
     }
     for (const [id, st] of this.peers.entries()) {
       this._applyPeerAudioState(id, st);
+      if (freshlyNegotiated.has(id)) continue;
       try {
         const allTrs = (st.pc?.getTransceivers?.() || []).filter((t) => !t.stopped);
         const aTr = (st.audioTransceiver && !st.audioTransceiver.stopped ? st.audioTransceiver : null)
@@ -2014,10 +2032,13 @@ export class Voice {
           st.audioTransceiver = aTr;
           st.audioSender = aTr.sender;
           const needTrackAttach = Boolean(aTrack && aTr.sender.track !== aTrack);
-          const needDirChange = aTr.direction === 'inactive'
-            || aTr.currentDirection === 'inactive'
-            || (aTrack && aTr.currentDirection !== 'sendrecv' && aTr.currentDirection !== 'sendonly')
-            || (!aTrack && this.inCall && aTr.direction !== 'recvonly');
+          const curDir = aTr.currentDirection;
+          const needDirChange = aTr.direction !== wantADir
+            || (curDir !== null && (
+              curDir === 'inactive'
+              || (aTrack && curDir !== 'sendrecv' && curDir !== 'sendonly')
+              || (!aTrack && this.inCall && curDir !== 'recvonly' && curDir !== 'sendrecv')
+            ));
           if (needTrackAttach) {
             try { await aTr.sender.replaceTrack(aTrack); } catch (_) {}
           }
@@ -2048,14 +2069,17 @@ export class Voice {
     this.inCall = true;
     this._emitVoiceState(true);
     this.onStateChange?.();
+    let micActivated = false;
     if (wantMicNow) {
-      await this.toggleMic();
+      micActivated = Boolean(await this.toggleMic());
     }
     if (!wantMicNow) {
       ensureIosPlaybackAudioSession(true);
     }
     this._playCallChime(true);
-    await this._activateCallAudio();
+    if (!micActivated) {
+      await this._activateCallAudio();
+    }
     if (withCam && !this.camOn && this._canActivateVoip('cam')) {
       await this.toggleCamera();
     }

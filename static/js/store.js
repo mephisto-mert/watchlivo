@@ -1609,7 +1609,7 @@ export async function pushPresenceHeartbeat(override = {}) {
         mediaProvider: shareWatch ? (m?.media?.provider || '') : '',
         statusText: s.statusText || '',
         statusEmoji: s.statusEmoji || '🍿',
-        hideWatching: Boolean(hideWatchFlag || !shareWatch),
+        hideWatching: Boolean(hideWatchFlag),
         visibility: visMode,
         ...override,
       }),

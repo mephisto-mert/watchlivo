@@ -1,16 +1,16 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v299';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v305';
 import { api, qs as buildQs } from '../api.js?v=20261202_v255';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v299';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v305';
 import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v299';
-import { getProvider } from '../providers.js?v=20261202_v299';
-import { expectedPosition } from '../sync.js?v=20261202_v299';
-import { thumbFor } from './lobby.js?v=20261202_v255';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v255';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v304';
+import { getProvider } from '../providers.js?v=20261202_v305';
+import { expectedPosition } from '../sync.js?v=20261202_v305';
+import { thumbFor } from './lobby.js?v=20261202_v305';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v305';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v305';
 import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v255';
-import { avatar } from '../profile.js?v=20261202_v302';
-import { unlockSfxAudio } from './chat.js?v=20261202_v299';
+import { avatar } from '../profile.js?v=20261202_v305';
+import { unlockSfxAudio } from './chat.js?v=20261202_v305';
 
 const VIDEO_FILTERS = {
   normal: { label: '🎬 Standart (Orijinal)', css: 'none' },
@@ -357,26 +357,14 @@ export function buildControls(frame, ctx) {
     'data-tip': '10 sn geri',
     'aria-label': '10 saniye geri',
     id: 'ctl-back10',
-    ...tapProps(() => {
-      if (!isLeader()) {
-        toast('Videoyu yalnızca oda başkanı sarabilir');
-        return;
-      }
-      seekStep(-10);
-    }),
+    ...tapProps(() => seekStep(-10)),
   }, ico('rewind10'));
   const fwd10Btn = h('button', {
     class: 'ctl-action',
     'data-tip': '10 sn ileri',
     'aria-label': '10 saniye ileri',
     id: 'ctl-fwd10',
-    ...tapProps(() => {
-      if (!isLeader()) {
-        toast('Videoyu yalnızca oda başkanı sarabilir');
-        return;
-      }
-      seekStep(10);
-    }),
+    ...tapProps(() => seekStep(10)),
   }, ico('forward10'));
   const cur = h('div', { class: 'cur' }), buf = h('div', { class: 'buf' }), knob = h('div', { class: 'knob' });
   const seekPreviewChapter = h('div', { class: 'seek-preview-chapter hidden' }, '');
@@ -937,8 +925,6 @@ export function buildControls(frame, ctx) {
     loading.classList.remove('hidden');
     let switchedNext = false;
     try {
-      showOverlay(`⏭️ S${targetSeason}:B${targetEp} hazırlanıyor…`, 4500);
-      if (manual) toast(`⏭️ S${targetSeason}:B${targetEp} bölümüne geçiliyor…`);
       try {
         const curCacheKey = `${normSeriesIdKey(m, cleanTitle)}:${targetSeason}`;
         let curSeasonMeta = seasonMetaCache.get(curCacheKey) || null;
@@ -988,6 +974,8 @@ export function buildControls(frame, ctx) {
           }
         }
       } catch (e) { /* fallback to +1 */ }
+      showOverlay(`⏭️ S${targetSeason}:B${targetEp} hazırlanıyor…`, 4500);
+      if (manual) toast(`⏭️ S${targetSeason}:B${targetEp} bölümüne geçiliyor…`);
       const rawProvId = String(m.catalogProvider || m.provider || 'cinema').toLowerCase();
       const safeProvId = (rawProvId === 'youtube' || rawProvId === 'web' || rawProvId === 'hls' || rawProvId === 'mp4') ? 'cinema' : rawProvId;
       const prov = getProvider(safeProvId) || { id: 'cinema', name: 'Sinema & Dizi' };
@@ -1406,13 +1394,11 @@ export function buildControls(frame, ctx) {
     }
     else if (e.key === 'ArrowLeft') {
       e.preventDefault();
-      if (isLeader()) seekStep(-10);
-      else toast('Videoyu yalnızca oda başkanı sarabilir');
+      seekStep(-10);
     }
     else if (e.key === 'ArrowRight') {
       e.preventDefault();
-      if (isLeader()) seekStep(10);
-      else toast('Videoyu yalnızca oda başkanı sarabilir');
+      seekStep(10);
     }
     else if (e.key === 'ArrowUp') {
       e.preventDefault();

@@ -1,12 +1,12 @@
 // Chat panel (Rave Chat/Message/ChatBar + onboarding chat cards: invite, quick search, select privacy).
-import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261202_v299';
-import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261202_v299';
-import { avatar } from '../profile.js?v=20261202_v302';
+import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261202_v305';
+import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261202_v305';
+import { avatar } from '../profile.js?v=20261202_v305';
 import { api, qs, humanApiError } from '../api.js?v=20261202_v255';
-import { resolveMusicItem } from './selection-kinds.js?v=20261202_v304';
+import { resolveMusicItem } from './selection-kinds.js?v=20261202_v305';
 import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261202_v299';
 import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v299';
-import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v303';
+import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v305';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
 const SOUNDBOARD = [
@@ -306,7 +306,6 @@ export const inviteUrl = ({ includePwd = false } = {}) => {
   const myName = String(state.self?.name || '').trim();
   if (myName && !/^misafir/i.test(myName)) qp.set('by', myName.slice(0, 32));
   if (includePwd && pwd) qp.set('pwd', pwd);
-  if (rtok && rtok.length < 1800) qp.set('r_tok', rtok);
   const qs = qp.toString();
   return `${location.origin}/r/${encodeURIComponent(rid)}${qs ? '?' + qs : ''}`;
 };

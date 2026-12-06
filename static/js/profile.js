@@ -1,12 +1,12 @@
 // Watchlivo Auth, Account & Profile System (Supabase Auth + Watchlivo Cloud — Zero Guest Mode).
-import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261202_v299';
+import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261202_v305';
 import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261202_v255';
 import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261202_v299';
 import {
   state, set, setUiPref, getFriends, isFriend, getWatchHistory,
   syncCloudUserMedia, resetCloudSyncState, pushYtPrefsAction, invalidateYtFeedCache,
   syncSocialState, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
-} from './store.js?v=20261202_v299';
+} from './store.js?v=20261202_v305';
 
 const KEY = 'vortex_profile_v2';
 const VAULT_KEY = 'watchlivo_accounts_vault';
@@ -1188,6 +1188,47 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
         // Refresh "Arkadaşlarım" box
         liveFriendsBox.replaceChildren();
         const myFriends = getFriends() || [];
+        const socialFriends = state.social?.friends?.length ? state.social.friends : myFriends;
+        const reqCount = Number(state.social?.requestCount || state.social?.requests?.length || 0);
+        const histCount = (getWatchHistory() || []).length;
+        // v305: Always keep the user's own History / Friends / DM shortcut buttons accessible even when hideFriends privacy toggle is enabled.
+        liveFriendsBox.append(
+          h('div', {
+            style: {
+              display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: '7px', marginBottom: '7px',
+            },
+          },
+          h('button', {
+            type: 'button',
+            class: 'btn sm primary',
+            id: 'wl-profile-open-history-btn',
+            style: { justifyContent: 'center', padding: '8px 10px', fontSize: '.76rem' },
+            onclick: () => {
+              modalRef?.close?.();
+              window.vortexOpenWatchHistory?.('all');
+            },
+          }, `🕒 İzleme Geçmişim (${histCount})`),
+          h('button', {
+            type: 'button',
+            class: 'btn sm',
+            id: 'wl-profile-open-friends-btn',
+            style: { justifyContent: 'center', padding: '8px 10px', fontSize: '.76rem', background: 'rgba(99,102,241,0.16)', border: '1px solid rgba(99,102,241,0.38)', color: '#e0e7ff' },
+            onclick: () => {
+              modalRef?.close?.();
+              window.vortexOpenFriendsModal?.(null, reqCount > 0 ? 'requests' : 'friends');
+            },
+          }, reqCount > 0 ? `👥 Arkadaşlar (${socialFriends.length}) · 🔔 ${reqCount}` : `👥 Arkadaşlarım (${socialFriends.length})`),
+          h('button', {
+            type: 'button',
+            class: 'btn sm',
+            id: 'wl-profile-open-dm-btn',
+            style: { justifyContent: 'center', padding: '8px 10px', fontSize: '.76rem', background: 'rgba(39,220,200,0.12)', border: '1px solid rgba(39,220,200,0.32)', color: '#5eead4' },
+            onclick: () => {
+              modalRef?.close?.();
+              openDmModal();
+            },
+          }, `💬 Mesajlarım${state.social?.totalUnread ? ` (${state.social.totalUnread})` : ''}`))
+        );
         if (hideFriendsState) {
           liveFriendsBox.append(
             h('div', {
@@ -1229,45 +1270,7 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
               }
             },
           }, '+ İstek Gönder');
-          const socialFriends = state.social?.friends?.length ? state.social.friends : myFriends;
-          const reqCount = Number(state.social?.requestCount || state.social?.requests?.length || 0);
-          const histCount = (getWatchHistory() || []).length;
           liveFriendsBox.append(
-            h('div', {
-              style: {
-                display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: '7px', marginBottom: '7px',
-              },
-            },
-            h('button', {
-              type: 'button',
-              class: 'btn sm primary',
-              id: 'wl-profile-open-history-btn',
-              style: { justifyContent: 'center', padding: '8px 10px', fontSize: '.76rem' },
-              onclick: () => {
-                modalRef?.close?.();
-                window.vortexOpenWatchHistory?.('all');
-              },
-            }, `🕒 İzleme Geçmişim (${histCount})`),
-            h('button', {
-              type: 'button',
-              class: 'btn sm',
-              id: 'wl-profile-open-friends-btn',
-              style: { justifyContent: 'center', padding: '8px 10px', fontSize: '.76rem', background: 'rgba(99,102,241,0.16)', border: '1px solid rgba(99,102,241,0.38)', color: '#e0e7ff' },
-              onclick: () => {
-                modalRef?.close?.();
-                window.vortexOpenFriendsModal?.(null, reqCount > 0 ? 'requests' : 'friends');
-              },
-            }, reqCount > 0 ? `👥 Arkadaşlar (${socialFriends.length}) · 🔔 ${reqCount}` : `👥 Arkadaşlarım (${socialFriends.length})`),
-            h('button', {
-              type: 'button',
-              class: 'btn sm',
-              id: 'wl-profile-open-dm-btn',
-              style: { justifyContent: 'center', padding: '8px 10px', fontSize: '.76rem', background: 'rgba(39,220,200,0.12)', border: '1px solid rgba(39,220,200,0.32)', color: '#5eead4' },
-              onclick: () => {
-                modalRef?.close?.();
-                openDmModal();
-              },
-            }, `💬 Mesajlarım${state.social?.totalUnread ? ` (${state.social.totalUnread})` : ''}`)),
             h('div', {
               style: {
                 padding: '9px 11px', borderRadius: '12px', background: 'rgba(255,255,255,0.035)',

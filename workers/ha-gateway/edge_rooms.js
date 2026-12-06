@@ -918,7 +918,7 @@ function getKickBanStatus(rm, cid, uid = "") {
     (uLow && Array.isArray(rm.kickedUids) && rm.kickedUids.includes(uLow)) ||
     (uLow && Array.isArray(rm.kicked) && rm.kicked.includes(`uid:${uLow}`))
   );
-  return { banned, kicked: false, blocked: banned };
+  return { banned, kicked, blocked: banned || kicked };
 }
 
 async function hasFriendsRoomAccess(rm, { cid, tokenVerified, verifiedUid, validSyncToken, env, isInfo = false }) {

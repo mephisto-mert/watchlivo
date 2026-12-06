@@ -1,16 +1,16 @@
 // Provider selection views by kind (Rave YouTubeSelection / WebSelection / Catalog / upload).
-import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v299';
+import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v305';
 import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261202_v255';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v299';
-import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261202_v304';
-import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261202_v255';
-import { profileSetup } from '../profile.js?v=20261202_v302';
+import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v305';
+import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261202_v305';
+import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261202_v305';
+import { profileSetup } from '../profile.js?v=20261202_v305';
 import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v299';
 import {
   getFavorites, isFavoriteMedia, toggleFavoriteMedia, getMusicHistory, saveMusicHistory, clearMusicHistory,
   getWatchHistory, clearWatchHistory, saveWatchProgress, findSavedProgress,
   getYtPrefs, recordYtSearchQuery, fetchPersonalizedYtFeed, subscribe, state,
-} from '../store.js?v=20261202_v299';
+} from '../store.js?v=20261202_v305';
 
 const _resolveMemCache = new Map();
 const _resolveInflight = new Map();
@@ -310,7 +310,8 @@ export function renderSearchKind(p, body, presetQuery, pick) {
       }
       if (mine !== seq) return;
       const plItems = (plRes?.items || []).map(ytToMedia);
-      sectionHeader.replaceChildren(
+      const existingPlBar = activeTab === 'playlists' ? sectionHeader.querySelector('.yt-playlist-input-row') : null;
+      const summaryRow = h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', width: '100%' } },
         h('div', { style: { fontSize: '.86rem', fontWeight: '800', color: '#f8fafc' } },
           `📋 ${plRes?.title || 'YouTube Oynatma Listesi'} (${plItems.length} video)`),
         plItems.length ? h('button', {
@@ -330,6 +331,11 @@ export function renderSearchKind(p, body, presetQuery, pick) {
           },
         }, `📋 Tüm Playlisti Odaya Ekle (${plItems.length})`) : null
       );
+      if (existingPlBar) {
+        sectionHeader.replaceChildren(existingPlBar, summaryRow);
+      } else {
+        sectionHeader.replaceChildren(summaryRow);
+      }
       const plErrMsg = (plErr || (plRes?.ok === false && !plItems.length))
         ? humanApiError(plErr || { status: 200, data: plRes }, 'Oynatma listesi yüklenemedi.', 'YouTube oynatma listesi içe aktarma şu an kullanılamıyor.')
         : 'Oynatma listesi yüklenemedi.';
@@ -448,7 +454,7 @@ export function renderSearchKind(p, body, presetQuery, pick) {
         style: { flex: '1', minWidth: '220px' },
       });
       sectionHeader.replaceChildren(
-        h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', width: '100%', alignItems: 'center' } },
+        h('div', { class: 'yt-playlist-input-row', style: { display: 'flex', flexWrap: 'wrap', gap: '8px', width: '100%', alignItems: 'center' } },
           plInp,
           h('button', { type: 'button', class: 'btn sm primary', onclick: () => {
             const v = plInp.value.trim();

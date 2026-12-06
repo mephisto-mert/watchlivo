@@ -1,8 +1,8 @@
 // Realtime transport: WebSocket first (Rave mesh socket parity), HTTP polling fallback + P2P DataChannel/BroadcastChannel bridge.
-import { clock } from './sync.js?v=20261202_v299';
+import { clock } from './sync.js?v=20261202_v305';
 import { api } from './api.js?v=20261202_v255';
-import { state } from './store.js?v=20261202_v299';
-import { isRoomMediaPlaying, normalizeRoomMediaState } from './store.js?v=20261202_v299';
+import { state } from './store.js?v=20261202_v305';
+import { isRoomMediaPlaying, normalizeRoomMediaState } from './store.js?v=20261202_v305';
 
 const COUNTRY = ((navigator.language || '').split('-')[1] || '').toUpperCase().slice(0, 2);
 
@@ -875,7 +875,7 @@ export class MeshConnection {
     }
   }
 
-  send(type, payload = {}) { this.sendRaw({ type, ...payload }); }
+  send(type, payload = {}) { this.sendRaw({ ...payload, type }); }
 
   close(explicitLeave = false, closeRoomForAll = false) {
     if (this.closed) return;

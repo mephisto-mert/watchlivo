@@ -355,6 +355,9 @@ export const PROVIDERS = [
   { id: 'upload', name: 'Dosya Yükle', cat: 'global', badge: 'MP4 · WebM · MOV Bulut Senkron', logo: LOGOS.upload, bg: '#10121a', accent: '#6366f1', web: true, kind: 'upload', freeNoAuth: true,
     homeUrl: '', placeholder: 'MP4 / WebM / MOV dosyası seç...',
     idParser: () => null },
+  { id: 'web', name: 'Doğrudan Link', cat: 'global', badge: 'MP4 · HLS (.m3u8) · Web URL', logo: LOGOS.web, bg: '#10121a', accent: '#38bdf8', web: true, kind: 'link', freeNoAuth: true,
+    homeUrl: '', placeholder: 'Web sayfası veya doğrudan .mp4 / .m3u8 bağlantısı yapıştır...',
+    idParser: (u) => (/^https?:\/\/(?:localhost(?::\d+)?|(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?)(?:\/|$)/i.test(u) ? u : null) },
 ];
 
 const INTERNAL_FALLBACK_PROVIDERS = [
@@ -403,9 +406,6 @@ const INTERNAL_FALLBACK_PROVIDERS = [
   { id: 'rutube', name: 'Rutube', logo: LOGOS.rutube, bg: '#10121a', accent: '#e11d48', web: true, kind: 'link', freeNoAuth: true,
     placeholder: 'Rutube video bağlantısı yapıştır...',
     idParser: (u) => (u.match(/rutube\.ru\/(?:video|play\/embed|shorts)\/([a-zA-Z0-9_-]{16,36})/i) || [])[1] || (/rutube\.ru/i.test(u) ? u : null) },
-  { id: 'web', name: 'Web', logo: LOGOS.web, bg: '#10121a', accent: '#38bdf8', web: true, kind: 'link', freeNoAuth: true,
-    placeholder: 'Web sayfası veya doğrudan .mp4 / .m3u8 bağlantısı yapıştır...',
-    idParser: (u) => (/^https?:\/\/(?:localhost(?::\d+)?|(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?)(?:\/|$)/i.test(u) ? u : null) },
 ];
 
 const _WEB_URL_RE = /^https?:\/\/(?:localhost(?::\d+)?|(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?|[a-z0-9-]+(?:\.[a-z0-9-]+)+(?::\d+)?)(?:\/|$)/i;
