@@ -1,12 +1,12 @@
 // Chat panel (Rave Chat/Message/ChatBar + onboarding chat cards: invite, quick search, select privacy).
-import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261202_v313';
-import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261202_v313';
-import { avatar } from '../profile.js?v=20261202_v313';
+import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261202_v315';
+import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261202_v315';
+import { avatar } from '../profile.js?v=20261202_v315';
 import { api, qs, humanApiError } from '../api.js?v=20261202_v255';
-import { resolveMusicItem } from './selection-kinds.js?v=20261202_v313';
+import { resolveMusicItem } from './selection-kinds.js?v=20261202_v315';
 import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261202_v299';
 import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v299';
-import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v313';
+import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261202_v315';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
 const SOUNDBOARD = [
@@ -2582,10 +2582,18 @@ export function buildChat(ctx) {
     },
     setMicLevel(lvl) {
       const n = Math.max(0, Math.min(1, Number(lvl || 0)));
-      dMicPill.classList.toggle('speaking', n > 0.08);
-      dMicPill.style.setProperty('--mic-lvl', n.toFixed(2));
-      dHeadMicBtn.classList.toggle('speaking', n > 0.08);
-      dHeadMicBtn.style.setProperty('--mic-lvl', n.toFixed(2));
+      const spk = n > 0.08;
+      const lvlStr = n.toFixed(2);
+      if (dMicPill._lastSpk !== spk) {
+        dMicPill._lastSpk = spk;
+        dMicPill.classList.toggle('speaking', spk);
+        dHeadMicBtn.classList.toggle('speaking', spk);
+      }
+      if (dMicPill._lastLvl !== lvlStr) {
+        dMicPill._lastLvl = lvlStr;
+        dMicPill.style.setProperty('--mic-lvl', lvlStr);
+        dHeadMicBtn.style.setProperty('--mic-lvl', lvlStr);
+      }
     },
     destroy() {
       destroyed = true;

@@ -1322,12 +1322,13 @@ body.vortex-fs .video-frame .ctl-fs-reactions { display: inline-flex; }
 .music-vinyl-artist { margin: 0 0 10px; font-size: .9em; color: #cbd5e1; font-weight: 700; }
 .music-eq-bars { display: flex; align-items: flex-end; gap: 4px; height: 22px; }
 .music-eq-bars span {
-  width: 4px; border-radius: 2px; background: linear-gradient(to top, #ff0033, #6366f1);
+  width: 4px; height: 22px; border-radius: 2px; background: linear-gradient(to top, #ff0033, #6366f1);
+  transform-origin: bottom center; will-change: transform;
   animation: kinoxEq .75s ease-in-out infinite alternate;
 }
 .music-eq-bars span:nth-child(2n) { animation-duration: .52s; }
 .music-eq-bars span:nth-child(3n) { animation-duration: .9s; }
-@keyframes kinoxEq { from { height: 5px; } to { height: 22px; } }
+@keyframes kinoxEq { from { transform: scaleY(0.23); } to { transform: scaleY(1); } }
 .music-mode-float-btn {
   position: absolute; top: 68px; right: 18px; z-index: 45; padding: 6px 13px;
   border-radius: 999px; font-size: .76em; font-weight: 800; cursor: pointer;

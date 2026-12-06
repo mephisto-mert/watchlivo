@@ -642,8 +642,9 @@ a.btn.primary.sm.wl-banner-apk-btn:hover,
   box-shadow: none !important;
 }
 .wl-ep-badge {
-  background: rgba(9, 9, 11, 0.84) !important;
-  backdrop-filter: blur(8px) !important;
+  background: rgba(9, 9, 11, 0.88) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   border: 1px solid var(--sc-border-hover) !important;
   color: var(--sc-ink) !important;
 }

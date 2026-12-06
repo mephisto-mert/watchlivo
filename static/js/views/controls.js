@@ -1,16 +1,16 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v313';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v315';
 import { api, qs as buildQs } from '../api.js?v=20261202_v255';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v313';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v315';
 import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v299';
-import { getProvider } from '../providers.js?v=20261202_v313';
-import { expectedPosition } from '../sync.js?v=20261202_v313';
-import { thumbFor } from './lobby.js?v=20261202_v313';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v313';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v313';
+import { getProvider } from '../providers.js?v=20261202_v315';
+import { expectedPosition } from '../sync.js?v=20261202_v315';
+import { thumbFor } from './lobby.js?v=20261202_v315';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v315';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v315';
 import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v255';
-import { avatar } from '../profile.js?v=20261202_v313';
-import { unlockSfxAudio } from './chat.js?v=20261202_v313';
+import { avatar } from '../profile.js?v=20261202_v315';
+import { unlockSfxAudio } from './chat.js?v=20261202_v315';
 
 const VIDEO_FILTERS = {
   normal: { label: '🎬 Standart (Orijinal)', css: 'none' },
@@ -208,11 +208,12 @@ export function buildControls(frame, ctx) {
 
   const updateUnmuteVisibility = () => {
     if (!host.adapter || host.loading || host.userMuted) {
-      unmute.classList.add('hidden');
+      if (!unmute.classList.contains('hidden')) unmute.classList.add('hidden');
       return;
     }
     const needUnmute = Boolean(host.autoplayBlocked || (isActuallyMuted() && Number(host.volume) > 0));
-    unmute.classList.toggle('hidden', !needUnmute);
+    const shouldHide = !needUnmute;
+    if (unmute.classList.contains('hidden') !== shouldHide) unmute.classList.toggle('hidden', shouldHide);
   };
 
   const stageBackdrop = h('div', { class: 'stage-ambient-poster', id: 'stage-ambient-poster' });
@@ -1619,7 +1620,7 @@ export function buildControls(frame, ctx) {
     }
     const videoRendered = Boolean(vAct && vAct.videoWidth > 0 && vAct.readyState >= 2 && !host.loading && !host.adapter?.isMusic);
     if (videoRendered && !vAct.seeking && vAct.readyState >= 3) {
-      loading.classList.add('hidden');
+      if (!loading.classList.contains('hidden')) loading.classList.add('hidden');
     } else if (
       !videoRendered
       && vAct
@@ -1631,11 +1632,11 @@ export function buildControls(frame, ctx) {
       && (host.loading || host.adapter?.wantPlaying !== false)
     ) {
       // v304: Never leave the stage as a blank dark backdrop without a visible loading indicator while frames are still decoding/buffering.
-      loading.classList.remove('hidden');
+      if (loading.classList.contains('hidden')) loading.classList.remove('hidden');
     }
-    frame.classList.toggle('wl-video-live', videoRendered);
-    stageBackdrop.classList.toggle('hidden', videoRendered);
-    stageBackdrop.classList.toggle('is-hero-cover', false);
+    if (frame.classList.contains('wl-video-live') !== videoRendered) frame.classList.toggle('wl-video-live', videoRendered);
+    if (stageBackdrop.classList.contains('hidden') !== videoRendered) stageBackdrop.classList.toggle('hidden', videoRendered);
+    if (stageBackdrop.classList.contains('is-hero-cover')) stageBackdrop.classList.remove('is-hero-cover');
     const controlsVisible = controls.classList.contains('show') || controls.classList.contains('ui-active') || frame.classList.contains('menu-open');
     if (!document.hidden && (controlsVisible || scrubbing)) {
       if (!scrubbing) {
@@ -1751,22 +1752,22 @@ export function buildControls(frame, ctx) {
       }
       if (rem <= 1.2 && isLeader() && queueEmpty) triggerNextEpisode();
     } else {
-      nextEpBanner.classList.add('hidden');
+      if (!nextEpBanner.classList.contains('hidden')) nextEpBanner.classList.add('hidden');
     }
     const isCoarseMobile = typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
     if (ambilightEnabled && !isCoarseMobile) {
-      ambilightCanvas.classList.add('on');
+      if (!ambilightCanvas.classList.contains('on')) ambilightCanvas.classList.add('on');
       const v = host.adapter?.video || frame.querySelector('video:not(.cam-bubble video):not(.wl-ios-pip-standby)');
       if (v && v.videoWidth > 0 && !v.paused) {
         try {
           const c2d = ambilightCanvas.getContext('2d');
           c2d.drawImage(v, 0, 0, 32, 18);
-          ambilightCanvas.style.opacity = '0.55';
-        } catch (e) { ambilightCanvas.style.opacity = '0'; }
+          if (ambilightCanvas.style.opacity !== '0.55') ambilightCanvas.style.opacity = '0.55';
+        } catch (e) { if (ambilightCanvas.style.opacity !== '0') ambilightCanvas.style.opacity = '0'; }
       }
     } else {
-      ambilightCanvas.style.opacity = '0';
-      ambilightCanvas.classList.remove('on');
+      if (ambilightCanvas.style.opacity !== '0') ambilightCanvas.style.opacity = '0';
+      if (ambilightCanvas.classList.contains('on')) ambilightCanvas.classList.remove('on');
     }
     if (!host.adapter?.video) {
       host.adapter?.subs?.onTimeUpdate?.(p);
@@ -1783,16 +1784,16 @@ export function buildControls(frame, ctx) {
     const inSubPreview = (currentMenuView === 'subtitlePreferences' || currentMenuView === 'subtitle') && subCue.dataset.previewSample === '1';
     const curSub = host.adapter?.getSelectedSubtitleId?.() || 'off';
     if (inSubPreview) {
-      subOverlay.classList.remove('hidden');
+      if (subOverlay.classList.contains('hidden')) subOverlay.classList.remove('hidden');
     } else if (curSub === 'off' || !(subCue.textContent || dualCue.textContent)) {
       if (curSub === 'off') {
-        subCue.textContent = '';
-        dualCue.textContent = '';
-        dualCue.classList.add('hidden');
+        if (subCue.textContent) subCue.textContent = '';
+        if (dualCue.textContent) dualCue.textContent = '';
+        if (!dualCue.classList.contains('hidden')) dualCue.classList.add('hidden');
       }
-      subOverlay.classList.add('hidden');
+      if (!subOverlay.classList.contains('hidden')) subOverlay.classList.add('hidden');
     } else {
-      subOverlay.classList.remove('hidden');
+      if (subOverlay.classList.contains('hidden')) subOverlay.classList.remove('hidden');
     }
   }
   const tickTimer = setInterval(tick, 500);
@@ -3155,7 +3156,8 @@ export function buildControls(frame, ctx) {
   function update() {
     const m = state.mesh?.media;
     const has = !!(m && (m.url || m.videoId));
-    miniTitle.textContent = m?.title || state.mesh?.name || 'Canlı Oda';
+    const nextMiniTitle = m?.title || state.mesh?.name || 'Canlı Oda';
+    if (miniTitle.textContent !== nextMiniTitle) miniTitle.textContent = nextMiniTitle;
     if (!state.mesh) {
       empty.classList.add('hidden');
       loading.classList.remove('hidden');
@@ -3187,8 +3189,10 @@ export function buildControls(frame, ctx) {
     if (stageBackdrop.style.backgroundImage !== bgUrl) stageBackdrop.style.backgroundImage = bgUrl;
     stageBackdrop.classList.toggle('is-hero-cover', false);
     if (!syncText.textContent) syncText.textContent = '0ms · Senkron';
-    title.textContent = m.title || 'Video';
-    artist.textContent = m.channel || prov?.name || '';
+    const nextTitleTxt = m.title || 'Video';
+    if (title.textContent !== nextTitleTxt) title.textContent = nextTitleTxt;
+    const nextArtistTxt = m.channel || prov?.name || '';
+    if (artist.textContent !== nextArtistTxt) artist.textContent = nextArtistTxt;
     if (prov?.logo) {
       if (provLogo.getAttribute('src') !== prov.logo) provLogo.src = prov.logo;
       provLogo.style.display = '';
@@ -3282,16 +3286,19 @@ export function buildControls(frame, ctx) {
     const vh = vEl?.videoHeight || 0;
     const effW = Math.max(vw, Math.round(vh * 16 / 9));
     const fallbackBadge = effW >= 3200 ? '4K' : effW >= 1800 ? '1080p' : effW >= 1200 ? '720p' : (vh > 0 ? `${vh}p` : 'HD');
-    qualityBadge.textContent = (typeof host.adapter?.getQualityBadgeText === 'function')
+    const nextQBadge = (typeof host.adapter?.getQualityBadgeText === 'function')
       ? (host.adapter.getQualityBadgeText() || fallbackBadge)
       : fallbackBadge;
+    if (qualityBadge.textContent !== nextQBadge) qualityBadge.textContent = nextQBadge;
     if (artist.textContent.includes('1080p HD') && qualityBadge.textContent === '720p') {
       artist.textContent = artist.textContent.replace('1080p HD', '720p HD');
     } else if (artist.textContent.includes('1080p HD') && qualityBadge.textContent === '4K') {
       artist.textContent = artist.textContent.replace('1080p HD', '4K UHD');
     }
     const curRate = Number(m.meshStatePlaybackSpeed || host.adapter?.getRate?.() || 1);
-    speedBtn.querySelector('span').textContent = `${curRate}x`;
+    const speedSpan = speedBtn.querySelector('span');
+    const nextRateTxt = `${curRate}x`;
+    if (speedSpan && speedSpan.textContent !== nextRateTxt) speedSpan.textContent = nextRateTxt;
     const availSubs = host.adapter?.getSubtitleTracks?.() || m.subtitleTracks || [];
     const hasSubsOrDub = !!(
       !m.isMusic && (
@@ -3578,6 +3585,11 @@ export function buildControls(frame, ctx) {
         subOverlay.classList.toggle('hidden', !(primaryTxt || secondaryTxt) || curSub === 'off');
         return;
       }
+      if (ev === 'volume') {
+        // v314: Voice auto-ducking ramps volume every 30ms — never run full controls.update() (which mutates 20+ DOM nodes and cuts FPS in half!).
+        updateUnmuteVisibility();
+        return;
+      }
       if (ev === 'pip-change') {
         pipBtn.classList.toggle('on', Boolean(arg));
         return;
@@ -3635,7 +3647,10 @@ export function buildControls(frame, ctx) {
           triggerNextEpisode();
         }
       }
-      if (ev === 'unmuted') unmute.classList.add('hidden');
+      if (ev === 'unmuted') {
+        if (!unmute.classList.contains('hidden')) unmute.classList.add('hidden');
+        return;
+      }
       if (ev === 'autoplay-blocked') unmute.classList.remove('hidden');
       if (ev === 'error') {
         if (errorBox._autoRetryTimer) { clearTimeout(errorBox._autoRetryTimer); errorBox._autoRetryTimer = null; }

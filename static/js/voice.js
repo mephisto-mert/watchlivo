@@ -1,6 +1,6 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
-import { toast } from './ui.js?v=20261202_v313';
-import { state, isLeader } from './store.js?v=20261202_v313';
+import { toast } from './ui.js?v=20261202_v315';
+import { state, isLeader } from './store.js?v=20261202_v315';
 import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261202_v299';
 import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261202_v299';
 
@@ -2742,25 +2742,46 @@ export class Voice {
 
       const buf = new Uint8Array(an.frequencyBinCount);
       let speaking = false;
+      let lastSpeechHighAt = 0;
+      let lastSentNorm = -1;
+      let lastBubbleScale = '';
       clearInterval(this.speakTimer);
       this.speakTimer = setInterval(() => {
         if (!this.micOn) {
-          this.onMicLevel?.(0);
+          if (lastSentNorm !== 0) { lastSentNorm = 0; this.onMicLevel?.(0); }
           if (speaking) { speaking = false; this.selfSpeaking = false; this._updateDuckState(); }
           return;
         }
         if (this.audioCtx?.state === 'suspended' && !(typeof document !== 'undefined' && document.hidden)) this.audioCtx.resume().catch(() => {});
         an.getByteFrequencyData(buf);
-        const avg = buf.reduce((a, b) => a + b, 0) / (buf.length || 1);
-        const norm = Math.min(1, avg / 55);
-        this.onMicLevel?.(norm);
-        const now = avg > 14;
-        const rmsSq = buf.reduce((acc, val) => acc + (val / 255) * (val / 255), 0) / (buf.length || 1);
-        this._rmsVol = Math.max(Math.sqrt(rmsSq), (this._rmsVol || 0) * 0.78);
+        let sum = 0;
+        let rmsSum = 0;
+        const len = buf.length || 1;
+        for (let i = 0; i < buf.length; i += 1) {
+          const val = buf[i];
+          sum += val;
+          const nv = val / 255;
+          rmsSum += nv * nv;
+        }
+        const avg = sum / len;
+        const normQ = Math.round(Math.min(1, avg / 55) * 20) / 20;
+        if (normQ !== lastSentNorm) {
+          lastSentNorm = normQ;
+          this.onMicLevel?.(normQ);
+        }
+        const nowMs = Date.now();
+        if (avg > 14) lastSpeechHighAt = nowMs;
+        // v314: 480ms speech hold prevents 160ms on/off chatter & ducking/UI re-render storms.
+        const now = avg > 14 || (speaking && (nowMs - lastSpeechHighAt) < 480);
+        this._rmsVol = Math.max(Math.sqrt(rmsSum / len), (this._rmsVol || 0) * 0.78);
         const selfBubble = document.querySelector('#vortex-cam-dock [data-cam-id="self"]');
         if (selfBubble) {
-          selfBubble.classList.toggle('is-speaking', now);
-          selfBubble.style.setProperty('--voice-scale', now ? (1 + Math.min(0.14, this._rmsVol * 0.42)).toFixed(3) : '1');
+          if (selfBubble.classList.contains('is-speaking') !== now) selfBubble.classList.toggle('is-speaking', now);
+          const nextScale = now ? (1 + Math.min(0.14, this._rmsVol * 0.42)).toFixed(2) : '1';
+          if (nextScale !== lastBubbleScale) {
+            lastBubbleScale = nextScale;
+            selfBubble.style.setProperty('--voice-scale', nextScale);
+          }
         }
         if (now !== speaking) {
           speaking = now;
@@ -2768,7 +2789,7 @@ export class Voice {
           this._updateDuckState();
           this._emitVoiceState(false);
         }
-      }, 160);
+      }, 180);
     } catch (e) { /* analyser optional */ }
   }
 

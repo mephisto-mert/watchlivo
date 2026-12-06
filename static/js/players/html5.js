@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
 import { SubtitleDubController } from './subtitles.js?v=20261202_v255';
 import { api } from '../api.js?v=20261202_v255';
-import { expectedPosition } from '../sync.js?v=20261202_v313';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v313';
+import { expectedPosition } from '../sync.js?v=20261202_v315';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v315';
 import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v299';
 import { ensureHlsJs } from './hls-loader.js?v=20261202_v299';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v313';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v315';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;
@@ -502,7 +502,12 @@ export class Html5Adapter {
         this.events.onReady?.();
       }
     };
-    onV('volumechange', () => { if (!v.paused && !v.muted && v.volume > 0) { this.audioUnlocked = true; this.events.onUnmuted?.(); } });
+    onV('volumechange', () => {
+      if (!v.paused && !v.muted && v.volume > 0 && !this.audioUnlocked) {
+        this.audioUnlocked = true;
+        this.events.onUnmuted?.();
+      }
+    });
     onV('loadeddata', () => { if (v.readyState >= 2) reportReadyOnce(); });
     onV('canplay', reportReadyOnce);
     onV('canplaythrough', reportReadyOnce);
