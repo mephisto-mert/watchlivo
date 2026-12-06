@@ -373,4 +373,19 @@ test('v306 long-movie resilience: tight MSE buffers, fast frag timeout, no dead 
 
   const edgeStreamsSrc = fs.readFileSync(new URL('../workers/ha-gateway/edge_streams.js', import.meta.url), 'utf8');
   assert.ok(edgeStreamsSrc.includes('isTransientSegErr'), 'Edge stream proxy must retry transient 429/5xx across all HLS movie CDNs');
+
+  // v308: iOS AVPlayer monolithic VTT subtitle buffer-bar poison prevention + no_sub=1 stripping
+  const subMaster = [
+    '#EXTM3U',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",LANGUAGE="tr",NAME="Türkçe",DEFAULT=YES,AUTOSELECT=YES,URI="/api/rave/stream?sid=aud_tr"',
+    '#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID="subs",LANGUAGE="tr",NAME="Türkçe",DEFAULT=YES,AUTOSELECT=YES,URI="/api/rave/stream?sid=sub_tr"',
+    '#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1280x720,AUDIO="audio",SUBTITLES="subs"',
+    '/api/rave/stream?sid=vid_720',
+  ];
+  const defSub = adaptMasterM3u8Variants(subMaster, { stripSubtitles: false });
+  assert.ok(defSub.body.includes('TYPE=SUBTITLES') && defSub.body.includes('DEFAULT=NO,AUTOSELECT=NO'), 'Default master must disable auto-selected subtitle renditions');
+  const iosStripped = adaptMasterM3u8Variants(subMaster, { stripSubtitles: true });
+  assert.equal(iosStripped.body.includes('TYPE=SUBTITLES'), false, 'no_sub=1 must strip #EXT-X-MEDIA:TYPE=SUBTITLES for iOS AVPlayer');
+  assert.equal(iosStripped.body.includes('SUBTITLES="subs"'), false, 'no_sub=1 must strip SUBTITLES= attribute from #EXT-X-STREAM-INF');
+  assert.ok(withEdgeAbrParams('/api/rave/stream?sid=abc&ext=.m3u8', { lowStart: true, noSub: true }).includes('no_sub=1'), 'withEdgeAbrParams must attach no_sub=1 for iOS Native HLS');
 });

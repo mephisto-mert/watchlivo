@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
 import { SubtitleDubController } from './subtitles.js?v=20261202_v255';
 import { api } from '../api.js?v=20261202_v255';
-import { expectedPosition } from '../sync.js?v=20261202_v307';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v307';
+import { expectedPosition } from '../sync.js?v=20261202_v308';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v308';
 import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v299';
 import { ensureHlsJs } from './hls-loader.js?v=20261202_v299';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v307';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v308';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;
@@ -1116,7 +1116,7 @@ export class Html5Adapter {
     this._bindInitSeekIfNeeded = bindInitSeekIfNeeded;
     this._clearInitSeekListeners = clearInitSeekListeners;
 
-    const loadCandidateUrl = (nextUrl, doneCb) => {
+    const loadCandidateUrl = (nextUrl, doneCb, overrideResumePos = null) => {
       if (!nextUrl || this._destroyed || this.video !== v) return;
       if (!String(nextUrl).includes('proxy_segs=1')) this._switchedToProxySegs = false;
       const expT = expectedPosition(state.mesh?.media);
@@ -1124,7 +1124,8 @@ export class Html5Adapter {
       const curNow = (v.readyState >= 1 && Number.isFinite(liveVTime) && liveVTime > 0.5)
         ? liveVTime
         : Math.max(Number(this.getTime() || 0), Number(this.highestPlayedPos || 0));
-      const resumePos = curNow > 0.5 ? curNow : ((Number.isFinite(expT) && expT > 0.5) ? expT : (startAt || 0));
+      const baseResumePos = curNow > 0.5 ? curNow : ((Number.isFinite(expT) && expT > 0.5) ? expT : (startAt || 0));
+      const resumePos = (Number.isFinite(overrideResumePos) && overrideResumePos >= 0.5) ? overrideResumePos : baseResumePos;
       this.highestPlayedPos = resumePos;
       if (resumePos >= 0.5) {
         this.lastSeekTarget = resumePos;
@@ -1187,7 +1188,7 @@ export class Html5Adapter {
         const netNow = getNetworkSnapshot();
         const wantNativeCap = this._nativeAbrManualHeight > 0 ? this._nativeAbrManualHeight : this._nativeAbrCapHeight;
         const wantNativeLowStart = Boolean(wantNativeCap > 0 || netNow.isSlow || netNow.isVerySlow || isIosWebKit());
-        let nativeUrl = withEdgeAbrParams(nextUrl, { maxHeight: wantNativeCap, lowStart: wantNativeLowStart });
+        let nativeUrl = withEdgeAbrParams(nextUrl, { maxHeight: wantNativeCap, lowStart: wantNativeLowStart, noSub: true });
         if (resumePos >= 2.0 && /\/api\/rave\/stream(?:\?|_manifest\?)/i.test(nativeUrl)) {
           const startSec = Math.floor(resumePos);
           nativeUrl = nativeUrl.replace(/([?&])start=\d+(&?)/g, (_m, p1, p2) => (p1 === '?' && p2 ? '?' : (p2 ? p1 : '')));
@@ -1788,7 +1789,7 @@ export class Html5Adapter {
           const netNow = getNetworkSnapshot();
           const wantCap = this._nativeAbrManualHeight > 0 ? this._nativeAbrManualHeight : this._nativeAbrCapHeight;
           const wantLow = Boolean(wantCap > 0 || netNow.isSlow || netNow.isVerySlow || isIosWebKit());
-          initialSrc = withEdgeAbrParams(url, { maxHeight: wantCap, lowStart: wantLow });
+          initialSrc = withEdgeAbrParams(url, { maxHeight: wantCap, lowStart: wantLow, noSub: true });
           if (validStart >= 2.0 && /\/api\/rave\/stream(?:\?|_manifest\?)/i.test(initialSrc)) {
             const mediaDur = Number(media?.duration || 0);
             const clampedStart = (mediaDur > 30) ? Math.min(Math.floor(validStart), Math.max(0, Math.floor(mediaDur - 15))) : Math.floor(validStart);
@@ -2270,6 +2271,11 @@ export class Html5Adapter {
             } else if (this.useNativeHls) {
               this._handleNativeHlsStall('stall');
             }
+            // v308: If data IS buffered ahead (any readyState: 2/3/4!) yet playback froze (e.g. iOS AVPlayer VideoToolbox/PTS seam), do an immediate gentle micro-kick!
+            if (!isStuckSeek && bufNow >= 0.4) {
+              v.currentTime = clampSafeSeek(curT + 0.35);
+              if (this.wantPlaying && v.paused) this.tryPlay();
+            }
             // v307: If seek is stuck on a hung CDN socket (>6.5s silent), immediately abort & retry load at tick 2!
             if (isStuckSeek && this.hls && Date.now() - (this._hlsLastActivityAt || 0) > 6500) {
               this.hls.stopLoad?.();
@@ -2286,10 +2292,11 @@ export class Html5Adapter {
                 this.hls.nextAutoLevel = 0;
               }
             }
-            // v306: Unstick wedged MSE or Native AVPlayer decoder at readyState <= 2 when data IS buffered ahead (bad keyframe/PTS seam)
-            if (bufNow >= 0.4 && v.readyState <= 2) {
-              v.currentTime = clampSafeSeek(curT + 0.5);
-              if (this.wantPlaying && v.paused) this.tryPlay();
+            // v308: Unstick wedged MSE or Native AVPlayer decoder at ANY readyState (2/3/4) when buffered ahead — pause->step+0.9s->play flushes Apple AVPlayer!
+            if (bufNow >= 0.4 || !this.hls) {
+              try { v.pause(); } catch (_) {}
+              v.currentTime = clampSafeSeek(curT + 0.9);
+              if (this.wantPlaying) this.tryPlay();
             }
           } catch (err) { /* ignore */ }
         } else if (consecutiveMidStalls === 4) {
@@ -2304,15 +2311,15 @@ export class Html5Adapter {
                 // v307: Abort wedged FRAG_LOADING sockets silent > 6.5s instead of waiting 100s+!
                 if (hlsState !== 'FRAG_LOADING' || hlsSilentMs > 6500 || isStuckSeek) {
                   this.hls.stopLoad?.();
-                  this.hls.startLoad(Math.max(0, curT));
+                  this.hls.startLoad(clampSafeSeek(curT + 0.5));
                 }
                 if (this.wantPlaying && v.paused) this.tryPlay();
               } catch (_) {}
-            } else if (this.currentUrl && curT > 1 && v.readyState <= 2 && (this._progWatchRetries || 0) < 3) {
-              // v307: Recover Native HLS (iPhone Safari) / progressive video stuck at readyState <= 2 (~8s stall!)
+            } else if (this.currentUrl && curT > 1 && (this._progWatchRetries || 0) < 3) {
+              // v308: Recover Native HLS (iPhone Safari) / progressive video frozen at ANY readyState (1/2/3/4!) by cleanly reloading same stream +1.2s past stuck frame (preserves Turkish Dub!).
               this._progWatchRetries = (this._progWatchRetries || 0) + 1;
               try {
-                loadCandidateUrl(this.currentUrl);
+                loadCandidateUrl(this.currentUrl, null, clampSafeSeek(curT + 1.2));
               } catch (_) {}
             }
           }
@@ -2329,31 +2336,45 @@ export class Html5Adapter {
                 }
               }
               if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
-              const nextR = clampSafeSeek(curT + 0.5);
+              const nextR = clampSafeSeek(curT + 0.8);
               this.hls.recoverMediaError();
               this.hls.startLoad(nextR);
               if (bufNow >= 0.4) v.currentTime = nextR;
+              if (this.wantPlaying && v.paused) this.tryPlay();
+            } else if (this.currentUrl && (this._nativeMidReloads || 0) < 1) {
+              // v308: Try one fresh cache-busted reload +2.0s past the stuck frame before abandoning Turkish Dub for a fallback server!
+              this._nativeMidReloads = (this._nativeMidReloads || 0) + 1;
+              const sep = this.currentUrl.includes('?') ? '&' : '?';
+              const bustU = this.currentUrl.replace(/([?&])rc=\d+(&?)/g, (_m, p1, p2) => (p1 === '?' && p2 ? '?' : (p2 ? p1 : '')));
+              const freshU = bustU.includes('&ext=.m3u8')
+                ? bustU.replace('&ext=.m3u8', `&rc=${Date.now()}&ext=.m3u8`)
+                : `${bustU}${sep}rc=${Date.now()}`;
+              loadCandidateUrl(freshU, null, clampSafeSeek(curT + 2.0));
+            } else {
+              const nextAlt = popNextFallbackAlt();
+              if (nextAlt) {
+                consecutiveMidStalls = 0;
+                loadCandidateUrl(nextAlt);
+              }
+            }
+          } catch (_) {}
+        } else if (consecutiveMidStalls === 8) {
+          try {
+            if (this.hls) {
+              if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
+              const nextR = clampSafeSeek(curT + 1.0);
+              this.hls.swapAudioCodec?.();
+              this.hls.recoverMediaError();
+              this.hls.startLoad(nextR);
+              v.currentTime = nextR;
               if (this.wantPlaying && v.paused) this.tryPlay();
             } else {
               const nextAlt = popNextFallbackAlt();
               if (nextAlt) {
                 consecutiveMidStalls = 0;
                 loadCandidateUrl(nextAlt);
-              } else if (this.currentUrl && (this._nativeMidReloads || 0) < 2) {
-                this._nativeMidReloads = (this._nativeMidReloads || 0) + 1;
-                loadCandidateUrl(this.currentUrl);
               }
             }
-          } catch (_) {}
-        } else if (consecutiveMidStalls === 8 && this.hls) {
-          try {
-            if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
-            const nextR = clampSafeSeek(curT + 1.0);
-            this.hls.swapAudioCodec?.();
-            this.hls.recoverMediaError();
-            this.hls.startLoad(nextR);
-            v.currentTime = nextR;
-            if (this.wantPlaying && v.paused) this.tryPlay();
           } catch (_) {}
         } else if (consecutiveMidStalls >= 10) {
           // v307: Escalate cleanly at ~20s — switch to a genuinely distinct backup server or refresh expired upstream CDN tokens!

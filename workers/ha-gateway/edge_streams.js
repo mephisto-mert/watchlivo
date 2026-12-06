@@ -1564,6 +1564,7 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
   }
   const maxHeightParam = Math.max(0, Math.min(2160, Number(url.searchParams.get("max_h") || 0) || 0));
   const abrLowStart = url.searchParams.get("abr_low") === "1";
+  const noSubParam = url.searchParams.get("no_sub") === "1";
   const audParam = (url.searchParams.get("aud") || "").trim().toLowerCase();
   const startParam = Math.max(0, Math.min(43200, Math.floor(Number(url.searchParams.get("start") || 0) || 0)));
   const applyHlsStartOffset = (bodyText, sec) => {
@@ -1585,7 +1586,7 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
   const cacheOrigin = getOnZoneCacheOrigin(url);
   const manCacheKey = (!isDirectEmbed && edgeCache)
     ? new Request(
-        `${cacheOrigin}/__wl_edge_cache__/v279/man?u=${encodeURIComponent(target)}&r=${encodeURIComponent(ref)}&a=${encodeURIComponent(audParam)}&mh=${maxHeightParam}&ls=${abrLowStart ? 1 : 0}&eb=${expBucket}`,
+        `${cacheOrigin}/__wl_edge_cache__/v308/man?u=${encodeURIComponent(target)}&r=${encodeURIComponent(ref)}&a=${encodeURIComponent(audParam)}&mh=${maxHeightParam}&ls=${abrLowStart ? 1 : 0}&ns=${noSubParam ? 1 : 0}&eb=${expBucket}`,
         { method: "GET" }
       )
     : null;
@@ -1739,7 +1740,7 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
   }
   let variantHeader = "";
   if (isMaster) {
-    const adapted = adaptMasterM3u8Variants(out, { maxHeight: maxHeightParam, lowStart: abrLowStart, aud: audParam });
+    const adapted = adaptMasterM3u8Variants(out, { maxHeight: maxHeightParam, lowStart: abrLowStart, aud: audParam, stripSubtitles: noSubParam });
     finalBody = adapted.body;
     variantHeader = adapted.heights.join(",");
   }
@@ -1850,7 +1851,7 @@ export function applyMasterAudioPreference(lines, audParam = "") {
   return out;
 }
 
-export function adaptMasterM3u8Variants(rewrittenLines, { maxHeight = 0, lowStart = false, aud = "" } = {}) {
+export function adaptMasterM3u8Variants(rewrittenLines, { maxHeight = 0, lowStart = false, aud = "", stripSubtitles = false } = {}) {
   const lines = Array.isArray(rewrittenLines) ? rewrittenLines : String(rewrittenLines || "").split(/\r?\n/);
   const prefix = [];
   const variants = [];
@@ -1942,26 +1943,49 @@ export function adaptMasterM3u8Variants(rewrittenLines, { maxHeight = 0, lowStar
     if (am?.[1]) usedAudioGroups.add(am[1]);
   }
   const survivingAudioGroups = new Set();
-  const filteredPrefix = prefix.filter((ln) => {
-    const t = String(ln || "").trim();
-    if (t.startsWith("#EXT-X-MEDIA") && /TYPE=AUDIO/i.test(t)) {
-      const gm = t.match(/GROUP-ID=["']([^"']+)["']/i);
-      const gid = gm?.[1] || "";
-      if (usedAudioGroups.size && gid && !usedAudioGroups.has(gid)) {
+  const filteredPrefix = prefix
+    .filter((ln) => {
+      const t = String(ln || "").trim();
+      if (stripSubtitles && t.startsWith("#EXT-X-MEDIA") && /TYPE=SUBTITLES/i.test(t)) {
+        // v308: Strip monolithic VTT subtitle renditions for iOS AVPlayer so video.buffered never falsely jumps to 100% or stalls on subtitle sync.
         return false;
       }
-      if (gid) survivingAudioGroups.add(gid);
-    }
-    return true;
-  });
+      if (t.startsWith("#EXT-X-MEDIA") && /TYPE=AUDIO/i.test(t)) {
+        const gm = t.match(/GROUP-ID=["']([^"']+)["']/i);
+        const gid = gm?.[1] || "";
+        if (usedAudioGroups.size && gid && !usedAudioGroups.has(gid)) {
+          return false;
+        }
+        if (gid) survivingAudioGroups.add(gid);
+      }
+      return true;
+    })
+    .map((ln) => {
+      const t = String(ln || "").trim();
+      // v308: Never leave upstream TYPE=SUBTITLES as DEFAULT=YES/AUTOSELECT=YES (Watchlivo renders subtitles cleanly via SubtitleDubController).
+      if (t.startsWith("#EXT-X-MEDIA") && /TYPE=SUBTITLES/i.test(t)) {
+        let nextLn = setHlsMediaAttr(ln, "DEFAULT", "NO");
+        nextLn = setHlsMediaAttr(nextLn, "AUTOSELECT", "NO");
+        return nextLn;
+      }
+      return ln;
+    });
 
-  // Strip dangling AUDIO="<group>" attribute on variants if all renditions in that group were dropped
+  // Strip dangling AUDIO="<group>" (and stripped SUBTITLES="<group>") attributes on variants
   const cleanedSelected = selected.map((v) => {
     if (!v.lines?.length) return v;
     let inf = String(v.lines[0] || "");
+    let changed = false;
     const am = inf.match(/,?\s*AUDIO=["']([^"']+)["']/i);
     if (am && !survivingAudioGroups.has(am[1])) {
       inf = inf.replace(/,?\s*AUDIO=["'][^"']+["']/i, "");
+      changed = true;
+    }
+    if (stripSubtitles && /\bSUBTITLES=["'][^"']+["']/i.test(inf)) {
+      inf = inf.replace(/,?\s*SUBTITLES=["'][^"']+["']/i, "");
+      changed = true;
+    }
+    if (changed) {
       return { ...v, lines: [inf, ...v.lines.slice(1)] };
     }
     return v;

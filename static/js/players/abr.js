@@ -180,7 +180,7 @@ export function buildHlsAbrConfig({ isMobileScreen = false, isAndroidWebView = f
   };
 }
 
-export function withEdgeAbrParams(rawUrl, { maxHeight = 0, lowStart = false } = {}) {
+export function withEdgeAbrParams(rawUrl, { maxHeight = 0, lowStart = false, noSub = false } = {}) {
   const s = String(rawUrl || '').trim();
   if (!s || !/\/api\/rave\/stream(?:\?|_manifest\?)/i.test(s)) return s;
   try {
@@ -190,6 +190,8 @@ export function withEdgeAbrParams(rawUrl, { maxHeight = 0, lowStart = false } = 
     else u.searchParams.delete('max_h');
     if (lowStart) u.searchParams.set('abr_low', '1');
     else u.searchParams.delete('abr_low');
+    if (noSub) u.searchParams.set('no_sub', '1');
+    else u.searchParams.delete('no_sub');
     return isRel ? `${u.pathname}${u.search}${u.hash}` : u.toString();
   } catch (_) {
     return s;
