@@ -1,6 +1,6 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
-import { toast } from './ui.js?v=20261202_v312';
-import { state, isLeader } from './store.js?v=20261202_v312';
+import { toast } from './ui.js?v=20261202_v313';
+import { state, isLeader } from './store.js?v=20261202_v313';
 import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261202_v299';
 import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261202_v299';
 
@@ -804,15 +804,22 @@ export class Voice {
         if (wrap._blackWatchTimer) clearTimeout(wrap._blackWatchTimer);
         wrap._blackWatchTimer = setTimeout(() => {
           wrap._blackWatchTimer = null;
-          if (!v.isConnected || v.srcObject !== stream || v.videoWidth > 0) return;
-          const liveTr = stream.getVideoTracks?.().find((t) => t.readyState === 'live');
+          if (!v.isConnected || v.videoWidth > 0) return;
+          const peerSt = this.peers.get(id);
+          const liveTr = (peerSt?.pc?.getReceivers?.() || [])
+            .map((r) => r.track)
+            .find((t) => t && t.kind === 'video' && t.readyState === 'live' && !t.muted)
+            || stream.getVideoTracks?.().find((t) => t.readyState === 'live');
           if (!liveTr) return;
           try {
+            // v313: Always wrap in a brand-new MediaStream instance so Chrome compositor wakes up after replaceTrack(null -> track).
+            const freshStream = new MediaStream([liveTr]);
+            if (peerSt) peerSt.remoteVideoStream = freshStream;
             v.srcObject = null;
-            v.srcObject = stream;
+            v.srcObject = freshStream;
             v.play().catch(() => {});
           } catch (_) {}
-        }, 1800);
+        }, 1500);
       }
     }
   }
@@ -1409,14 +1416,20 @@ export class Voice {
             const curBubble = document.querySelector(`#vortex-cam-dock [data-cam-id="${escPid}"]`);
             const curVid = curBubble?.querySelector('video');
             if (existingSt && (!curBubble || !curVid?.srcObject || curVid.videoWidth === 0)) {
-              // v311: Always prefer a live unmuted video receiver track if multiple transceivers exist after glare.
+              // v311/v313: Always prefer a live unmuted video receiver track, and mint a fresh MediaStream wrapper on bubble re-mount or stalled 0x0 video (fixes Chrome black bubble after Cam OFF->ON replaceTrack).
               const liveVidTrack = (existingSt.pc?.getReceivers?.() || [])
                 .map((r) => r.track)
                 .find((t) => t && t.kind === 'video' && t.readyState === 'live' && !t.muted)
                 || existingSt.remoteVideoStream?.getVideoTracks?.()[0];
               if (liveVidTrack) {
+                const nowMs = Date.now();
                 const curTrack = existingSt.remoteVideoStream?.getVideoTracks?.()[0];
-                if (!existingSt.remoteVideoStream || curTrack !== liveVidTrack) {
+                const needFreshWrap = !existingSt.remoteVideoStream
+                  || curTrack !== liveVidTrack
+                  || !curBubble
+                  || (curVid && curVid.videoWidth === 0 && !liveVidTrack.muted && (nowMs - (existingSt._lastVidRewrapAt || 0) > 2500));
+                if (needFreshWrap) {
+                  existingSt._lastVidRewrapAt = nowMs;
                   existingSt.remoteVideoStream = new MediaStream([liveVidTrack]);
                 }
                 this._attachVideoBubble(p.id, existingSt.remoteVideoStream, p.name || 'Katılımcı', Boolean(p.screen));

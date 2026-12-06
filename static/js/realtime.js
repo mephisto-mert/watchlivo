@@ -1,8 +1,8 @@
 // Realtime transport: WebSocket first (Rave mesh socket parity), HTTP polling fallback + P2P DataChannel/BroadcastChannel bridge.
-import { clock } from './sync.js?v=20261202_v312';
+import { clock } from './sync.js?v=20261202_v313';
 import { api } from './api.js?v=20261202_v255';
-import { state } from './store.js?v=20261202_v312';
-import { isRoomMediaPlaying, normalizeRoomMediaState } from './store.js?v=20261202_v312';
+import { state } from './store.js?v=20261202_v313';
+import { isRoomMediaPlaying, normalizeRoomMediaState } from './store.js?v=20261202_v313';
 
 const COUNTRY = ((navigator.language || '').split('-')[1] || '').toUpperCase().slice(0, 2);
 

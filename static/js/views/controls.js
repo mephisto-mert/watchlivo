@@ -1,16 +1,16 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v312';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v313';
 import { api, qs as buildQs } from '../api.js?v=20261202_v255';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v312';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v313';
 import { resumeSharedAudioContext, ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261202_v299';
-import { getProvider } from '../providers.js?v=20261202_v312';
-import { expectedPosition } from '../sync.js?v=20261202_v312';
-import { thumbFor } from './lobby.js?v=20261202_v312';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v312';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v312';
+import { getProvider } from '../providers.js?v=20261202_v313';
+import { expectedPosition } from '../sync.js?v=20261202_v313';
+import { thumbFor } from './lobby.js?v=20261202_v313';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v313';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v313';
 import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v255';
-import { avatar } from '../profile.js?v=20261202_v312';
-import { unlockSfxAudio } from './chat.js?v=20261202_v312';
+import { avatar } from '../profile.js?v=20261202_v313';
+import { unlockSfxAudio } from './chat.js?v=20261202_v313';
 
 const VIDEO_FILTERS = {
   normal: { label: '🎬 Standart (Orijinal)', css: 'none' },
