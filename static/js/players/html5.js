@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
 import { SubtitleDubController } from './subtitles.js?v=20261202_v255';
 import { api } from '../api.js?v=20261202_v255';
-import { expectedPosition } from '../sync.js?v=20261202_v318';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v318';
+import { expectedPosition } from '../sync.js?v=20261202_v319';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261202_v319';
 import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261202_v299';
 import { ensureHlsJs } from './hls-loader.js?v=20261202_v299';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v318';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261202_v319';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;
@@ -2297,10 +2297,15 @@ export class Html5Adapter {
               v.currentTime = clampSafeSeek(curT + 0.35);
               if (this.wantPlaying && v.paused) this.tryPlay();
             }
-            // v307: If seek is stuck on a hung CDN socket (>6.5s silent), immediately abort & retry load at tick 2!
-            if (isStuckSeek && this.hls && Date.now() - (this._hlsLastActivityAt || 0) > 6500) {
-              this.hls.stopLoad?.();
-              this.hls.startLoad(Math.max(0, curT));
+            // v307 + v319: If seek is stuck OR buffer ran dry with idle/silent HLS loader (>4.5s silent), immediately abort & retry load at tick 2 (~4s) instead of waiting 8-10s!
+            if (this.hls) {
+              const hlsState2 = String(this.hls.streamController?.state || '');
+              const hlsSilent2 = Date.now() - (this._hlsLastActivityAt || 0);
+              if ((isStuckSeek && hlsSilent2 > 5000) || (!isStuckSeek && bufNow < 0.5 && (hlsState2 === 'IDLE' || hlsSilent2 > 4500))) {
+                this._lastHlsKickAt = Date.now();
+                this.hls.stopLoad?.();
+                this.hls.startLoad(clampSafeSeek(curT + 0.15));
+              }
             }
           } catch (err) { /* ignore */ }
         } else if (consecutiveMidStalls === 3) {
@@ -2311,6 +2316,12 @@ export class Html5Adapter {
                 this._applyAbrDecision(this.abr.handleStall({ reason: 'timeout', bufAheadSec: bufNow, currentHlsLevel: curLvl }));
               } else if (this.hls.levels?.length > 1 && curLvl > 0) {
                 this.hls.nextAutoLevel = 0;
+              }
+              // v319: If still frozen at ~6s with empty buffer and silent loader (>5s), recover MSE immediately instead of waiting until 12s!
+              if (bufNow < 0.4 && (Date.now() - (this._hlsLastActivityAt || 0)) > 5000) {
+                const next3 = clampSafeSeek(curT + 0.4);
+                this.hls.recoverMediaError();
+                this.hls.startLoad(next3);
               }
             }
             // v308: Unstick wedged MSE or Native AVPlayer decoder at ANY readyState (2/3/4) when buffered ahead — pause->step+0.9s->play flushes Apple AVPlayer!

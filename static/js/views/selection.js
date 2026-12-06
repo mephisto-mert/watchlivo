@@ -1,10 +1,10 @@
 // Rave Selection parity: provider grid + SuperSearch → provider selection view → onPick(media).
-import { h, icons, popup, toast, fill, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v318';
-import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsable } from '../providers.js?v=20261202_v318';
+import { h, icons, popup, toast, fill, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v319';
+import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsable } from '../providers.js?v=20261202_v319';
 import { api, qs, humanApiError } from '../api.js?v=20261202_v255';
-import { renderSearchKind, renderLinkKind, renderUploadKind, renderDesktopKind, renderCatalogKind, resolveCatalogItem, renderMusicKind, resolveMusicItem, renderDriveKind, renderRaveDjKind, openVizyonModal, openTvSeriesModal as openCatalogTvSeriesModal } from './selection-kinds.js?v=20261202_v318';
-import { fetchAccounts, getAccount, openProviderLoginModal, openNetflixLoginModal, renderSeriesPicker } from '../accounts.js?v=20261202_v318';
-import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261202_v318';
+import { renderSearchKind, renderLinkKind, renderUploadKind, renderDesktopKind, renderCatalogKind, resolveCatalogItem, renderMusicKind, resolveMusicItem, renderDriveKind, renderRaveDjKind, openVizyonModal, openTvSeriesModal as openCatalogTvSeriesModal } from './selection-kinds.js?v=20261202_v319';
+import { fetchAccounts, getAccount, openProviderLoginModal, openNetflixLoginModal, renderSeriesPicker } from '../accounts.js?v=20261202_v319';
+import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261202_v319';
 import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v299';
 import {
   state, subscribe, isCloudAuthenticated, syncCloudUserMedia,
@@ -13,7 +13,7 @@ import {
   getMusicHistory, clearMusicHistory, getAccountStorageScope,
   getYtPrefs, isYtChannelFollowed, toggleYtChannelFollow, isYtVideoLiked, toggleYtVideoLike,
   dismissYtVideo, undoDismissYtVideo, blockYtChannel, fetchPersonalizedYtFeed, invalidateYtFeedCache,
-} from '../store.js?v=20261202_v318';
+} from '../store.js?v=20261202_v319';
 
 function checkProviderAuthGate(itemOrProv, defaultProv) {
   return true;
@@ -1030,13 +1030,64 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
       }, 'Rastgele Film') : null);
     if (!root._catWheelBound) {
       root._catWheelBound = true;
+      const RAIL_SEL = '.provider-cat-bar, .wl-continue-strip, .trending-strip-row, .hero-showcase-row';
       root.addEventListener('wheel', (e) => {
-        const cb = e.target?.closest?.('.provider-cat-bar');
-        if (cb && Math.abs(e.deltaY) > Math.abs(e.deltaX) && cb.scrollWidth > cb.clientWidth) {
+        const cb = e.target?.closest?.(RAIL_SEL);
+        if (!cb || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+        const maxScroll = cb.scrollWidth - cb.clientWidth;
+        if (maxScroll <= 2) return;
+        const canRight = e.deltaY > 0 && cb.scrollLeft < maxScroll - 1;
+        const canLeft = e.deltaY < 0 && cb.scrollLeft > 1;
+        if (canRight || canLeft) {
           e.preventDefault();
           cb.scrollLeft += e.deltaY;
         }
       }, { passive: false });
+
+      // v319: Desktop click-and-drag horizontal scrolling on watch history & editorial strips (with click suppression after drag)
+      let dragRail = null;
+      let dragStartX = 0;
+      let dragStartLeft = 0;
+      let dragMoved = false;
+      root.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        if (e.target?.closest?.('button, a, input, select, .wl-continue-rm')) return;
+        const rail = e.target?.closest?.(RAIL_SEL);
+        if (!rail || rail.scrollWidth <= rail.clientWidth + 2) return;
+        dragRail = rail;
+        dragStartX = e.clientX;
+        dragStartLeft = rail.scrollLeft;
+        dragMoved = false;
+      });
+      const onDragMove = (e) => {
+        if (!dragRail) return;
+        const dx = e.clientX - dragStartX;
+        if (!dragMoved && Math.abs(dx) > 6) {
+          dragMoved = true;
+          dragRail.classList.add('is-dragging');
+        }
+        if (dragMoved) {
+          e.preventDefault();
+          dragRail.scrollLeft = dragStartLeft - dx;
+        }
+      };
+      const onDragEnd = () => {
+        if (!dragRail) return;
+        const finishedRail = dragRail;
+        finishedRail.classList.remove('is-dragging');
+        if (dragMoved) finishedRail._suppressClickUntil = Date.now() + 220;
+        dragRail = null;
+        dragMoved = false;
+      };
+      window.addEventListener('mousemove', onDragMove);
+      window.addEventListener('mouseup', onDragEnd);
+      root.addEventListener('click', (e) => {
+        const rail = e.target?.closest?.(RAIL_SEL);
+        if (rail && rail._suppressClickUntil && Date.now() < rail._suppressClickUntil) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+      }, true);
     }
 
     const openTvSeriesModal = (tvItem, tvProv) => {
@@ -1096,30 +1147,9 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
 
     const fullHistory = (!compact && !state.mesh) ? getWatchHistory() : [];
     const continueOnly = (!compact && !state.mesh) ? getContinueWatching() : [];
-    const historyList = (continueOnly.length ? continueOnly : fullHistory).slice(0, 8);
-    const historyRail = historyList.length ? h('section', { class: 'wl-continue-section', id: 'wl-continue-section' },
-      h('div', { class: 'wl-continue-head' },
-        h('div', { class: 'wl-continue-title-group' },
-          h('span', { class: 'wl-continue-heading' }, continueOnly.length ? 'Kaldığın Yerden Devam Et' : 'Son İzlediklerim'),
-          h('span', { class: 'wl-continue-cloud-pill' }, isCloudAuthenticated() ? '🔒 Bulut Senkron' : '📱 Cihaz Senkron')),
-        h('div', { class: 'wl-continue-actions', style: { display: 'flex', gap: '6px', alignItems: 'center' } },
-          h('button', {
-            type: 'button',
-            class: 'btn sm ghost',
-            onclick: () => openWatchHistoryModal('all', pickSafe),
-          }, `🕒 Geçmişim (${fullHistory.length})`),
-          h('button', {
-            type: 'button',
-            class: 'btn sm ghost continue-clear-btn',
-            title: 'İzleme geçmişini temizle',
-            onclick: () => {
-              clearWatchHistory();
-              renderGrid();
-              toast('🧹 Kişisel izleme geçmişin temizlendi');
-            },
-          }, 'Temizle ×'))),
-      h('div', { class: 'wl-continue-strip' },
-        ...historyList.map((item) => {
+    const historyList = (continueOnly.length ? continueOnly : fullHistory).slice(0, 24);
+    const historyStripEl = historyList.length ? h('div', { class: 'wl-continue-strip' },
+      ...historyList.map((item) => {
           const prov = getProvider(item.catalogProvider || item.provider || 'cinema');
           const rawSavedSec = Number(item.currentTime ?? item.position ?? 0);
           const resumeSec = Number.isFinite(rawSavedSec) && rawSavedSec > 3 ? Math.floor(rawSavedSec) : 0;
@@ -1242,7 +1272,43 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
               h('div', { class: 'wl-continue-sub' }, subTxt),
               h('div', { class: 'wl-continue-prog' },
                 h('div', { class: 'wl-continue-prog-fill', style: { width: `${pct}%` } }))));
-        }))) : null;
+        })) : null;
+    const historyRail = historyStripEl ? h('section', { class: 'wl-continue-section', id: 'wl-continue-section' },
+      h('div', { class: 'wl-continue-head' },
+        h('div', { class: 'wl-continue-title-group' },
+          h('span', { class: 'wl-continue-heading' }, continueOnly.length ? 'Kaldığın Yerden Devam Et' : 'Son İzlediklerim'),
+          h('span', { class: 'wl-continue-cloud-pill' }, isCloudAuthenticated() ? '🔒 Bulut Senkron' : '📱 Cihaz Senkron')),
+        h('div', { class: 'wl-continue-actions', style: { display: 'flex', gap: '6px', alignItems: 'center' } },
+          h('button', {
+            type: 'button',
+            class: 'btn sm ghost wl-rail-arrow',
+            'aria-label': 'Geçmişte sola kaydır',
+            title: 'Sola kaydır',
+            onclick: () => { historyStripEl.scrollBy({ left: -380, behavior: 'smooth' }); },
+          }, '◀'),
+          h('button', {
+            type: 'button',
+            class: 'btn sm ghost wl-rail-arrow',
+            'aria-label': 'Geçmişte sağa kaydır',
+            title: 'Sağa kaydır',
+            onclick: () => { historyStripEl.scrollBy({ left: 380, behavior: 'smooth' }); },
+          }, '▶'),
+          h('button', {
+            type: 'button',
+            class: 'btn sm ghost',
+            onclick: () => openWatchHistoryModal('all', pickSafe),
+          }, `🕒 Geçmişim (${fullHistory.length})`),
+          h('button', {
+            type: 'button',
+            class: 'btn sm ghost continue-clear-btn',
+            title: 'İzleme geçmişini temizle',
+            onclick: () => {
+              clearWatchHistory();
+              renderGrid();
+              toast('🧹 Kişisel izleme geçmişin temizlendi');
+            },
+          }, 'Temizle ×'))),
+      historyStripEl) : null;
 
     if (!latestEpsFetched && !latestEpsLoading && !compact) {
       latestEpsLoading = true;
@@ -1269,6 +1335,20 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
           h('span', { class: 'wl-continue-heading' }, 'Vizyondaki Yeni Filmler & Son Bölümler'),
           h('span', { class: 'wl-continue-cloud-pill' }, '⚡ Canlı Otomatik Takip')),
         h('div', { class: 'wl-continue-actions', style: { display: 'flex', gap: '6px', alignItems: 'center' } },
+          h('button', {
+            type: 'button',
+            class: 'btn sm ghost wl-rail-arrow',
+            'aria-label': 'Sola kaydır',
+            title: 'Sola kaydır',
+            onclick: (ev) => { ev.currentTarget.closest('.wl-latest-eps-section')?.querySelector('.wl-continue-strip')?.scrollBy({ left: -380, behavior: 'smooth' }); },
+          }, '◀'),
+          h('button', {
+            type: 'button',
+            class: 'btn sm ghost wl-rail-arrow',
+            'aria-label': 'Sağa kaydır',
+            title: 'Sağa kaydır',
+            onclick: (ev) => { ev.currentTarget.closest('.wl-latest-eps-section')?.querySelector('.wl-continue-strip')?.scrollBy({ left: 380, behavior: 'smooth' }); },
+          }, '▶'),
           h('button', {
             type: 'button',
             class: 'btn sm ghost',

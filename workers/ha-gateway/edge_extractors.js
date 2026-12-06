@@ -1813,7 +1813,7 @@ export function inferStreamSubSource(st) {
   if (tag === "hls_wt_vm" || /webteizle|filemoon|byse/.test(u) || lbl.includes("webteizle") || lbl.includes("filemoon")) return "hls_filemoon";
   if (tag === "hls_vidzee" || /planetaryodyssey\.xyz|vidzee\.wtf/.test(u) || lbl.includes("vidzee")) return "vidzee";
   if (tag === "hls_dizipal_rest" || /vod\.mntplayer\.com|dizipal1\.rest/.test(u) || lbl.includes("dizipal")) return "dizipal_rest";
-  if (tag === "hls_cizgimax" || /cizgimax\.online|okcdn\.ru/.test(u) || lbl.includes("çizgimax") || lbl.includes("cizgimax")) return "cizgimax";
+  if (tag === "hls_cizgimax" || /cizgimax\.online|okcdn\.ru|drive\.usercontent\.google\.com/.test(u) || lbl.includes("çizgimax") || lbl.includes("cizgimax")) return "cizgimax";
   if (tag === "hls_vixsrc" || /vixsrc\.to/.test(u) || lbl.includes("vixsrc")) return "vixsrc";
   return "";
 }
@@ -1838,6 +1838,8 @@ export function mergeResolvedResults(resultList) {
         label: st.label || "",
         tag: st.tag || res.tag || "",
         audioLangs: Array.isArray(st.audioLangs) ? st.audioLangs : [],
+        ...(st.streamType ? { streamType: st.streamType } : {}),
+        ...(st.tsHls ? { tsHls: st.tsHls } : {}),
       };
       stObj.source = inferStreamSubSource(stObj);
       rawStreams.push(stObj);
@@ -3698,6 +3700,10 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
       if (sl === "gravity-falls") pushSlug("esrarengiz-kasaba");
       if (sl === "genc-titanlar") pushSlug("teen-titans");
       if (sl === "sungerbob-karepantolon") pushSlug("sunger-bob-kare-pantolon");
+      if (sl === "macera-zamani") pushSlug("adventure-time");
+      if (sl === "rick-ve-morty") pushSlug("rick-and-morty");
+      if (sl === "avatar-son-havabukucu" || sl === "avatar-the-last-airbender") pushSlug("avatar-the-last-airbender");
+      if (sl === "samuray-jack") pushSlug("samurai-jack");
     }
     const directHits = await Promise.all(
       rawSlugs.slice(0, 3).map(async (sl) => {
@@ -3839,6 +3845,7 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
     const lbl = String(srv?.label || "").toLowerCase();
     let p = isDubSrv(srv) ? 0 : 10;
     if (/ruby|byse|filemoon|dzen/i.test(lbl) || srv?.fallbackSrc) p += 0;
+    else if (/drive/i.test(lbl)) p += 1;
     else if (/vidmoly/i.test(lbl)) p += 3;
     else p += 5;
     return p;
@@ -3930,6 +3937,164 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
       };
     }
 
+    // 3. Google Drive direct stream (Adventure Time S1-S10 & cartoon archives on ÇizgiMax -> HTTP 206 MPEG-TS or MP4!)
+    if (/(?:^|\.)drive\.google\.com$/i.test(lu.hostname)) {
+      const gdm = loc.match(/\/file\/d\/([A-Za-z0-9_-]{15,})/);
+      const fid = gdm?.[1] || lu.searchParams.get("id") || "";
+      if (!fid) return null;
+      const dlUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fid)}&export=download&confirm=t`;
+      try {
+        const probeR = await fetch(dlUrl, {
+          headers: { "User-Agent": UA_EDGE, Range: "bytes=0-8191" },
+          redirect: "follow",
+          signal: AbortSignal.timeout(2400),
+        });
+        if (!probeR.ok) {
+          probeR.body?.cancel?.();
+          return null;
+        }
+        const cr = probeR.headers.get("content-range") || "";
+        const ct = (probeR.headers.get("content-type") || "").toLowerCase();
+        if (ct.includes("text/html")) {
+          probeR.body?.cancel?.();
+          return null;
+        }
+        const buf = new Uint8Array(await probeR.arrayBuffer());
+        if (buf.length < 512) return null;
+        if (buf[4] === 0x66 && buf[5] === 0x74 && buf[6] === 0x79 && buf[7] === 0x70) {
+          return {
+            stream: {
+              url: dlUrl,
+              referer: "",
+              streamType: "mp4",
+              label: dub ? "📡 ÇizgiMax · Türkçe Dublaj (Drive HD MP4)" : "📡 ÇizgiMax · Orijinal (Drive HD MP4)",
+              audioLangs: dub ? ["tr"] : ["orig"],
+              source: "cizgimax",
+              tag: "hls_cizgimax",
+            },
+            subs: [],
+          };
+        }
+        if (buf[0] === 0x47 && buf[188] === 0x47 && buf[376] === 0x47) {
+          const totalM = cr.match(/\/(\d+)$/);
+          const totalBytes = totalM ? Number(totalM[1]) : 0;
+          if (!Number.isFinite(totalBytes) || totalBytes < 188 * 200) return null;
+          const scanPts = (arr) => {
+            let minP = Infinity;
+            let maxP = -1;
+            for (let off = 0; off + 188 <= arr.length; off += 188) {
+              if (arr[off] !== 0x47) continue;
+              const pusi = (arr[off + 1] >> 6) & 1;
+              const afc = (arr[off + 3] >> 4) & 3;
+              let pay = off + 4;
+              if (afc === 2 || afc === 3) pay = off + 5 + arr[off + 4];
+              if ((afc === 1 || afc === 3) && pusi && pay + 14 <= off + 188) {
+                if (arr[pay] === 0 && arr[pay + 1] === 0 && arr[pay + 2] === 1) {
+                  const sid = arr[pay + 3];
+                  if (sid >= 0xc0 && sid <= 0xef && (arr[pay + 7] & 0x80)) {
+                    const p0 = arr[pay + 9], p1 = arr[pay + 10], p2 = arr[pay + 11], p3 = arr[pay + 12], p4 = arr[pay + 13];
+                    const pts = ((((p0 & 0x0e) * 536870912) + (p1 * 4194304) + ((p2 & 0xfe) * 16384) + (p3 * 128) + (p4 >> 1)) / 90000);
+                    if (Number.isFinite(pts)) {
+                      if (pts < minP) minP = pts;
+                      if (pts > maxP) maxP = pts;
+                    }
+                  }
+                }
+              }
+            }
+            return { minP, maxP };
+          };
+          let patPkt = null;
+          let pmtPid = -1;
+          let pmtPkt = null;
+          for (let off = 0; off + 188 <= buf.length; off += 188) {
+            if (buf[off] !== 0x47) continue;
+            const pid = ((buf[off + 1] & 0x1f) << 8) | buf[off + 2];
+            if (pid === 0 && !patPkt) {
+              patPkt = buf.slice(off, off + 188);
+              const afc = (buf[off + 3] >> 4) & 3;
+              let p = off + 4;
+              if (afc === 3) p = off + 5 + buf[off + 4];
+              if (p < off + 180) {
+                const ptr = buf[p];
+                const secStart = p + 1 + ptr;
+                const secLen = ((buf[secStart + 1] & 0x0f) << 8) | buf[secStart + 2];
+                for (let j = secStart + 8; j + 4 <= Math.min(off + 184, secStart + 3 + secLen - 4); j += 4) {
+                  const progNum = (buf[j] << 8) | buf[j + 1];
+                  const candidatePid = ((buf[j + 2] & 0x1f) << 8) | buf[j + 3];
+                  if (progNum !== 0 && candidatePid > 0) {
+                    pmtPid = candidatePid;
+                    break;
+                  }
+                }
+              }
+            } else if (pmtPid > 0 && pid === pmtPid && !pmtPkt) {
+              pmtPkt = buf.slice(off, off + 188);
+              break;
+            }
+          }
+          let patPmtB64 = "";
+          if (patPkt && pmtPkt) {
+            const pair = new Uint8Array(376);
+            pair.set(patPkt, 0);
+            pair.set(pmtPkt, 188);
+            let bin = "";
+            for (let i = 0; i < pair.length; i++) bin += String.fromCharCode(pair[i]);
+            patPmtB64 = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+          }
+          const headPts = scanPts(buf);
+          let durSec = Math.max(60, Math.round(totalBytes / 180000));
+          try {
+            const tailStart = Math.max(0, Math.floor((totalBytes - 8192) / 188) * 188);
+            const tailR = await fetch(dlUrl, {
+              headers: { "User-Agent": UA_EDGE, Range: `bytes=${tailStart}-${totalBytes - 1}` },
+              redirect: "follow",
+              signal: AbortSignal.timeout(850),
+            });
+            if (tailR.ok) {
+              const tailBuf = new Uint8Array(await tailR.arrayBuffer());
+              const tailPts = scanPts(tailBuf);
+              if (Number.isFinite(headPts.minP) && tailPts.maxP > headPts.minP + 15) {
+                durSec = Math.max(30, Math.min(28800, Math.round(tailPts.maxP - headPts.minP)));
+              }
+            } else {
+              tailR.body?.cancel?.();
+            }
+          } catch {}
+          return {
+            stream: {
+              url: dlUrl,
+              referer: "",
+              label: dub ? "📡 ÇizgiMax · Türkçe Dublaj (Drive HD)" : "📡 ÇizgiMax · Orijinal (Drive HD)",
+              audioLangs: dub ? ["tr"] : ["orig"],
+              source: "cizgimax",
+              tag: "hls_cizgimax",
+              tsHls: { totalBytes, durSec, patPmtB64 },
+            },
+            subs: [],
+          };
+        }
+      } catch {}
+      return null;
+    }
+
+    // 4. VidMoly embed fallback on ÇizgiMax (e.g. Adventure Time S3/S7 episodes)
+    if (/(?:^|\.)vidmoly\./i.test(lu.hostname)) {
+      const vm = await resolveEmbedHtmlToHls(loc, fetchPublicFn).catch(() => null);
+      if (!vm?.url) return null;
+      return {
+        stream: {
+          url: vm.url,
+          referer: vm.referer || `${lu.origin}/`,
+          label: dub ? "📡 ÇizgiMax · Türkçe Dublaj (VidMoly HD)" : "📡 ÇizgiMax · Orijinal (VidMoly HD)",
+          audioLangs: dub ? ["tr"] : ["orig"],
+          source: "cizgimax",
+          tag: "hls_cizgimax",
+        },
+        subs: (vm.subs || []).map((sb) => ({ ...sb, source: "cizgimax" })),
+      };
+    }
+
     return null;
   };
 
@@ -4006,10 +4171,12 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
                 if (allClean.length) {
                   const cov = getStreamAudioCoverage(allClean);
                   const hasReliableNonDl = allClean.some((st) => !/makesomthingup|centralodsseyproud/i.test(String(st.url || "")));
+                  const hasNonVidzee = allClean.some((st) => st.source && st.source !== "vidzee");
                   if (cov.hasTr && cov.hasOrig && hasReliableNonDl) {
                     scheduleGrace(graceMs, "both");
                   } else if (!graceMode) {
-                    scheduleGrace(Math.max(graceMs, singleLangGraceMs), "single");
+                    const waitMs = hasNonVidzee ? Math.max(graceMs, singleLangGraceMs) : Math.max(graceMs, singleLangGraceMs, 4800);
+                    scheduleGrace(waitMs, "single");
                   }
                 }
               }

@@ -5690,8 +5690,40 @@ html.is-native-apk .wl-btn-apk-dl,
   display: flex;
   gap: 10px;
   overflow-x: auto;
-  padding-bottom: 4px;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
+  cursor: grab;
+  padding: 2px 2px 8px;
   scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.24) transparent;
+}
+.wl-continue-strip.is-dragging,
+.trending-strip-row.is-dragging,
+.hero-showcase-row.is-dragging,
+.provider-cat-bar.is-dragging {
+  cursor: grabbing;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.wl-continue-strip::-webkit-scrollbar {
+  height: 6px;
+}
+.wl-continue-strip::-webkit-scrollbar-track {
+  background: transparent;
+}
+.wl-continue-strip::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+.wl-continue-strip::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.38);
+}
+.wl-rail-arrow {
+  min-width: 30px;
+  padding-left: 8px !important;
+  padding-right: 8px !important;
 }
 .wl-continue-card {
   flex: 0 0 218px;
@@ -6265,16 +6297,22 @@ html.is-native-apk .wl-btn-apk-dl,
 }
 
 /* Personal Account-Exclusive Watch History Hub & Notification Timer */
-.wl-history-hub { display: flex; flex-direction: column; gap: 10px; max-height: 74dvh; }
+.wl-history-hub { display: flex; flex-direction: column; gap: 10px; max-height: 76dvh; min-height: 0; overflow: hidden; }
 .wl-history-isolation-banner {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; flex-shrink: 0;
   padding: 8px 11px; border-radius: 11px; font-size: 0.75rem; color: #cbd5e1;
   background: color-mix(in srgb, var(--accent) 10%, rgba(255, 255, 255, 0.03));
   border: 1px solid color-mix(in srgb, var(--accent) 34%, transparent);
 }
-.wl-history-body { display: flex; flex-direction: column; gap: 8px; overflow-y: auto; max-height: 54dvh; padding-right: 2px; }
+.wl-history-tabs { display: flex; gap: 6px; flex-wrap: nowrap; overflow-x: auto; flex-shrink: 0; -webkit-overflow-scrolling: touch; scrollbar-width: none; padding-bottom: 2px; }
+.wl-history-tabs::-webkit-scrollbar { display: none; }
+.wl-history-body {
+  display: flex; flex-direction: column; gap: 8px; flex: 1 1 auto; min-height: 0;
+  overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y;
+  max-height: 56dvh; padding-right: 4px;
+}
 .wl-history-row {
-  display: flex; align-items: center; gap: 11px; padding: 9px 11px; border-radius: 13px;
+  display: flex; align-items: center; gap: 11px; padding: 9px 11px; border-radius: 13px; flex-shrink: 0;
   background: rgba(255, 255, 255, 0.035); border: 1px solid rgba(255, 255, 255, 0.08); flex-wrap: wrap;
 }
 .wl-history-poster { width: 46px; height: 64px; border-radius: 8px; object-fit: cover; flex-shrink: 0; background: #0f172a; }

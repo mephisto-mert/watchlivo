@@ -153,7 +153,7 @@ export function buildHlsAbrConfig({ isMobileScreen = false, isAndroidWebView = f
     abrBandWidthUpFactor: net.isVerySlow ? 0.50 : (net.isSlow || isMobileScreen ? 0.58 : 0.66),
     abrMaxWithRealBitrate: true,
     autoLevelCapping: -1,
-    maxBufferLength: isIosWk ? 18 : (net.isVerySlow ? 18 : (isMobileScreen ? 20 : 28)),
+    maxBufferLength: isIosWk ? 18 : (net.isVerySlow ? 18 : (isMobileScreen ? 24 : 32)),
     maxMaxBufferLength: isIosWk ? 28 : (net.isVerySlow ? 32 : (isMobileScreen ? 36 : 48)),
     backBufferLength: isIosWk ? 4 : (isMobileScreen ? 6 : 12),
     maxBufferSize: isIosWk ? 36_000_000 : ((isMobileScreen ? 52 : 105) * 1000 * 1000),
@@ -168,11 +168,19 @@ export function buildHlsAbrConfig({ isMobileScreen = false, isAndroidWebView = f
     nudgeMaxRetry: 10,
     maxStarvationDelay: 4,
     maxLoadingDelay: 4,
-    // v306: Keep fast abort on slow 2G links (12s) and cap normal segment timeout at 16s with 4 retries so dead CDNs escalate in seconds instead of hanging 100s+.
+    // v306 + v319: Fast first-byte timeout (10s) & modern hls.js v1.5 fragLoadPolicy so hung sockets abort and retry inside the buffer window without freezing.
     fragLoadingTimeOut: net.isVerySlow ? 12000 : (net.isSlow ? 14000 : (isMobileScreen ? 15000 : 16000)),
     fragLoadingMaxRetry: 4,
-    fragLoadingRetryDelay: 600,
-    fragLoadingMaxRetryTimeout: 8000,
+    fragLoadingRetryDelay: 450,
+    fragLoadingMaxRetryTimeout: 6000,
+    fragLoadPolicy: {
+      default: {
+        maxTimeToFirstByteMs: net.isVerySlow ? 9500 : 10500,
+        maxLoadTimeMs: net.isVerySlow ? 12000 : (net.isSlow ? 14000 : (isMobileScreen ? 15000 : 16000)),
+        timeoutRetry: { maxNumRetry: 4, retryDelayMs: 450, maxRetryDelayMs: 4000 },
+        errorRetry: { maxNumRetry: 4, retryDelayMs: 450, maxRetryDelayMs: 4000 },
+      },
+    },
     manifestLoadingTimeOut: 10000,
     manifestLoadingMaxRetry: 3,
     levelLoadingTimeOut: 10000,

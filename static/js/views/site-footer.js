@@ -1,7 +1,7 @@
 // Watchlivo Institutional Footer, On-Page SEO Hub, FAQ Accordion, Legal Modals & Contact/DMCA Engine (v125)
-import { h, popup, toast, openDownloadModal } from '../ui.js?v=20261202_v318';
+import { h, popup, toast, openDownloadModal } from '../ui.js?v=20261202_v319';
 import { api, isEdgeUnavailable, humanApiError } from '../api.js?v=20261202_v255';
-import { state } from '../store.js?v=20261202_v318';
+import { state } from '../store.js?v=20261202_v319';
 
 export const OFFICIAL_CONTACT_EMAIL = 'jokallame0@gmail.com';
 

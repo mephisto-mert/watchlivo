@@ -77,6 +77,8 @@ const BYPASS_WORKER_HOSTS = [
   "okcdn.ru",
   "dzen.ru",
   "fpgvjbo5k8c8rd.org",
+  "drive.usercontent.google.com",
+  "googleusercontent.com",
 ];
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
 
@@ -650,7 +652,7 @@ export default {
       if (isBinaryDownload || isStreamProxyPath) {
         const hasSigParam = Boolean((url.searchParams.get("sig") || "").trim());
         const cfFallback = url.searchParams.get("cf_fb") === "1" && (hasSigParam || isAdminEdge(request, env));
-        let bypassWorker = cfFallback;
+        let bypassWorker = cfFallback || Boolean(url.searchParams.get("br"));
         if (!bypassWorker && isStreamProxyPath && !isEdgeFetchPath) {
           const rawTarget = (url.searchParams.get("url") || url.searchParams.get("u") || "").trim();
           let rawHost = "";

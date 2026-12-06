@@ -474,6 +474,7 @@ const OFFLOAD_BYPASS_HOSTS = [
   "bright67.", "centralodsseyproud", "5d06cffcf9563c", "gamma.",
   "planetaryodyssey.xyz", "vidzee.wtf", "rezesubs.com",
   "mntplayer.com", "dizipal1.rest", "cizgimax.online", "okcdn.ru", "dzen.ru", "fpgvjbo5k8c8rd.org",
+  "drive.usercontent.google.com", "googleusercontent.com",
 ];
 
 function isLocalBypassProxyTarget(targetHost, targetUrl, cleanRef) {
@@ -1082,11 +1083,22 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       for (const cItem of candList) {
         const rawC = String(cItem?.url || "").trim();
         if (!rawC || !isPublicHttpUrl(rawC)) continue;
-        const cIsMp4 = /\.mp4(\?|$)/i.test(rawC);
+        const cIsTsHls = Boolean(cItem?.tsHls && Number(cItem.tsHls.totalBytes) > 0);
+        const cIsMp4 = !cIsTsHls && (cItem?.streamType === "mp4" || /\.mp4(\?|$)/i.test(rawC));
         const cRef = cItem.referer || inferStreamReferer(rawC);
-        const cProxied = cIsMp4
-          ? await buildSignedProxyPath(rawC, cRef, ".mp4", env)
-          : await buildSignedStreamPath(rawC, cRef, { tmdbId: tmdbId || id, mtype, proxy_segs: "1", ext: ".m3u8" }, env);
+        const cProxied = cIsTsHls
+          ? await buildSignedStreamPath(rawC, "", {
+              tmdbId: tmdbId || id,
+              mtype,
+              ts_hls: "1",
+              sz: String(cItem.tsHls.totalBytes),
+              dur: String(cItem.tsHls.durSec || 660),
+              ...(cItem.tsHls.patPmtB64 ? { tsp: String(cItem.tsHls.patPmtB64) } : {}),
+              ext: ".m3u8",
+            }, env)
+          : (cIsMp4
+              ? await buildSignedProxyPath(rawC, cRef, ".mp4", env)
+              : await buildSignedStreamPath(rawC, cRef, { tmdbId: tmdbId || id, mtype, proxy_segs: "1", ext: ".m3u8" }, env));
         if (!trUrls.includes(cProxied)) {
           trUrls.push(cProxied);
           trServers.push({
@@ -1628,6 +1640,48 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
   const noSubParam = url.searchParams.get("no_sub") === "1";
   const audParam = (url.searchParams.get("aud") || "").trim().toLowerCase();
   const startParam = Math.max(0, Math.min(43200, Math.floor(Number(url.searchParams.get("start") || 0) || 0)));
+  // v319: Synthetic seekable HLS VOD manifest for raw MPEG-TS direct files (e.g. Google Drive cartoon dub archives on ÇizgiMax)
+  if (url.searchParams.get("ts_hls") === "1") {
+    const totalBytes = Math.floor(Number(url.searchParams.get("sz") || 0));
+    const durSec = Math.max(30, Math.min(28800, Number(url.searchParams.get("dur") || 660) || 660));
+    const tspParam = (url.searchParams.get("tsp") || "").trim();
+    if (!Number.isFinite(totalBytes) || totalBytes < 188 * 200) {
+      return new Response("Invalid TS size", { status: 400, headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
+    }
+    const alignedTotal = Math.floor(totalBytes / 188) * 188;
+    const targetSegCount = Math.max(12, Math.min(360, Math.round(durSec / 8)));
+    const rawSegBytes = Math.floor((alignedTotal / targetSegCount) / 188) * 188;
+    const segBytes = Math.max(188 * 2200, Math.min(188 * 14000, rawSegBytes));
+    const baseProxy = await buildSignedProxyPath(target, "", ".ts", env);
+    const segLines = [];
+    let maxSegDur = 1;
+    for (let off = 0; off < alignedTotal; off += segBytes) {
+      const end = Math.min(alignedTotal - 1, off + segBytes - 1);
+      const chunkLen = end - off + 1;
+      const segDur = Math.max(0.25, (chunkLen / alignedTotal) * durSec);
+      if (segDur > maxSegDur) maxSegDur = segDur;
+      const tspQ = (off > 0 && tspParam) ? `&tsp=${encodeURIComponent(tspParam)}` : "";
+      segLines.push(`#EXTINF:${segDur.toFixed(3)},`, `${baseProxy}&br=${off}-${end}${tspQ}`);
+    }
+    const lines = [
+      "#EXTM3U",
+      "#EXT-X-VERSION:3",
+      `#EXT-X-TARGETDURATION:${Math.max(4, Math.ceil(maxSegDur))}`,
+      "#EXT-X-MEDIA-SEQUENCE:0",
+      "#EXT-X-PLAYLIST-TYPE:VOD",
+      ...(startParam >= 2 ? [`#EXT-X-START:TIME-OFFSET=${startParam}.0,PRECISE=YES`] : []),
+      ...segLines,
+      "#EXT-X-ENDLIST",
+    ];
+    return new Response(lines.join("\n"), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+        "Cache-Control": "public, max-age=1800, s-maxage=3600",
+        "Access-Control-Allow-Origin": "*",
+      },
+    });
+  }
   const applyHlsStartOffset = (bodyText, sec) => {
     if (!sec || sec < 2 || !bodyText) return bodyText;
     let txt = bodyText;
@@ -2231,12 +2285,19 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
   }
 
   const reqMethod = request?.method === "HEAD" ? "HEAD" : "GET";
-  const rangeHdr = request?.headers?.get("Range");
-  const isUnrangedGet = reqMethod === "GET" && !rangeHdr;
+  const rawBr = (url.searchParams.get("br") || "").trim();
+  const brMatch = rawBr.match(/^(\d+)-(\d+)$/);
+  const brStart = brMatch ? Number(brMatch[1]) : -1;
+  const brEnd = brMatch ? Number(brMatch[2]) : -1;
+  const hasSyntheticBr = Boolean(brMatch && brStart >= 0 && brEnd >= brStart && (brEnd - brStart) <= 8_000_000);
+  const tspParam = hasSyntheticBr ? (url.searchParams.get("tsp") || "").trim() : "";
+  const rangeHdr = hasSyntheticBr ? `bytes=${brStart}-${brEnd}` : request?.headers?.get("Range");
+  const isUnrangedGet = reqMethod === "GET" && (!request?.headers?.get("Range") || hasSyntheticBr);
   const phParam = (url.searchParams.get("ph") || "").trim();
   const siRaw = url.searchParams.get("si");
   const siParam = (siRaw !== null && siRaw !== "") ? Number(siRaw) : -1;
   const isHlsMediaSeg =
+    hasSyntheticBr ||
     Boolean(phParam) ||
     extHint === ".ts" ||
     extHint === ".m4s" ||
@@ -2253,7 +2314,7 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
   }
   // Key segment cache by upstream target URL on active Cloudflare zone (ignoring per-user sig/exp) so Host + all Guests hit Edge Cache!
   const segCacheKey = (edgeCache && isUnrangedGet && isHlsMediaSeg)
-    ? new Request(`${cacheOrigin}/__wl_edge_cache__/v237/seg?u=${encodeURIComponent(target)}`, { method: "GET" })
+    ? new Request(`${cacheOrigin}/__wl_edge_cache__/v237/seg?u=${encodeURIComponent(target)}${hasSyntheticBr ? `&br=${brStart}-${brEnd}${tspParam ? "&p=1" : ""}` : ""}`, { method: "GET" })
     : null;
   if (segCacheKey) {
     try {
@@ -2292,15 +2353,17 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
   }
   if (rangeHdr) hdrs.set("Range", rangeHdr);
   let handedOffToCachePut = false;
+  const segFirstTimeoutMs = isHlsMediaSeg ? 9000 : 18000;
+  const segRetryTimeoutMs = isHlsMediaSeg ? 11000 : 18000;
   try {
-    const cfOpts = (isUnrangedGet && isHlsMediaSeg) ? { cacheEverything: true, cacheTtl: 1800 } : undefined;
+    const cfOpts = (isUnrangedGet && isHlsMediaSeg && !hasSyntheticBr) ? { cacheEverything: true, cacheTtl: 1800 } : undefined;
     let up;
     try {
-      ({ resp: up } = await fetchPublicWithRedirects(target, hdrs, 4, 18000, cfOpts, true, reqMethod));
+      ({ resp: up } = await fetchPublicWithRedirects(target, hdrs, 4, segFirstTimeoutMs, cfOpts, true, reqMethod));
     } catch (firstFetchErr) {
       if (!isHlsMediaSeg || String(firstFetchErr?.message || "").includes("Blocked")) throw firstFetchErr;
       await new Promise((r) => setTimeout(r, 220));
-      ({ resp: up } = await fetchPublicWithRedirects(target, hdrs, 4, 18000, undefined, true, reqMethod));
+      ({ resp: up } = await fetchPublicWithRedirects(target, hdrs, 4, segRetryTimeoutMs, undefined, true, reqMethod));
     }
     const isTransientSegErr = (st) =>
       (isHlsMediaSeg && (st === 429 || (st >= 500 && st <= 504))) ||
@@ -2314,7 +2377,7 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
       const baseWait = was429 ? ([420, 1050, 1900][sTry] || 1900) : (/mntplayer\.com/i.test(target) ? 320 * (sTry + 1) : 180);
       const jitter = Math.floor(Math.random() * 160);
       await new Promise((r) => setTimeout(r, baseWait + jitter));
-      ({ resp: up } = await fetchPublicWithRedirects(target, hdrs, 4, 18000, undefined, true, reqMethod));
+      ({ resp: up } = await fetchPublicWithRedirects(target, hdrs, 4, segRetryTimeoutMs, undefined, true, reqMethod));
     }
     const upCt = (up.headers.get("Content-Type") || "").toLowerCase();
     if (!up.ok && (up.status === 429 || upCt.includes("html") || upCt.includes("javascript") || upCt.includes("ecmascript") || upCt.includes("xml") || upCt.includes("text/plain"))) {
@@ -2424,6 +2487,53 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
     if (reqMethod === "HEAD") {
       up.body?.cancel?.();
       return new Response(null, { status: up.status, headers: outHdrs });
+    }
+    // v319: Synthetic byte-range MPEG-TS HLS segment -> return 200 OK video/mp2t (prepend PAT+PMT on mid-file seeks so any random seek decodes immediately) & cache on Edge!
+    if (hasSyntheticBr && (up.status === 200 || up.status === 206)) {
+      const segHdrs = new Headers({
+        "Content-Type": "video/mp2t",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Expose-Headers": "Content-Length, X-Watchlivo-Seg-Cache",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox",
+        "Cache-Control": "public, max-age=3600, s-maxage=86400, stale-while-revalidate=3600",
+      });
+      if (reqMethod === "HEAD") {
+        up.body?.cancel?.();
+        return new Response(null, { status: 200, headers: segHdrs });
+      }
+      const rawBuf = new Uint8Array(await up.arrayBuffer());
+      let finalBuf = rawBuf;
+      if (brStart > 0 && tspParam && rawBuf.length >= 188) {
+        const startsWithPat = rawBuf[0] === 0x47 && (rawBuf[1] & 0x1f) === 0 && rawBuf[2] === 0;
+        if (!startsWithPat) {
+          try {
+            const norm = tspParam.replace(/-/g, "+").replace(/_/g, "/");
+            const pad = norm + "=".repeat((4 - (norm.length % 4)) % 4);
+            const bin = atob(pad);
+            if (bin.length === 188 || bin.length === 376) {
+              const prefix = new Uint8Array(bin.length);
+              for (let i = 0; i < bin.length; i++) prefix[i] = bin.charCodeAt(i);
+              if (prefix[0] === 0x47) {
+                const combined = new Uint8Array(prefix.length + rawBuf.length);
+                combined.set(prefix, 0);
+                combined.set(rawBuf, prefix.length);
+                finalBuf = combined;
+              }
+            }
+          } catch {}
+        }
+      }
+      segHdrs.set("Content-Length", String(finalBuf.length));
+      if (segCacheKey) {
+        const cacheHdrs = new Headers(segHdrs);
+        cacheHdrs.set("X-Watchlivo-Seg-Cache", "HIT");
+        handedOffToCachePut = true;
+        const cachePut = edgeCache.put(segCacheKey, new Response(finalBuf.slice(), { status: 200, headers: cacheHdrs })).catch(() => {}).finally(doneInflight);
+        if (ctx?.waitUntil) ctx.waitUntil(cachePut);
+        segHdrs.set("X-Watchlivo-Seg-Cache", "MISS");
+      }
+      return new Response(finalBuf, { status: 200, headers: segHdrs });
     }
     const rawCl = up.headers.get("Content-Length");
     const clBytes = rawCl !== null ? Number(rawCl) : NaN;
