@@ -1,25 +1,25 @@
-// Watchlivo Service Worker v20261207_v330
+// Watchlivo Service Worker v20261207_v333
 // Watchlivo Rave-Parity Service Worker (Versioned Static Cache + Network-Only HTML/API + Offline Fallback + Push)
-const STATIC_CACHE = 'watchlivo-static-20261207_v330';
+const STATIC_CACHE = 'watchlivo-static-20261207_v333';
 const OFFLINE_HTML = `<!doctype html>
 <html lang="tr">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Çevrimdışı — Watchlivo</title>
+  <title>Çevrimdışı: Watchlivo</title>
   <style>
-    body { margin:0; min-height:100vh; display:grid; place-items:center; background:#070a10; color:#f8fafc; font-family:system-ui,-apple-system,sans-serif; padding:24px; text-align:center; }
-    .card { max-width:420px; padding:28px; border-radius:20px; background:#0e1522; border:1px solid rgba(39,220,200,.28); }
+    body { margin:0; min-height:100vh; display:grid; place-items:center; background:#070912; color:#f4f4f6; font-family:system-ui,-apple-system,sans-serif; padding:24px; text-align:center; }
+    .card { max-width:420px; padding:28px; border-radius:12px; background:#121521; border:1px solid #2b3042; }
     h1 { margin:0 0 10px; font-size:1.25rem; }
-    p { margin:0 0 18px; font-size:.92rem; color:#94a3b8; line-height:1.55; }
-    button { border:none; border-radius:12px; padding:12px 22px; background:#27dcc8; color:#041014; font-weight:800; font-size:.95rem; cursor:pointer; }
+    p { margin:0 0 18px; font-size:.92rem; color:#9ba3b8; line-height:1.55; }
+    button, .btn { border:none; border-radius:8px; padding:12px 22px; background:#df3333; color:#fafafa; font-weight:700; font-size:.95rem; cursor:pointer; }
   </style>
 </head>
 <body>
   <main class="card">
-    <h1>📡 İnternet Bağlantısı Yok</h1>
+    <h1>İnternet Bağlantısı Yok</h1>
     <p>Watchlivo canlı senkronizasyon odalarına bağlanmak için internet bağlantınızı kontrol edip tekrar deneyin.</p>
-    <a href="/" onclick="location.reload();return false" class="btn" style="display:inline-block;text-decoration:none;border-radius:12px;padding:12px 22px;background:#27dcc8;color:#041014;font-weight:800;font-size:.95rem;">Yeniden Dene</a>
+    <a href="/" onclick="location.reload();return false" class="btn" style="display:inline-block;text-decoration:none;border-radius:8px;padding:12px 22px;background:#df3333;color:#fafafa;font-weight:700;font-size:.95rem;">Yeniden Dene</a>
   </main>
 </body>
 </html>`;

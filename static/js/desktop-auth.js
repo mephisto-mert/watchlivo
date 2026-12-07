@@ -97,8 +97,8 @@ try {
   if (hasSessionTarget && saved && saved.authToken && saved.name && !saved.isGuest) {
     const confirmBtn = document.createElement('button');
     confirmBtn.type = 'button';
-    confirmBtn.className = 'btn-google';
-    confirmBtn.style.cssText = 'margin-bottom:12px;background:#00f5d4;color:#041014;font-weight:800;';
+    confirmBtn.className = 'btn-google btn-primary-auth';
+    confirmBtn.style.marginBottom = '12px';
     confirmBtn.textContent = isIosMode
       ? `${saved.name} (@${saved.handle || 'uye'}) olarak Watchlivo iOS'a Bağlan`
       : `${saved.name} (@${saved.handle || 'uye'}) olarak Masaüstüne Bağlan`;

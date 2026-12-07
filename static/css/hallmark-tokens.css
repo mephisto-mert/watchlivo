@@ -3,7 +3,8 @@
 /* Hallmark · waive 39b · wl-continue-card and media tiles carry role=button at poster dimensions · poster card containers hold thumbnail and episode metadata */
 /* Hallmark · dismissed 23 · primary CTA buttons share one selector group with hero CTA, accent stays under 5% of viewport */
 
-:root {
+:root,
+:root[data-theme] {
   --color-paper: oklch(13% 0.015 262);
   --color-paper-2: oklch(17% 0.016 262);
   --color-paper-3: oklch(21.5% 0.018 262);
@@ -218,6 +219,9 @@ button.btn,
 .wl-latest-badge,
 .rave-providers-sub,
 .provider-corner-tag,
+.rave-home-provider-grid .provider-tile .provider-corner-tag,
+.rave-home-provider-grid .provider-tile:not(.hero-provider-tile) .provider-corner-tag,
+#mesh-root .provider-tile .provider-corner-tag,
 .provider-hero-chip {
   font-size: 0.75rem !important;
 }
@@ -283,6 +287,9 @@ header.navbar.top-nav-capsule {
 
 /* Primary & secondary action buttons */
 .btn.primary,
+button.btn.primary,
+.popup .btn.primary,
+a.btn.primary.sm.wl-banner-apk-btn,
 .wl-cinema-hero-cta,
 #btn-create-room.btn-create-room {
   background: var(--color-accent) !important;
@@ -294,12 +301,30 @@ header.navbar.top-nav-capsule {
 }
 
 .btn.primary:hover,
+button.btn.primary:hover,
+.popup .btn.primary:hover,
+a.btn.primary.sm.wl-banner-apk-btn:hover,
 .wl-cinema-hero-cta:hover,
 #btn-create-room.btn-create-room:hover {
   background: var(--color-accent-hi) !important;
   border-color: var(--color-accent-hi) !important;
   color: var(--color-accent-ink) !important;
   opacity: 1 !important;
+}
+
+.btn.danger,
+button.btn.danger {
+  background-color: var(--color-danger) !important;
+  background-image: none !important;
+  color: var(--color-danger-ink) !important;
+  border: 1px solid var(--color-danger) !important;
+  border-radius: var(--radius-btn) !important;
+  box-shadow: none !important;
+}
+
+.btn.danger:hover,
+button.btn.danger:hover {
+  opacity: 0.92 !important;
 }
 
 .wl-cinema-hero-sec,
@@ -320,6 +345,7 @@ header.navbar.top-nav-capsule {
 
 /* Unify white search CTA & active filter pills into slate theme */
 .home-search .btn.primary,
+.home-search button.btn.primary,
 .provider-cat-pill.active,
 .cat-tab-pill.active,
 .lobby-tab.on {
@@ -331,6 +357,7 @@ header.navbar.top-nav-capsule {
 }
 
 .home-search .btn.primary:hover,
+.home-search button.btn.primary:hover,
 .provider-cat-pill.active:hover,
 .cat-tab-pill.active:hover,
 .lobby-tab.on:hover {
@@ -340,7 +367,7 @@ header.navbar.top-nav-capsule {
 }
 
 /* Desktop left navigation rail */
-@media (min-width: 1120px) {
+@media (min-width: 961px) {
   body:not(.in-room) .floating-dock {
     background-color: var(--color-paper-2) !important;
     color: var(--color-ink) !important;
@@ -437,15 +464,25 @@ header.navbar.top-nav-capsule {
 }
 
 /* Pad lobby toolbar & TV cards; ground TV logo boxes cleanly (72, 40) */
+body:not(.in-room) #lobby-anchor.lobby-toolbar,
 #lobby-anchor.lobby-toolbar,
 .lobby-toolbar {
-  padding: var(--space-xs) var(--space-md) !important;
+  padding: var(--space-sm) var(--space-md) !important;
+  background-color: var(--color-paper-2) !important;
+  background-image: none !important;
+  border: 1px solid var(--color-rule) !important;
+  border-radius: var(--radius-card) !important;
+  box-shadow: none !important;
 }
 
 #lobby-box .tv-glass-card,
 .tv-glass-card.curated-room,
 .tv-glass-card {
+  height: auto !important;
+  min-height: 92px !important;
+  align-items: center !important;
   padding: var(--space-sm) var(--space-md) !important;
+  box-sizing: border-box !important;
 }
 
 .wl-cookie-banner .wl-cookie-ok-btn,
@@ -470,13 +507,44 @@ header.navbar.top-nav-capsule {
   font-size: 0.75rem !important;
   white-space: nowrap !important;
   padding-inline: var(--space-xs) !important;
-  min-width: 76px !important;
+  width: auto !important;
+  min-width: 64px !important;
+  max-width: 96px !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+.tv-glass-card .tv-info {
+  flex: 1 1 0% !important;
+  min-width: 0 !important;
+  padding-right: 0 !important;
+  overflow: hidden !important;
+}
+
+.tv-glass-card .tv-name {
+  white-space: normal !important;
+  overflow-wrap: break-word !important;
+  line-height: 1.3 !important;
+}
+
+.tv-glass-card .tv-desc {
+  font-size: 0.75rem !important;
+  color: var(--color-ink-2) !important;
+  white-space: normal !important;
+  overflow-wrap: break-word !important;
+  line-height: 1.3 !important;
 }
 
 .tv-badge {
   font-size: 0.75rem !important;
   text-transform: none !important;
   letter-spacing: 0 !important;
+}
+
+.tv-glass-card .tv-badge {
+  position: static !important;
+  align-self: flex-start !important;
+  margin-bottom: 2px !important;
 }
 
 /* Stronger bottom scrim for bright Continue Watching posters */
@@ -590,6 +658,44 @@ a.skip-link {
 .panel-close {
   min-width: 32px !important;
   min-height: 32px !important;
+}
+
+.wl-institutional-footer .wl-footer-copy-btn,
+button.wl-footer-copy-btn {
+  font-size: 0.75rem !important;
+  background-color: var(--color-paper-3) !important;
+  background-image: none !important;
+  border: 1px solid var(--color-rule-strong) !important;
+  color: var(--color-ink) !important;
+  padding: var(--space-2xs) var(--space-sm) !important;
+}
+
+.wl-faq-item {
+  background-color: var(--color-paper-2) !important;
+  border-color: var(--color-rule) !important;
+  padding: var(--space-sm) var(--space-md) !important;
+}
+
+.wl-faq-item[open] {
+  background-color: var(--color-paper-2) !important;
+  border-color: var(--color-rule-strong) !important;
+}
+
+.wl-faq-question {
+  color: var(--color-ink) !important;
+}
+
+.wl-faq-chevron {
+  color: var(--color-ink-2) !important;
+}
+
+.wl-faq-answer {
+  color: var(--color-ink-2) !important;
+  border-top-color: var(--color-rule) !important;
+}
+
+.wl-faq-item:not([open]) .wl-faq-answer {
+  display: none !important;
 }
 
 .user-profile-badge .avatar,
@@ -812,6 +918,7 @@ span.avatar {
   font-size: 0.75rem !important;
 }
 
+#mesh-root:has(.video-frame.wl-video-live) .panel-side,
 .panel-side {
   background-color: var(--color-paper-2) !important;
   color: var(--color-ink) !important;
