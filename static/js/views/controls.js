@@ -1,17 +1,17 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261208_v345';
-import { api, qs as buildQs } from '../api.js?v=20261208_v345';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261208_v345';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261208_v345';
-import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261208_v345';
-import { getProvider } from '../providers.js?v=20261208_v345';
-import { expectedPosition } from '../sync.js?v=20261208_v345';
-import { thumbFor } from './lobby.js?v=20261208_v345';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261208_v345';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261208_v345';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261208_v345';
-import { avatar } from '../profile.js?v=20261208_v345';
-import { unlockSfxAudio } from './chat.js?v=20261208_v345';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261208_v346';
+import { api, qs as buildQs } from '../api.js?v=20261208_v346';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261208_v346';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261208_v346';
+import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261208_v346';
+import { getProvider } from '../providers.js?v=20261208_v346';
+import { expectedPosition } from '../sync.js?v=20261208_v346';
+import { thumbFor } from './lobby.js?v=20261208_v346';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261208_v346';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261208_v346';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261208_v346';
+import { avatar } from '../profile.js?v=20261208_v346';
+import { unlockSfxAudio } from './chat.js?v=20261208_v346';
 
 const VIDEO_FILTERS = {
   normal: { label: '🎬 Standart (Orijinal)', css: 'none' },
@@ -409,50 +409,25 @@ export function buildControls(frame, ctx) {
   const gearBtn = h('button', { class: 'ctl-action', id: 'ctl-gear', 'data-tip': 'Oynatıcı Ayarları', 'aria-label': 'Ayarlar', ...tapProps(() => toggleMenu('list')) }, ico('settings'));
   const trustedTapProps = (fn) => {
     let lastRun = 0;
-    let lastTouchAt = 0;
-    let startX = 0;
-    let startY = 0;
-    const run = (e) => {
-      if (e) e.stopPropagation();
-      const now = Date.now();
-      if (now - lastRun < 320) return;
-      lastRun = now;
-      fn(e);
-      revealControls(3600);
-    };
     return {
       onpointerdown: (e) => {
         e.stopPropagation();
         if (e.pointerType === 'touch' || e.pointerType === 'pen') lastAnyTouchAt = Date.now();
-        startX = e.clientX || 0;
-        startY = e.clientY || 0;
+        revealControls(3600);
       },
       ontouchstart: (e) => {
         e.stopPropagation();
         lastAnyTouchAt = Date.now();
         resumeSharedAudioContext();
-        const t = e.touches?.[0];
-        if (t) {
-          startX = t.clientX;
-          startY = t.clientY;
-        }
-      },
-      ontouchend: (e) => {
-        e.stopPropagation();
-        lastTouchAt = Date.now();
-        lastAnyTouchAt = lastTouchAt;
-        const t = e.changedTouches?.[0];
-        if (t && (Math.abs(t.clientX - startX) > 20 || Math.abs(t.clientY - startY) > 20)) return;
-        if (e.cancelable) e.preventDefault();
-        run(e);
+        revealControls(3600);
       },
       onclick: (e) => {
         e.stopPropagation();
-        if (Date.now() - lastTouchAt < 700) {
-          e.preventDefault?.();
-          return;
-        }
-        run(e);
+        const now = Date.now();
+        if (now - lastRun < 320) return;
+        lastRun = now;
+        revealControls(3600);
+        fn(e);
       },
     };
   };
@@ -3084,7 +3059,7 @@ export function buildControls(frame, ctx) {
           closeMenu();
           try {
             host.adapter?.subs?.syncNativeTrackToElement?.(vMenuEl, true);
-            vMenuEl.addEventListener('webkitendfullscreen', onNativeFsChange, { once: true });
+            vMenuEl.addEventListener('webkitendfullscreen', onIosEndFs, { once: true });
             iosAvFs.call(vMenuEl);
           } catch (_) {
             toast('Yerel tam ekran için videonun yüklenmesini bekleyin');
@@ -3282,6 +3257,8 @@ export function buildControls(frame, ctx) {
     const v = host.adapter?.video || frame.querySelector('video:not(.cam-bubble video):not(.wl-ios-pip-standby)');
     const nativeFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement || v?.webkitDisplayingFullscreen);
     if (nativeFs) {
+      clearTimeout(iosFsFallbackTimer);
+      iosFsFallbackTimer = null;
       frame.dataset.fsNativeActive = '1';
     } else if (frame.dataset.fsMode === 'native' && frame.dataset.fsNativeActive === '1') {
       frame.classList.remove('fullscreen');
@@ -3295,6 +3272,19 @@ export function buildControls(frame, ctx) {
     window.__wlSyncViewport?.();
     onViewportChange();
   }
+  function onIosEndFs() {
+    clearTimeout(iosFsFallbackTimer);
+    iosFsFallbackTimer = null;
+    frame.classList.remove('fullscreen');
+    document.body.classList.remove('vortex-fs');
+    frame.dataset.fsMode = '';
+    frame.dataset.fsNativeActive = '';
+    frame.querySelector('.fs-chat-stack')?.remove();
+    fsBtn.classList.remove('on');
+    try { screen.orientation?.unlock?.(); } catch (e) { /* ignore */ }
+    window.__wlSyncViewport?.();
+    onViewportChange();
+  }
   document.addEventListener('fullscreenchange', onNativeFsChange);
   document.addEventListener('webkitfullscreenchange', onNativeFsChange);
   window.addEventListener('resize', onViewportChange);
@@ -3304,9 +3294,9 @@ export function buildControls(frame, ctx) {
     const nowFs = Date.now();
     if (nowFs - lastFsToggleAt < 120) return;
     lastFsToggleAt = nowFs;
-    closeMenu();
     const v = host.adapter?.video || frame.querySelector('video:not(.cam-bubble video):not(.wl-ios-pip-standby)');
     if (isFullscreenActive() || v?.webkitDisplayingFullscreen) {
+      closeMenu();
       clearTimeout(iosFsFallbackTimer);
       iosFsFallbackTimer = null;
       frame.classList.remove('fullscreen');
@@ -3326,20 +3316,15 @@ export function buildControls(frame, ctx) {
       revealControls(3200);
       return;
     }
+
+    const isIphone = typeof navigator !== 'undefined' && /iPhone|iPod/i.test(navigator.userAgent || '');
     const reqFrameFs = frame.requestFullscreen || frame.webkitRequestFullscreen;
     const reqDocFs = document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen;
-    const reqFs = reqFrameFs || reqDocFs;
-    if (reqFs) {
-      const fsTarget = reqFrameFs ? frame : document.documentElement;
-      const invokeNativeFs = (fn, target, opts) => {
-        try {
-          return Promise.resolve(opts ? fn.call(target, opts) : fn.call(target));
-        } catch (err) {
-          return Promise.reject(err);
-        }
-      };
-      // Invoke native requestFullscreen synchronously FIRST inside the user gesture before DOM/viewport work
-      let fsPromise = invokeNativeFs(reqFs, fsTarget, { navigationUI: 'hide' });
+    const fsAllowed = document.fullscreenEnabled !== false && document.webkitFullscreenEnabled !== false;
+    const reqFs = fsAllowed ? (reqFrameFs || reqDocFs) : null;
+    const iosNativeFs = v && (v.webkitEnterFullscreen || v.webkitEnterFullScreen);
+
+    const applyCssFsFallback = () => {
       try {
         const ae = document.activeElement;
         if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) ae.blur?.();
@@ -3347,40 +3332,18 @@ export function buildControls(frame, ctx) {
       document.body.classList.remove('kb-open', 'kb-chat-focus', 'kb-portrait');
       frame.classList.add('fullscreen');
       document.body.classList.add('vortex-fs');
-      frame.dataset.fsMode = 'native';
+      frame.dataset.fsMode = 'css';
       frame.dataset.fsNativeActive = '';
       fsBtn.classList.add('on');
+      try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch (e) { /* ignore */ }
+      window.__wlSyncViewport?.();
+      onViewportChange();
       revealControls(3200);
-      fsPromise.catch(() => {
-        if (reqFrameFs) return invokeNativeFs(reqFrameFs, frame, null);
-        return Promise.reject(new Error('skip_frame'));
-      }).catch(() => {
-        if (reqDocFs && fsTarget !== document.documentElement) return invokeNativeFs(reqDocFs, document.documentElement, null);
-        return Promise.reject(new Error('skip_doc'));
-      }).then(() => {
-        if (!isFullscreenActive()) return;
-        frame.dataset.fsNativeActive = '1';
-        try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch (e) { /* ignore */ }
-        window.__wlSyncViewport?.();
-        onViewportChange();
-      }).catch(() => {
-        if (!isFullscreenActive()) return;
-        frame.dataset.fsMode = 'css';
-        frame.dataset.fsNativeActive = '';
-        window.__wlSyncViewport?.();
-        onViewportChange();
-      });
-      return;
-    }
-    try {
-      const ae = document.activeElement;
-      if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) ae.blur?.();
-    } catch (_) {}
-    document.body.classList.remove('kb-open', 'kb-chat-focus', 'kb-portrait');
-    const srcStr = String(v?.currentSrc || v?.getAttribute?.('src') || '');
-    const isMseOrBlob = Boolean(host.adapter?.hls || srcStr.startsWith('blob:'));
-    const iosNativeFs = v && (v.webkitEnterFullscreen || v.webkitEnterFullScreen);
-    if (typeof iosNativeFs === 'function' && v.readyState >= 1 && !isMseOrBlob) {
+    };
+
+    const enterIosNativeVideoFs = () => {
+      if (typeof iosNativeFs !== 'function') return false;
+      if (v.readyState < 1 && v.webkitSupportsFullscreen === false && !v.currentSrc && !v.src) return false;
       clearTimeout(iosFsFallbackTimer);
       iosFsFallbackTimer = null;
       const onIosBeginFs = () => {
@@ -3394,44 +3357,112 @@ export function buildControls(frame, ctx) {
         onViewportChange();
       };
       v.addEventListener('webkitbeginfullscreen', onIosBeginFs, { once: true });
-      v.addEventListener('webkitendfullscreen', onNativeFsChange, { once: true });
+      v.addEventListener('webkitendfullscreen', onIosEndFs, { once: true });
       try {
+        try { host.adapter?.subs?.syncNativeTrackToElement?.(v, true); } catch (_) {}
         iosNativeFs.call(v);
         frame.dataset.fsMode = 'native';
         frame.dataset.fsNativeActive = '';
         iosFsFallbackTimer = setTimeout(() => {
           iosFsFallbackTimer = null;
-          if (!v.webkitDisplayingFullscreen && !document.fullscreenElement && !document.webkitFullscreenElement) {
+          if (!v.webkitDisplayingFullscreen && !document.fullscreenElement && !document.webkitFullscreenElement && frame.dataset.fsNativeActive !== '1') {
             v.removeEventListener('webkitbeginfullscreen', onIosBeginFs);
-            v.removeEventListener('webkitendfullscreen', onNativeFsChange);
-            frame.classList.add('fullscreen');
-            document.body.classList.add('vortex-fs');
-            frame.dataset.fsMode = 'css';
-            frame.dataset.fsNativeActive = '';
-            fsBtn.classList.add('on');
-            window.__wlSyncViewport?.();
-            onViewportChange();
-            revealControls(3200);
+            v.removeEventListener('webkitendfullscreen', onIosEndFs);
+            applyCssFsFallback();
           }
-        }, 380);
-        return;
+        }, 1000);
+        return true;
       } catch (e) {
         clearTimeout(iosFsFallbackTimer);
         iosFsFallbackTimer = null;
         v.removeEventListener('webkitbeginfullscreen', onIosBeginFs);
-        v.removeEventListener('webkitendfullscreen', onNativeFsChange);
-        /* fallback to CSS fullscreen */
+        v.removeEventListener('webkitendfullscreen', onIosEndFs);
+        return false;
+      }
+    };
+
+    if (isIphone || !reqFs) {
+      if (enterIosNativeVideoFs()) {
+        closeMenu();
+        document.body.classList.remove('kb-open', 'kb-chat-focus', 'kb-portrait');
+        return;
+      }
+      if (!reqFs) {
+        closeMenu();
+        applyCssFsFallback();
+        return;
       }
     }
+
+    const fsTarget = reqFrameFs ? frame : document.documentElement;
+    const isStdReq = reqFs === frame.requestFullscreen || reqFs === document.documentElement.requestFullscreen;
+    let rawFsRet;
+    let fsSyncErr = null;
+    try {
+      rawFsRet = isStdReq ? reqFs.call(fsTarget, { navigationUI: 'hide' }) : reqFs.call(fsTarget);
+    } catch (e1) {
+      if (isStdReq) {
+        try { rawFsRet = reqFs.call(fsTarget); } catch (e2) { fsSyncErr = e2; }
+      } else {
+        fsSyncErr = e1;
+      }
+    }
+    if (fsSyncErr) {
+      if (enterIosNativeVideoFs()) {
+        closeMenu();
+        return;
+      }
+      closeMenu();
+      applyCssFsFallback();
+      return;
+    }
+
+    closeMenu();
+    try {
+      const ae = document.activeElement;
+      if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) ae.blur?.();
+    } catch (_) {}
+    document.body.classList.remove('kb-open', 'kb-chat-focus', 'kb-portrait');
     frame.classList.add('fullscreen');
     document.body.classList.add('vortex-fs');
-    frame.dataset.fsMode = 'css';
+    frame.dataset.fsMode = 'native';
     frame.dataset.fsNativeActive = '';
     fsBtn.classList.add('on');
-    try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch (e) { /* ignore */ }
-    window.__wlSyncViewport?.();
-    onViewportChange();
     revealControls(3200);
+
+    Promise.resolve(rawFsRet).then(() => {
+      if (!isFullscreenActive()) return;
+      const confirmedNative = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+      if (confirmedNative) {
+        frame.dataset.fsNativeActive = '1';
+        try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch (e) { /* ignore */ }
+      } else {
+        setTimeout(() => {
+          if (!isFullscreenActive()) return;
+          if (document.fullscreenElement || document.webkitFullscreenElement) {
+            frame.dataset.fsNativeActive = '1';
+          } else {
+            frame.dataset.fsMode = 'css';
+            frame.dataset.fsNativeActive = '';
+          }
+        }, 250);
+      }
+      window.__wlSyncViewport?.();
+      onViewportChange();
+    }).catch(() => {
+      if (!isFullscreenActive()) return;
+      if (typeof iosNativeFs === 'function') {
+        frame.classList.remove('fullscreen');
+        document.body.classList.remove('vortex-fs');
+        if (enterIosNativeVideoFs()) return;
+      }
+      frame.classList.add('fullscreen');
+      document.body.classList.add('vortex-fs');
+      frame.dataset.fsMode = 'css';
+      frame.dataset.fsNativeActive = '';
+      window.__wlSyncViewport?.();
+      onViewportChange();
+    });
   }
 
   let lastMediaSessionKey = '';

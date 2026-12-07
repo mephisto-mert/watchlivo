@@ -1281,7 +1281,7 @@ body.vortex-fs .floating-dock,
 body.vortex-fs #wl-cookie-banner {
   display: none !important;
 }
-#ctl-fs {
+#ctl-fs, #ctl-pip, #ctl-cast {
   touch-action: manipulation;
 }
 
