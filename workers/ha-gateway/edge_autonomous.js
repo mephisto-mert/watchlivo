@@ -6376,7 +6376,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       return mkResp({ watchMinutes: u.watchMinutes, medal: u.medal });
     }
 
-    return mkResp();
+    return mkResp({ error: "Geçersiz sosyal işlem." }, 400);
   }
 
   if (safePath === "/api/rave/social/invite" && request.method === "POST") {

@@ -85,6 +85,7 @@ export function inferStreamReferer(u) {
   if (u.includes("dizibox")) return "https://www.dizibox.live/";
   if (u.includes("cdnimg") || u.includes("rapidvid") || /https:\/\/s\d+\.[^/]+\.shop\//.test(u)) return "https://rapidvid.org/";
   if (u.includes("makesomthingup") || u.includes("centralodsseyproud") || u.includes("/r6/")) return "https://one.makesomthingup.click/";
+  if (u.includes("duhnet.tv") || u.includes("kanald.com.tr")) return "https://www.kanald.com.tr/";
   if (u.includes("daioncdn.net/startv")) return "https://www.startv.com.tr/";
   if (u.includes("daioncdn.net/ntv")) return "https://www.ntv.com.tr/";
   if (u.includes("daioncdn.net/halktv")) return "https://halktv.com.tr/";
@@ -1090,6 +1091,76 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       }
     }
 
+    const resolveTurkishOfficialYoutubeEpisode = async ({ dispTitle, sNum, eNum, seasonCounts }) => {
+      if (!dispTitle) return null;
+      let absEp = eNum;
+      if (sNum > 1 && Array.isArray(seasonCounts) && seasonCounts.length) {
+        const priorEps = seasonCounts
+          .filter((x) => Number(x?.s) >= 1 && Number(x?.s) < sNum)
+          .reduce((acc, x) => acc + (Number(x?.n) || 0), 0);
+        if (priorEps > 0) absEp = priorEps + eNum;
+      }
+      const normTr = (str) => String(str || "")
+        .toLowerCase()
+        .replace(/ı/g, "i").replace(/İ/g, "i").replace(/ğ/g, "g")
+        .replace(/ü/g, "u").replace(/ş/g, "s").replace(/ö/g, "o").replace(/ç/g, "c");
+      const wantWords = normTr(dispTitle).split(/\s+/).filter((w) => w.length >= 3);
+      const absEpRe = new RegExp(`(?:^|\\D)${absEp}\\s*\\.?\\s*bolum\\b`, "i");
+      const seEpRe = sNum > 1 ? new RegExp(`(?:^|\\D)${sNum}\\s*\\.?\\s*sezon[^\\d]{0,12}${eNum}\\s*\\.?\\s*bolum\\b`, "i") : null;
+      const badRe = /\b(fragman|ozet|sahne|klip|tepki|reaksiyon|kesit|short|shorts|teaser|trailer|ozel\s+bolum|kamera\s+arkasi|setten)\b/i;
+      const officialChRe = /(?:kanal\s*d|atv|show\s*tv|star\s*tv|trt\s*1|now|fox\s*tv|ay\s*yapim|limon\s*film|medyapim|surec\s*film|ogm|pana\s*film|tims|gold\s*film|d\s*productions|poyraz\s*karayel|ezel|kurtlar\s*vadisi|behzat|leyla\s*ile\s*mecnun|kuzey\s*guney|ask-i\s*memnu)/i;
+      const parseDurSec = (dStr) => {
+        const parts = String(dStr || "").trim().split(":").map((n) => Number(n));
+        if (parts.some((n) => !Number.isFinite(n))) return 0;
+        if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+        if (parts.length === 2) return parts[0] * 60 + parts[1];
+        return 0;
+      };
+      const queries = sNum > 1 && absEp > eNum
+        ? [`${dispTitle} ${absEp}. Bölüm Full Bölüm`, `${dispTitle} ${sNum}. Sezon ${eNum}. Bölüm Full`]
+        : [`${dispTitle} ${eNum}. Bölüm Full Bölüm`];
+      for (const ytQ of queries) {
+        try {
+          const ytR = await fetch("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "User-Agent": UA_CHROME, "Accept-Language": "tr-TR,tr;q=0.9" },
+            body: JSON.stringify({ context: { client: { clientName: "WEB", clientVersion: "2.20250201.01.00", hl: "tr", gl: "TR" } }, query: ytQ }),
+            signal: AbortSignal.timeout(2600),
+          });
+          if (!ytR.ok) { ytR.body?.cancel?.(); continue; }
+          const ytJson = await ytR.json().catch(() => null);
+          const sections = ytJson?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
+          let bestYt = null;
+          let bestScore = -1;
+          for (const sec of sections) {
+            for (const item of (sec?.itemSectionRenderer?.contents || [])) {
+              const vr = item?.videoRenderer;
+              const vid = String(vr?.videoId || "").trim();
+              if (!/^[A-Za-z0-9_-]{11}$/.test(vid)) continue;
+              const titleTxt = (vr?.title?.runs || []).map((x) => x.text || "").join("") || vr?.title?.simpleText || "";
+              const nTitle = normTr(titleTxt);
+              const durTxt = vr?.lengthText?.simpleText || "";
+              const durSec = parseDurSec(durTxt);
+              if (durSec < 1500) continue;
+              if (badRe.test(nTitle)) continue;
+              if (!(absEpRe.test(nTitle) || (seEpRe && seEpRe.test(nTitle)))) continue;
+              if (wantWords.length && !wantWords.every((w) => nTitle.includes(w))) continue;
+              const chTxt = normTr((vr?.ownerText?.runs || []).map((x) => x.text || "").join("") || "");
+              const sc = 10 + (officialChRe.test(chTxt) ? 10 : 0) + (/\bfull\b|\btam\b|\bhd\b/i.test(nTitle) ? 3 : 0) + (durSec >= 2100 ? 2 : 0);
+              if (sc > bestScore) {
+                bestScore = sc;
+                bestYt = { vid, title: titleTxt, durTxt };
+                if (sc >= 24) break;
+              }
+            }
+            if (bestScore >= 24) break;
+          }
+          if (bestYt) return bestYt;
+        } catch {}
+      }
+      return null;
+    };
+
     const buildTrLiveResp = async (trRes, dispTitleOverride = "", origTitleOverride = "", origLangOverride = "") => {
       if (!trRes?.url || !isPublicHttpUrl(trRes.url)) return null;
       const rawCandList = Array.isArray(trRes.streams) && trRes.streams.length
@@ -1157,71 +1228,20 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       const trSubs = formatStreamSubTracks(trRes.subs || [], primarySubSource);
       const effDisp = dispTitleOverride || reqDisplayTitle || reqTitle;
       const effOrig = origTitleOverride || reqOrigTitle || reqTitle;
-      // v318: For Turkish TV series with only 1 server (e.g. rate-limited single-bitrate vod.mntplayer.com), attach Official YouTube Full Episode (>=35 min) as Server 2!
-      if (mtype === "tv" && effOrigLang === "tr" && trServers.length <= 1 && effDisp) {
-        try {
-          const ytQ = s > 1 ? `${effDisp} ${s}. Sezon ${e}. Bölüm Full` : `${effDisp} ${e}. Bölüm Full Bölüm`;
-          const ytR = await fetch("https://www.youtube.com/youtubei/v1/search?prettyPrint=false", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "User-Agent": UA_CHROME, "Accept-Language": "tr-TR,tr;q=0.9" },
-            body: JSON.stringify({ context: { client: { clientName: "WEB", clientVersion: "2.20250201.01.00", hl: "tr", gl: "TR" } }, query: ytQ }),
-            signal: AbortSignal.timeout(2200),
+      // v318: For Turkish TV series with only 1 server (e.g. rate-limited single-bitrate vod.mntplayer.com), attach Official YouTube Full Episode as Server 2 (never for Kanal D native HLS).
+      if (mtype === "tv" && effOrigLang === "tr" && trServers.length <= 1 && effDisp && !trServers.some((sv) => sv.source === "kanald_hls" || sv.source === "kanald_hls_abr")) {
+        const bestYt = await resolveTurkishOfficialYoutubeEpisode({ dispTitle: effDisp, sNum: s, eNum: e, seasonCounts: preTmdbMeta?.seasonCounts });
+        if (bestYt) {
+          trServers.push({
+            id: `srv-${trServers.length + 1}`,
+            label: `▶ Sunucu ${trServers.length + 1} · YouTube Resmi HD (${bestYt.durTxt})`,
+            url: `https://www.youtube.com/watch?v=${bestYt.vid}`,
+            videoId: bestYt.vid,
+            streamType: "youtube",
+            source: "youtube_official",
+            audioLangs: ["tr"],
           });
-          if (ytR.ok) {
-            const ytJson = await ytR.json().catch(() => null);
-            const normTr = (str) => String(str || "").toLowerCase().replace(/ı/g, "i").replace(/İ/g, "i").replace(/ğ/g, "g").replace(/ü/g, "u").replace(/ş/g, "s").replace(/ö/g, "o").replace(/ç/g, "c");
-            const wantWords = normTr(effDisp).split(/\s+/).filter((w) => w.length >= 3);
-            const epRe = new RegExp(`(?:^|\\D)${e}\\s*\\.?\\s*bolum\\b`, "i");
-            const badRe = /\b(fragman|ozet|sahne|klip|tepki|reaksiyon|kesit|short|shorts|teaser|trailer|ozel\s+bolum)\b/i;
-            const parseDurSec = (dStr) => {
-              const parts = String(dStr || "").trim().split(":").map((n) => Number(n));
-              if (parts.some((n) => !Number.isFinite(n))) return 0;
-              if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
-              if (parts.length === 2) return parts[0] * 60 + parts[1];
-              return 0;
-            };
-            const sections = ytJson?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
-            const officialChRe = /(?:kanal\s*d|atv|show\s*tv|star\s*tv|trt\s*1|now|fox\s*tv|ay\s*yapim|limon\s*film|medyapim|surec\s*film|ogm|pana\s*film|tims|gold\s*film|d\s*productions|poyraz\s*karayel|ezel|kurtlar\s*vadisi|behzat|leyla\s*ile\s*mecnun|kuzey\s*guney|ask-i\s*memnu)/i;
-            let bestYt = null;
-            let bestScore = -1;
-            for (const sec of sections) {
-              for (const item of (sec?.itemSectionRenderer?.contents || [])) {
-                const vr = item?.videoRenderer;
-                const vid = String(vr?.videoId || "").trim();
-                if (!/^[A-Za-z0-9_-]{11}$/.test(vid)) continue;
-                const titleTxt = (vr?.title?.runs || []).map((x) => x.text || "").join("") || vr?.title?.simpleText || "";
-                const nTitle = normTr(titleTxt);
-                const durTxt = vr?.lengthText?.simpleText || "";
-                const durSec = parseDurSec(durTxt);
-                if (durSec < 2100) continue; // Must be >= 35 minutes (real full Turkish TV episode, never a clip/trailer)
-                if (badRe.test(nTitle)) continue;
-                if (!epRe.test(nTitle)) continue;
-                if (wantWords.length && !wantWords.every((w) => nTitle.includes(w))) continue;
-                const chTxt = normTr((vr?.ownerText?.runs || []).map((x) => x.text || "").join("") || "");
-                let sc = 10 + (officialChRe.test(chTxt) ? 10 : 0) + (/\bfull\b|\btam\b|\bhd\b/i.test(nTitle) ? 3 : 0);
-                if (sc > bestScore) {
-                  bestScore = sc;
-                  bestYt = { vid, title: titleTxt, durTxt };
-                  if (sc >= 20) break;
-                }
-              }
-              if (bestScore >= 20) break;
-            }
-            if (bestYt) {
-              trServers.push({
-                id: `srv-${trServers.length + 1}`,
-                label: `▶ Sunucu ${trServers.length + 1} · YouTube Resmi HD (${bestYt.durTxt})`,
-                url: `https://www.youtube.com/watch?v=${bestYt.vid}`,
-                videoId: bestYt.vid,
-                streamType: "youtube",
-                source: "youtube_official",
-                audioLangs: ["tr"],
-              });
-            }
-          } else {
-            ytR.body?.cancel?.();
-          }
-        } catch {}
+        }
       }
       return jsonResp({
         id: tmdbId || id,
@@ -1255,12 +1275,12 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
     let preTmdbMeta = null;
     const needsBilingualPreEnrich =
       /^\d+$/.test(tmdbId) &&
-      (!reqOrigTitle || !reqTitle || !reqOrigLang || reqOrigTitle.toLowerCase() === reqTitle.toLowerCase());
+      (!reqOrigTitle || !reqTitle || !reqOrigLang || reqOrigTitle.toLowerCase() === reqTitle.toLowerCase() || (mtype === "tv" && s > 1));
     if (needsBilingualPreEnrich) {
       try {
         const tmKey = `${mtype}:${tmdbId}`;
         const cachedTm = _TMDB_TR_META_CACHE.get(tmKey);
-        if (cachedTm && cachedTm.exp > Date.now()) {
+        if (cachedTm && cachedTm.exp > Date.now() && (mtype !== "tv" || s <= 1 || Array.isArray(cachedTm.val?.seasonCounts))) {
           preTmdbMeta = cachedTm.val;
         } else {
           const apiKey = String(env?.TMDB_API_KEY || DEFAULT_TMDB_KEY).trim();
@@ -1276,6 +1296,9 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
                 origTitle: String(tj?.original_title || tj?.original_name || "").trim(),
                 origLang: String(tj?.original_language || "").trim().toLowerCase(),
                 year: String(tj?.release_date || tj?.first_air_date || "").slice(0, 4),
+                seasonCounts: Array.isArray(tj?.seasons)
+                  ? tj.seasons.filter((x) => Number(x?.season_number) > 0).map((x) => ({ s: Number(x.season_number), n: Number(x.episode_count) || 0 }))
+                  : [],
                 isJaOrAnim:
                   tj?.original_language === "ja" ||
                   (Array.isArray(tj?.genres) && tj.genres.some((g) => Number(g?.id) === 16)),
@@ -1297,6 +1320,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       reqOrigTitle ||
       (preTmdbMeta?.trTitle && preTmdbMeta.trTitle.toLowerCase() !== String(reqTitle || "").toLowerCase() ? reqTitle : "");
     const effTrYear = reqYear || preTmdbMeta?.year || "";
+    const effOrigLangPre = String(preTmdbMeta?.origLang || reqOrigLang || "").trim().toLowerCase();
 
     const trLive = await resolveTurkishCatalogStream({
       title: effTrTitle,
@@ -1308,6 +1332,8 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       s,
       e,
       tmdbId,
+      origLang: effOrigLangPre,
+      seasonCounts: preTmdbMeta?.seasonCounts || [],
       fetchPublicFn: fetchPublicWithRedirects,
     });
     const trPrimaryResp = await buildTrLiveResp(trLive, preTmdbMeta?.trTitle || "", effTrOrig, preTmdbMeta?.origLang || "");
@@ -2864,6 +2890,8 @@ const STREAM_SOURCE_NAMES = {
   vidzee: "Vidzee",
   dizipal_rest: "Dizipal",
   cizgimax: "ÇizgiMax",
+  kanald_hls: "DirectHD",
+  kanald_hls_abr: "DirectABR",
 };
 
 export function formatStreamSubTracks(rawList, primarySource = "") {

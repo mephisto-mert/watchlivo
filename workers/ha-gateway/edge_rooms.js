@@ -624,6 +624,15 @@ function serializePublicSummary(roomOut) {
       isMusic: Boolean(roomOut.media.isMusic),
       url: maskMediaUrls ? "" : (roomOut.media.url || ""),
       streamType: maskMediaUrls ? "" : (roomOut.media.streamType || ""),
+      provider: roomOut.media.provider || "",
+      tmdbId: roomOut.media.tmdbId || "",
+      seriesTitle: roomOut.media.seriesTitle || "",
+      season: roomOut.media.season || 0,
+      episode: roomOut.media.episode || 0,
+      currentTime: Number(roomOut.media.currentTime ?? roomOut.media.meshStatePosition ?? 0),
+      meshStatePosition: Number(roomOut.media.meshStatePosition ?? roomOut.media.currentTime ?? 0),
+      meshStateStatus: roomOut.media.meshStateStatus || (roomOut.media.playing ? "PLAYING" : "PAUSED"),
+      meshStatePlaybackSpeed: Number(roomOut.media.meshStatePlaybackSpeed ?? roomOut.media.rate ?? 1),
       altUrls: maskMediaUrls ? [] : (Array.isArray(roomOut.media.altUrls) ? roomOut.media.altUrls : []),
       playing: Boolean(roomOut.media.playing),
       live: Boolean(roomOut.media.live),
@@ -1466,8 +1475,8 @@ function applyRoomAction(rm, cid, body, opts = {}) {
         advanceQueueItem(-1, "");
       }
     } else {
-      if (rm.playMode === "leader" && !isPrivilegedInRoom(rm, cid)) {
-        return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError: "Lider modunda oynatma kontrolü yalnızca oda yöneticisine aittir.", rateLimitedError };
+      if (rm.playMode !== "cohost" && !isPrivilegedInRoom(rm, cid)) {
+        return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError: "Oynatma kontrolü yalnızca oda kurucusuna aittir.", rateLimitedError };
       }
       if (body.currentTime !== undefined) {
         const incomingPos = Math.max(0, Number(body.currentTime) || 0);
@@ -1541,8 +1550,8 @@ function applyRoomAction(rm, cid, body, opts = {}) {
       });
     }
   } else if (act === "change_media" || act === "resolve_media") {
-    if (rm.playMode === "leader" && !isPrivilegedInRoom(rm, cid)) {
-      return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError: "Medya değiştirme yetkisi oda yöneticisine aittir.", rateLimitedError };
+    if (rm.playMode !== "cohost" && !isPrivilegedInRoom(rm, cid)) {
+      return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError: "Medya değiştirme yetkisi oda kurucusuna aittir.", rateLimitedError };
     }
     if (rm.curated) {
       return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError: "Sabit 7/24 odalarda medya değiştirilemez.", rateLimitedError };

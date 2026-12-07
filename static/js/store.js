@@ -1,5 +1,5 @@
 // Minimal reactive store (mirrors Rave's redux slices: self, view, mesh, selection, uiPrefs/theme schemas).
-import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261207_v340';
+import { api, getEdgeToken, refreshEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261208_v345';
 const _STORE_SINGLETON = (typeof window !== 'undefined' && window.__wlStoreSingleton) || null;
 const listeners = _STORE_SINGLETON ? _STORE_SINGLETON.listeners : new Set();
 const UI_PREFS_KEY = 'vortex_ui_prefs_v1';
@@ -400,15 +400,13 @@ export const isCreatorSelf = () => {
   if (!state.mesh || state.mesh.curated) return false;
   const myCid = state.clientId;
   if (!myCid) return false;
+  if (state.mesh.creatorCid && state.mesh.creatorCid !== myCid) return false;
   const meP = Array.isArray(state.mesh.participants) ? state.mesh.participants.find((p) => p.id === myCid) : null;
   if (meP?.isCreator) return true;
-  if (state.mesh.creatorCid && state.mesh.creatorCid !== myCid) {
-    const creatorAlive = Array.isArray(state.mesh.participants) && state.mesh.participants.some((p) => p.id === state.mesh.creatorCid);
-    if (creatorAlive) return false;
-  }
+  if (state.mesh.creatorCid && state.mesh.creatorCid === myCid) return true;
   try {
     const savedCreator = sessionStorage.getItem(`vortex_creator_${state.mesh.id}`);
-    if (savedCreator && savedCreator === myCid) return true;
+    if (!state.mesh.creatorCid && savedCreator && savedCreator === myCid) return true;
   } catch (e) { /* ignore */ }
   return false;
 };
@@ -1518,6 +1516,20 @@ export async function syncSocialState(force = false) {
   return state.social;
 }
 
+async function _edgeFetchWithRetry(url, initFactory) {
+  if (!getEdgeToken()) await refreshEdgeToken().catch(() => '');
+  let r = await fetch(url, initFactory());
+  if ((r.status === 401 || r.status === 403)) {
+    const cloned = r.clone();
+    const errD = await cloned.json().catch(() => null);
+    if (!errD || /edge|token|oturum|session/i.test(String(errD?.error || ''))) {
+      await refreshEdgeToken({ force: true, prevToken: getEdgeToken() }).catch(() => '');
+      r = await fetch(url, initFactory());
+    }
+  }
+  return r;
+}
+
 export async function searchUsersServer(query) {
   const q = String(query || '').trim();
   if (!q || typeof fetch !== 'function') return [];
@@ -1529,7 +1541,11 @@ export async function searchUsersServer(query) {
       name: s.name || '',
       handle: s.handle || '',
     });
-    const r = await fetch(`/api/rave/social/search?${qs}`, { credentials: 'same-origin', cache: 'no-store', headers: _authHdrs() });
+    const r = await _edgeFetchWithRetry(`/api/rave/social/search?${qs}`, () => ({
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: _authHdrs(),
+    }));
     const data = await r.json().catch(() => ({}));
     if (!r.ok || data?.ok === false) {
       const out = [];
@@ -1549,23 +1565,26 @@ export async function searchUsersServer(query) {
 
 export async function sendFriendRequest(targetIdent, extra = {}) {
   const s = state.self || {};
+  const cleanIdent = String(targetIdent || '').trim();
   try {
-    const r = await fetch('/api/rave/social/friends', {
+    const payload = {
+      action: 'request',
+      uid: _socialUidParam(),
+      fromName: s.name || 'İzleyici',
+      fromHandle: s.handle || '',
+      color: s.color || '#27DCC8',
+      avatarUrl: s.avatarUrl || '',
+      target: cleanIdent,
+      targetName: cleanIdent,
+      ...(cleanIdent.startsWith('@') ? { targetHandle: cleanIdent } : {}),
+      ...extra,
+    };
+    const r = await _edgeFetchWithRetry('/api/rave/social/friends', () => ({
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', ..._authHdrs() },
-      body: JSON.stringify({
-        action: 'request',
-        uid: _socialUidParam(),
-        fromName: s.name || 'İzleyici',
-        fromHandle: s.handle || '',
-        color: s.color || '#27DCC8',
-        avatarUrl: s.avatarUrl || '',
-        target: String(targetIdent || '').trim(),
-        targetName: String(targetIdent || '').trim(),
-        ...extra,
-      }),
-    });
+      body: JSON.stringify(payload),
+    }));
     const data = await r.json().catch(() => ({ ok: false, error: 'Sunucu yanıtı alınamadı.' }));
     if (!r.ok || !data?.ok) {
       const errObj = { status: r.status || 503, data };
@@ -1586,20 +1605,21 @@ export async function sendFriendRequest(targetIdent, extra = {}) {
 export async function updateFriendAction(action, payload = {}) {
   const s = state.self || {};
   try {
-    const r = await fetch('/api/rave/social/friends', {
+    const bodyObj = {
+      action,
+      uid: _socialUidParam(),
+      fromName: s.name || 'İzleyici',
+      fromHandle: s.handle || '',
+      color: s.color || '#27DCC8',
+      avatarUrl: s.avatarUrl || '',
+      ...payload,
+    };
+    const r = await _edgeFetchWithRetry('/api/rave/social/friends', () => ({
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', ..._authHdrs() },
-      body: JSON.stringify({
-        action,
-        uid: _socialUidParam(),
-        fromName: s.name || 'İzleyici',
-        fromHandle: s.handle || '',
-        color: s.color || '#27DCC8',
-        avatarUrl: s.avatarUrl || '',
-        ...payload,
-      }),
-    });
+      body: JSON.stringify(bodyObj),
+    }));
     const data = await r.json().catch(() => ({ ok: false }));
     if (!r.ok || !data?.ok) {
       const errObj = { status: r.status || 503, data };

@@ -1,7 +1,7 @@
 // YouTube Ad-Free Direct HTML5/HLS/fMP4 Engine + Music Vinyl Visualizer (with youtube-nocookie.com fallback).
-import { SubtitleDubController } from './subtitles.js?v=20261207_v340';
-import { applyElementVolume, ensureIosPlaybackAudioSession, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext } from './audio-gain.js?v=20261207_v340';
-import { ensureHlsJs } from './hls-loader.js?v=20261207_v340';
+import { SubtitleDubController } from './subtitles.js?v=20261208_v345';
+import { applyElementVolume, ensureIosPlaybackAudioSession, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext } from './audio-gain.js?v=20261208_v345';
+import { ensureHlsJs } from './hls-loader.js?v=20261208_v345';
 
 let apiPromise = null;
 let _cfEdgePromise = null;

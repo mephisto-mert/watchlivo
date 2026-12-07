@@ -1836,6 +1836,7 @@ export function inferStreamSubSource(st) {
   if (tag === "hls_vidzee" || /planetaryodyssey\.xyz|vidzee\.wtf/.test(u) || lbl.includes("vidzee")) return "vidzee";
   if (tag === "hls_dizipal_rest" || /vod\.mntplayer\.com|dizipal1\.rest/.test(u) || lbl.includes("dizipal")) return "dizipal_rest";
   if (tag === "hls_cizgimax" || /cizgimax\.online|okcdn\.ru|drive\.usercontent\.google\.com/.test(u) || lbl.includes("çizgimax") || lbl.includes("cizgimax")) return "cizgimax";
+  if (tag === "hls_kanald" || /duhnet\.tv|kanald\.com\.tr/.test(u)) return "kanald_hls";
   if (tag === "hls_vixsrc" || /vixsrc\.to/.test(u) || lbl.includes("vixsrc")) return "vixsrc";
   return "";
 }
@@ -1860,6 +1861,7 @@ export function mergeResolvedResults(resultList) {
         label: st.label || "",
         tag: st.tag || res.tag || "",
         audioLangs: Array.isArray(st.audioLangs) ? st.audioLangs : [],
+        ...(st.source ? { source: st.source } : {}),
         ...(st.streamType ? { streamType: st.streamType } : {}),
         ...(st.tsHls ? { tsHls: st.tsHls } : {}),
       };
@@ -1881,7 +1883,7 @@ export function mergeResolvedResults(resultList) {
     : rawStreams;
 
   const isTopFastHost = (u) =>
-    /dbx\.molystream\.org|player\.filmizle\.in|storage\.diziyou\.love|video\.twimg\.com/.test(u);
+    /kanaldvod\.duhnet\.tv|dbx\.molystream\.org|player\.filmizle\.in|storage\.diziyou\.love|video\.twimg\.com/.test(u);
   const isFastReliableHost = (u) =>
     isTopFastHost(u) || /vod\.mntplayer\.com|okcdn\.ru|ksdpictures\.site|sprintcdn|owphbf24|r66nv9ed/.test(u);
   const fastDualSources = new Set();
@@ -4191,7 +4193,190 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
   };
 }
 
-export async function resolveTurkishCatalogStream({ title, displayTitle, originalTitle, sourceUrl, year = "", mtype, s, e, tmdbId = "", fetchPublicFn }) {
+export async function extractKanalD({ title, displayTitle, originalTitle, s, e, seasonCounts = [] }, fetchPublicFn) {
+  const slugifyTr = (raw) =>
+    String(raw || "")
+      .replace(/\(\s*(?:19|20)\d{2}\s*\)/g, "")
+      .replace(/İ/g, "i")
+      .replace(/I/g, "i")
+      .replace(/ı/g, "i")
+      .replace(/Ç/g, "c")
+      .replace(/ç/g, "c")
+      .replace(/Ğ/g, "g")
+      .replace(/ğ/g, "g")
+      .replace(/Ö/g, "o")
+      .replace(/ö/g, "o")
+      .replace(/Ş/g, "s")
+      .replace(/ş/g, "s")
+      .replace(/Ü/g, "u")
+      .replace(/ü/g, "u")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+
+  const slugs = [];
+  for (const cand of [displayTitle, title, originalTitle]) {
+    const sl = slugifyTr(cand);
+    if (sl && sl.length >= 3 && !slugs.includes(sl)) slugs.push(sl);
+  }
+  if (!slugs.length) return null;
+
+  const sNum = Number(s || 1);
+  const eNum = Number(e || 1);
+  let absEp = eNum;
+  if (sNum > 1) {
+    const counts =
+      Array.isArray(seasonCounts) && seasonCounts.length
+        ? seasonCounts
+        : (slugs.includes("poyraz-karayel") ? [{ s: 1, n: 24 }, { s: 2, n: 38 }, { s: 3, n: 20 }] : []);
+    const priorEps = counts
+      .filter((x) => Number(x?.s) >= 1 && Number(x?.s) < sNum)
+      .reduce((acc, x) => acc + (Number(x?.n) || 0), 0);
+    if (priorEps > 0) absEp = priorEps + eNum;
+  }
+
+  const kdHeaders = {
+    "User-Agent": UA_EDGE,
+    "Accept-Language": "tr-TR,tr;q=0.9",
+  };
+  const extractContentUrlFromHtml = (html) => {
+    if (!html) return "";
+    let raw = "";
+    const m = html.match(/"contentUrl"\s*:\s*"([^"]+\.m3u8[^"]*)"/i);
+    if (m?.[1]) {
+      raw = m[1].trim();
+    } else {
+      const m2 = html.match(/https?:\/\/kanaldvod\.duhnet\.tv\/[^"'\s<>\\]+\.m3u8[^"'\s<>\\]*/i);
+      if (m2?.[0]) raw = m2[0].trim();
+    }
+    if (!raw) return "";
+    raw = raw.replace(/^\/+/, "");
+    if (/^https?:\/\//i.test(raw)) return raw.replace(/^http:\/\//i, "https://");
+    return `https://kanaldvod.duhnet.tv/${raw}`;
+  };
+
+  const slug = slugs[0];
+  let masterUrl = "";
+  const primaryPage = `https://www.kanald.com.tr/${slug}/bolumler/${slug}-${absEp}-bolum`;
+  const hPrimary = await fetchTextSafe(primaryPage, kdHeaders, fetchPublicFn, 2800);
+  masterUrl = extractContentUrlFromHtml(hPrimary);
+
+  if (!masterUrl) {
+    const altPages = [
+      `https://www.kanald.com.tr/${slug}/bolumler/${slug}-${absEp}-bolum-sezon-finali`,
+      `https://www.kanald.com.tr/${slug}/bolumler/${slug}-${absEp}-bolum-veda`,
+      `https://www.kanald.com.tr/${slug}/bolumler/${slug}-${absEp}-bolum-final`,
+    ];
+    const altHtmls = await Promise.all(altPages.map((u) => fetchTextSafe(u, kdHeaders, fetchPublicFn, 2600)));
+    for (const ah of altHtmls) {
+      const found = extractContentUrlFromHtml(ah);
+      if (found) {
+        masterUrl = found;
+        break;
+      }
+    }
+    if (!masterUrl) {
+      const listUrl = `https://www.kanald.com.tr/${slug}/bolumler`;
+      const listHtml = await fetchTextSafe(listUrl, kdHeaders, fetchPublicFn, 2600);
+      if (listHtml) {
+        const slugEsc = slug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const epPathRe = new RegExp(`/${slugEsc}/bolumler/${slugEsc}-${absEp}-bolum[a-z0-9-]*`, "gi");
+        const foundPaths = [...new Set((listHtml.match(epPathRe) || []).map((p) => p.toLowerCase()))];
+        foundPaths.sort((a, b) => (a.includes("uzun-versiyon") ? 1 : 0) - (b.includes("uzun-versiyon") ? 1 : 0));
+        for (const fp of foundPaths.slice(0, 2)) {
+          const discHtml = await fetchTextSafe(`https://www.kanald.com.tr${fp}`, kdHeaders, fetchPublicFn, 2600);
+          const found = extractContentUrlFromHtml(discHtml);
+          if (found) {
+            masterUrl = found;
+            break;
+          }
+        }
+      }
+    }
+  }
+
+  if (!masterUrl) return null;
+
+  const masterText = await fetchTextSafe(
+    masterUrl,
+    { "User-Agent": UA_EDGE, Referer: "https://www.kanald.com.tr/" },
+    fetchPublicFn,
+    2200
+  );
+  if (!masterText || !masterText.includes("#EXTM3U")) return null;
+
+  const lines = masterText.split(/\r?\n/);
+  const variants = [];
+  for (let i = 0; i < lines.length; i++) {
+    const ln = String(lines[i] || "").trim();
+    if (!ln.startsWith("#EXT-X-STREAM-INF")) continue;
+    const resM = ln.match(/RESOLUTION=\d+x(\d+)/i);
+    const bwM = ln.match(/BANDWIDTH=(\d+)/i);
+    const height = resM ? Number(resM[1]) : 0;
+    const bandwidth = bwM ? Number(bwM[1]) : 0;
+    let uri = "";
+    for (let j = i + 1; j < lines.length; j++) {
+      const nxt = String(lines[j] || "").trim();
+      if (!nxt) continue;
+      if (nxt.startsWith("#")) {
+        if (nxt.startsWith("#EXT-X-STREAM-INF")) break;
+        continue;
+      }
+      uri = nxt;
+      break;
+    }
+    if (!uri) continue;
+    try {
+      const absVar = new URL(uri, masterUrl).toString();
+      variants.push({ url: absVar, height, bandwidth });
+    } catch {}
+  }
+
+  variants.sort((a, b) => (b.height - a.height) || (b.bandwidth - a.bandwidth));
+  const best = variants[0] || null;
+  const bestUrl = best?.url || "";
+  const bestHeight = best?.height || (best?.bandwidth >= 2400000 ? 720 : 0);
+
+  const streams = [];
+  if (bestUrl && bestUrl !== masterUrl) {
+    streams.push({
+      url: bestUrl,
+      referer: "https://www.kanald.com.tr/",
+      label: bestHeight >= 1000 ? "📡 Sunucu 1 · Direkt HD (1080p Full HD)" : "📡 Sunucu 1 · Direkt HD (720p Yüksek Kalite)",
+      audioLangs: ["tr"],
+      source: "kanald_hls",
+      tag: "hls_kanald",
+    });
+    streams.push({
+      url: masterUrl,
+      referer: "https://www.kanald.com.tr/",
+      label: bestHeight >= 1000 ? "📡 Sunucu 2 · Otomatik Kalite (1080p ABR)" : "📡 Sunucu 2 · Otomatik Kalite (HD ABR)",
+      audioLangs: ["tr"],
+      source: "kanald_hls_abr",
+      tag: "hls_kanald",
+    });
+  } else {
+    streams.push({
+      url: masterUrl,
+      referer: "https://www.kanald.com.tr/",
+      label: "📡 Sunucu 1 · Direkt HD (1080p HLS)",
+      audioLangs: ["tr"],
+      source: "kanald_hls",
+      tag: "hls_kanald",
+    });
+  }
+
+  return {
+    url: streams[0].url,
+    referer: "https://www.kanald.com.tr/",
+    subs: [],
+    streams,
+    tag: "hls_kanald",
+    source: "kanald_hls",
+  };
+}
+
+export async function resolveTurkishCatalogStream({ title, displayTitle, originalTitle, sourceUrl, year = "", mtype, s, e, tmdbId = "", origLang = "", seasonCounts = [], fetchPublicFn }) {
   try {
     const src = String(sourceUrl || "").trim();
     const isDirectFhd = /fullhdfilmizlesene\./i.test(src);
@@ -4297,7 +4482,11 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
     };
 
     const runTvWaves = async (tInfo) => {
-      const [dlVal, dnVal, dylVal, dpVal, cmVal, vzVal] = await settleWithFastClean([
+      const isTrNative =
+        String(origLang || "").trim().toLowerCase() === "tr" ||
+        /poyraz\s*karayel/i.test(`${tInfo.displayTitle || ""} ${tInfo.title || ""}`);
+      const [kdVal, dlVal, dnVal, dylVal, dpVal, cmVal, vzVal] = await settleWithFastClean([
+        isTrNative ? extractKanalD({ ...tInfo, s, e, seasonCounts }, fetchPublicFn) : Promise.resolve(null),
         extractDizilife({ ...tInfo, sourceUrl: src, year, mtype: "tv", s, e }, fetchPublicFn),
         extractDiziyouNet({ ...tInfo, year, s, e }, fetchPublicFn),
         extractDiziyouLove({ ...tInfo, year, s, e }, fetchPublicFn),
@@ -4305,7 +4494,7 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
         extractCizgiMax({ ...tInfo, year, mtype: "tv", s, e }, fetchPublicFn),
         extractVidzee({ tmdbId, mtype: "tv", s, e }, fetchPublicFn),
       ], 600, 2000);
-      const firstMerged = mergeResolvedResults([dlVal, dnVal, dylVal, dpVal, cmVal, vzVal]);
+      const firstMerged = mergeResolvedResults([kdVal, dlVal, dnVal, dylVal, dpVal, cmVal, vzVal]);
       const hasCleanTv = Boolean(firstMerged?.streams?.some((st) => !isVmpxOrVidmolyUrl(st?.url)));
       const hasNonVidzeeTv = Boolean(firstMerged?.streams?.some((st) => st?.source && st.source !== "vidzee" && !isVmpxOrVidmolyUrl(st?.url)));
       const wave1TvCov = getStreamAudioCoverage(firstMerged?.streams || []);

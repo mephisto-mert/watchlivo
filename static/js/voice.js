@@ -1,8 +1,8 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
-import { toast } from './ui.js?v=20261207_v340';
-import { state, isLeader } from './store.js?v=20261207_v340';
-import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261207_v340';
-import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261207_v340';
+import { toast } from './ui.js?v=20261208_v345';
+import { state, isLeader } from './store.js?v=20261208_v345';
+import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261208_v345';
+import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261208_v345';
 
 const ICE = [
   { urls: 'stun:stun.cloudflare.com:3478' },
@@ -351,13 +351,18 @@ export class Voice {
   }
 
   toggleStageGrid() {
+    const dock = this._ensureDock();
+    const hasBubbles = Boolean(dock && dock.querySelector('.cam-bubble'));
     this.stageGridMode = !this.stageGridMode;
     if (this.stageGridMode) this.stripMode = false;
-    const dock = this._ensureDock();
     dock.classList.toggle('grid-mode', this.stageGridMode);
     this._layoutCameraBubbles();
     this.onStateChange?.();
-    toast(this.stageGridMode ? '📺 Discord Sahne / Izgara görünümü açıldı' : '📺 Yüzen pencere görünümüne dönüldü');
+    if (this.stageGridMode && !hasBubbles) {
+      toast('📺 Sahne görünümü açıldı — görmek için Kamera veya Ekran Yansıt açın');
+    } else {
+      toast(this.stageGridMode ? '📺 Discord Sahne / Izgara görünümü açıldı' : '📺 Yüzen pencere görünümüne dönüldü');
+    }
     return this.stageGridMode;
   }
 
@@ -2229,6 +2234,8 @@ export class Voice {
     this.camOn = false;
     this.screenOn = false;
     this.micPending = false;
+    this.camPending = false;
+    this.screenPending = false;
     this.deafened = false;
     this._mutedByDeafen = false;
     this.selfSpeaking = false;

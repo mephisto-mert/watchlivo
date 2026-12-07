@@ -1,13 +1,13 @@
 // Lobby (Rave Lobby + MeshThumbFC): sectioned grid of live rooms + 7/24 cinema + Friends & Nearby.
-import { h, icons, popup, toast, proxyPosterUrl, healPosterError } from '../ui.js?v=20261207_v340';
-import { avatar, openDmModal } from '../profile.js?v=20261207_v340';
-import { getProvider } from '../providers.js?v=20261207_v340';
-import { api, qs } from '../api.js?v=20261207_v340';
+import { h, icons, popup, toast, proxyPosterUrl, healPosterError } from '../ui.js?v=20261208_v345';
+import { avatar, openDmModal } from '../profile.js?v=20261208_v345';
+import { getProvider } from '../providers.js?v=20261208_v345';
+import { api, qs } from '../api.js?v=20261208_v345';
 import {
   state, set, getFriends, isFriend, getRecentRoomsKey, getRoomSnapshotsKey,
   syncSocialState, searchUsersServer, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
-} from '../store.js?v=20261207_v340';
-import { expectedPosition } from '../sync.js?v=20261207_v340';
+} from '../store.js?v=20261208_v345';
+import { expectedPosition } from '../sync.js?v=20261208_v345';
 
 const LIVE_BRANDS = {
   'tv-trt1':        { label: 'TRT 1',        sub: 'ULUSAL · DİZİ & MAÇ',    c1: '#e11d48', c2: '#4c0519' },
@@ -543,18 +543,64 @@ export function openFriendsManagerModal(onRefresh, initialTab = 'friends') {
         placeholder: '@kullaniciadi, isim veya e-posta yaz...',
         style: { flex: '1' },
       });
-      const triggerSendReq = async (ident, extra = {}) => {
+      const sendManualBtn = h('button', { type: 'button', class: 'btn primary', id: 'btn-confirm-add-friend' }, '+ İstek Gönder');
+      const resultsSlot = h('div', { class: 'wl-friends-results-slot', style: { display: 'flex', flexDirection: 'column', gap: '8px' } });
+
+      const paintSearchResults = () => {
+        if (searching) {
+          resultsSlot.replaceChildren(h('div', { class: 'dim', style: { fontSize: '.8rem' } }, '🔎 Aranıyor...'));
+          return;
+        }
+        if (searchResults.length) {
+          resultsSlot.replaceChildren(h('div', { class: 'wl-friends-sec' },
+            ...searchResults.map((uCard) => {
+              const st = uCard.friendshipState || 'NONE';
+              return h('div', { class: 'wl-friend-row' },
+                h('div', { class: 'wl-friend-main' },
+                  avatar(uCard, 36, { online: uCard.online }),
+                  h('div', { class: 'wl-friend-info' },
+                    h('div', { class: 'wl-friend-title-line' }, h('b', {}, uCard.name), h('span', { class: 'wl-friend-handle' }, uCard.handle)),
+                    h('div', { class: `wl-friend-status is-${uCard.presenceState || 'offline'}` }, uCard.status || ''))),
+                st === 'FRIENDS' ? h('span', { class: 'wl-friend-pill ok' }, '✓ Arkadaş')
+                  : st === 'OUTGOING_PENDING' ? h('button', { type: 'button', class: 'btn sm ghost', onclick: async (ev) => { const b = ev.currentTarget; b.disabled = true; const r = await updateFriendAction('cancel', { targetUid: uCard.uid }); if (!r?.ok) { b.disabled = false; toast(r?.error || 'İşlem tamamlanamadı.'); return; } searchResults = await searchUsersServer(searchQuery); paintSearchResults(); } }, '⏳ İstek Gönderildi · İptal')
+                  : st === 'INCOMING_PENDING' ? h('button', { type: 'button', class: 'btn sm primary', onclick: async (ev) => { const b = ev.currentTarget; b.disabled = true; const r = await updateFriendAction('accept', { targetUid: uCard.uid }); if (!r?.ok) { b.disabled = false; toast(r?.error || 'İstek kabul edilemedi.'); return; } toast(`🎉 ${uCard.name} ile artık arkadaşsınız!`); if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('vortex_friends_updated')); searchResults = await searchUsersServer(searchQuery); paintSearchResults(); } }, '✓ Seni Ekledi · Onayla')
+                  : h('button', { type: 'button', class: 'btn sm primary', onclick: (ev) => triggerSendReq(uCard.handle || uCard.name, { targetUid: uCard.uid, targetHandle: uCard.handle || '' }, ev.currentTarget) }, '+ Arkadaş Ekle'));
+            })));
+        } else if (searchQuery.length >= 2) {
+          resultsSlot.replaceChildren(h('div', { class: 'dim', style: { fontSize: '.8rem', padding: '8px 2px' } }, searchResults?._error || `"${searchQuery}" ile eşleşen kayıtlı kullanıcı bulunamadı.`));
+        } else {
+          resultsSlot.replaceChildren();
+        }
+      };
+
+      const triggerSendReq = async (ident, extra = {}, btnEl = null) => {
         const cleanIdent = String(ident || sInp.value || '').trim();
         if (!cleanIdent) { toast('Lütfen kullanıcı adı (@handle) veya e-posta girin'); sInp.focus(); return; }
-        const r = await sendFriendRequest(cleanIdent, extra);
-        if (!r?.ok) { toast(`⚠️ ${r?.error || 'Kullanıcı bulunamadı'}`); return; }
-        if (r.alreadyFriend) toast('Bu kullanıcı zaten arkadaş listende ✓');
-        else if (r.mutualAccepted) toast('🎉 Karşılıklı istek onaylandı, artık arkadaşsınız!');
-        else toast(`📨 ${cleanIdent} hesabına arkadaşlık isteği gönderildi (onay bekleniyor)`);
-        if (searchQuery) searchResults = await searchUsersServer(searchQuery);
-        renderModalContent();
-        onRefresh?.();
+        const targetBtn = btnEl || sendManualBtn;
+        const origTxt = targetBtn.textContent;
+        targetBtn.disabled = true;
+        targetBtn.textContent = '⏳ Gönderiliyor...';
+        try {
+          const r = await sendFriendRequest(cleanIdent, extra);
+          if (!r?.ok) { toast(`⚠️ ${r?.error || 'Kullanıcı bulunamadı'}`); return; }
+          if (r.alreadyFriend) toast('Bu kullanıcı zaten arkadaş listende ✓');
+          else if (r.mutualAccepted) toast('🎉 Karşılıklı istek onaylandı, artık arkadaşsınız!');
+          else toast(`📨 ${cleanIdent} hesabına arkadaşlık isteği gönderildi (onay bekleniyor)`);
+          await syncSocialState(true).catch(() => {});
+          if (searchQuery.length >= 2) {
+            searchResults = await searchUsersServer(searchQuery);
+            paintSearchResults();
+          } else {
+            activeTab = 'requests';
+            renderModalContent();
+          }
+          onRefresh?.();
+        } finally {
+          targetBtn.disabled = false;
+          targetBtn.textContent = origTxt;
+        }
       };
+      sendManualBtn.onclick = () => triggerSendReq(sInp.value, {}, sendManualBtn);
       sInp.addEventListener('input', () => {
         searchQuery = sInp.value.trim();
         clearTimeout(searchTimer);
@@ -562,43 +608,25 @@ export function openFriendsManagerModal(onRefresh, initialTab = 'friends') {
         if (searchQuery.length < 2) {
           searching = false;
           searchResults = [];
-          renderModalContent();
-          const newInp = box.querySelector('#friend-name-input');
-          if (newInp) { newInp.focus(); newInp.setSelectionRange(newInp.value.length, newInp.value.length); }
+          paintSearchResults();
           return;
         }
         searching = true;
+        paintSearchResults();
         searchTimer = setTimeout(async () => {
           const res = await searchUsersServer(searchQuery);
           if (mySeq !== searchSeq) return;
           searchResults = res;
           searching = false;
-          renderModalContent();
-          const newInp = box.querySelector('#friend-name-input');
-          if (newInp) { newInp.focus(); newInp.setSelectionRange(newInp.value.length, newInp.value.length); }
-        }, 260);
+          paintSearchResults();
+        }, 240);
       });
-      sInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); triggerSendReq(sInp.value); } });
+      sInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); triggerSendReq(sInp.value, {}, sendManualBtn); } });
+      paintSearchResults();
       bodyNode = h('div', { class: 'wl-social-pane' },
         h('div', { class: 'dim', style: { fontSize: '.8rem' } }, 'Arkadaş eklediğin kişiye onay isteği gider. Onaylandığında gerçek zamanlı mesajlaşabilir, çevrimiçi durumunu görebilir ve odaya davet edebilirsin.'),
-        h('div', { style: { display: 'flex', gap: '8px' } },
-          sInp,
-          h('button', { type: 'button', class: 'btn primary', id: 'btn-confirm-add-friend', onclick: () => triggerSendReq(sInp.value) }, '+ İstek Gönder')),
-        searching ? h('div', { class: 'dim', style: { fontSize: '.8rem' } }, '🔎 Aranıyor...') : null,
-        searchResults.length ? h('div', { class: 'wl-friends-sec' },
-          ...searchResults.map((uCard) => {
-            const st = uCard.friendshipState || 'NONE';
-            return h('div', { class: 'wl-friend-row' },
-              h('div', { class: 'wl-friend-main' },
-                avatar(uCard, 36, { online: uCard.online }),
-                h('div', { class: 'wl-friend-info' },
-                  h('div', { class: 'wl-friend-title-line' }, h('b', {}, uCard.name), h('span', { class: 'wl-friend-handle' }, uCard.handle)),
-                  h('div', { class: `wl-friend-status is-${uCard.presenceState || 'offline'}` }, uCard.status || ''))),
-              st === 'FRIENDS' ? h('span', { class: 'wl-friend-pill ok' }, '✓ Arkadaş')
-                : st === 'OUTGOING_PENDING' ? h('button', { type: 'button', class: 'btn sm ghost', onclick: async () => { const r = await updateFriendAction('cancel', { targetUid: uCard.uid }); if (!r?.ok) { toast(r?.error || 'İşlem tamamlanamadı.'); return; } searchResults = await searchUsersServer(searchQuery); renderModalContent(); } }, '⏳ İstek Gönderildi · İptal')
-                : st === 'INCOMING_PENDING' ? h('button', { type: 'button', class: 'btn sm primary', onclick: async () => { const r = await updateFriendAction('accept', { targetUid: uCard.uid }); if (!r?.ok) { toast(r?.error || 'İstek kabul edilemedi.'); return; } toast(`🎉 ${uCard.name} ile artık arkadaşsınız!`); if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('vortex_friends_updated')); searchResults = await searchUsersServer(searchQuery); renderModalContent(); } }, '✓ Seni Ekledi · Onayla')
-                : h('button', { type: 'button', class: 'btn sm primary', onclick: () => triggerSendReq(uCard.handle || uCard.name, { targetUid: uCard.uid }) }, '+ Arkadaş Ekle'));
-          })) : (searchQuery.length >= 2 && !searching ? h('div', { class: 'dim', style: { fontSize: '.8rem', padding: '8px 2px' } }, searchResults?._error || `"${searchQuery}" ile eşleşen kayıtlı kullanıcı bulunamadı.`) : null));
+        h('div', { style: { display: 'flex', gap: '8px' } }, sInp, sendManualBtn),
+        resultsSlot);
     } else {
       const selfObj = state.self || {};
       const hideWatchingVal = Boolean(priv.hideWatching ?? selfObj.hideWatching);

@@ -1,17 +1,17 @@
 // Mesh controller: connection, server messages, playback actions, play-mode rules (Rave Mesh parity).
-import { h, popup, toast, setBackground } from '../ui.js?v=20261207_v340';
-import { api } from '../api.js?v=20261207_v340';
-import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261207_v340';
-import { resolveMusicItem } from './selection-kinds.js?v=20261207_v340';
-import { MeshConnection } from '../realtime.js?v=20261207_v340';
-import { PlayerHost, mediaKey } from '../players/host.js?v=20261207_v340';
-import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261207_v340';
-import { buildLayout } from './mesh-layout.js?v=20261207_v340';
-import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261207_v340';
-import { Voice } from '../voice.js?v=20261207_v340';
-import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261207_v340';
-import { ensureHlsJs } from '../players/hls-loader.js?v=20261207_v340';
-import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261207_v340';
+import { h, popup, toast, setBackground } from '../ui.js?v=20261208_v345';
+import { api } from '../api.js?v=20261208_v345';
+import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261208_v345';
+import { resolveMusicItem } from './selection-kinds.js?v=20261208_v345';
+import { MeshConnection } from '../realtime.js?v=20261208_v345';
+import { PlayerHost, mediaKey } from '../players/host.js?v=20261208_v345';
+import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261208_v345';
+import { buildLayout } from './mesh-layout.js?v=20261208_v345';
+import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261208_v345';
+import { Voice } from '../voice.js?v=20261208_v345';
+import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261208_v345';
+import { ensureHlsJs } from '../players/hls-loader.js?v=20261208_v345';
+import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261208_v345';
 
 let ctx = null;
 
@@ -567,6 +567,17 @@ async function loadMedia(media) {
     : ((wasNewCreatorRoom && initialPos < 3.0 && exp < 3.0) ? 0 : Math.max(initialPos, exp >= 0.8 ? exp : 0));
   ctx.isNew = false;
   const playing = isRoomMediaPlaying(media);
+  if (!media.url && !media.videoId && media.tmdbId && /^\d+$/.test(String(media.tmdbId))) {
+    const q = new URLSearchParams({
+      id: String(media.tmdbId),
+      tmdbId: String(media.tmdbId),
+      type: media.mediaType === 'tv' ? 'tv' : 'movie',
+      s: String(media.season || 1),
+      e: String(media.episode || 1),
+      title: String(media.seriesTitle || media.title || ''),
+    });
+    media = { ...media, url: `/api/rave/resolve-catalog?${q.toString()}` };
+  }
   if (String(media.url || '').startsWith('/api/rave/resolve-catalog')) {
     ctx.layout?.playerEvent?.('loading');
     if (!isTimeKeeper()) {
@@ -1838,7 +1849,7 @@ function ensureMeshCss() {
     const link = document.createElement('link');
     link.id = 'wl-mesh-css';
     link.rel = 'stylesheet';
-    link.href = '/static/css/mesh.css?v=20261207_v340';
+    link.href = '/static/css/mesh.css?v=20261208_v345';
     link.onload = () => resolve();
     link.onerror = () => resolve();
     const lg = document.querySelector('link[href*="/static/css/liquid-glass.css"]');
@@ -2008,6 +2019,7 @@ export async function enterMesh(app, params) {
   }, 15000);
   ctx.conn.start();
   window.vortexActions = actions;
+  window.__wlIsLeader = isLeader;
   window.__kinoxVoice = ctx.voice;
   // Diagnostics hook used by automated two-browser sync tests (God's Eye).
   window.vortexDebug = () => {
@@ -2148,6 +2160,7 @@ export function leaveMeshView(explicitLeave = false) {
   if (typeof window !== 'undefined') {
     if (window.__kinoxVoice) window.__kinoxVoice = null;
     if (window.vortexActions === actions) window.vortexActions = null;
+    if (window.__wlIsLeader === isLeader) window.__wlIsLeader = null;
     window.vortexDebug = null;
   }
   ctx = null;

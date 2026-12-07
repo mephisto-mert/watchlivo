@@ -1,12 +1,12 @@
 // Watchlivo Auth, Account & Profile System (Supabase Auth + Watchlivo Cloud — Zero Guest Mode).
-import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261207_v340';
-import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261207_v340';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261207_v340';
+import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261208_v345';
+import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261208_v345';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261208_v345';
 import {
   state, set, setUiPref, getFriends, isFriend, getWatchHistory,
   syncCloudUserMedia, resetCloudSyncState, pushYtPrefsAction, invalidateYtFeedCache, pushCloudUserPrefs,
-  syncSocialState, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
-} from './store.js?v=20261207_v340';
+  syncSocialState, searchUsersServer, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
+} from './store.js?v=20261208_v345';
 
 const KEY = 'vortex_profile_v2';
 const VAULT_KEY = 'watchlivo_accounts_vault';
@@ -1185,115 +1185,298 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
           );
         }
 
-        // Refresh "Arkadaşlarım" box
-        liveFriendsBox.replaceChildren();
-        const myFriends = getFriends() || [];
-        const socialFriends = state.social?.friends?.length ? state.social.friends : myFriends;
-        const reqCount = Number(state.social?.requestCount || state.social?.requests?.length || 0);
-        const histCount = (getWatchHistory() || []).length;
-        // v305: Always keep the user's own History / Friends / DM shortcut buttons accessible even when hideFriends privacy toggle is enabled.
-        liveFriendsBox.append(
-          h('div', {
-            style: {
-              display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: '7px', marginBottom: '7px',
-            },
-          },
-          h('button', {
-            type: 'button',
-            class: 'btn sm primary',
-            id: 'wl-profile-open-history-btn',
-            style: { justifyContent: 'center', padding: '8px 10px', fontSize: '.76rem' },
-            onclick: () => {
-              modalRef?.close?.();
-              window.vortexOpenWatchHistory?.('all');
-            },
-          }, `🕒 İzleme Geçmişim (${histCount})`),
-          h('button', {
-            type: 'button',
-            class: 'btn sm',
-            id: 'wl-profile-open-friends-btn',
-            style: { justifyContent: 'center', padding: '8px 10px', fontSize: '.76rem', background: 'rgba(99,102,241,0.16)', border: '1px solid rgba(99,102,241,0.38)', color: '#e0e7ff' },
-            onclick: () => {
-              modalRef?.close?.();
-              window.vortexOpenFriendsModal?.(null, reqCount > 0 ? 'requests' : 'friends');
-            },
-          }, reqCount > 0 ? `👥 Arkadaşlar (${socialFriends.length}) · 🔔 ${reqCount}` : `👥 Arkadaşlarım (${socialFriends.length})`),
-          h('button', {
-            type: 'button',
-            class: 'btn sm',
-            id: 'wl-profile-open-dm-btn',
-            style: { justifyContent: 'center', padding: '8px 10px', fontSize: '.76rem', background: 'rgba(39,220,200,0.12)', border: '1px solid rgba(39,220,200,0.32)', color: '#5eead4' },
-            onclick: () => {
-              modalRef?.close?.();
-              openDmModal();
-            },
-          }, `💬 Mesajlarım${state.social?.totalUnread ? ` (${state.social.totalUnread})` : ''}`))
-        );
-        if (hideFriendsState) {
+        // Refresh "Arkadaşlarım" box — Full 4-tab Friends Hub embedded right inside Profile
+        let profFrTab = liveFriendsBox.dataset.activeTab || 'friends';
+        let profSearchQ = liveFriendsBox.dataset.searchQ || '';
+        let profSearchRes = Array.isArray(liveFriendsBox._searchRes) ? liveFriendsBox._searchRes : [];
+        let profSearching = false;
+        let profSearchTimer = null;
+        let profSearchSeq = 0;
+
+        const renderProfFriendsHub = () => {
+          liveFriendsBox.dataset.activeTab = profFrTab;
+          liveFriendsBox.dataset.searchQ = profSearchQ;
+          liveFriendsBox._searchRes = profSearchRes;
+          liveFriendsBox.replaceChildren();
+          const myFriends = getFriends() || [];
+          const soc = state.social || {};
+          const socialFriends = Array.isArray(soc.friends) && soc.friends.length ? soc.friends : myFriends;
+          const inReqs = Array.isArray(soc.requests) ? soc.requests : [];
+          const outReqs = Array.isArray(soc.outgoingRequests) ? soc.outgoingRequests : [];
+          const reqCount = Number(soc.requestCount || inReqs.length || 0);
+          const priv = soc.privacy || {};
+          const histCount = (getWatchHistory() || []).length;
+
           liveFriendsBox.append(
             h('div', {
               style: {
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px',
-                padding: '8px 11px', borderRadius: '11px', background: 'rgba(255,255,255,0.03)',
-                border: '1px dashed rgba(255,255,255,0.14)', fontSize: '.78rem', color: 'rgba(255,255,255,0.6)',
+                display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(135px, 1fr))', gap: '7px', marginBottom: '7px',
               },
             },
-            h('span', {}, `👥 Arkadaşlar (${myFriends.length}): Gizlendi (Diğer kullanıcılara görünmez)`),
-            h('span', { style: { fontSize: '.7rem', color: '#fbbf24' } }, '🔒 Gizli'))
+            h('button', {
+              type: 'button',
+              class: 'btn sm primary',
+              id: 'wl-profile-open-history-btn',
+              style: { justifyContent: 'center', padding: '8px 10px', fontSize: '.76rem' },
+              onclick: () => {
+                modalRef?.close?.();
+                window.vortexOpenWatchHistory?.('all');
+              },
+            }, `🕒 İzleme Geçmişim (${histCount})`),
+            h('button', {
+              type: 'button',
+              class: 'btn sm',
+              id: 'wl-profile-open-friends-btn',
+              style: { justifyContent: 'center', padding: '8px 10px', fontSize: '.76rem', background: 'rgba(99,102,241,0.16)', border: '1px solid rgba(99,102,241,0.38)', color: '#e0e7ff' },
+              onclick: () => {
+                modalRef?.close?.();
+                window.vortexOpenFriendsModal?.(null, reqCount > 0 ? 'requests' : 'friends');
+              },
+            }, reqCount > 0 ? `👥 Arkadaşlar (${socialFriends.length}) · 🔔 ${reqCount}` : `👥 Arkadaşlarım (${socialFriends.length})`),
+            h('button', {
+              type: 'button',
+              class: 'btn sm',
+              id: 'wl-profile-open-dm-btn',
+              style: { justifyContent: 'center', padding: '8px 10px', fontSize: '.76rem', background: 'rgba(39,220,200,0.12)', border: '1px solid rgba(39,220,200,0.32)', color: '#5eead4' },
+              onclick: () => {
+                modalRef?.close?.();
+                openDmModal();
+              },
+            }, `💬 Mesajlarım${soc.totalUnread ? ` (${soc.totalUnread})` : ''}`))
           );
-        } else {
-          const addFrInp = h('input', {
-            class: 'input',
-            placeholder: '@kullaniciadi veya isim ile arkadaş ekle...',
-            style: { flex: '1', padding: '5px 9px', fontSize: '.76rem' },
-          });
-          const addFrBtn = h('button', {
-            type: 'button',
-            class: 'btn sm primary',
-            style: { padding: '5px 10px', fontSize: '.74rem' },
-            onclick: async () => {
-              const v = addFrInp.value.trim();
-              if (!v) {
-                toast('Lütfen bir kullanıcı adı (@handle) girin.');
-                addFrInp.focus();
+
+          const tabDefs = [
+            ['friends', `👥 Arkadaşlar (${socialFriends.length})`],
+            ['requests', `🔔 İstekler (${reqCount + outReqs.length})`],
+            ['search', '➕ Ara & Ekle'],
+            ['privacy', '🔒 Gizlilik'],
+          ];
+          const tabRow = h('div', { style: { display: 'flex', gap: '5px', flexWrap: 'wrap', marginBottom: '7px' } },
+            ...tabDefs.map(([k, lbl]) => h('button', {
+              type: 'button',
+              class: `btn sm ${profFrTab === k ? 'primary' : 'ghost'}`,
+              style: { flex: '1 1 auto', fontSize: '.72rem', padding: '5px 8px', justifyContent: 'center' },
+              onclick: () => { profFrTab = k; renderProfFriendsHub(); },
+            }, lbl)));
+
+          let tabBody;
+          if (profFrTab === 'friends') {
+            tabBody = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+              hideFriendsState ? h('div', { style: { fontSize: '.73rem', color: '#fbbf24' } }, '🔒 Arkadaş listeni diğer kullanıcılara gizledin (senin listende görünmeye devam eder).') : null,
+              socialFriends.length
+                ? socialFriends.slice(0, 12).map((fr) => {
+                    const frUid = fr.uid || fr.id || '';
+                    return h('div', {
+                      style: {
+                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px',
+                        padding: '6px 9px', borderRadius: '10px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)',
+                      },
+                    },
+                    h('div', { style: { display: 'flex', alignItems: 'center', gap: '8px', minWidth: '0', flex: '1' } },
+                      avatar(fr, 28, { online: Boolean(fr.online) }),
+                      h('div', { style: { minWidth: '0', flex: '1' } },
+                        h('div', { style: { fontSize: '.78rem', fontWeight: '700', color: '#f8fafc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, fr.name || 'İzleyici'),
+                        h('div', { style: { fontSize: '.7rem', color: fr.online ? '#5eead4' : 'rgba(255,255,255,0.52)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, `${fr.handle || ''} · ${fr.status || (fr.online ? 'Çevrimiçi' : 'Çevrimdışı')}`))),
+                    h('div', { style: { display: 'flex', gap: '4px', flexShrink: '0' } },
+                      h('button', {
+                        type: 'button', class: 'btn sm', style: { padding: '4px 8px', fontSize: '.71rem' },
+                        onclick: () => { modalRef?.close?.(); openDmModal(frUid); },
+                      }, '💬'),
+                      frUid ? h('button', {
+                        type: 'button', class: 'btn sm ghost', style: { padding: '4px 7px', fontSize: '.71rem', color: '#f87171' }, title: 'Arkadaşlıktan çıkar',
+                        onclick: async (ev) => {
+                          const b = ev.currentTarget; b.disabled = true;
+                          const r = await updateFriendAction('remove', { targetUid: frUid });
+                          if (!r?.ok) { b.disabled = false; toast(r?.error || 'Çıkarılamadı'); return; }
+                          toast(`${fr.name} çıkarıldı`);
+                          renderProfFriendsHub();
+                        },
+                      }, '✕') : null));
+                  })
+                : h('div', { style: { fontSize: '.75rem', color: 'rgba(255,255,255,0.55)', padding: '6px 2px' } }, 'Henüz onaylı arkadaşın yok. "➕ Ara & Ekle" sekmesinden @kullaniciadi ile ekle.'));
+          } else if (profFrTab === 'requests') {
+            tabBody = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '6px' } },
+              h('div', { style: { fontSize: '.72rem', fontWeight: '800', color: '#a5b4fc' } }, `📥 GELEN İSTEKLER (${inReqs.length})`),
+              inReqs.length ? inReqs.map((req) => h('div', {
+                style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '6px 9px', borderRadius: '10px', background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.25)' },
+              },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: '7px', minWidth: '0' } },
+                avatar({ name: req.fromName, color: req.color, avatarUrl: req.avatarUrl }, 26),
+                h('div', {},
+                  h('div', { style: { fontSize: '.76rem', fontWeight: '700' } }, req.fromName || 'İzleyici'),
+                  h('div', { style: { fontSize: '.69rem', color: 'rgba(255,255,255,0.55)' } }, req.fromHandle || ''))),
+              h('div', { style: { display: 'flex', gap: '4px' } },
+                h('button', {
+                  type: 'button', class: 'btn sm primary', style: { padding: '4px 8px', fontSize: '.71rem' },
+                  onclick: async () => {
+                    const r = await updateFriendAction('accept', { requestId: req.id, targetUid: req.fromUid });
+                    if (!r?.ok) { toast(r?.error || 'Kabul edilemedi.'); return; }
+                    toast(`🎉 ${req.fromName} ile artık arkadaşsınız!`);
+                    renderProfFriendsHub();
+                  },
+                }, '✓ Kabul Et'),
+                h('button', {
+                  type: 'button', class: 'btn sm ghost', style: { padding: '4px 7px', fontSize: '.71rem' },
+                  onclick: async () => {
+                    const r = await updateFriendAction('decline', { requestId: req.id, targetUid: req.fromUid });
+                    if (!r?.ok) { toast(r?.error || 'Reddedilemedi.'); return; }
+                    toast('İstek reddedildi');
+                    renderProfFriendsHub();
+                  },
+                }, '✕')))) : h('div', { style: { fontSize: '.74rem', color: 'rgba(255,255,255,0.5)' } }, 'Gelen istek yok.'),
+              h('div', { style: { fontSize: '.72rem', fontWeight: '800', color: 'rgba(255,255,255,0.75)', marginTop: '4px' } }, `📤 GÖNDERİLENLER (${outReqs.length})`),
+              outReqs.length ? outReqs.map((req) => h('div', {
+                style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '6px 9px', borderRadius: '10px', background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' },
+              },
+              h('div', { style: { display: 'flex', alignItems: 'center', gap: '7px', minWidth: '0' } },
+                avatar({ name: req.toName, color: req.color, avatarUrl: req.avatarUrl }, 26),
+                h('div', {},
+                  h('div', { style: { fontSize: '.76rem', fontWeight: '700' } }, req.toName || 'İzleyici'),
+                  h('div', { style: { fontSize: '.69rem', color: 'rgba(255,255,255,0.5)' } }, `${req.toHandle || ''} · Onay bekleniyor`))),
+              h('button', {
+                type: 'button', class: 'btn sm ghost', style: { padding: '4px 8px', fontSize: '.71rem' },
+                onclick: async () => {
+                  const r = await updateFriendAction('cancel', { requestId: req.id, targetUid: req.toUid });
+                  if (!r?.ok) { toast(r?.error || 'İptal edilemedi.'); return; }
+                  toast('Gönderilen istek iptal edildi');
+                  renderProfFriendsHub();
+                },
+              }, 'İptal Et'))) : h('div', { style: { fontSize: '.74rem', color: 'rgba(255,255,255,0.5)' } }, 'Gönderilen bekleyen istek yok.'));
+          } else if (profFrTab === 'search') {
+            const addFrInp = h('input', {
+              class: 'input',
+              id: 'wl-prof-friend-input',
+              value: profSearchQ,
+              placeholder: '@kullaniciadi, isim veya e-posta...',
+              style: { flex: '1', padding: '6px 9px', fontSize: '.76rem' },
+            });
+            const addFrBtn = h('button', {
+              type: 'button',
+              class: 'btn sm primary',
+              id: 'wl-prof-friend-send-btn',
+              style: { padding: '6px 11px', fontSize: '.74rem' },
+            }, '+ İstek Gönder');
+            const profResSlot = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '5px' } });
+
+            const paintProfResults = () => {
+              if (profSearching) {
+                profResSlot.replaceChildren(h('div', { style: { fontSize: '.74rem', color: 'rgba(255,255,255,0.6)' } }, '🔎 Aranıyor...'));
                 return;
               }
-              const r = await sendFriendRequest(v);
-              if (r?.ok) {
-                addFrInp.value = '';
-                toast(r.status === 'FRIENDS'
-                  ? `🎉 ${r.friend?.name || v} ile artık karşılıklı arkadaşsınız!`
-                  : `📩 ${r.target?.name || v} kişisine arkadaşlık isteği gönderildi (Onay bekleniyor)`);
-                refreshLiveCard();
+              if (profSearchRes.length) {
+                profResSlot.replaceChildren(...profSearchRes.map((uCard) => {
+                  const st = uCard.friendshipState || 'NONE';
+                  return h('div', {
+                    style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', padding: '6px 9px', borderRadius: '10px', background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)' },
+                  },
+                  h('div', { style: { display: 'flex', alignItems: 'center', gap: '7px', minWidth: '0', flex: '1' } },
+                    avatar(uCard, 28, { online: uCard.online }),
+                    h('div', { style: { minWidth: '0' } },
+                      h('div', { style: { fontSize: '.76rem', fontWeight: '700' } }, uCard.name),
+                      h('div', { style: { fontSize: '.69rem', color: 'rgba(255,255,255,0.55)' } }, `${uCard.handle || ''} · ${uCard.status || ''}`))),
+                  st === 'FRIENDS' ? h('span', { style: { fontSize: '.71rem', color: '#6ee7b7', fontWeight: '700' } }, '✓ Arkadaş')
+                    : st === 'OUTGOING_PENDING' ? h('button', { type: 'button', class: 'btn sm ghost', style: { padding: '4px 8px', fontSize: '.71rem' }, onclick: async (ev) => { const b = ev.currentTarget; b.disabled = true; const r = await updateFriendAction('cancel', { targetUid: uCard.uid }); if (!r?.ok) { b.disabled = false; toast(r?.error || 'İptal edilemedi'); return; } profSearchRes = await searchUsersServer(profSearchQ); paintProfResults(); } }, '⏳ İptal Et')
+                    : st === 'INCOMING_PENDING' ? h('button', { type: 'button', class: 'btn sm primary', style: { padding: '4px 8px', fontSize: '.71rem' }, onclick: async (ev) => { const b = ev.currentTarget; b.disabled = true; const r = await updateFriendAction('accept', { targetUid: uCard.uid }); if (!r?.ok) { b.disabled = false; toast(r?.error || 'Onaylanamadı'); return; } toast(`🎉 ${uCard.name} ile artık arkadaşsınız!`); profSearchRes = await searchUsersServer(profSearchQ); paintProfResults(); } }, '✓ Onayla')
+                    : h('button', { type: 'button', class: 'btn sm primary', style: { padding: '4px 9px', fontSize: '.71rem' }, onclick: (ev) => fireProfReq(uCard.handle || uCard.name, { targetUid: uCard.uid, targetHandle: uCard.handle || '' }, ev.currentTarget) }, '+ Arkadaş Ekle'));
+                }));
+              } else if (profSearchQ.length >= 2) {
+                profResSlot.replaceChildren(h('div', { style: { fontSize: '.74rem', color: 'rgba(255,255,255,0.55)' } }, profSearchRes?._error || `"${profSearchQ}" için kullanıcı bulunamadı.`));
               } else {
-                toast(r?.error || 'Kullanıcı bulunamadı. Tam @kullaniciadi yazın.');
+                profResSlot.replaceChildren();
               }
-            },
-          }, '+ İstek Gönder');
+            };
+
+            const fireProfReq = async (ident, extra = {}, btnEl = null) => {
+              const v = String(ident || addFrInp.value || '').trim();
+              if (!v) { toast('Lütfen @kullaniciadi veya isim girin.'); addFrInp.focus(); return; }
+              const targetBtn = btnEl || addFrBtn;
+              const prevLbl = targetBtn.textContent;
+              targetBtn.disabled = true;
+              targetBtn.textContent = '⏳...';
+              try {
+                const r = await sendFriendRequest(v, extra);
+                if (r?.ok) {
+                  if (r.alreadyFriend) toast('Bu kullanıcı zaten arkadaş listende ✓');
+                  else if (r.status === 'FRIENDS' || r.mutualAccepted) toast(`🎉 ${r.friend?.name || v} ile artık karşılıklı arkadaşsınız!`);
+                  else toast(`📩 ${r.target?.name || v} kişisine arkadaşlık isteği gönderildi!`);
+                  await syncSocialState(true).catch(() => {});
+                  if (profSearchQ.length >= 2) {
+                    profSearchRes = await searchUsersServer(profSearchQ);
+                    paintProfResults();
+                  } else {
+                    profFrTab = 'requests';
+                    renderProfFriendsHub();
+                  }
+                } else {
+                  toast(r?.error || 'Kullanıcı bulunamadı. Tam @kullaniciadi yazın.');
+                }
+              } finally {
+                targetBtn.disabled = false;
+                targetBtn.textContent = prevLbl;
+              }
+            };
+
+            addFrBtn.onclick = () => fireProfReq(addFrInp.value, {}, addFrBtn);
+            addFrInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); fireProfReq(addFrInp.value, {}, addFrBtn); } });
+            addFrInp.addEventListener('input', () => {
+              profSearchQ = addFrInp.value.trim();
+              liveFriendsBox.dataset.searchQ = profSearchQ;
+              clearTimeout(profSearchTimer);
+              const mySeq = ++profSearchSeq;
+              if (profSearchQ.length < 2) {
+                profSearching = false;
+                profSearchRes = [];
+                paintProfResults();
+                return;
+              }
+              profSearching = true;
+              paintProfResults();
+              profSearchTimer = setTimeout(async () => {
+                const res = await searchUsersServer(profSearchQ);
+                if (mySeq !== profSearchSeq) return;
+                profSearchRes = res;
+                liveFriendsBox._searchRes = res;
+                profSearching = false;
+                paintProfResults();
+              }, 240);
+            });
+            paintProfResults();
+            tabBody = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '7px' } },
+              h('div', { style: { display: 'flex', gap: '6px' } }, addFrInp, addFrBtn),
+              profResSlot);
+          } else {
+            const allowInv = ['everyone', 'friends', 'nobody'].includes(priv.allowInvites) ? priv.allowInvites : 'friends';
+            const vis = ['everyone', 'friends', 'nobody'].includes(priv.presenceVisibility) ? priv.presenceVisibility : 'friends';
+            tabBody = h('div', { style: { display: 'flex', flexDirection: 'column', gap: '7px', fontSize: '.75rem' } },
+              h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } },
+                h('span', {}, '🟢 Çevrimiçi Görünürlük'),
+                h('div', { style: { display: 'flex', gap: '4px' } },
+                  ...[['everyone', 'Herkes'], ['friends', 'Arkadaşlar'], ['nobody', 'Gizli']].map(([k, lbl]) => h('button', {
+                    type: 'button', class: `btn sm ${vis === k ? 'primary' : 'ghost'}`, style: { padding: '4px 8px', fontSize: '.7rem' },
+                    onclick: async () => { await updateFriendAction('privacy', { presenceVisibility: k }); renderProfFriendsHub(); },
+                  }, lbl)))),
+              h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', flexWrap: 'wrap' } },
+                h('span', {}, '📩 Oda Daveti İzni'),
+                h('div', { style: { display: 'flex', gap: '4px' } },
+                  ...[['everyone', 'Herkes'], ['friends', 'Arkadaşlar'], ['nobody', 'Kimse']].map(([k, lbl]) => h('button', {
+                    type: 'button', class: `btn sm ${allowInv === k ? 'primary' : 'ghost'}`, style: { padding: '4px 8px', fontSize: '.7rem' },
+                    onclick: async () => { await updateFriendAction('privacy', { allowInvites: k }); renderProfFriendsHub(); },
+                  }, lbl)))));
+          }
+
           liveFriendsBox.append(
             h('div', {
               style: {
-                padding: '9px 11px', borderRadius: '12px', background: 'rgba(255,255,255,0.035)',
-                border: '1px solid rgba(255,255,255,0.09)', display: 'flex', flexDirection: 'column', gap: '7px',
+                padding: '10px 11px', borderRadius: '12px', background: 'rgba(255,255,255,0.035)',
+                border: '1px solid rgba(255,255,255,0.09)', display: 'flex', flexDirection: 'column', gap: '6px',
               },
-            },
-            h('div', { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '.76rem', fontWeight: '700', color: 'rgba(255,255,255,0.85)' } },
-              h('span', {}, `👥 Onaylı Arkadaşlarım (${socialFriends.length})`),
-              h('span', { style: { fontSize: '.68rem', color: '#6ee7b7' } }, '🔒 Karşılıklı Onaylı')),
-            socialFriends.length
-              ? h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
-                  socialFriends.slice(0, 10).map((fr) => h('span', {
-                    style: {
-                      display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '3px 8px',
-                      borderRadius: '99px', background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)',
-                      fontSize: '.74rem', color: '#f8fafc', cursor: 'pointer',
-                    },
-                    onclick: () => { modalRef?.close?.(); openDmModal(fr.uid || fr.id); },
-                  }, avatar(fr, 18, { online: Boolean(fr.online) }), fr.name)))
-              : h('div', { style: { fontSize: '.75rem', color: 'rgba(255,255,255,0.5)' } }, 'Henüz karşılıklı arkadaşın yok. @kullaniciadi ile istek gönder:'),
-            h('div', { style: { display: 'flex', gap: '6px' } }, addFrInp, addFrBtn))
+            }, tabRow, tabBody)
           );
-        }
+        };
+        renderProfFriendsHub();
+        syncSocialState(true).then(() => {
+          if (liveFriendsBox.isConnected && profFrTab !== 'search') renderProfFriendsHub();
+        }).catch(() => {});
       };
 
       const syncAvatarEverywhere = (rawAvatarDataUrl) => {

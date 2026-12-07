@@ -79,6 +79,8 @@ const BYPASS_WORKER_HOSTS = [
   "fpgvjbo5k8c8rd.org",
   "drive.usercontent.google.com",
   "googleusercontent.com",
+  "duhnet.tv",
+  "kanald.com.tr",
 ];
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
 

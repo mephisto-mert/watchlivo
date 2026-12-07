@@ -1258,11 +1258,31 @@ body.vortex-fs #mesh-root .video-frame,
 #mesh-root .video-frame.fullscreen,
 #mesh-root .video-frame:fullscreen,
 #mesh-root .video-frame:-webkit-full-screen {
+  position: fixed !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  width: 100dvw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  height: -webkit-fill-available !important;
+  max-width: none !important;
+  max-height: none !important;
   border: 0 !important;
   border-radius: 0 !important;
   box-shadow: none !important;
+  z-index: 999999 !important;
   background-color: var(--color-fullscreen) !important;
   color: var(--color-ink) !important;
+}
+body.vortex-fs #mesh-root > .navbar,
+body.vortex-fs #mesh-root .panel-chat,
+body.vortex-fs #mesh-root .panel-side,
+body.vortex-fs .floating-dock,
+body.vortex-fs #wl-cookie-banner {
+  display: none !important;
+}
+#ctl-fs {
+  touch-action: manipulation;
 }
 
 @media (prefers-reduced-motion: reduce) {

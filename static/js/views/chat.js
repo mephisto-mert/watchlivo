@@ -1,14 +1,175 @@
 // Chat panel (Rave Chat/Message/ChatBar + onboarding chat cards: invite, quick search, select privacy).
-import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261207_v340';
-import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261207_v340';
-import { avatar } from '../profile.js?v=20261207_v340';
-import { api, qs, humanApiError } from '../api.js?v=20261207_v340';
-import { resolveMusicItem } from './selection-kinds.js?v=20261207_v340';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261207_v340';
-import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261207_v340';
-import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261207_v340';
+import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261208_v345';
+import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261208_v345';
+import { avatar } from '../profile.js?v=20261208_v345';
+import { api, qs, humanApiError } from '../api.js?v=20261208_v345';
+import { resolveMusicItem } from './selection-kinds.js?v=20261208_v345';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261208_v345';
+import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261208_v345';
+import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261208_v345';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
+const RECENT_EMOJIS_KEY = 'wl_recent_emojis';
+const MAX_RECENT_EMOJIS = 28;
+const EMOJI_GROUPS = [
+  {
+    id: 'recent',
+    label: '🕒 Son',
+    items: [],
+  },
+  {
+    id: 'popular',
+    label: '✨ Popüler',
+    items: [
+      ['❤️', 'kalp sevgi ask favori kirmizi'], ['😂', 'gulme kahkaha komik lol'], ['🔥', 'ates efsane hot muhtesem'],
+      ['😍', 'asik kalp goz bayildim'], ['😭', 'aglama uzgun husran gozyasi'], ['🤯', 'sok beyin patlama oha'],
+      ['👏', 'alkis bravo tebrik harika'], ['🍿', 'misir patlamis sinema film'], ['🥳', 'parti kutlama konfeti'],
+      ['🤩', 'yildiz hayran super etkileyici'], ['😎', 'havali gozluk cool karizma'], ['🥹', 'duygusal goz yasi tatli'],
+      ['🫶', 'kalp el sevgi ask'], ['🫡', 'selam asker tamam okey'], ['🫠', 'erime utanma sıcak komik'],
+      ['🪩', 'disko parti dans muzık'], ['🙌', 'eller havaya kutlama cosku'], ['💯', 'yuz tam puan mukemmel'],
+      ['✨', 'parilti yildiz sihir'], ['⚡', 'simsek hiz enerji guc'], ['👀', 'gozler bak izle merak'],
+      ['🙏', 'dua tesekkur lutfen rica'], ['💀', 'olme gulmekten iskelet kurukafa'], ['🤡', 'palyaco komik saka rezil'],
+      ['💅', 'oje tirnak cool umursamaz'], ['🚀', 'roket ucus hiz uzay'], ['🎬', 'klaket film sahne sinema'],
+      ['☕', 'kahve mola cay sicak'],
+    ],
+  },
+  {
+    id: 'faces',
+    label: '😂 Yüzler',
+    items: [
+      ['😀', 'gulme gulumseme neseli mutlu'], ['😃', 'gulme mutlu sevinc nese'], ['😄', 'kahkaha mutlu neseli gulus'],
+      ['😁', 'siritma dis gulme nese'], ['😆', 'kahkaha gozler kapali komik'], ['😅', 'terli gulus utanma oh'],
+      ['🤣', 'yerlere yat kahkaha kopma haha'], ['😂', 'gulme kahkaha komik lol'], ['🙂', 'hafif gulumseme tamam olur'],
+      ['🙃', 'ters yuz ironi saka garip'], ['🫠', 'erime utanma sıcak komik mahcup'], ['😉', 'goz kirpma ima saka flort'],
+      ['😊', 'tatli gulumseme utangac mutlu'], ['😇', 'melek masum iyi niyetli'], ['🥰', 'sevgi sicak asik kalpli tatli'],
+      ['😍', 'asik kalp goz bayildim hayran'], ['🤩', 'yildiz hayran super etkileyici'], ['😘', 'opucuk kalp sevgi muck'],
+      ['😋', 'lezzetli nefis lezzet dil'], ['😛', 'dil cikarma saka eglence'], ['😜', 'deli dil saka cilgin'],
+      ['🤪', 'cilgin komik deli sacma'], ['🤨', 'tek kas suphe ciddi emin'], ['🧐', 'monokl inceleme dedektif supheli'],
+      ['🤓', 'inek gozluklu zeki bilgi'], ['😎', 'havali gozluk cool karizma'], ['🥳', 'parti kutlama konfeti eglence'],
+      ['😏', 'sinsice gulus imalı kurnaz'], ['😒', 'memnuniyetsiz sıkılmis bezgin'], ['🙄', 'goz devirme of bikkinlik'],
+      ['😬', 'gerilme dis sikma tuhaf mahcup'], ['😮‍💨', 'oh cekme nefes rahatlama yorgun'], ['😔', 'uzgun dusunceli moralsiz kirgin'],
+      ['😴', 'uyku sikici uykulu yorgun'], ['🤤', 'agiz sulanma hayranlik lezzet'], ['🤢', 'igrenc mide bulanti kotu'],
+      ['🤮', 'kusma igrenc berbat'], ['🥵', 'sicak ter yanma bunalma'], ['🥶', 'soguk donma urperme buz'],
+      ['🥴', 'sarhos sersem kafasi karisik'], ['😵‍💫', 'bas donmesi hipnoz sok sersem'], ['🤯', 'sok beyin patlama oha'],
+      ['🥹', 'duygusal goz yasi tatli'], ['😮', 'sasirma oha sok agzi acik'], ['😱', 'korku ciglik sok dehset'],
+      ['😢', 'uzgun goz yasi aglama huzun'], ['😭', 'aglama uzgun husran sel'], ['😤', 'ofke burun sinir kararli'],
+      ['😡', 'kizgin ofke sinir kirmizi'], ['🤬', 'kufur cok sinirli sansur ofke'], ['🥺', 'yalvarma masum lutfen bakis'],
+      ['🤫', 'sessiz sus gizli sir'], ['🤭', 'kikir gizli utanma el agizda'], ['🫣', 'gizlice bakma utanma korku'],
+      ['🤔', 'dusunce soru acaba sorgulama'], ['🫡', 'selam asker tamam okey saygi'], ['🫥', 'gorunmez silik yok olma'],
+      ['💀', 'olme gulmekten iskelet kurukafa'], ['🤡', 'palyaco komik rezil saka'], ['👻', 'hayalet korku boo sakaci'],
+    ],
+  },
+  {
+    id: 'hearts',
+    label: '❤️ Kalp & Aşk',
+    items: [
+      ['❤️', 'kalp sevgi ask favori kirmizi'], ['🩷', 'pembe kalp tatli sevgi'], ['🧡', 'turuncu kalp sicak dostluk'],
+      ['💛', 'sari kalp nese arkadaslik'], ['💚', 'yesil kalp doga destek'], ['💙', 'mavi kalp guven huzur'],
+      ['🩵', 'acik mavi kalp buz ferah'], ['💜', 'mor kalp asil ozel hayran'], ['🖤', 'siyah kalp karanlik cool gotik'],
+      ['🤍', 'beyaz kalp saf temiz'], ['🤎', 'kahverengi kalp sicak kahve'], ['💔', 'kirik kalp ayrilik uzuntu aci'],
+      ['❤️‍🔥', 'atesli kalp tutku yanma ask'], ['❤️‍🩹', 'iyilesen kalp sargili teselli'], ['💕', 'cift kalp sevgi tatli'],
+      ['💞', 'donen kalpler ask heyecan'], ['💓', 'atan kalp heyecan nabiz'], ['💗', 'buyuyen kalp sevgi artan'],
+      ['💖', 'parlayan kalp isiltili sevgi'], ['💘', 'ok kalp ask vurulma'], ['💝', 'hediye kalp kurdele surpriz'],
+      ['🫶', 'kalp el sevgi ask destek'], ['💋', 'opucuk dudak ruj ask'], ['💌', 'ask mektubu kalp mesaj'],
+      ['🌹', 'gul cicek romantik sevgi'], ['💐', 'cicek buket tebrik romantik'], ['🦋', 'kelebek guzel his heyecan'],
+      ['💍', 'yuzuk elmas evlilik teklif'],
+    ],
+  },
+  {
+    id: 'hands',
+    label: '🙌 Eller & Tepki',
+    items: [
+      ['👍', 'begeni tamam guzel onay okey'], ['👎', 'begenmedim kotu hayir red'], ['👏', 'alkis bravo tebrik harika'],
+      ['🙌', 'eller havaya kutlama cosku'], ['🙏', 'dua tesekkur lutfen rica minnet'], ['🤝', 'el sikisma anlasma dostluk'],
+      ['💪', 'guc kas harika basari motivasyon'], ['✌️', 'zafer baris iki el poz'], ['🤞', 'sans dileme umut parmak'],
+      ['🫰', 'parmak kalp kucuk sevgi para'], ['👌', 'mukemmel tamam okey harika'], ['🤌', 'italyan el harika lezzetli ne'],
+      ['🤏', 'azicik minik kucuk'], ['🤙', 'ara beni sakin chill'], ['🤘', 'rock metal muzik cosku'],
+      ['🤟', 'seni seviyorum isaret rock'], ['👋', 'el sallama merhaba selam hoscakal'], ['✋', 'dur beslik el selam'],
+      ['👊', 'yumruk selam bro guc'], ['✊', 'yumruk direnis zafer guc'], ['🫵', 'sen isaret parmagi tam sen'],
+      ['👆', 'yukari bak isaret'], ['👇', 'asagi bak link detay'], ['👀', 'gozler bak izle dedikodu merak'],
+      ['💅', 'oje tirnak umursamaz hava cool'], ['🫂', 'sarilma kucaklasma destek teselli'], ['💃', 'dans kadin eglence parti'],
+      ['🕺', 'dans erkek disko parti'],
+    ],
+  },
+  {
+    id: 'cinema',
+    label: '🎬 Sinema & Müzik',
+    items: [
+      ['🍿', 'misir patlamis sinema film izleme'], ['🎬', 'klaket film sahne yonetmen sinema'], ['🎥', 'kamera cekim film video'],
+      ['📽️', 'projektor sinema gosterim film'], ['🎞️', 'film seridi sinema klasik'], ['📺', 'televizyon ekran dizi yayin'],
+      ['📻', 'radyo yayin nostalji muzik'], ['🎵', 'muzik nota sarki melodi'], ['🎶', 'notalar muzik sarki ritim'],
+      ['🎧', 'kulaklik ses muzik dinleme'], ['🎤', 'mikrofon sarki karaoke sesli'], ['🎙️', 'studyo mikrofon podcast yayin'],
+      ['🎸', 'gitar rock muzik konser'], ['🎹', 'piyano klavye muzik melodi'], ['🥁', 'davul bateri ritim gerilim'],
+      ['🎷', 'saksafon caz muzik'], ['🎺', 'trompet bando zafer fanfar'], ['🎻', 'keman klasik muzik dram'],
+      ['🪩', 'disko parti dans muzık top'], ['🎭', 'tiyatro maske drama komedi'], ['🎟️', 'bilet sinema konser giris'],
+      ['🏆', 'kupa odul sampiyon birinci'], ['🥇', 'altin madalya birinci kazanan'], ['🎮', 'oyun kolu konsol gamer'],
+      ['🕹️', 'joystick retro oyun atari'], ['🎲', 'zar sans oyun masa'], ['🔊', 'yuksek ses hoparlor audio'],
+      ['🔇', 'sessiz mute ses kapali'],
+    ],
+  },
+  {
+    id: 'food',
+    label: '🍕 Yiyecek & Sembol',
+    items: [
+      ['☕', 'kahve mola cay sicak espresso'], ['🍵', 'cay yesil cay sicak fincan'], ['🧋', 'boba bubble tea icecek tatli'],
+      ['🥤', 'icecek kola pipetli soguk'], ['🧃', 'meyve suyu kutu icecek'], ['🍺', 'bira soguk icecek pub'],
+      ['🍻', 'bira kutlama serefe tokusturma'], ['🥂', 'sampanya kutlama serefe kadeh'], ['🍷', 'sarap kirmizi kadeh aksam'],
+      ['🍹', 'kokteyl yaz tatil icecek'], ['🍕', 'pizza yemek dilim italyan'], ['🍔', 'burger hamburger fast food'],
+      ['🍟', 'patates kizartma atistirmalik'], ['🌮', 'taco meksika yemek'], ['🍜', 'ramen noodle corba sicak'],
+      ['🍣', 'sushi japon yemek'], ['🍩', 'donut tatli corek'], ['🍪', 'kurabiye tatli atistirmalik'],
+      ['🎂', 'pasta dogum gunu kutlama mum'], ['🍫', 'cikolata tatli keyif'], ['🍦', 'dondurma tatli yaz'],
+      ['🍓', 'cilek meyve tatli kirmizi'], ['🍒', 'kiraz meyve ikili'], ['🍉', 'karpuz yaz meyve ferah'],
+      ['🔥', 'ates efsane hot muhtesem'], ['💯', 'yuz tam puan mukemmel'], ['⚡', 'simsek hiz enerji guc'],
+      ['✨', 'parilti yildiz sihir guzel'], ['💥', 'patlama boom sok etki'], ['🎉', 'kutlama parti konfeti'],
+      ['🎊', 'konfeti kutlama surpriz'], ['👑', 'kral tac lider efsane'], ['💎', 'elmas degerli luks parlak'],
+      ['🚀', 'roket ucus hiz uzay'], ['🌙', 'ay gece hilal uyku'], ['⭐', 'yildiz favori harika'],
+      ['🌟', 'parlayan yildiz super'], ['🌈', 'gokkusagi renk umut'], ['🧿', 'nazar boncuk koruma sans'],
+      ['⚠️', 'uyari dikkat tehlike'], ['✅', 'onay dogru tamam tik'], ['❌', 'iptal yanlis carpi hayir'],
+      ['❓', 'soru isareti anlamadim neden'], ['💤', 'uyku zzz mola uyuklama'],
+    ],
+  },
+];
+const ALL_EMOJI_ITEMS = [];
+const EMOJI_KW_MAP = new Map();
+for (const grp of EMOJI_GROUPS) {
+  for (const [em, kw] of grp.items) {
+    if (!EMOJI_KW_MAP.has(em)) {
+      const entry = [em, kw];
+      EMOJI_KW_MAP.set(em, entry);
+      ALL_EMOJI_ITEMS.push(entry);
+    } else {
+      const existing = EMOJI_KW_MAP.get(em);
+      if (kw && !existing[1].includes(kw)) existing[1] = `${existing[1]} ${kw}`;
+    }
+  }
+}
+function normEmojiText(s) {
+  return String(s || '')
+    .replace(/İ/g, 'i').replace(/I/g, 'i').replace(/ı/g, 'i')
+    .replace(/Ğ/gi, 'g').replace(/Ü/gi, 'u').replace(/Ş/gi, 's').replace(/Ö/gi, 'o').replace(/Ç/gi, 'c')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+function loadRecentEmojis() {
+  try {
+    const raw = localStorage.getItem(RECENT_EMOJIS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((x) => typeof x === 'string' && x.trim()).slice(0, MAX_RECENT_EMOJIS);
+  } catch (_) {
+    return [];
+  }
+}
+function saveRecentEmoji(em) {
+  if (!em || typeof em !== 'string') return;
+  try {
+    const prev = loadRecentEmojis();
+    const next = [em, ...prev.filter((x) => x !== em)].slice(0, MAX_RECENT_EMOJIS);
+    localStorage.setItem(RECENT_EMOJIS_KEY, JSON.stringify(next));
+  } catch (_) {}
+}
 const SOUNDBOARD = [
   ['clap', '👏 Alkış'],
   ['laugh', '😂 Kahkaha'],
@@ -353,6 +514,15 @@ export function buildChat(ctx) {
     input.style.height = `${nextH}px`;
     input.style.overflowY = (input.scrollHeight || 0) > 92 ? 'auto' : 'hidden';
   };
+  const emojiToggleBtn = h('button', {
+    type: 'button',
+    class: 'ctl-action',
+    id: 'btn-chat-emoji',
+    'aria-label': 'Emojiler',
+    title: '160+ Emoji & Sahne Tepkileri',
+    onpointerdown: (e) => { if (document.activeElement === input) e.preventDefault(); },
+    onclick: (e) => { e.stopPropagation(); toggleEmojiPopover('chat'); },
+  }, '😊');
   const gifBtn = h('button', { type: 'button', class: 'ctl-action', id: 'btn-chat-gif', 'aria-label': 'GIF', title: 'GIF Ara ve Gönder', onpointerdown: (e) => { if (document.activeElement === input) e.preventDefault(); }, onclick: () => toggleGif() }, h('span', { html: icons.gif, style: { display: 'contents' } }));
   const sendBtn = h('button', {
     type: 'button',
@@ -614,6 +784,14 @@ export function buildChat(ctx) {
       photoFileInput.click();
     },
   }, h('span', { html: icons.camera, style: { display: 'inline-flex', width: '13px', height: '13px', marginRight: '3px' } }), 'Fotoğraf');
+  const emojiMoreStripBtn = h('button', {
+    type: 'button',
+    class: 'react-emoji-btn react-more-emoji-btn',
+    id: 'btn-bar-more-emoji',
+    'aria-label': 'Tüm Emojiler',
+    title: '160+ Emoji Seçicisini Aç',
+    onclick: (e) => { e.stopPropagation(); toggleEmojiPopover('stage'); },
+  }, '+160');
   const reactions = h('div', { class: 'reaction-bar' },
     h('div', { class: 'reaction-emoji-grid' },
       ...REACTIONS.map((e) => h('button', {
@@ -622,13 +800,18 @@ export function buildChat(ctx) {
         onpointerdown: () => unlockSfxAudio(),
         onclick: (ev) => {
           unlockSfxAudio();
+          saveRecentEmoji(e);
           spawnReactionBurst(ev.currentTarget, e);
           spawnEmojiFountain(ev.currentTarget, e);
           actions.reaction(e);
+          if (emojiCat === 'recent' && !emojiQuery && !emojiPopover.classList.contains('hidden')) {
+            renderEmojiGrid();
+          }
         },
         'aria-label': `Tepki ${e}`,
         title: `Sahneye ${e} gönder`,
-      }, e))),
+      }, e)),
+      emojiMoreStripBtn),
     breakBarBtn);
 
   toolsPopover = h('div', { class: 'chat-tools-popover acrylic hidden', id: 'chat-tools-popover' },
@@ -809,6 +992,113 @@ export function buildChat(ctx) {
     musicStrip);
 
   const gifPanel = h('div', { class: 'gif-panel acrylic hidden' });
+  let emojiCat = 'popular';
+  let emojiMode = 'chat';
+  let emojiQuery = '';
+  const emojiSearchInp = h('input', {
+    type: 'search',
+    class: 'wl-emoji-search',
+    placeholder: '160+ emoji ara (kalp, selam, disko, mısır...)',
+    oninput: () => {
+      emojiQuery = emojiSearchInp.value.trim();
+      renderEmojiGrid();
+    },
+  });
+  const emojiModeStageBtn = h('button', {
+    type: 'button',
+    class: 'wl-emoji-mode-btn',
+    onclick: () => { emojiMode = 'stage'; syncEmojiHeader(); },
+  }, '⚡ Sahneye At');
+  const emojiModeChatBtn = h('button', {
+    type: 'button',
+    class: 'wl-emoji-mode-btn active',
+    onclick: () => { emojiMode = 'chat'; syncEmojiHeader(); },
+  }, '💬 Mesaja Ekle');
+  const emojiCatsRow = h('div', { class: 'wl-emoji-cats' });
+  const emojiGridBox = h('div', { class: 'wl-emoji-grid' });
+  const emojiPopover = h('div', { class: 'wl-emoji-popover hidden', id: 'chat-emoji-popover' },
+    h('div', { class: 'wl-emoji-head' },
+      emojiSearchInp,
+      h('div', { class: 'wl-emoji-mode' }, emojiModeChatBtn, emojiModeStageBtn)),
+    emojiCatsRow,
+    emojiGridBox);
+  const syncEmojiHeader = () => {
+    emojiModeChatBtn.classList.toggle('active', emojiMode === 'chat');
+    emojiModeStageBtn.classList.toggle('active', emojiMode === 'stage');
+  };
+  const insertEmojiIntoInput = (em) => {
+    const start = Number.isInteger(input.selectionStart) ? input.selectionStart : input.value.length;
+    const end = Number.isInteger(input.selectionEnd) ? input.selectionEnd : input.value.length;
+    input.value = `${input.value.slice(0, start)}${em}${input.value.slice(end)}`;
+    syncInputHeight();
+    input.focus();
+    const pos = start + em.length;
+    try { input.setSelectionRange(pos, pos); } catch (_) {}
+  };
+  const renderEmojiCats = () => {
+    emojiCatsRow.replaceChildren(...EMOJI_GROUPS.map((grp) => h('button', {
+      type: 'button',
+      class: `wl-emoji-cat-btn${emojiCat === grp.id ? ' active' : ''}`,
+      onclick: () => { emojiCat = grp.id; renderEmojiCats(); renderEmojiGrid(); },
+    }, grp.label)));
+  };
+  function renderEmojiGrid() {
+    const rawQuery = emojiQuery.trim();
+    const normQuery = normEmojiText(rawQuery);
+    let filtered;
+    if (rawQuery) {
+      filtered = ALL_EMOJI_ITEMS.filter(([em, kw]) => em.includes(rawQuery) || normEmojiText(kw).includes(normQuery));
+    } else if (emojiCat === 'recent') {
+      filtered = loadRecentEmojis().map((em) => EMOJI_KW_MAP.get(em) || [em, em]);
+    } else {
+      filtered = EMOJI_GROUPS.find((g) => g.id === emojiCat)?.items || EMOJI_GROUPS[1].items;
+    }
+    if (!filtered.length) {
+      const emptyMsg = (!rawQuery && emojiCat === 'recent')
+        ? 'Henüz son kullanılan emoji yok'
+        : 'Eşleşen emoji bulunamadı';
+      emojiGridBox.replaceChildren(h('div', { class: 'wl-emoji-empty' }, emptyMsg));
+      return;
+    }
+    emojiGridBox.replaceChildren(...filtered.map(([em, kw]) => h('button', {
+      type: 'button',
+      class: 'wl-emoji-btn',
+      title: kw.split(' ')[0],
+      onpointerdown: (e) => {
+        if (emojiMode === 'chat' && document.activeElement === input) e.preventDefault();
+        unlockSfxAudio();
+      },
+      onclick: (ev) => {
+        saveRecentEmoji(em);
+        if (emojiMode === 'stage') {
+          unlockSfxAudio();
+          spawnReactionBurst(ev.currentTarget, em);
+          spawnEmojiFountain(ev.currentTarget, em);
+          actions.reaction(em);
+        } else {
+          insertEmojiIntoInput(em);
+        }
+      },
+    }, em)));
+  }
+  const toggleEmojiPopover = (preferredMode = null) => {
+    const opening = emojiPopover.classList.contains('hidden');
+    if (preferredMode && (opening || emojiMode !== preferredMode)) {
+      emojiMode = preferredMode;
+      syncEmojiHeader();
+      emojiPopover.classList.remove('hidden');
+    } else {
+      emojiPopover.classList.toggle('hidden');
+    }
+    const isOpen = !emojiPopover.classList.contains('hidden');
+    emojiToggleBtn.classList.toggle('active', isOpen);
+    if (isOpen) {
+      gifPanel.classList.add('hidden');
+      closeToolsPopover();
+      renderEmojiCats();
+      renderEmojiGrid();
+    }
+  };
   const replyDraftBar = h('div', { class: 'reply-draft-bar hidden', id: 'chat-reply-draft' });
   const quickAccessZone = h('div', { class: 'chat-access-zone hidden', id: 'chat-access-zone' });
   let unseenInList = 0;
@@ -822,11 +1112,24 @@ export function buildChat(ctx) {
       wasAtBottom = true;
       list.scrollTop = list.scrollHeight;
       unseenInList = 0;
-      newMsgPill.textContent = 'Yeni Mesajlar ↓';
-      newMsgPill.classList.add('hidden');
+      syncNewMsgPill(false, 0);
       if ((state.unseenChat || 0) > 0) set({ unseenChat: 0 });
     },
   }, 'Yeni Mesajlar ↓');
+  let lastNewMsgPillText = 'Yeni Mesajlar ↓';
+  let lastNewMsgPillHidden = true;
+  function syncNewMsgPill(show, count = 0) {
+    const nextHidden = !show;
+    const nextText = count > 1 ? `Yeni Mesajlar (${count}) ↓` : 'Yeni Mesajlar ↓';
+    if (lastNewMsgPillText !== nextText) {
+      lastNewMsgPillText = nextText;
+      newMsgPill.textContent = nextText;
+    }
+    if (lastNewMsgPillHidden !== nextHidden) {
+      lastNewMsgPillHidden = nextHidden;
+      newMsgPill.classList.toggle('hidden', nextHidden);
+    }
+  }
   let voiceRecState = null;
   let voiceRecStarting = false;
   const voiceRecOverlay = h('div', { class: 'voice-rec-overlay hidden', id: 'chat-voice-rec-overlay' });
@@ -838,7 +1141,7 @@ export function buildChat(ctx) {
     title: 'Sesli Mesaj Kaydet (Tıkla Başlat / Gönder)',
     onclick: () => toggleVoiceNoteRecording(),
   }, h('span', { html: icons.mic, style: { display: 'contents' } }));
-  const bar = h('div', { class: 'chatbar' }, h('div', { class: 'chat-input' }, toolsBtn, input, voiceRecOverlay, voiceRecBtn, gifBtn, sendBtn), toolsPopover, gifPanel);
+  const bar = h('div', { class: 'chatbar' }, h('div', { class: 'chat-input' }, toolsBtn, input, voiceRecOverlay, voiceRecBtn, emojiToggleBtn, gifBtn, sendBtn), toolsPopover, emojiPopover, gifPanel);
   // v321: Pinned message bar & live chat search filter
   let pinnedMsgObj = null;
   const pinnedTextEl = h('span', { class: 'chat-pinned-text' }, '');
@@ -852,10 +1155,11 @@ export function buildChat(ctx) {
       title: 'Sabitlemeyi kaldır',
       onclick: () => { pinnedMsgObj = null; pinnedBar.classList.add('hidden'); },
     }, '✕'));
+  const maskSpoilerText = (raw) => String(raw || '').replace(/\|\|([^|]{1,400})\|\|/g, '[Gizli İçerik]');
   const pinChatMessage = (m) => {
     if (!m) return;
     pinnedMsgObj = m;
-    pinnedTextEl.textContent = `${m.user || 'Üye'}: ${String(m.text || '(Medya)').slice(0, 120)}`;
+    pinnedTextEl.textContent = `${m.user || 'Üye'}: ${maskSpoilerText(m.text || '(Medya)').slice(0, 120)}`;
     pinnedBar.classList.remove('hidden');
     toast('📌 Mesaj sohbetin tepesine sabitlendi');
   };
@@ -899,8 +1203,7 @@ export function buildChat(ctx) {
     wasAtBottom = nearBot;
     if (nearBot) {
       unseenInList = 0;
-      newMsgPill.textContent = 'Yeni Mesajlar ↓';
-      newMsgPill.classList.add('hidden');
+      syncNewMsgPill(false, 0);
       if (!isChatCollapsed() && (state.unseenChat || 0) > 0) set({ unseenChat: 0 });
     }
   }, { passive: true });
@@ -1021,7 +1324,7 @@ export function buildChat(ctx) {
     const fallbackKind = m.audioNote
       ? `🎙️ Sesli Mesaj (${Math.max(1, Math.round(Number(m.audioNote.duration || 1)))}sn)`
       : m.snapshot ? '📸 Sahne Karesi' : m.gif ? 'GIF Gönderdi' : m.pollId ? '📊 Anket' : '';
-    const snippet = (m.text || fallbackKind).slice(0, 110);
+    const snippet = maskSpoilerText(m.text || fallbackKind).slice(0, 110);
     activeReply = { id: m.id, user: m.user, text: snippet, color: m.color || '#6366f1' };
     replyDraftBar.replaceChildren(
       h('div', { class: 'reply-draft-info', style: { '--quote-color': activeReply.color } },
@@ -1285,10 +1588,18 @@ export function buildChat(ctx) {
       dStageMicPill.classList.add('hidden');
     }
     const activeVoiceCount = callPeers.filter((p) => p.inCall || !p.muted || p.cam || p.screen || p.speaking).length;
-    dCallStatusBadge.textContent = isStageVoip
-      ? `🎤 Sahne · ${activeVoiceCount > 0 ? `${activeVoiceCount} Konuşmacı` : `${callPeers.length || 1} Dinleyici`}`
+    const stageSpeakerCount = isStageVoip
+      ? callPeers.filter((p) => Boolean((p.inCall && !p.muted) || p.speaking || p.cam || p.screen || p.isStageSpeaker || (p.inCall && (p.isHost || p.isCoHost)))).length
+      : 0;
+    const stageListenerCount = isStageVoip ? Math.max(0, callPeers.length - stageSpeakerCount) : 0;
+    const nextBadgeText = isStageVoip
+      ? (stageSpeakerCount > 0
+        ? `🎤 Sahne · ${stageSpeakerCount} Konuşmacı${stageListenerCount > 0 ? ` · ${stageListenerCount} Dinleyici` : ''}`
+        : `🎤 Sahne · ${callPeers.length || 1} Dinleyici`)
       : (activeVoiceCount > 0 ? `${activeVoiceCount} Aktif` : `${callPeers.length || 1} Odada`);
-    dCallStatusBadge.classList.toggle('live', activeVoiceCount > 0 || isStageVoip);
+    if (dCallStatusBadge.textContent !== nextBadgeText) dCallStatusBadge.textContent = nextBadgeText;
+    const nextBadgeLive = (isStageVoip ? stageSpeakerCount > 0 : activeVoiceCount > 0) || isStageVoip;
+    if (dCallStatusBadge.classList.contains('live') !== nextBadgeLive) dCallStatusBadge.classList.toggle('live', nextBadgeLive);
 
     const shownPeers = callPeers.slice(0, 12);
     const sig = `${isStageVoip}:${isLeader()}|` + shownPeers.map((p) => `${p.id}:${p.name}:${p.device}:${!p.muted}:${!!p.speaking}:${!!p.cam}:${!!p.screen}:${!!p.inCall}:${!!p.deafened}:${!!p.handRaised}:${!!p.isStageSpeaker}`).join('|');
@@ -1733,6 +2044,10 @@ export function buildChat(ctx) {
     if (!e.target?.closest?.('.chat-tools-popover, #btn-chat-tools')) {
       closeToolsPopover();
     }
+    if (!e.target?.closest?.('.wl-emoji-popover, #btn-chat-emoji, #btn-bar-more-emoji')) {
+      emojiPopover.classList.add('hidden');
+      emojiToggleBtn.classList.remove('active');
+    }
   };
   document.addEventListener('pointerdown', onDocOutsideTap, { passive: true });
 
@@ -1740,7 +2055,7 @@ export function buildChat(ctx) {
     const msgObj = (state.mesh?.chat || []).find((x) => x.id === msgId);
     const reacts = msgObj?.reactions || {};
     const myName = state.self?.name || 'Misafir';
-    const myBase = myName.split('#')[0];
+    const myBase = myName.split('#')[0].trim() || myName.trim();
     const myCidTail = state.clientId ? String(state.clientId).slice(-4) : '';
     const myReactTag = myCidTail ? `${myBase}#${myCidTail}` : '';
     const entries = Object.entries(reacts).filter(([, u]) => Array.isArray(u) && u.length > 0);
@@ -1754,7 +2069,9 @@ export function buildChat(ctx) {
     }
     wrap.classList.remove('empty');
     wrap.replaceChildren(...entries.map(([em, users]) => {
-      const mine = users.some((u) => (myReactTag ? (u === myReactTag || (!String(u).includes('#') && u === myName)) : u === myName));
+      const mine = users.some((u) => (myReactTag
+        ? (u === myReactTag || (!String(u).includes('#') && (u === myName || String(u).trim() === myBase)))
+        : u === myName));
       return h('button', {
         type: 'button',
         class: `msg-react-pill ${mine ? 'mine' : ''}`,
@@ -1799,7 +2116,7 @@ export function buildChat(ctx) {
       },
     },
       h('span', { class: 'msg-quote-user', style: { color: obj.color || '#6366f1' } }, obj.user || 'Alıntı'),
-      h('span', { class: 'msg-quote-text' }, obj.text || ''));
+      h('span', { class: 'msg-quote-text' }, maskSpoilerText(obj.text || '')));
   }
 
   function parseStampToSec(stamp) {
@@ -2357,11 +2674,10 @@ export function buildChat(ctx) {
     if (atBottom) {
       list.scrollTop = list.scrollHeight;
       unseenInList = 0;
-      newMsgPill.classList.add('hidden');
+      syncNewMsgPill(false, 0);
     } else if (!m.system && hasRenderedInitialChat) {
       unseenInList += 1;
-      newMsgPill.textContent = unseenInList > 1 ? `Yeni Mesajlar (${unseenInList}) ↓` : 'Yeni Mesajlar ↓';
-      newMsgPill.classList.remove('hidden');
+      syncNewMsgPill(true, unseenInList);
     }
     if (!m.system && hasRenderedInitialChat && isChatCollapsed() && (!m.cid || m.cid !== state.clientId)) {
       set({ unseenChat: (state.unseenChat || 0) + 1 });
@@ -2498,8 +2814,7 @@ export function buildChat(ctx) {
     recentSysMap.clear();
     lastUser = null;
     unseenInList = 0;
-    newMsgPill.textContent = 'Yeni Mesajlar ↓';
-    newMsgPill.classList.add('hidden');
+    syncNewMsgPill(false, 0);
     clearReply();
     list.querySelectorAll('.msg, .sysmsg, .chat-msg, .chat-sys, .chat-poll-card').forEach((n) => n.remove());
   }

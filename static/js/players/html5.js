@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
-import { SubtitleDubController } from './subtitles.js?v=20261207_v340';
-import { api } from '../api.js?v=20261207_v340';
-import { expectedPosition } from '../sync.js?v=20261207_v340';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261207_v340';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261207_v340';
-import { ensureHlsJs } from './hls-loader.js?v=20261207_v340';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261207_v340';
+import { SubtitleDubController } from './subtitles.js?v=20261208_v345';
+import { api } from '../api.js?v=20261208_v345';
+import { expectedPosition } from '../sync.js?v=20261208_v345';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261208_v345';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261208_v345';
+import { ensureHlsJs } from './hls-loader.js?v=20261208_v345';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261208_v345';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;
@@ -171,16 +171,29 @@ export class Html5Adapter {
       v.removeAttribute('poster');
     }
     this.video = v;
+    const isUrlHls = (u) => {
+      const str = String(u || '');
+      if (/[?&]ext=\.(?:mp4|webm|mkv)\b/i.test(str) || /[?&]stype=mp4/i.test(str)) return false;
+      const cleanPath = str.split('?')[0].split('#')[0].toLowerCase();
+      if (cleanPath.endsWith('.mp4') || cleanPath.endsWith('.mkv') || cleanPath.endsWith('.webm')) return false;
+      return /\.m3u8(\?|$)/i.test(str) || /\/proxy\?data=|\/api\/rave\/stream(?:\?|_manifest\?|-proxy\/)|playback\.media-streaming\.soundcloud\.cloud|cf-hls-media\.sndcdn\.com/i.test(str);
+    };
     const syncVideoCors = (targetUrl, forNativeHls = false) => {
-      if ((forNativeHls || this.useNativeHls) && isIosWebKit()) {
-        v.removeAttribute('crossorigin');
+      const s = String(targetUrl || '');
+      const isRaveCorsStream =
+        s.startsWith('blob:') ||
+        s.startsWith('/api/rave/') ||
+        (typeof window !== 'undefined' && s.startsWith(`${window.location.origin}/api/rave/`)) ||
+        /^https:\/\/watchlivo(?:-stream-proxy\.watchlivo-edge\.workers\.dev|\.online)(?:\/|$)/i.test(s);
+      const isIosNativeHls = Boolean((forNativeHls || (this.useNativeHls && isUrlHls(s))) && isIosWebKit());
+      if (isIosNativeHls) {
         v.setAttribute('x-webkit-airplay', 'allow');
         try { v.disableRemotePlayback = false; } catch (_) {}
+        if (isRaveCorsStream && !v._retriedNoCors) v.crossOrigin = 'anonymous';
+        else v.removeAttribute('crossorigin');
         return;
       }
-      const s = String(targetUrl || '');
-      const isFirstPartyRave = s.startsWith('/api/rave/') || (typeof window !== 'undefined' && s.startsWith(`${window.location.origin}/api/rave/`));
-      if (isFirstPartyRave && !v._retriedNoCors) v.crossOrigin = 'anonymous';
+      if (!v._retriedNoCors || s.startsWith('blob:')) v.crossOrigin = 'anonymous';
       else v.removeAttribute('crossorigin');
     };
     const validStart = (Number.isFinite(startAt) && startAt > 0.5) ? Number(startAt) : 0;
@@ -546,12 +559,43 @@ export class Html5Adapter {
         this._syncNativeIosPip?.(true);
       }
     });
+    // Viewer Playback Lock: prevent unauthorized viewers from natively pausing/seeking/playing out of turn
+    onV('pause', () => {
+      if (this._destroyed || this.video !== v || v.ended) return;
+      if (typeof window !== 'undefined' && window.__wlGalleryPickerActive) return;
+      if (typeof window !== 'undefined' && typeof window.__wlIsLeader === 'function' && !window.__wlIsLeader()) {
+        if (this.wantPlaying && !this.autoplayHardBlocked && !(typeof document !== 'undefined' && document.hidden)) {
+          setTimeout(() => {
+            if (!this._destroyed && this.video === v && this.wantPlaying && v.paused && !v.ended && !(typeof window !== 'undefined' && window.__wlIsLeader?.())) {
+              v.play?.().catch?.(() => {});
+            }
+          }, 90);
+        }
+      }
+    });
+    onV('play', () => {
+      if (this._destroyed || this.video !== v) return;
+      if (typeof window !== 'undefined' && typeof window.__wlIsLeader === 'function' && !window.__wlIsLeader()) {
+        if (!this.wantPlaying) {
+          try { v.pause(); } catch (_) {}
+        }
+      }
+    });
+    onV('seeking', () => {
+      if (this._destroyed || this.video !== v) return;
+      if (typeof window !== 'undefined' && typeof window.__wlIsLeader === 'function' && !window.__wlIsLeader()) {
+        if (Date.now() - (this.lastSeekAt || 0) > 2500 && Number.isFinite(this._lastAuthorizedPos) && Math.abs((v.currentTime || 0) - this._lastAuthorizedPos) > 3.5) {
+          try { v.currentTime = this._lastAuthorizedPos; } catch (_) {}
+        }
+      }
+    });
     onV('timeupdate', () => {
       if (this.initialSeekPending && v.currentTime >= Math.max(0.5, this.initialSeekPending - 2.5) && v.readyState >= 2) {
         this.initialSeekPending = 0;
       }
       if (!v.paused && !v.seeking && v.readyState >= 2) {
         clearBuf();
+        this._lastAuthorizedPos = v.currentTime;
         if (v.currentTime > 2) {
           this.highestPlayedPos = Math.max(this.highestPlayedPos || 0, v.currentTime);
         }
@@ -900,13 +944,6 @@ export class Html5Adapter {
     this.subs.initForMedia(media, { skipInitialStreamSwitch: true });
 
     let triedHlsFallback = false;
-    const isUrlHls = (u) => {
-      const s = String(u || '');
-      if (/[?&]ext=\.(?:mp4|webm|mkv)\b/i.test(s) || /[?&]stype=mp4/i.test(s)) return false;
-      const cleanPath = s.split('?')[0].split('#')[0].toLowerCase();
-      if (cleanPath.endsWith('.mp4') || cleanPath.endsWith('.mkv') || cleanPath.endsWith('.webm')) return false;
-      return /\.m3u8(\?|$)/i.test(s) || /\/proxy\?data=|\/api\/rave\/stream(?:\?|_manifest\?|-proxy\/)|playback\.media-streaming\.soundcloud\.cloud|cf-hls-media\.sndcdn\.com/i.test(s);
-    };
     const isHls = isUrlHls(url) || media.provider === 'hls' || media.streamType === 'hls';
     const hasHlsCandidate = isHls || alts.some((au) => isUrlHls(au));
     const canNativeHls = Boolean(v.canPlayType('application/vnd.apple.mpegurl') || v.canPlayType('application/x-mpegURL'));
@@ -1785,7 +1822,7 @@ export class Html5Adapter {
       if (validStart >= 0.5) {
         bindInitSeekIfNeeded();
       }
-      syncVideoCors(url);
+      syncVideoCors(url, Boolean(isHls && useNativeHls));
       if (isHls && canHlsJsNow() && !useNativeHls) {
         attachHlsJs(url, onFrameReady);
       } else {

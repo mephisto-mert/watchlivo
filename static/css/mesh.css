@@ -185,7 +185,7 @@ body.vortex-fs .panel-video {
 .ctl-bar-row { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--padding); width: 100%; min-width: 0; }
 .ctl-spacer { flex: 1 1 auto; min-width: 2px; }
 .ctl-action { width: var(--mesh-action-width); height: var(--mesh-action-width); flex: 0 0 var(--mesh-action-width); aspect-ratio: 1; display: flex; align-items: center; justify-content: center; opacity: .88; border-radius: 50%; flex-shrink: 0; transition: opacity .2s, background .2s; }
-#ctl-fs { opacity: 1; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.24); border-radius: 8px; }
+#ctl-fs { opacity: 1; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.24); border-radius: 8px; touch-action: manipulation; }
 .ctl-action:hover { opacity: 1; background: hsla(0,0%,100%,.12); }
 .ctl-action .icon { width: 62%; height: 62%; display: flex; align-items: center; justify-content: center; }
 .ctl-action .icon svg { width: 100%; height: 100%; display: block; }
@@ -1130,6 +1130,14 @@ body.vortex-fs .video-frame .ctl-fs-reactions { display: inline-flex; }
 .discord-call-bar:not(.in-call) .discord-call-controls {
   display: none;
 }
+.discord-call-bar:not(.in-call) .discord-call-controls:has(#btn-discord-stage-mic:not(.hidden)) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.discord-call-bar:not(.in-call) .discord-call-controls:has(#btn-discord-stage-mic:not(.hidden)) > :not(#btn-discord-stage-mic) {
+  display: none;
+}
 .chat-quick-bar {
   display: flex; align-items: center; justify-content: space-between; gap: 6px;
   margin: 4px 6px 6px; padding: 6px 8px; border-radius: 11px;
@@ -1861,6 +1869,7 @@ body.mesh-minimized #mesh-root .mini-player-bar {
 }
 
 #mesh-root > .navbar .nav-icon.room-nav-pill {
+  position: relative !important;
   width: auto !important;
   height: 34px !important;
   min-width: 34px !important;
@@ -2317,7 +2326,7 @@ body.mesh-minimized #mesh-root .mini-player-bar {
   border: 1px solid rgba(255, 255, 255, 0.1) !important;
 }
 
-.cinema-seats-bar:not(:has(.cinema-seat:nth-child(2))):not(:has(.seat-emoji-pop)) {
+.cinema-seats-bar:not(.has-seats) {
   display: none !important;
 }
 
@@ -2667,8 +2676,18 @@ body.mesh-minimized #mesh-root .mini-player-bar {
   display: none !important;
 }
 
-/* Show the 4-pill media controls (Mic, Headphones, Camera, Screen) only when in-call */
+/* Show the 4-pill media controls (Mic, Headphones, Camera, Screen) only when in-call; keep Stage raise-hand button visible when active */
 .discord-call-bar:not(.in-call) .discord-call-controls {
+  display: none !important;
+}
+.discord-call-bar:not(.in-call) .discord-call-controls:has(#btn-discord-stage-mic:not(.hidden)) {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 5px !important;
+  padding-top: 4px !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.05) !important;
+}
+.discord-call-bar:not(.in-call) .discord-call-controls:has(#btn-discord-stage-mic:not(.hidden)) > :not(#btn-discord-stage-mic) {
   display: none !important;
 }
 
@@ -5841,11 +5860,15 @@ html.is-android-pip .rave-subtitle-cue {
 }
 
 /* Fix emoji reaction strip overlap & 12px-18px crush across all narrow & landscape panels */
+.reaction-bar {
+  min-width: 0 !important;
+  overflow: hidden !important;
+}
 .reaction-emoji-grid {
   display: flex !important;
   align-items: center !important;
-  gap: 4px !important;
-  flex: 1 1 0% !important;
+  gap: 3px !important;
+  flex: 1 1 auto !important;
   min-width: 0 !important;
   width: auto !important;
   overflow-x: auto !important;
@@ -5856,11 +5879,11 @@ html.is-android-pip .rave-subtitle-cue {
   display: none !important;
 }
 .react-emoji-btn {
-  flex: 1 0 28px !important;
-  min-width: 28px !important;
+  flex: 1 1 24px !important;
+  min-width: 24px !important;
   height: 28px !important;
   min-height: 28px !important;
-  padding: 0 !important;
+  padding: 0 2px !important;
 }
 #btn-chat-break:not(.hidden) {
   flex: 0 0 auto !important;
@@ -6921,8 +6944,10 @@ body.vortex-fs #mesh-root:not(.hidden) > .mesh,
 body.vortex-fs #mesh-root:not(.hidden) .mesh-layout,
 body.vortex-fs #mesh-root:not(.hidden) .video-chat,
 body.vortex-fs #mesh-root:not(.hidden) .panel-video,
+body.vortex-fs #mesh-root .video-frame,
 body.vortex-fs #mesh-root:not(.hidden) .video-frame,
 body.vortex-fs .video-frame.fullscreen,
+#mesh-root .video-frame.fullscreen,
 .video-frame.fullscreen,
 .video-frame:fullscreen,
 .video-frame:-webkit-full-screen {
@@ -6932,8 +6957,11 @@ body.vortex-fs .video-frame.fullscreen,
   left: 0 !important;
   right: 0 !important;
   bottom: 0 !important;
-  width: 100% !important;
-  height: 100% !important;
+  width: 100vw !important;
+  width: 100dvw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  height: -webkit-fill-available !important;
   max-width: none !important;
   max-height: none !important;
   min-width: 0 !important;
@@ -6987,8 +7015,13 @@ body.vortex-fs .video-frame .player-host video:not(.wl-ios-pip-standby):not(.mus
 .video-frame.wl-video-live .player-host video:not(.wl-ios-pip-standby):not(.music-bg-mv) {
   background: #000 !important;
 }
-.video-frame.wl-video-live:not(.menu-open) .controls:not(.show):not(.ui-active) {
+.video-frame.wl-video-live:not(.menu-open) .controls:not(.show):not(.ui-active) .ctl-top,
+.video-frame.wl-video-live:not(.menu-open) .controls:not(.show):not(.ui-active) .ctl-bottom {
   visibility: hidden !important;
+}
+.video-frame.wl-video-live .controls:not(.passthrough-mid) .ctl-mid {
+  visibility: visible !important;
+  pointer-events: auto !important;
 }
 .video-frame.wl-video-live .controls .ctl-center-hud.is-paused {
   visibility: visible !important;
@@ -7012,7 +7045,7 @@ body.vortex-fs .video-frame .player-host video:not(.wl-ios-pip-standby):not(.mus
 .video-frame .stage-overlay-msg {
   background: rgba(8, 10, 18, 0.86) !important;
 }
-#mesh-root:has(.video-frame.wl-video-live) .panel-side {
+#mesh-root .panel-side {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   background: rgba(10, 12, 20, 0.94) !important;
@@ -7085,6 +7118,12 @@ body.vortex-fs .video-frame .player-host video:not(.wl-ios-pip-standby):not(.mus
   font-size: 0.76rem;
   padding: 5px 9px;
 }
+#chat-search-bar input::-webkit-search-cancel-button,
+.chat-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
 .video-frame.wl-sub-drop-hover {
   outline: 2px dashed var(--accent, #27dcc8);
   outline-offset: -4px;
@@ -7107,4 +7146,187 @@ body.vortex-fs .video-frame .player-host video:not(.wl-ios-pip-standby):not(.mus
   border-radius: 10px;
   background: rgba(245, 158, 11, 0.12);
   border: 1px solid rgba(245, 158, 11, 0.35);
+}
+/* v342+: Zero-blur performance shield inside active room + Emoji picker + Nav badge offset */
+#mesh-root .ctl-menu.acrylic,
+#mesh-root .ctl-menu-backdrop,
+#mesh-root .ctl-top,
+#mesh-root .ctl-bottom,
+#mesh-root .ctl-center-hud,
+#mesh-root .ctl-sync-pill,
+#mesh-root .chat,
+#mesh-root .chatbar,
+#mesh-root .reaction-bar,
+#mesh-root .discord-call-bar,
+#mesh-root .cinema-seats-bar,
+#mesh-root .ctl-pill,
+#mesh-root .ctl-quality-badge,
+#mesh-root .sfx-pill,
+#mesh-root .chat-tools-popover,
+#mesh-root .gif-panel,
+#mesh-root .cam-bubble,
+#mesh-root .cam-dock.grid-mode,
+#mesh-root .skip-intro-pill,
+#mesh-root .next-ep-banner,
+#mesh-root .break-request-banner,
+#mesh-root .rave-subtitle-overlay,
+#mesh-root .music-disc-card,
+#mesh-root .panel-side {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+#mesh-root .chat,
+#mesh-root .ctl-menu.acrylic,
+#mesh-root .chat-tools-popover,
+#mesh-root .gif-panel {
+  background: rgba(11, 13, 21, 0.94) !important;
+}
+#mesh-root > .navbar .nav-icon,
+.nav-icon {
+  position: relative !important;
+}
+#mesh-root > .navbar .nav-icon .badge,
+.nav-icon .badge {
+  top: -6px !important;
+  right: -6px !important;
+}
+#mesh-root .reaction-emoji-grid {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  overflow-x: auto !important;
+  scrollbar-width: none !important;
+}
+.react-more-emoji-btn {
+  position: sticky !important;
+  right: 0 !important;
+  z-index: 2 !important;
+  flex: 0 0 auto !important;
+  flex-shrink: 0 !important;
+  white-space: nowrap !important;
+  font-size: 0.72rem !important;
+  font-weight: 800;
+  color: #38bdf8;
+  padding: 0 8px !important;
+  width: auto !important;
+  min-width: max-content !important;
+  background: #141926 !important;
+}
+.wl-emoji-popover {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: calc(100% + 8px);
+  z-index: 48;
+  background: rgba(12, 15, 24, 0.97);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px;
+  padding: 10px;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wl-emoji-popover.hidden { display: none !important; }
+.wl-emoji-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.wl-emoji-search {
+  flex: 1 1 130px;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #f8fafc;
+  font-size: 0.78rem;
+  outline: none;
+}
+.wl-emoji-mode {
+  display: inline-flex;
+  gap: 4px;
+  background: rgba(255, 255, 255, 0.05);
+  padding: 3px;
+  border-radius: 9px;
+}
+.wl-emoji-mode-btn {
+  border: 0;
+  background: transparent;
+  color: rgba(226, 232, 240, 0.72);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.wl-emoji-mode-btn.active {
+  background: rgba(99, 102, 241, 0.34);
+  color: #ffffff;
+}
+.wl-emoji-cats {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  padding-bottom: 3px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+}
+.wl-emoji-cats::-webkit-scrollbar { height: 3px; }
+.wl-emoji-cats::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 99px;
+}
+.wl-emoji-cat-btn {
+  flex: 0 0 auto;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(226, 232, 240, 0.8);
+  font-size: 0.69rem;
+  font-weight: 600;
+  padding: 3px 7px;
+  border-radius: 99px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.wl-emoji-cat-btn.active {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #ffffff;
+}
+.wl-emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(34px, 1fr));
+  gap: 4px;
+  max-height: 190px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.wl-emoji-btn {
+  border: 0;
+  background: rgba(255, 255, 255, 0.04);
+  border-radius: 9px;
+  height: 34px;
+  font-size: 1.15rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+.wl-emoji-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  transform: scale(1.12);
+}
+.wl-emoji-empty {
+  grid-column: 1 / -1;
+  text-align: center;
+  font-size: 0.78rem;
+  color: rgba(226, 232, 240, 0.6);
+  padding: 16px 0;
+}
+#ctl-play.locked,
+#ctl-center-play.locked {
+  opacity: 0.48;
 }

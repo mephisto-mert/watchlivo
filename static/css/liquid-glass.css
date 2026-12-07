@@ -105,9 +105,9 @@ h1, h2, h3,
 /* 2. Minimal Hairline Top Navigation Bar */
 .top-nav-capsule,
 header.navbar.top-nav-capsule {
-  background: rgba(9, 9, 11, 0.86) !important;
-  backdrop-filter: blur(16px) !important;
-  -webkit-backdrop-filter: blur(16px) !important;
+  background: rgba(9, 9, 11, 0.94) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   border-bottom: 1px solid var(--sc-border) !important;
   box-shadow: none !important;
 }
@@ -774,9 +774,9 @@ a.btn.primary.sm.wl-banner-apk-btn:hover,
 }
 
 .popup-backdrop {
-  background: rgba(0, 0, 0, 0.78) !important;
-  backdrop-filter: blur(8px) !important;
-  -webkit-backdrop-filter: blur(8px) !important;
+  background: rgba(0, 0, 0, 0.84) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 .popup {
   background: var(--sc-surface-1) !important;
@@ -851,6 +851,7 @@ button.btn.primary:hover {
   border-radius: 10px !important;
 }
 #mesh-root > .navbar .nav-icon.room-nav-pill {
+  position: relative !important;
   background: var(--sc-surface-1) !important;
   border: 1px solid var(--sc-border) !important;
   box-shadow: none !important;
@@ -1946,23 +1947,35 @@ button.btn.primary:hover {
 }
 
 @media (max-width: 960px) {
-  /* Guarantee smooth vertical touch-scrolling on phones & tablets */
+  /* Guarantee smooth vertical touch-scrolling on phones & tablets without blocking child horizontal rails */
   .home-scroll.glass-home-shell {
     overflow-y: auto !important;
     overflow-x: hidden !important;
     -webkit-overflow-scrolling: touch !important;
-    touch-action: pan-y !important;
     overscroll-behavior-y: contain !important;
   }
+  .wl-continue-strip {
+    overflow-x: auto !important;
+    overflow-y: hidden !important;
+    overscroll-behavior-x: contain !important;
+    touch-action: pan-x pan-y !important;
+    -webkit-overflow-scrolling: touch !important;
+  }
+  .wl-continue-strip .wl-continue-card,
+  .wl-continue-card,
   .wl-continue-row,
   .wl-continue-track,
+  .trending-strip-row,
+  .trending-mini-card,
+  .hero-showcase-row,
+  .wl-home-friends-row,
+  .wl-history-tabs,
   .provider-cat-bar,
   .cat-tabs-row {
     touch-action: pan-x pan-y !important;
     -webkit-overflow-scrolling: touch !important;
   }
   .wl-cinema-hero,
-  .wl-continue-card,
   .provider-tile,
   .poster.catalog-card {
     touch-action: pan-y !important;
@@ -2783,4 +2796,19 @@ body.vortex-fs #mesh-root .video-frame,
 }
 body.vortex-fs #mesh-root .reaction-bar {
   display: none !important;
+}
+#mesh-root > .navbar .nav-icon,
+.nav-icon {
+  position: relative !important;
+}
+#mesh-root > .navbar .nav-icon .badge,
+.nav-icon .badge {
+  top: -6px !important;
+  right: -6px !important;
+}
+#chat-search-bar input::-webkit-search-cancel-button,
+.chat-search-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
 }
