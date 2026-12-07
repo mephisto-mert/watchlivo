@@ -1,12 +1,12 @@
 // Watchlivo Auth, Account & Profile System (Supabase Auth + Watchlivo Cloud — Zero Guest Mode).
-import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261202_v323';
+import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261202_v324';
 import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261202_v255';
 import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261202_v299';
 import {
   state, set, setUiPref, getFriends, isFriend, getWatchHistory,
-  syncCloudUserMedia, resetCloudSyncState, pushYtPrefsAction, invalidateYtFeedCache,
+  syncCloudUserMedia, resetCloudSyncState, pushYtPrefsAction, invalidateYtFeedCache, pushCloudUserPrefs,
   syncSocialState, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
-} from './store.js?v=20261202_v323';
+} from './store.js?v=20261202_v324';
 
 const KEY = 'vortex_profile_v2';
 const VAULT_KEY = 'watchlivo_accounts_vault';
@@ -1535,6 +1535,11 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
               }
             } catch (_) {}
             prefBtns.forEach((b) => b.classList.toggle('on', b.dataset.lp === pid));
+            pushCloudUserPrefs({
+              mediaLangProfile: pid,
+              audioLang: pid === 'tr_dub' ? 'tr' : 'orig',
+              subLang: pid === 'tr_sub' ? 'tr' : (pid === 'orig' ? 'en' : 'off'),
+            });
             toast(pid === 'tr_dub' ? '🇹🇷 Varsayılan: Türkçe Dublaj' : (pid === 'tr_sub' ? '💬 Varsayılan: Türkçe Altyazı' : '🎬 Varsayılan: Orijinal Ses'));
           };
           return h('div', { style: { marginBottom: '8px' } },
@@ -1713,6 +1718,7 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
                 const on = e.target.checked;
                 try { localStorage.setItem('vortex_oled_mode', on ? 'on' : 'off'); } catch (_) {}
                 document.documentElement.classList.toggle('wl-oled-mode', on);
+                pushCloudUserPrefs({ oledMode: on });
                 toast(on ? '🖤 Saf Siyah (OLED) Tema açıldı' : '🎨 Standart koyu temaya dönüldü');
               },
             }),
@@ -1725,6 +1731,7 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
               onchange: (e) => {
                 const on = e.target.checked;
                 try { localStorage.setItem('vortex_dnd_mode', on ? 'on' : 'off'); } catch (_) {}
+                pushCloudUserPrefs({ dndMode: on });
                 toast(on ? '🔕 Rahatsız Etme (DND) açıldı' : '🔔 Bildirimler tekrar açıldı');
               },
             }),

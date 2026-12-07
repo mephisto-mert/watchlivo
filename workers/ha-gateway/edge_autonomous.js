@@ -620,7 +620,7 @@ async function getBootstrap(env) {
     } catch {}
   }
   _curatedMap = new Map(DEFAULT_CURATED_LIVE_ROOMS.map((rm) => [rm.id, rm]));
-  return { version: "20261202_v323", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
+  return { version: "20261202_v324", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
 }
 
 function makeNonce() {
@@ -3192,7 +3192,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
 
   // 4. Health & Diagnostics
   if (safePath === "/health" || safePath === "/api/health" || safePath === "/api/rave/server-health") {
-    const resp = edgeJson({ ok: true, version: "20261202_v323", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
+    const resp = edgeJson({ ok: true, version: "20261202_v324", mode: "cf-autonomous-edge", sharedStore: true, vercel: false, activeRooms: boot.curatedRooms.length });
     return request.method === "HEAD" ? new Response(null, { status: 200, headers: resp.headers }) : resp;
   }
 
@@ -5088,6 +5088,13 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       ambilight: false,
       brightness: 100,
       videoFit: "contain",
+      oledMode: false,
+      dndMode: false,
+      mediaLangProfile: "tr_dub",
+      nightMode: false,
+      dataSaver: false,
+      emojiFx: "on",
+      watchlistFolders: { folders: [], map: {} },
       updatedAt: 0,
     };
     const readPrefsRes = env?.WATCHLIVO_KV ? await kvReadStrict(env.WATCHLIVO_KV, prefKey, "json") : { value: null, storageError: false };
@@ -5121,6 +5128,37 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     if ("ambilight" in inc) nextPrefs.ambilight = Boolean(inc.ambilight);
     if ("brightness" in inc) nextPrefs.brightness = Math.max(0, Math.min(200, Number(inc.brightness ?? 100) || 0));
     if ("videoFit" in inc) nextPrefs.videoFit = cleanStr(inc.videoFit || "contain", 16) || "contain";
+    if ("oledMode" in inc) nextPrefs.oledMode = Boolean(inc.oledMode);
+    if ("dndMode" in inc) nextPrefs.dndMode = Boolean(inc.dndMode);
+    if ("mediaLangProfile" in inc) {
+      const mlp = cleanStr(inc.mediaLangProfile || "tr_dub", 16);
+      if (["tr_dub", "tr_sub", "orig"].includes(mlp)) nextPrefs.mediaLangProfile = mlp;
+    }
+    if ("nightMode" in inc) nextPrefs.nightMode = Boolean(inc.nightMode);
+    if ("dataSaver" in inc) nextPrefs.dataSaver = Boolean(inc.dataSaver);
+    if ("emojiFx" in inc) {
+      const efx = cleanStr(inc.emojiFx || "on", 16);
+      if (["on", "minimal", "off"].includes(efx)) nextPrefs.emojiFx = efx;
+    }
+    if ("watchlistFolders" in inc && inc.watchlistFolders && typeof inc.watchlistFolders === "object" && !Array.isArray(inc.watchlistFolders)) {
+      const rawFolders = Array.isArray(inc.watchlistFolders.folders) ? inc.watchlistFolders.folders : [];
+      const cleanFolders = Array.from(new Set(rawFolders.map((f) => cleanStr(f, 32)).filter(Boolean))).slice(0, 12);
+      const rawMap = inc.watchlistFolders.map && typeof inc.watchlistFolders.map === "object" && !Array.isArray(inc.watchlistFolders.map)
+        ? inc.watchlistFolders.map
+        : {};
+      const cleanMap = {};
+      let mapCount = 0;
+      for (const [k, v] of Object.entries(rawMap)) {
+        if (mapCount >= 200) break;
+        const ck = cleanStr(k, 80);
+        const cv = cleanStr(v, 32);
+        if (ck && cv && cleanFolders.includes(cv)) {
+          cleanMap[ck] = cv;
+          mapCount += 1;
+        }
+      }
+      nextPrefs.watchlistFolders = { folders: cleanFolders, map: cleanMap };
+    }
     nextPrefs.updatedAt = Math.floor(Date.now() / 1000);
     if (env?.WATCHLIVO_KV) {
       await env.WATCHLIVO_KV.put(prefKey, JSON.stringify(nextPrefs)).catch(() => {});

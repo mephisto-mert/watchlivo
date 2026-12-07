@@ -598,6 +598,71 @@ const _mergeEpMaps = (baseEpObj, incomingEpObj, baseItemTs = 0, incomingItemTs =
   return { mergedEp, epChanged };
 };
 
+export function pushCloudUserPrefs(patch = {}) {
+  if (typeof fetch !== 'function' || !isCloudAuthenticated() || !patch || typeof patch !== 'object') return Promise.resolve(false);
+  return fetch('/api/user/preferences', {
+    method: 'PUT',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', ..._authHdrs() },
+    body: JSON.stringify({ preferences: patch }),
+  }).then((r) => r.ok).catch(() => false);
+}
+
+export function applyCloudUserPrefs(prefs) {
+  if (!prefs || typeof prefs !== 'object') return false;
+  let changed = false;
+  try {
+    if (typeof prefs.oledMode === 'boolean') {
+      const want = prefs.oledMode ? 'on' : 'off';
+      if (localStorage.getItem('vortex_oled_mode') !== want) changed = true;
+      localStorage.setItem('vortex_oled_mode', want);
+      if (typeof document !== 'undefined') document.documentElement.classList.toggle('wl-oled-mode', prefs.oledMode);
+    }
+    if (typeof prefs.dndMode === 'boolean') {
+      const want = prefs.dndMode ? 'on' : 'off';
+      if (localStorage.getItem('vortex_dnd_mode') !== want) changed = true;
+      localStorage.setItem('vortex_dnd_mode', want);
+    }
+    if (typeof prefs.mediaLangProfile === 'string' && ['tr_dub', 'tr_sub', 'orig'].includes(prefs.mediaLangProfile)) {
+      if (localStorage.getItem('vortex_media_lang_profile') !== prefs.mediaLangProfile) changed = true;
+      localStorage.setItem('vortex_media_lang_profile', prefs.mediaLangProfile);
+      if (prefs.mediaLangProfile === 'tr_dub') {
+        localStorage.setItem('vortex_audio_lang', 'tr');
+        localStorage.setItem('vortex_sub_pref', 'off');
+      } else if (prefs.mediaLangProfile === 'tr_sub') {
+        localStorage.setItem('vortex_audio_lang', 'orig');
+        localStorage.setItem('vortex_sub_pref', 'tr');
+      } else {
+        localStorage.setItem('vortex_audio_lang', 'orig');
+        localStorage.setItem('vortex_sub_pref', 'en');
+      }
+    }
+    if (typeof prefs.nightMode === 'boolean') {
+      const want = prefs.nightMode ? 'on' : 'off';
+      if (localStorage.getItem('vortex_night_audio') !== want) changed = true;
+      localStorage.setItem('vortex_night_audio', want);
+    }
+    if (typeof prefs.dataSaver === 'boolean') {
+      const want = prefs.dataSaver ? 'on' : 'off';
+      if (localStorage.getItem('vortex_low_bw_mode') !== want) changed = true;
+      localStorage.setItem('vortex_low_bw_mode', want);
+    }
+    if (typeof prefs.emojiFx === 'string' && ['on', 'minimal', 'off'].includes(prefs.emojiFx)) {
+      if (localStorage.getItem('vortex_emoji_fx') !== prefs.emojiFx) changed = true;
+      localStorage.setItem('vortex_emoji_fx', prefs.emojiFx);
+    }
+    if (prefs.watchlistFolders && typeof prefs.watchlistFolders === 'object' && Array.isArray(prefs.watchlistFolders.folders) && prefs.watchlistFolders.folders.length) {
+      const serialized = JSON.stringify({
+        folders: prefs.watchlistFolders.folders,
+        map: prefs.watchlistFolders.map && typeof prefs.watchlistFolders.map === 'object' ? prefs.watchlistFolders.map : {},
+      });
+      if (localStorage.getItem('vortex_watchlist_folders_v1') !== serialized) changed = true;
+      localStorage.setItem('vortex_watchlist_folders_v1', serialized);
+    }
+  } catch (_) {}
+  return changed;
+}
+
 export async function syncCloudUserMedia(force = false) {
   if (typeof fetch !== 'function' || !isCloudAuthenticated()) return { historyChanged: false, favsChanged: false, musicChanged: false };
   const now = Date.now();
@@ -611,11 +676,12 @@ export async function syncCloudUserMedia(force = false) {
   let musicChanged = false;
   try {
     const reqOpts = { credentials: 'same-origin', cache: 'no-store', headers: _authHdrs() };
-    const [pRes, wRes, mRes, yRes] = await Promise.allSettled([
+    const [pRes, wRes, mRes, yRes, prefRes] = await Promise.allSettled([
       fetch('/api/user/progress', reqOpts).then((r) => (r.ok ? r.json() : null)),
       fetch('/api/user/watchlist', reqOpts).then((r) => (r.ok ? r.json() : null)),
       fetch('/api/user/music-history', reqOpts).then((r) => (r.ok ? r.json() : null)),
       fetch('/api/user/yt-preferences', reqOpts).then((r) => (r.ok ? r.json() : null)),
+      fetch('/api/user/preferences', reqOpts).then((r) => (r.ok ? r.json() : null)),
     ]);
     if (getAccountStorageScope() !== startScope || !isCloudAuthenticated()) {
       return { historyChanged: false, favsChanged: false, musicChanged: false };
@@ -915,7 +981,12 @@ export async function syncCloudUserMedia(force = false) {
         } catch (e) { /* ignore */ }
       }
     }
-    if (historyChanged || favsChanged || musicChanged || ytPrefsChanged) set({ cloudSyncedAt: Date.now(), ytPrefsUpdated: Date.now() });
+    let prefsChanged = false;
+    const validPrefs = prefRes?.status === 'fulfilled' && prefRes.value?.authenticated === true && prefRes.value?.preferences ? prefRes.value.preferences : null;
+    if (validPrefs && Number(validPrefs.updatedAt || 0) > 0) {
+      prefsChanged = applyCloudUserPrefs(validPrefs);
+    }
+    if (historyChanged || favsChanged || musicChanged || ytPrefsChanged || prefsChanged) set({ cloudSyncedAt: Date.now(), ytPrefsUpdated: Date.now() });
   } catch (e) { /* ignore */ }
   return { historyChanged, favsChanged, musicChanged };
 }

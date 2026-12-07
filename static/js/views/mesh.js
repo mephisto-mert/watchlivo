@@ -1,15 +1,15 @@
 // Mesh controller: connection, server messages, playback actions, play-mode rules (Rave Mesh parity).
-import { h, popup, toast, setBackground } from '../ui.js?v=20261202_v323';
+import { h, popup, toast, setBackground } from '../ui.js?v=20261202_v324';
 import { api } from '../api.js?v=20261202_v255';
-import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261202_v323';
-import { resolveMusicItem } from './selection-kinds.js?v=20261202_v323';
-import { MeshConnection } from '../realtime.js?v=20261202_v323';
-import { PlayerHost, mediaKey } from '../players/host.js?v=20261202_v323';
-import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261202_v323';
-import { buildLayout } from './mesh-layout.js?v=20261202_v323';
-import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261202_v323';
-import { Voice } from '../voice.js?v=20261202_v323';
-import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261202_v323';
+import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261202_v324';
+import { resolveMusicItem } from './selection-kinds.js?v=20261202_v324';
+import { MeshConnection } from '../realtime.js?v=20261202_v324';
+import { PlayerHost, mediaKey } from '../players/host.js?v=20261202_v324';
+import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261202_v324';
+import { buildLayout } from './mesh-layout.js?v=20261202_v324';
+import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261202_v324';
+import { Voice } from '../voice.js?v=20261202_v324';
+import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261202_v324';
 import { ensureHlsJs } from '../players/hls-loader.js?v=20261202_v299';
 import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261202_v299';
 
@@ -1834,7 +1834,7 @@ function ensureMeshCss() {
     const link = document.createElement('link');
     link.id = 'wl-mesh-css';
     link.rel = 'stylesheet';
-    link.href = '/static/css/mesh.css?v=20261202_v323';
+    link.href = '/static/css/mesh.css?v=20261202_v324';
     link.onload = () => resolve();
     link.onerror = () => resolve();
     const lg = document.querySelector('link[href*="/static/css/liquid-glass.css"]');

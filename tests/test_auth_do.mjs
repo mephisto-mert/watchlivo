@@ -964,7 +964,7 @@ test('v239 M1 platform/catalog/search/episodes/seasons/subtitles: version routes
   assert.ok(plistXml.includes('<string>online.watchlivo.app</string>'));
 
   const healthJson = await (await handleAutonomousEdge(new Request('https://watchlivo.online/api/health'), new URL('https://watchlivo.online/api/health'), '/api/health', env)).json();
-  assert.equal(healthJson.version, '20261202_v323');
+  assert.equal(healthJson.version, '20261202_v324');
 
   // 2. Mocked fetch for TMDB / YouTube / AnimeciX
   const seenDiscoverUrls = [];
@@ -1524,4 +1524,85 @@ test('v240 worker audit regressions: notifications/send rejects self & non-frien
     env,
   );
   assert.equal(meAfter.status, 401, 'D1 revocation must not be shadowed by stale DO state');
+});
+
+test('v324 cross-device cloud preferences sync: OLED, DND, language profile, night mode, data saver, emojiFx, and watchlist folders persist across devices', async () => {
+  const env = {
+    WATCHLIVO_KV: createQuotaExhaustedKv(),
+    PROXY_SECRET: 'test_secret_key_for_v324_prefs_sync_123456',
+  };
+  env.ROOM_DO = createMockRoomDoNamespace(env);
+  const regResp = await handleAutonomousEdge(
+    new Request('https://watchlivo.online/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'sync324@example.com', password: 'Password123!', name: 'SyncUser' }),
+    }),
+    new URL('https://watchlivo.online/api/auth/register'),
+    '/api/auth/register',
+    env,
+  );
+  assert.equal(regResp.status, 200);
+  const reg = await regResp.json();
+  assert.ok(reg.authToken);
+
+  // Device A saves OLED, DND, language profile, nightMode, dataSaver, emojiFx, and watchlistFolders
+  const putResp = await handleAutonomousEdge(
+    new Request('https://watchlivo.online/api/user/preferences', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${reg.authToken}` },
+      body: JSON.stringify({
+        preferences: {
+          oledMode: true,
+          dndMode: true,
+          mediaLangProfile: 'tr_sub',
+          nightMode: true,
+          dataSaver: true,
+          emojiFx: 'minimal',
+          watchlistFolders: {
+            folders: ['🎬 Film Gecesi', '📺 Çizgi Dizi'],
+            map: { '15260': '📺 Çizgi Dizi', '27205': '🎬 Film Gecesi', '999': 'Olmayan Klasör' },
+          },
+        },
+      }),
+    }),
+    new URL('https://watchlivo.online/api/user/preferences'),
+    '/api/user/preferences',
+    env,
+  );
+  assert.equal(putResp.status, 200);
+
+  // Device B logs in with same email and fetches /api/user/preferences
+  const loginResp = await handleAutonomousEdge(
+    new Request('https://watchlivo.online/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'sync324@example.com', password: 'Password123!' }),
+    }),
+    new URL('https://watchlivo.online/api/auth/login'),
+    '/api/auth/login',
+    env,
+  );
+  assert.equal(loginResp.status, 200);
+  const devB = await loginResp.json();
+  const getResp = await handleAutonomousEdge(
+    new Request('https://watchlivo.online/api/user/preferences', {
+      headers: { Authorization: `Bearer ${devB.authToken}` },
+    }),
+    new URL('https://watchlivo.online/api/user/preferences'),
+    '/api/user/preferences',
+    env,
+  );
+  assert.equal(getResp.status, 200);
+  const data = await getResp.json();
+  assert.equal(data.preferences.oledMode, true);
+  assert.equal(data.preferences.dndMode, true);
+  assert.equal(data.preferences.mediaLangProfile, 'tr_sub');
+  assert.equal(data.preferences.nightMode, true);
+  assert.equal(data.preferences.dataSaver, true);
+  assert.equal(data.preferences.emojiFx, 'minimal');
+  assert.deepEqual(data.preferences.watchlistFolders.folders, ['🎬 Film Gecesi', '📺 Çizgi Dizi']);
+  assert.equal(data.preferences.watchlistFolders.map['15260'], '📺 Çizgi Dizi');
+  assert.equal(data.preferences.watchlistFolders.map['27205'], '🎬 Film Gecesi');
+  assert.equal(data.preferences.watchlistFolders.map['999'], undefined, 'Orphan folder mappings must be stripped');
 });

@@ -1,19 +1,19 @@
 // Rave Selection parity: provider grid + SuperSearch → provider selection view → onPick(media).
-import { h, icons, popup, toast, fill, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v323';
-import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsable } from '../providers.js?v=20261202_v323';
+import { h, icons, popup, toast, fill, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v324';
+import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsable } from '../providers.js?v=20261202_v324';
 import { api, qs, humanApiError } from '../api.js?v=20261202_v255';
-import { renderSearchKind, renderLinkKind, renderUploadKind, renderDesktopKind, renderCatalogKind, resolveCatalogItem, renderMusicKind, resolveMusicItem, renderDriveKind, renderRaveDjKind, openVizyonModal, openTvSeriesModal as openCatalogTvSeriesModal } from './selection-kinds.js?v=20261202_v323';
-import { fetchAccounts, getAccount, openProviderLoginModal, openNetflixLoginModal, renderSeriesPicker } from '../accounts.js?v=20261202_v323';
-import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261202_v323';
+import { renderSearchKind, renderLinkKind, renderUploadKind, renderDesktopKind, renderCatalogKind, resolveCatalogItem, renderMusicKind, resolveMusicItem, renderDriveKind, renderRaveDjKind, openVizyonModal, openTvSeriesModal as openCatalogTvSeriesModal } from './selection-kinds.js?v=20261202_v324';
+import { fetchAccounts, getAccount, openProviderLoginModal, openNetflixLoginModal, renderSeriesPicker } from '../accounts.js?v=20261202_v324';
+import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261202_v324';
 import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v299';
 import {
-  state, subscribe, isCloudAuthenticated, syncCloudUserMedia,
+  state, subscribe, isCloudAuthenticated, syncCloudUserMedia, pushCloudUserPrefs,
   getWatchHistory, getContinueWatching, clearWatchHistory, removeWatchProgress, saveWatchProgress,
   getFavorites, isFavoriteMedia, toggleFavoriteMedia,
   getMusicHistory, clearMusicHistory, getAccountStorageScope,
   getYtPrefs, isYtChannelFollowed, toggleYtChannelFollow, isYtVideoLiked, toggleYtVideoLike,
   dismissYtVideo, undoDismissYtVideo, blockYtChannel, fetchPersonalizedYtFeed, invalidateYtFeedCache,
-} from '../store.js?v=20261202_v323';
+} from '../store.js?v=20261202_v324';
 
 function checkProviderAuthGate(itemOrProv, defaultProv) {
   return true;
@@ -2524,7 +2524,10 @@ export function openWatchHistoryModal(initialTab = 'all', customOnPick = null) {
         const parsed = JSON.parse(localStorage.getItem(WL_FOLDER_KEY) || 'null');
         if (parsed && Array.isArray(parsed.folders) && parsed.map && typeof parsed.map === 'object') wlStore = parsed;
       } catch (_) {}
-      const saveWlStore = () => { try { localStorage.setItem(WL_FOLDER_KEY, JSON.stringify(wlStore)); } catch (_) {} };
+      const saveWlStore = () => {
+        try { localStorage.setItem(WL_FOLDER_KEY, JSON.stringify(wlStore)); } catch (_) {}
+        pushCloudUserPrefs({ watchlistFolders: wlStore });
+      };
       const activeFolder = root._wlFolder || 'all';
       const favKeyOf = (f) => String(f.tmdbId || f.id || f.title || '');
       const filteredFavs = activeFolder === 'all'

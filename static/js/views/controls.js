@@ -1,17 +1,17 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v323';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v324';
 import { api, qs as buildQs } from '../api.js?v=20261202_v255';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v323';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261202_v323';
-import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261202_v323';
-import { getProvider } from '../providers.js?v=20261202_v323';
-import { expectedPosition } from '../sync.js?v=20261202_v323';
-import { thumbFor } from './lobby.js?v=20261202_v323';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v323';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v323';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v323';
-import { avatar } from '../profile.js?v=20261202_v323';
-import { unlockSfxAudio } from './chat.js?v=20261202_v323';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261202_v324';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261202_v324';
+import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261202_v324';
+import { getProvider } from '../providers.js?v=20261202_v324';
+import { expectedPosition } from '../sync.js?v=20261202_v324';
+import { thumbFor } from './lobby.js?v=20261202_v324';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v324';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v324';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v324';
+import { avatar } from '../profile.js?v=20261202_v324';
+import { unlockSfxAudio } from './chat.js?v=20261202_v324';
 
 const VIDEO_FILTERS = {
   normal: { label: '🎬 Standart (Orijinal)', css: 'none' },
@@ -2818,6 +2818,7 @@ export function buildControls(frame, ctx) {
               const curFx = localStorage.getItem('vortex_emoji_fx') || 'on';
               const nextFx = curFx === 'on' ? 'minimal' : (curFx === 'minimal' ? 'off' : 'on');
               try { localStorage.setItem('vortex_emoji_fx', nextFx); } catch (_) {}
+              pushCloudUserPrefs({ emojiFx: nextFx });
               showOverlay(`✨ Uçan Tepkiler: ${nextFx === 'on' ? 'Açık' : (nextFx === 'minimal' ? 'Minimal' : 'Kapalı')}`, 1600);
               renderMenuView('effects');
             },
@@ -2828,6 +2829,7 @@ export function buildControls(frame, ctx) {
               e.stopPropagation();
               nightAudioOn = !nightAudioOn;
               try { localStorage.setItem('vortex_night_audio', nightAudioOn ? 'on' : 'off'); } catch (_) {}
+              pushCloudUserPrefs({ nightMode: nightAudioOn });
               if (host.adapter?.video) setElementNightMode(host.adapter.video, nightAudioOn);
               showOverlay(nightAudioOn ? '🔊 Gece Modu Ses Dengeleyici: Açık' : '🔊 Gece Modu Ses Dengeleyici: Kapalı', 1800);
               renderMenuView('effects');
@@ -2839,6 +2841,7 @@ export function buildControls(frame, ctx) {
               e.stopPropagation();
               const nextLow = !isLowBandwidthMode();
               setLowBandwidthMode(nextLow);
+              pushCloudUserPrefs({ dataSaver: nextLow });
               if (host.adapter?.abr) host.adapter.abr.lowBwMode = nextLow;
               if (nextLow && host.adapter?.hls?.levels?.length > 1) host.adapter.hls.autoLevelCapping = 0;
               else if (!nextLow && host.adapter?.hls) host.adapter.hls.autoLevelCapping = -1;
