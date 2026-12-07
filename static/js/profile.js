@@ -1,12 +1,12 @@
 // Watchlivo Auth, Account & Profile System (Supabase Auth + Watchlivo Cloud — Zero Guest Mode).
-import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261202_v322';
+import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261202_v323';
 import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261202_v255';
 import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261202_v299';
 import {
   state, set, setUiPref, getFriends, isFriend, getWatchHistory,
   syncCloudUserMedia, resetCloudSyncState, pushYtPrefsAction, invalidateYtFeedCache,
   syncSocialState, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
-} from './store.js?v=20261202_v322';
+} from './store.js?v=20261202_v323';
 
 const KEY = 'vortex_profile_v2';
 const VAULT_KEY = 'watchlivo_accounts_vault';
@@ -1467,22 +1467,39 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
         // v322: Personal Watch Stats Summary Card
         (() => {
           const hist = getWatchHistory();
-          const totalItems = hist.length;
-          const completedItems = hist.filter((x) => x && (x.completed || Number(x.percent || 0) >= 95)).length;
-          const tvItems = hist.filter((x) => x && (x.mediaType === 'tv' || /s\d+:b\d+|sezon/i.test(String(x.title || '')))).length;
-          const movieItems = Math.max(0, totalItems - tvItems);
-          const mins = Math.max(Number(current?.watchMinutes ?? state.self?.watchMinutes ?? 0), hist.reduce((acc, x) => acc + Math.round(Number(x?.currentTime || 0) / 60), 0));
-          const hrsStr = mins >= 60 ? `${(mins / 60).toFixed(1)} sa` : `${mins} dk`;
-          const seriesFreq = new Map();
-          for (const x of hist) {
-            const st = String(x?.seriesTitle || x?.title || '').split(' — ')[0].trim();
-            if (st) seriesFreq.set(st, (seriesFreq.get(st) || 0) + 1);
-          }
+          let totalItems = 0;
+          let completedItems = 0;
+          let tvItems = 0;
+          let movieItems = 0;
+          let histMins = 0;
           let topSeries = '';
           let topCnt = 0;
-          for (const [k, v] of seriesFreq.entries()) {
-            if (v > topCnt) { topCnt = v; topSeries = k; }
+          for (const x of hist) {
+            if (!x) continue;
+            const isTv = x.mediaType === 'tv' || /s\d+:b\d+|sezon/i.test(String(x.title || ''));
+            const epVals = isTv && x.epProgress && typeof x.epProgress === 'object' ? Object.values(x.epProgress) : [];
+            if (isTv && epVals.length > 0) {
+              tvItems += epVals.length;
+              totalItems += epVals.length;
+              for (const ep of epVals) {
+                const epPct = Number(ep?.pct ?? ep?.percent ?? 0);
+                if (ep?.completed || epPct >= 95) completedItems += 1;
+                histMins += Math.round(Number(ep?.currentTime ?? ep?.position ?? ep?.pos ?? 0) / 60);
+              }
+              const st = String(x.seriesTitle || x.title || '').split(' — ')[0].trim();
+              if (st && epVals.length > topCnt) { topCnt = epVals.length; topSeries = st; }
+            } else {
+              totalItems += 1;
+              if (isTv) tvItems += 1;
+              else movieItems += 1;
+              if (x.completed || Number(x.percent || 0) >= 95) completedItems += 1;
+              histMins += Math.round(Number(x.currentTime ?? x.position ?? 0) / 60);
+              const st = String(x.seriesTitle || x.title || '').split(' — ')[0].trim();
+              if (st && 1 > topCnt) { topCnt = 1; topSeries = st; }
+            }
           }
+          const mins = Math.max(Number(current?.watchMinutes ?? state.self?.watchMinutes ?? 0), histMins);
+          const hrsStr = mins >= 60 ? `${(mins / 60).toFixed(1)} sa` : `${mins} dk`;
           return h('div', { id: 'wl-profile-watch-stats', style: { background: 'rgba(99,102,241,0.08)', border: '1px solid rgba(99,102,241,0.24)', borderRadius: '14px', padding: '10px 12px', marginBottom: '10px' } },
             h('div', { style: { fontSize: '.78rem', fontWeight: '800', color: '#e0e7ff', marginBottom: '7px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' } },
               h('span', {}, '📊 İzleme İstatistiklerim'),

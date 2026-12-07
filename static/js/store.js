@@ -1033,8 +1033,9 @@ export function removeWatchProgress(itemKey) {
   }
 }
 
-export function findSavedProgress(mediaOrItem, season = null, episode = null) {
+export function findSavedProgress(mediaOrItem, season = null, episode = null, opts = {}) {
   if (!mediaOrItem) return null;
+  const includeCompleted = Boolean(opts?.includeCompleted);
   const list = getWatchHistory();
   if (!list.length) return null;
   const mtype = (mediaOrItem.mediaType === 'tv' || mediaOrItem.type === 'SHOW') ? 'tv' : 'movie';
@@ -1057,11 +1058,26 @@ export function findSavedProgress(mediaOrItem, season = null, episode = null) {
     const eNum = Math.max(1, Number(effEpisode) || 1);
     const hitS = (hit.season !== undefined && hit.season !== null && hit.season !== '' && typeof hit.season !== 'boolean' && Number.isFinite(Number(hit.season))) ? Math.floor(Number(hit.season)) : 1;
     if (hitS === sNum && Number(hit.episode || 1) === eNum) {
-      if (hit.completed || Number(hit.percent || 0) >= 95) return null;
+      if (hit.completed || Number(hit.percent || 0) >= 95) {
+        return includeCompleted ? { ...hit, completed: true, percent: Math.max(95, Number(hit.percent || 100)) } : null;
+      }
       return hit;
     }
     const epSaved = hit.epProgress && typeof hit.epProgress === 'object' ? hit.epProgress[`${sNum}:${eNum}`] : null;
-    if (epSaved && Number(epSaved.pct ?? epSaved.percent ?? 0) >= 95) return null;
+    const epPctVal = Number(epSaved?.pct ?? epSaved?.percent ?? 0);
+    if (epSaved && (epSaved.completed || epPctVal >= 95)) {
+      if (!includeCompleted) return null;
+      return {
+        ...hit,
+        season: sNum,
+        episode: eNum,
+        currentTime: 0,
+        position: 0,
+        duration: Math.max(0, Math.floor(Number(epSaved.duration || epSaved.dur || hit.duration || 0))),
+        percent: Math.max(95, epPctVal || 100),
+        completed: true,
+      };
+    }
     const epSec = Math.floor(Number(epSaved?.currentTime ?? epSaved?.position ?? epSaved?.pos ?? 0));
     if (epSaved && epSec > 3) {
       return {
@@ -1071,12 +1087,14 @@ export function findSavedProgress(mediaOrItem, season = null, episode = null) {
         currentTime: epSec,
         position: epSec,
         duration: Math.max(0, Math.floor(Number(epSaved.duration || epSaved.dur || hit.duration || 0))),
-        percent: Number(epSaved.percent ?? epSaved.pct ?? 0),
+        percent: epPctVal,
       };
     }
     return null;
   }
-  if (hit.completed || Number(hit.percent || 0) >= 95) return null;
+  if (hit.completed || Number(hit.percent || 0) >= 95) {
+    return includeCompleted ? { ...hit, completed: true, percent: Math.max(95, Number(hit.percent || 100)) } : null;
+  }
   return hit;
 }
 

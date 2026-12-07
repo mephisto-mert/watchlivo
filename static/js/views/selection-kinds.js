@@ -1,16 +1,16 @@
 // Provider selection views by kind (Rave YouTubeSelection / WebSelection / Catalog / upload).
-import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v322';
+import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v323';
 import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261202_v255';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v322';
-import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261202_v322';
-import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261202_v322';
-import { profileSetup } from '../profile.js?v=20261202_v322';
+import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v323';
+import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261202_v323';
+import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261202_v323';
+import { profileSetup } from '../profile.js?v=20261202_v323';
 import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v299';
 import {
   getFavorites, isFavoriteMedia, toggleFavoriteMedia, getMusicHistory, saveMusicHistory, clearMusicHistory,
   getWatchHistory, clearWatchHistory, saveWatchProgress, findSavedProgress,
   getYtPrefs, recordYtSearchQuery, fetchPersonalizedYtFeed, subscribe, state,
-} from '../store.js?v=20261202_v322';
+} from '../store.js?v=20261202_v323';
 
 const _resolveMemCache = new Map();
 const _resolveInflight = new Map();

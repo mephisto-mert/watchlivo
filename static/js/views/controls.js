@@ -1,17 +1,17 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v322';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261202_v323';
 import { api, qs as buildQs } from '../api.js?v=20261202_v255';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v322';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261202_v322';
-import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261202_v322';
-import { getProvider } from '../providers.js?v=20261202_v322';
-import { expectedPosition } from '../sync.js?v=20261202_v322';
-import { thumbFor } from './lobby.js?v=20261202_v322';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v322';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v322';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v322';
-import { avatar } from '../profile.js?v=20261202_v322';
-import { unlockSfxAudio } from './chat.js?v=20261202_v322';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying } from '../store.js?v=20261202_v323';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261202_v323';
+import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261202_v323';
+import { getProvider } from '../providers.js?v=20261202_v323';
+import { expectedPosition } from '../sync.js?v=20261202_v323';
+import { thumbFor } from './lobby.js?v=20261202_v323';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261202_v323';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261202_v323';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261202_v323';
+import { avatar } from '../profile.js?v=20261202_v323';
+import { unlockSfxAudio } from './chat.js?v=20261202_v323';
 
 const VIDEO_FILTERS = {
   normal: { label: '🎬 Standart (Orijinal)', css: 'none' },

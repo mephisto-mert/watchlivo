@@ -1,7 +1,7 @@
 // Rave Account Login, In-App WebSelection Auth & TV Season/Episode Selector.
-import { h, toast, popup, proxyPosterUrl, healPosterError } from './ui.js?v=20261202_v322';
+import { h, toast, popup, proxyPosterUrl, healPosterError } from './ui.js?v=20261202_v323';
 import { api, qs } from './api.js?v=20261202_v255';
-import { state, set, setView, findSavedProgress } from './store.js?v=20261202_v322';
+import { state, set, setView, findSavedProgress } from './store.js?v=20261202_v323';
 
 const LS_KEY = 'vortex_accounts_v7';
 
@@ -1651,8 +1651,8 @@ export async function renderSeriesPicker(item, prov, container, onBack, onPick, 
           const airDateStr = String(ep.airDate || ep.air_date || '').trim().slice(0, 10);
           const unaired = isEpUnaired(ep);
           const absEpVal = Number(ep.absEpisode || ep.episode || 1);
-          const epProg = findSavedProgress({ tmdbId: tid, title, originalTitle: origTitle, mediaType: effMtype }, curSeason, ep.episode)
-            || (curSeason > 1 && absEpVal > ep.episode ? findSavedProgress({ tmdbId: tid, title, originalTitle: origTitle, mediaType: effMtype }, 1, absEpVal) : null);
+          const epProg = findSavedProgress({ tmdbId: tid, title, originalTitle: origTitle, mediaType: effMtype }, curSeason, ep.episode, { includeCompleted: true })
+            || (curSeason > 1 && absEpVal > ep.episode ? findSavedProgress({ tmdbId: tid, title, originalTitle: origTitle, mediaType: effMtype }, 1, absEpVal, { includeCompleted: true }) : null);
           const epProgSec = Number(epProg?.currentTime ?? epProg?.position ?? 0) > 3 && Number(epProg?.percent || 0) < 96
             ? Math.floor(Number(epProg.currentTime ?? epProg.position ?? 0))
             : 0;
