@@ -129,11 +129,14 @@ button[disabled] {
 }
 
 /* Inputs: 3:1+ field border contrast & 36px min control height */
+.rave-top-bar .home-search,
+.rave-top-bar .home-search.wl-cmdk-host,
 .home-search {
   background: transparent !important;
   border: 0 !important;
   box-shadow: none !important;
   padding: 0 !important;
+  gap: var(--space-xs) !important;
 }
 
 input.wl-search-input,
@@ -175,10 +178,20 @@ button.btn,
   text-overflow: ellipsis !important;
 }
 
-/* Pad profile button in top bar (72) */
-.top-nav-capsule .user-profile-badge,
-button.user-profile-badge {
-  padding: var(--space-xs) var(--space-sm) !important;
+/* Pad profile button in top bar on desktop; center avatar on mobile (72) */
+@media (min-width: 721px) {
+  .top-nav-capsule .user-profile-badge,
+  button.user-profile-badge {
+    padding: var(--space-xs) var(--space-sm) !important;
+  }
+}
+
+@media (max-width: 720px) {
+  .top-nav-capsule .user-profile-badge,
+  button.user-profile-badge {
+    padding: 0 !important;
+    justify-content: center !important;
+  }
 }
 
 /* Contrast & legibility >= 12px for account subtext, footer copy & badges (40, 75) */
@@ -203,7 +216,9 @@ button.user-profile-badge {
 .wl-ep-badge,
 .wl-continue-sub,
 .wl-latest-badge,
-.rave-providers-sub {
+.rave-providers-sub,
+.provider-corner-tag,
+.provider-hero-chip {
   font-size: 0.75rem !important;
 }
 
@@ -433,10 +448,17 @@ header.navbar.top-nav-capsule {
   padding: var(--space-sm) var(--space-md) !important;
 }
 
-.wl-cookie-banner .wl-cookie-accept {
+.wl-cookie-banner .wl-cookie-ok-btn,
+#wl-cookie-accept-btn {
   background-color: var(--color-paper-3) !important;
+  background-image: none !important;
   color: var(--color-ink) !important;
   border: 1px solid var(--color-rule-strong) !important;
+}
+
+.wl-cookie-banner .wl-cookie-link {
+  color: var(--color-ink) !important;
+  text-decoration: underline !important;
 }
 
 .tv-card .tv-logo-box,
