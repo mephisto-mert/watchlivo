@@ -362,7 +362,7 @@ function makeRoomSkeleton(roomId, opts = {}) {
     creatorUid,
     hostTransferred: Boolean(opts.hostTransferred),
     host_id: cid,
-    co_hosts: isCur ? [] : [cid],
+    co_hosts: [],
     stage_speakers: [],
     invitedUids,
     rev: 1,
@@ -444,7 +444,9 @@ function buildMediaOut(rm) {
   const m = rm.media || {};
   const rate = Math.min(4, Math.max(0.25, Number(m.rate ?? m.meshStatePlaybackSpeed ?? 1) || 1));
   const elapsed = Math.max(0, t - (Number(m.updatedAt) || t));
-  const livePos = m.playing ? (Number(m.currentTime) || 0) + elapsed * rate : (Number(m.currentTime) || 0);
+  let livePos = m.playing ? (Number(m.currentTime) || 0) + elapsed * rate : (Number(m.currentTime) || 0);
+  const dur = Number(m.duration || 0);
+  if (dur > 30 && !m.live) livePos = Math.min(dur, Math.max(0, livePos));
   return {
     ...m,
     rate,
@@ -468,7 +470,9 @@ function pruneStaleParticipants(rm, activeCids = null) {
       p.lastSeen = tNow;
       continue;
     }
-    if ((p.lastSeen || 0) < cutoff) {
+    const isOwnerPid = Boolean(!rm.curated && (pid === rm.creatorCid || pid === rm.host_id));
+    const pidCutoff = isOwnerPid ? (tNow - 90) : cutoff;
+    if ((p.lastSeen || 0) < pidCutoff) {
       delete rm.participants[pid];
       prunedCids.add(pid);
       pruned = true;
@@ -482,9 +486,14 @@ function pruneStaleParticipants(rm, activeCids = null) {
     }
   }
   const remIds = Object.keys(rm.participants || {});
-  if (!rm.curated && remIds.length && (!rm.host_id || !rm.participants[rm.host_id])) {
-    rm.host_id = remIds[0];
-    pruned = true;
+  if (!rm.curated && remIds.length) {
+    if (rm.creatorCid && rm.participants[rm.creatorCid] && !rm.hostTransferred && rm.host_id !== rm.creatorCid) {
+      rm.host_id = rm.creatorCid;
+      pruned = true;
+    } else if (!rm.host_id && !rm.creatorCid && !rm.creatorUid) {
+      rm.host_id = remIds[0];
+      pruned = true;
+    }
   }
   return pruned;
 }
@@ -1398,9 +1407,24 @@ function applyRoomAction(rm, cid, body, opts = {}) {
     lastSeen: t,
   };
 
-  if (!rm.curated && (!rm.host_id || !rm.participants[rm.host_id])) {
-    rm.host_id = cid;
-    dirty = true;
+  if (!rm.curated) {
+    const callerIsVerifiedCreator = Boolean(
+      !rm.hostTransferred &&
+      nextVerifiedUid &&
+      rm.creatorUid &&
+      nextVerifiedUid.toLowerCase() === String(rm.creatorUid).trim().toLowerCase()
+    );
+    if (cid === rm.creatorCid && !rm.hostTransferred && rm.host_id !== cid) {
+      rm.host_id = cid;
+      dirty = true;
+    } else if (callerIsVerifiedCreator && (!rm.host_id || !rm.participants[rm.host_id] || rm.host_id !== rm.creatorCid)) {
+      rm.host_id = cid;
+      if (!rm.participants[rm.creatorCid]) rm.creatorCid = cid;
+      dirty = true;
+    } else if (!rm.host_id && !rm.creatorCid && !rm.creatorUid) {
+      rm.host_id = cid;
+      dirty = true;
+    }
   }
   if (!rm.curated && body.activeMedia && !rm.media?.url && !rm.media?.videoId && (body.activeMedia.url || body.activeMedia.videoId || body.activeMedia.embedUrl)) {
     rm.media = buildFreshMedia(body.activeMedia, uname, t);
@@ -1511,20 +1535,25 @@ function applyRoomAction(rm, cid, body, opts = {}) {
         media: buildMediaOut(rm),
       });
     }
-  } else if (act === "heartbeat" && isHostOrCreator(rm, cid) && body.currentTime !== undefined) {
+  } else if (act === "heartbeat" && (cid === rm.host_id || (cid === rm.creatorCid && !rm.participants?.[rm.host_id])) && body.currentTime !== undefined) {
     const prevPlaying = Boolean(rm.media.playing);
     const prevElapsed = Math.max(0, t - (Number(rm.media.updatedAt) || t));
     const prevRate = Number(rm.media.rate) || 1;
     const prevExp = prevPlaying ? (Number(rm.media.currentTime) || 0) + prevElapsed * prevRate : (Number(rm.media.currentTime) || 0);
     const rawPos = Math.max(0, Number(body.currentTime) || 0);
+    const prevDur = Number(rm.media.duration || 0);
+    const clampedRawPos = (prevDur > 30 && !rm.media.live) ? Math.min(rawPos, prevDur) : rawPos;
     if (body.playing !== undefined) rm.media.playing = Boolean(body.playing);
     const rawAt = Number(body.atTime || 0);
     const transit = (rm.media.playing && rawAt > 1e9 && t - rawAt > 0 && t - rawAt < 0.85) ? (t - rawAt) : 0;
     const rate = Number(rm.media.rate) || 1;
-    const nextPos = rawPos + transit * rate;
+    const nextPos = clampedRawPos + transit * rate;
+    const driftSec = Math.abs(nextPos - prevExp);
+    if (!body.anchor && prevPlaying && prevExp > 5 && driftSec > 120) {
+      return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError, rateLimitedError };
+    }
     rm.media.currentTime = nextPos;
     rm.media.updatedAt = t;
-    const driftSec = Math.abs(nextPos - prevExp);
     const playingChanged = prevPlaying !== Boolean(rm.media.playing);
     const significantDrift = Boolean(body.anchor || playingChanged || driftSec >= 1.8);
     if (significantDrift || !rm._lastHbSave || (t - Number(rm._lastHbSave || 0) >= 20)) {
@@ -2916,7 +2945,8 @@ export class WatchlivoRoomDO {
     const p = rm.participants?.[cid];
     if (p) {
       const tClose = nowSec();
-      p.lastSeen = tClose - 27;
+      const isOwnerCid = Boolean(!rm.curated && (cid === rm.creatorCid || cid === rm.host_id));
+      p.lastSeen = isOwnerCid ? tClose : (tClose - 15);
       p.wsDisconnectedAt = tClose;
       await this._save();
     }

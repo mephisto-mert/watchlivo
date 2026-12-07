@@ -1,19 +1,30 @@
 // Mesh controller: connection, server messages, playback actions, play-mode rules (Rave Mesh parity).
-import { h, popup, toast, setBackground } from '../ui.js?v=20261208_v346';
-import { api } from '../api.js?v=20261208_v346';
-import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261208_v346';
-import { resolveMusicItem } from './selection-kinds.js?v=20261208_v346';
-import { MeshConnection } from '../realtime.js?v=20261208_v346';
-import { PlayerHost, mediaKey } from '../players/host.js?v=20261208_v346';
-import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261208_v346';
-import { buildLayout } from './mesh-layout.js?v=20261208_v346';
-import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261208_v346';
-import { Voice } from '../voice.js?v=20261208_v346';
-import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261208_v346';
-import { ensureHlsJs } from '../players/hls-loader.js?v=20261208_v346';
-import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261208_v346';
+import { h, popup, toast, setBackground } from '../ui.js?v=20261208_v347';
+import { api } from '../api.js?v=20261208_v347';
+import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat } from '../store.js?v=20261208_v347';
+import { resolveMusicItem } from './selection-kinds.js?v=20261208_v347';
+import { MeshConnection } from '../realtime.js?v=20261208_v347';
+import { PlayerHost, mediaKey } from '../players/host.js?v=20261208_v347';
+import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261208_v347';
+import { buildLayout } from './mesh-layout.js?v=20261208_v347';
+import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261208_v347';
+import { Voice } from '../voice.js?v=20261208_v347';
+import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261208_v347';
+import { ensureHlsJs } from '../players/hls-loader.js?v=20261208_v347';
+import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261208_v347';
 
 let ctx = null;
+
+clock.onOffsetJump((delta) => {
+  const m = state.mesh?.media;
+  if (m && m._localTimeStamp && Number.isFinite(Number(m.meshStateTime))) {
+    m.meshStateTime = Number(m.meshStateTime) + delta;
+  }
+  const lm = ctx?.conn?.lastRoom?.media;
+  if (lm && lm !== m && lm._localTimeStamp && Number.isFinite(Number(lm.meshStateTime))) {
+    lm.meshStateTime = Number(lm.meshStateTime) + delta;
+  }
+});
 
 // Sohbet yenilemede ve uygulama geçişlerinde korunur (sessionStorage + localStorage).
 const chatKey = (id) => `vortex_chat_${id}`;
@@ -221,6 +232,7 @@ function applyRoom(room, { reload = false, viaPoll = false, fromInit = false } =
           meshStateStatus: keepPaused ? 'PAUSED' : 'PLAYING',
           meshStatePosition: livePos,
           meshStateTime: clock.now(),
+          _localTimeStamp: true,
         } : {}),
       },
     };
@@ -266,6 +278,7 @@ function applyRoom(room, { reload = false, viaPoll = false, fromInit = false } =
           meshStateStatus: isPausedNow ? 'PAUSED' : 'PLAYING',
           meshStatePosition: pos,
           meshStateTime: clock.now(),
+          _localTimeStamp: true,
           meshStatePlaybackSpeed: curMedia.meshStatePlaybackSpeed || 1,
         },
       };
@@ -430,6 +443,7 @@ function applyRoom(room, { reload = false, viaPoll = false, fromInit = false } =
         meshStateStatus: 'PLAYING',
         meshStatePosition: 0,
         meshStateTime: clock.now(),
+        _localTimeStamp: true,
       },
     };
   }
@@ -445,7 +459,8 @@ function applyRoom(room, { reload = false, viaPoll = false, fromInit = false } =
   if (ctx?.conn) ctx.conn.lastRoom = room;
   // v302: Only merge previous media fields when it is the SAME movie/episode; never bleed S1E1 position/servers/alts onto S1E2!
   const sameMediaKey = Boolean(nextKey && prevKey && nextKey === prevKey);
-  if (room?.media) room.media = normalizeRoomMediaState(sameMediaKey ? curRoom?.media : null, room.media);
+  const srvMediaIn = room?.media ? { ...room.media, _localTimeStamp: Boolean(room.media._localTimeStamp) } : room?.media;
+  if (room?.media) room.media = normalizeRoomMediaState(sameMediaKey ? curRoom?.media : null, srvMediaIn);
   saveChat(room);
   rememberRoom(room);
   reconcileSelfVoiceState(room);
@@ -631,6 +646,7 @@ async function loadMedia(media) {
               duration: res.duration || media.duration,
               meshStatePosition: keepServerClockAnchor ? Number(refMedia.meshStatePosition ?? refMedia.currentTime ?? resolvedStart) : resolvedStart,
               meshStateTime: keepServerClockAnchor ? Number(refMedia.meshStateTime ?? refMedia.updatedAt ?? clock.now()) : clock.now(),
+              _localTimeStamp: !keepServerClockAnchor,
             };
             if (state.mesh) {
               const updatedMesh = { ...state.mesh, media };
@@ -760,7 +776,17 @@ function onMessage(data) {
       break;
     case 'sync': {
       if (data.cid && data.cid === state.clientId) break;
-      if (data.viaP2p && room && ['leader', 'vote', 'autoplay'].includes(room.playMode || 'leader') && data.cid) {
+      if (room && room.playMode !== 'cohost' && data.cid && data.cid !== 'kinox_bot') {
+        const senderP = (room.participants || []).find((p) => p && p.id === data.cid);
+        const senderPriv = Boolean(
+          senderP?.isHost || senderP?.isCoHost || senderP?.isCreator ||
+          data.cid === (room.hostId || room.host_id) ||
+          data.cid === room.creatorCid ||
+          (room.coHosts || room.co_hosts || []).includes(data.cid)
+        );
+        if (!senderPriv) break;
+      }
+      if (isTimeKeeper() && data.action === 'seek' && data.cid && data.cid !== state.clientId && room?.playMode !== 'cohost') {
         const senderP = (room.participants || []).find((p) => p && p.id === data.cid);
         const senderPriv = Boolean(
           senderP?.isHost || senderP?.isCoHost || senderP?.isCreator ||
@@ -791,12 +817,13 @@ function onMessage(data) {
         const safeIncomingMedia = data.viaP2p
           ? {
               ...data.media,
+              _localTimeStamp: false,
               url: room.media?.url || '',
               embedUrl: room.media?.embedUrl || '',
               videoId: room.media?.videoId || '',
               provider: room.media?.provider || '',
             }
-          : data.media;
+          : { ...data.media, _localTimeStamp: false };
         const mergedMedia = normalizeRoomMediaState(room.media, safeIncomingMedia);
         const prevUrl = String(room.media?.url || '');
         const nextUrl = String(safeIncomingMedia?.url || '');
@@ -1240,7 +1267,7 @@ function localState(patch) {
   if (!m) return;
   const status = patch.meshStateStatus || m.meshStateStatus || (m.playing !== false ? 'PLAYING' : 'PAUSED');
   const pos = patch.meshStatePosition ?? m.meshStatePosition ?? m.currentTime ?? 0;
-  const media = { ...m, ...patch, meshStateStatus: status, meshStatePosition: pos, meshStateTime: clock.now() };
+  const media = { ...m, ...patch, meshStateStatus: status, meshStatePosition: pos, meshStateTime: clock.now(), _localTimeStamp: true };
   media.playing = media.meshStateStatus === 'PLAYING';
   media.currentTime = media.meshStatePosition;
   const updatedRoom = { ...state.mesh, media };
@@ -1381,11 +1408,11 @@ const actions = {
       ctx.layout?.update?.();
       return;
     }
-    if (isLeader() || mode === 'leader' || mode === 'cohost' || mode === 'quickplay' || !state.mesh?.media?.url) {
+    if (isLeader() || mode === 'cohost' || mode === 'quickplay') {
       ctx.userPaused = false;
       if (isActiveTimeKeeper()) ctx.lastLeaderActionAt = Date.now();
       const startPos = Number.isFinite(Number(media.currentTime)) && Number(media.currentTime) > 0 ? Number(media.currentTime) : 0;
-      const nextMedia = { ...media, playing: true, currentTime: startPos, meshStateStatus: 'PLAYING', meshStatePosition: startPos, meshStateTime: clock.now() };
+      const nextMedia = { ...media, playing: true, currentTime: startPos, meshStateStatus: 'PLAYING', meshStatePosition: startPos, meshStateTime: clock.now(), _localTimeStamp: true };
       ctx.lastMediaPickAt = Date.now();
       ctx.lastMediaPickKey = mediaKey(nextMedia);
       if (state.mesh) {
@@ -1849,7 +1876,7 @@ function ensureMeshCss() {
     const link = document.createElement('link');
     link.id = 'wl-mesh-css';
     link.rel = 'stylesheet';
-    link.href = '/static/css/mesh.css?v=20261208_v346';
+    link.href = '/static/css/mesh.css?v=20261208_v347';
     link.onload = () => resolve();
     link.onerror = () => resolve();
     const lg = document.querySelector('link[href*="/static/css/liquid-glass.css"]');

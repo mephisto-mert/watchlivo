@@ -1,6 +1,6 @@
 // Port of Rave's VideoPlayerSync (common.deobf.js @587800/@730900), adapter-agnostic.
 // Mesh state is authoritative: {meshStateStatus, meshStatePosition, meshStateTime, meshStatePlaybackSpeed}.
-import { isRoomMediaPlaying } from './store.js?v=20261208_v346';
+import { isRoomMediaPlaying } from './store.js?v=20261208_v347';
 
 const CYCLE_MS = 1000;
 const JUMP_DELTA = 5.5;
@@ -18,13 +18,29 @@ function isMobilePlaybackDevice() {
 
 export const clock = {
   offset: 0, bestRtt: Infinity, samples: 0, _largeJumpStreak: 0,
+  listeners: new Set(),
+  onOffsetJump(fn) {
+    if (typeof fn === 'function') this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  },
+  _notifyJump(prevOffset) {
+    const delta = this.offset - prevOffset;
+    if (Math.abs(delta) > 5) {
+      for (const fn of this.listeners) {
+        try { fn(delta, this.offset); } catch (_) {}
+      }
+    }
+  },
   now() { return Date.now() / 1000 + this.offset; },
   seedServerNow(serverTime) {
     if (this.samples > 0 || !Number.isFinite(serverTime) || serverTime <= 0) return;
+    const prevOff = this.offset;
     this.offset = serverTime - Date.now() / 1000;
+    this._notifyJump(prevOff);
   },
   sample(t0, serverTime, t1 = Date.now() / 1000) {
     if (!Number.isFinite(t0) || !Number.isFinite(serverTime) || t0 <= 0 || serverTime <= 0) return;
+    const prevOff = this.offset;
     const rtt = Math.max(0, t1 - t0);
     const est = serverTime + rtt / 2 - t1;
     if (this.samples > 6 && Number.isFinite(this.bestRtt)) {
@@ -58,6 +74,7 @@ export const clock = {
       this.bestRtt = Math.min(this.bestRtt, Math.max(0.015, rtt));
     }
     this.samples += 1;
+    this._notifyJump(prevOff);
   },
 };
 
@@ -73,9 +90,19 @@ export function expectedPosition(media) {
     return Math.max(0, pos);
   }
   const rawT0 = Number(media.meshStateTime ?? media.updatedAt ?? clock.now());
-  const t0 = rawT0 > 1e11 ? rawT0 / 1000 : rawT0;
+  let t0 = rawT0 > 1e11 ? rawT0 / 1000 : rawT0;
+  const srvNow = Number(media.serverNow || 0);
+  if (
+    media.liveTime !== undefined &&
+    srvNow > 1e9 &&
+    Math.abs((clock.now() - t0) - Number(media.elapsedSinceUpdate || 0)) > 1800
+  ) {
+    t0 = srvNow;
+  }
   const speed = Number(media.meshStatePlaybackSpeed ?? media.rate ?? 1);
-  return Math.max(0, pos + Math.max(0, clock.now() - t0) * speed);
+  const rawPos = Math.max(0, pos + Math.max(0, clock.now() - t0) * speed);
+  const dur = Number(media.duration || 0);
+  return (dur > 30 && !media.live) ? Math.min(dur, rawPos) : rawPos;
 }
 
 export class SyncEngine {
