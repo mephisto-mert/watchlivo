@@ -1,8 +1,8 @@
 // Watchlivo entry: profile bootstrap + hash router (#/ home, #/mesh/:id) — Rave home ⇄ mesh navigation parity.
 import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261202_v324';
 import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261202_v324';
-import { renderHome, destroyHome } from './views/home.js?v=20261202_v324';
-import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261202_v324';
+import { renderHome, destroyHome } from './views/home.js?v=20261207_v334';
+import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261207_v334';
 import { api, humanApiError } from './api.js?v=20261202_v255';
 import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261202_v324';
 
@@ -16,7 +16,7 @@ let _meshModPromise = null;
 function loadMeshModule() {
   if (_meshMod) return Promise.resolve(_meshMod);
   if (!_meshModPromise) {
-    _meshModPromise = import('./views/mesh.js?v=20261202_v324')
+    _meshModPromise = import('./views/mesh.js?v=20261207_v334')
       .then((mod) => {
         _meshMod = mod;
         return mod;

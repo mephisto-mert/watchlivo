@@ -75,7 +75,7 @@
   --border-soft: var(--color-rule);
   --accent: var(--color-accent);
   --accent-2: var(--color-accent-hi);
-  --accent-ink: var(--color-accent-ink);
+  --accent-ink: var(--color-accent-ink) !important;
   --btn-primary-bg: var(--color-accent);
   --btn-primary-border: var(--color-accent);
   --text-dim: var(--color-muted);
@@ -138,6 +138,18 @@ button[disabled] {
   box-shadow: none !important;
   padding: 0 !important;
   gap: var(--space-xs) !important;
+}
+
+.sel-search {
+  display: flex !important;
+  align-items: center !important;
+  gap: var(--space-xs) !important;
+  flex-wrap: wrap !important;
+}
+
+.sel-search input {
+  flex: 1 1 180px !important;
+  min-width: 0 !important;
 }
 
 input.wl-search-input,
@@ -400,6 +412,25 @@ button.btn.danger:hover {
   .floating-dock::before,
   .floating-dock .dock-btn.active::before {
     display: none !important;
+  }
+}
+
+/* Mobile 6-tab bottom dock grid alignment (prevent 6th button clipping) */
+@media (max-width: 960px) {
+  body:not(.in-room) .floating-dock,
+  .floating-dock,
+  .floating-dock .dock-nav-group,
+  .home-rail .dock-nav-group {
+    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+  }
+}
+
+@media (max-width: 420px) {
+  body:not(.in-room) .floating-dock,
+  .floating-dock,
+  .floating-dock .dock-nav-group,
+  .home-rail .dock-nav-group {
+    gap: 2px !important;
   }
 }
 
@@ -715,6 +746,7 @@ span.avatar {
   font-size: 0.75rem !important;
 }
 
+:root[data-theme] .badge:not(.red),
 .badge,
 #mesh-root .badge {
   background-color: var(--color-accent) !important;
@@ -722,6 +754,28 @@ span.avatar {
   font-size: 0.75rem !important;
   min-width: 20px !important;
   min-height: 20px !important;
+}
+
+/* Clean legacy teal/cyan inside Profile Modal */
+#wl-card-status-pill {
+  background-color: var(--color-paper-3) !important;
+  background-image: none !important;
+  border-color: var(--color-rule-strong) !important;
+  color: var(--color-ink-2) !important;
+}
+
+#wl-profile-watching-box > div {
+  background: var(--color-paper-3) !important;
+  border-color: var(--color-rule-strong) !important;
+}
+
+#wl-profile-watching-box > div > div:first-child {
+  background: var(--color-paper-2) !important;
+}
+
+#wl-profile-watching-box > div > div:last-child > div:first-child,
+#wl-profile-friends-box span[style*="#6ee7b7"] {
+  color: var(--color-ink-2) !important;
 }
 
 /* Create Room Modal & .seg controls (privacy + profile language pills) */
@@ -828,6 +882,7 @@ span.avatar {
 }
 
 .sel-search .btn.primary,
+.sel-search button.btn.primary,
 .cat-year-pill.active,
 .cat-rating-pill.active,
 #btn-toolbar-friends,
