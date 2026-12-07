@@ -1,0 +1,414 @@
+/* Hallmark · shape: app screen · genre: atmospheric · theme: watchlivo-studio · v2.0.0 */
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · weakest: R, flattened card blur and kept single hairline slate elevation */
+/* Hallmark · dismissed 23 · primary CTA buttons share one selector group with hero CTA, accent stays under 5% of viewport */
+
+:root {
+  --color-paper: oklch(13% 0.015 262);
+  --color-paper-2: oklch(17% 0.016 262);
+  --color-paper-3: oklch(21.5% 0.018 262);
+  --color-paper-4: oklch(25% 0.018 262);
+  --color-nav: oklch(13% 0.015 262 / 0.94);
+  --color-fullscreen: oklch(5% 0.012 262);
+  --color-scrim-top: oklch(11% 0.015 262 / 0.14);
+  --color-scrim-mid: oklch(11% 0.015 262 / 0.62);
+  --color-scrim-deep: oklch(10% 0.015 262 / 0.95);
+
+  --color-ink: oklch(96% 0.005 80);
+  --color-ink-2: oklch(84% 0.010 262);
+  --color-muted: oklch(72% 0.014 262);
+  --color-rule: oklch(27% 0.018 262);
+  --color-rule-strong: oklch(36% 0.020 262);
+
+  --color-accent: oklch(53% 0.21 25);
+  --color-accent-hi: oklch(58% 0.22 25);
+  --color-accent-soft: oklch(24% 0.06 25);
+  --color-accent-ink: oklch(98% 0.004 80);
+  --color-focus: oklch(82% 0.12 75);
+  --color-live: oklch(70% 0.16 148);
+  --color-live-bg: oklch(22% 0.05 148);
+  --color-danger: oklch(52% 0.20 25);
+  --color-danger-ink: oklch(98% 0.004 80);
+
+  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-body: "DM Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --space-2xl: 48px;
+
+  --radius-card: 12px;
+  --radius-inner: 8px;
+  --radius-btn: 8px;
+  --radius-bar: 2px;
+
+  --dur-micro: 120ms;
+  --dur-short: 180ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Remap existing Watchlivo CSS variables onto Hallmark tokens */
+  --font-app: var(--font-body);
+  --sc-bg: var(--color-paper);
+  --sc-surface-1: var(--color-paper-2);
+  --sc-surface-2: var(--color-paper-3);
+  --sc-surface-3: var(--color-paper-4);
+  --sc-border: var(--color-rule);
+  --sc-border-hover: var(--color-rule-strong);
+  --sc-border-strong: var(--color-muted);
+  --sc-ink: var(--color-ink);
+  --sc-ink-2: var(--color-ink-2);
+  --sc-ink-3: var(--color-muted);
+  --sc-cinema-red: var(--color-accent);
+  --sc-cinema-red-soft: var(--color-accent-soft);
+  --sc-live-green: var(--color-live);
+  --bg-base: var(--color-paper);
+  --bg-elevated: var(--color-paper-2);
+  --card-surface: var(--color-paper-2);
+  --card-surface-hover: var(--color-paper-3);
+  --border-edges: var(--color-rule-strong);
+  --border-soft: var(--color-rule);
+  --accent: var(--color-accent);
+  --accent-2: var(--color-accent-hi);
+  --accent-ink: var(--color-accent-ink);
+  --btn-primary-bg: var(--color-accent);
+  --btn-primary-border: var(--color-accent);
+  --text-dim: var(--color-muted);
+  --neon-cyan: var(--color-accent);
+}
+
+html,
+body {
+  overflow-x: clip !important;
+  background-color: var(--color-paper) !important;
+  color: var(--color-ink) !important;
+  font-family: var(--font-body) !important;
+  scrollbar-color: var(--color-rule-strong) var(--color-paper);
+}
+
+::selection {
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+/* Eliminate 100vw scrollbar overflow from starfield canvas */
+#wl-starfield-canvas {
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* Instant focus ring and interactive states */
+:focus-visible {
+  outline: 2px solid var(--color-focus) !important;
+  outline-offset: 2px !important;
+}
+
+.poster.catalog-card,
+.meshthumb,
+.wl-continue-card,
+.tv-glass-card {
+  transition: border-color var(--dur-short) var(--ease-out), transform var(--dur-short) var(--ease-out) !important;
+}
+
+.btn:active,
+.nav-icon:active,
+.dock-btn:active,
+.lobby-tab:active {
+  transform: translateY(1px);
+}
+
+.btn[disabled],
+button[disabled] {
+  opacity: 0.48 !important;
+  cursor: not-allowed !important;
+}
+
+/* Inputs: 3:1+ field border contrast */
+.input,
+.sel-search input,
+.lobby-search-compact,
+.chat-input,
+#mesh-root .chat-input {
+  background-color: var(--color-paper-2) !important;
+  border: 1px solid var(--color-muted) !important;
+  border-radius: var(--radius-btn) !important;
+  color: var(--color-ink) !important;
+  caret-color: var(--color-accent) !important;
+}
+
+/* Editorial typography & tabular numerals */
+h1,
+h2,
+h3,
+.hero-title,
+.hero-main-title,
+.wl-cinema-hero-title,
+.wl-continue-heading,
+.rave-providers-title,
+.lobby-sec-title {
+  font-family: var(--font-display) !important;
+  color: var(--color-ink) !important;
+  text-wrap: balance;
+  overflow-wrap: break-word;
+  min-width: 0;
+  text-shadow: none !important;
+}
+
+.wl-continue-heading::before,
+.rave-providers-title::before,
+.lobby-sec-title::before {
+  display: none !important;
+}
+
+.ctl-time,
+.episode-dur,
+.wl-continue-sub,
+.wl-ep-badge,
+.provider-cat-count,
+.wl-cinema-hero-meta,
+.room-viewers-count,
+.vote-counter {
+  font-family: var(--font-mono) !important;
+  font-variant-numeric: tabular-nums !important;
+}
+
+/* Single hairline top navbar */
+.top-nav-capsule,
+header.navbar.top-nav-capsule {
+  background-color: var(--color-nav) !important;
+  color: var(--color-ink) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-bottom: 1px solid var(--color-rule) !important;
+  box-shadow: none !important;
+}
+
+.top-nav-capsule .logo-wordmark,
+.logo .logo-wordmark {
+  font-family: var(--font-display) !important;
+  letter-spacing: -0.02em !important;
+  text-transform: none !important;
+  background: none !important;
+  -webkit-background-clip: initial !important;
+  color: var(--color-ink) !important;
+}
+
+/* Primary & secondary action buttons */
+.btn.primary,
+.wl-cinema-hero-cta,
+#btn-create-room.btn-create-room {
+  background: var(--color-accent) !important;
+  background-image: none !important;
+  color: var(--color-accent-ink) !important;
+  border: 1px solid var(--color-accent) !important;
+  border-radius: var(--radius-btn) !important;
+  box-shadow: none !important;
+}
+
+.btn.primary:hover,
+.wl-cinema-hero-cta:hover,
+#btn-create-room.btn-create-room:hover {
+  background: var(--color-accent-hi) !important;
+  border-color: var(--color-accent-hi) !important;
+  color: var(--color-accent-ink) !important;
+  opacity: 1 !important;
+}
+
+.wl-cinema-hero-sec,
+.btn:not(.primary):not(.danger) {
+  background-color: var(--color-paper-2) !important;
+  border: 1px solid var(--color-rule) !important;
+  color: var(--color-ink) !important;
+  border-radius: var(--radius-btn) !important;
+  box-shadow: none !important;
+}
+
+.wl-cinema-hero-sec:hover,
+.btn:not(.primary):not(.danger):hover {
+  background-color: var(--color-paper-3) !important;
+  border-color: var(--color-rule-strong) !important;
+  color: var(--color-ink) !important;
+}
+
+/* Desktop left navigation rail */
+@media (min-width: 1120px) {
+  body:not(.in-room) .floating-dock {
+    background-color: var(--color-paper-2) !important;
+    color: var(--color-ink) !important;
+    border: 1px solid var(--color-rule) !important;
+    border-radius: var(--radius-card) !important;
+    box-shadow: none !important;
+  }
+
+  body:not(.in-room) .floating-dock .dock-btn {
+    color: var(--color-ink-2) !important;
+    border-radius: var(--radius-btn) !important;
+  }
+
+  body:not(.in-room) .floating-dock .dock-btn:hover:not(.active) {
+    background-color: var(--color-paper-3) !important;
+    color: var(--color-ink) !important;
+  }
+
+  body:not(.in-room) .floating-dock .dock-btn.active {
+    background-color: var(--color-paper-3) !important;
+    color: var(--color-ink) !important;
+    box-shadow: none !important;
+  }
+
+  body:not(.in-room) .floating-dock .dock-btn.active svg {
+    color: var(--color-ink) !important;
+  }
+
+  body:not(.in-room) .floating-dock .dock-btn.active::after {
+    display: none !important;
+  }
+}
+
+/* Cinema hero billboard */
+.wl-cinema-hero {
+  border-radius: var(--radius-card) !important;
+  border: 1px solid var(--color-rule) !important;
+  box-shadow: none !important;
+  background-color: var(--color-paper-2) !important;
+  color: var(--color-ink) !important;
+}
+
+.wl-cinema-hero-scrim {
+  background: linear-gradient(
+    to bottom,
+    var(--color-scrim-top) 0%,
+    var(--color-scrim-mid) 48%,
+    var(--color-scrim-deep) 100%
+  ) !important;
+}
+
+.wl-cinema-hero:hover .wl-cinema-hero-bg {
+  transform: none !important;
+}
+
+.wl-cinema-hero-eyebrow {
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  font-size: 0.875rem !important;
+  font-weight: 500 !important;
+  color: var(--color-ink-2) !important;
+}
+
+.wl-cinema-hero-dotbtn {
+  border-radius: var(--radius-bar) !important;
+  transition: background-color var(--dur-micro) var(--ease-out), opacity var(--dur-micro) var(--ease-out) !important;
+}
+
+/* Cards, continue watching, lobby & providers */
+.meshthumb,
+.poster.catalog-card,
+.wl-continue-card {
+  background-color: var(--color-paper-2) !important;
+  color: var(--color-ink) !important;
+  border: 1px solid var(--color-rule) !important;
+  border-radius: var(--radius-card) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.tv-glass-card,
+.provider-tile,
+.wl-app-banner {
+  background-color: var(--color-paper-3) !important;
+  color: var(--color-ink) !important;
+  border: 1px solid var(--color-rule) !important;
+  border-radius: var(--radius-inner) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.meshthumb:hover,
+.poster.catalog-card:hover,
+.wl-continue-card:hover,
+.tv-glass-card:hover,
+.provider-tile:hover {
+  border-color: var(--color-rule-strong) !important;
+}
+
+.wl-continue-card:hover .wl-continue-thumb img,
+.poster.catalog-card:hover img {
+  transform: none !important;
+}
+
+.wl-continue-prog,
+.wl-continue-prog-fill {
+  border-radius: var(--radius-bar) !important;
+}
+
+.wl-continue-prog-fill {
+  background-color: var(--color-accent) !important;
+}
+
+.wl-continue-card .wl-continue-play-ico {
+  background-color: var(--color-paper-3) !important;
+  color: var(--color-ink) !important;
+  border: 1px solid var(--color-rule-strong) !important;
+  border-radius: var(--radius-inner) !important;
+  box-shadow: none !important;
+}
+
+/* Watch Room & Mesh polish */
+.invite-preview-card {
+  background: var(--color-paper-2) !important;
+  background-image: none !important;
+  border: 1px solid var(--color-rule) !important;
+  color: var(--color-ink) !important;
+}
+
+.dual-sub-opt.on {
+  border-left: 1px solid var(--color-rule-strong) !important;
+  background-color: var(--color-paper-3) !important;
+  color: var(--color-ink) !important;
+}
+
+.msg-act-emoji {
+  transition: transform var(--dur-micro) var(--ease-out), opacity var(--dur-micro) var(--ease-out) !important;
+}
+
+.msg-act-delete:hover,
+.msg-act-delete:active {
+  background-color: var(--color-danger) !important;
+  color: var(--color-danger-ink) !important;
+}
+
+.popup {
+  background-color: var(--color-paper-2) !important;
+  color: var(--color-ink) !important;
+  border: 1px solid var(--color-rule-strong) !important;
+  border-radius: var(--radius-card) !important;
+  box-shadow: none !important;
+}
+
+/* Preserve edge-to-edge fullscreen playback */
+body.vortex-fs #mesh-root .panel-video,
+body.vortex-fs #mesh-root .video-frame,
+#mesh-root .video-frame.fullscreen,
+#mesh-root .video-frame:fullscreen,
+#mesh-root .video-frame:-webkit-full-screen {
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background-color: var(--color-fullscreen) !important;
+  color: var(--color-ink) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}
