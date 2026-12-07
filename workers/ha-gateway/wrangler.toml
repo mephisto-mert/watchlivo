@@ -11,7 +11,26 @@ routes = [
 [assets]
 directory = "./public"
 binding = "ASSETS"
-run_worker_first = true
+run_worker_first = [
+  "/*",
+  "!/static/js/*",
+  "!/static/css/*",
+  "!/static/watchlivo-icon-192.png",
+  "!/static/watchlivo-icon-512.png",
+  "!/static/watchlivo-logo.svg",
+  "!/static/watchlivo-og.png",
+  "!/static/watchlivo-og.svg",
+  "!/static/watchlivo-poster.svg",
+  "!/favicon.ico",
+  "!/apple-touch-icon.png",
+  "!/apple-touch-icon-precomposed.png",
+  "!/watchlivo-icon-192.png",
+  "!/watchlivo-icon-512.png",
+  "!/watchlivo-logo.svg",
+  "!/watchlivo-og.png",
+  "!/watchlivo-og.svg",
+  "!/watchlivo-poster.svg"
+]
 
 [[kv_namespaces]]
 binding = "WATCHLIVO_KV"

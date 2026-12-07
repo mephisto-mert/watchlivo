@@ -1,13 +1,13 @@
 // Lobby (Rave Lobby + MeshThumbFC): sectioned grid of live rooms + 7/24 cinema + Friends & Nearby.
-import { h, icons, popup, toast, proxyPosterUrl, healPosterError } from '../ui.js?v=20261207_v337';
-import { avatar, openDmModal } from '../profile.js?v=20261207_v337';
-import { getProvider } from '../providers.js?v=20261207_v337';
-import { api, qs } from '../api.js?v=20261207_v337';
+import { h, icons, popup, toast, proxyPosterUrl, healPosterError } from '../ui.js?v=20261207_v338';
+import { avatar, openDmModal } from '../profile.js?v=20261207_v338';
+import { getProvider } from '../providers.js?v=20261207_v338';
+import { api, qs } from '../api.js?v=20261207_v338';
 import {
   state, set, getFriends, isFriend, getRecentRoomsKey, getRoomSnapshotsKey,
   syncSocialState, searchUsersServer, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
-} from '../store.js?v=20261207_v337';
-import { expectedPosition } from '../sync.js?v=20261207_v337';
+} from '../store.js?v=20261207_v338';
+import { expectedPosition } from '../sync.js?v=20261207_v338';
 
 const LIVE_BRANDS = {
   'tv-trt1':        { label: 'TRT 1',        sub: 'ULUSAL · DİZİ & MAÇ',    c1: '#e11d48', c2: '#4c0519' },
@@ -714,8 +714,9 @@ export function openFriendsManagerModal(onRefresh, initialTab = 'friends') {
   syncSocialState(true).then(() => { if (box.isConnected) renderModalContent(); });
   liveTimer = setInterval(() => {
     if (!box.isConnected) { clearInterval(liveTimer); return; }
+    if (document.hidden) return;
     syncSocialState(true).then(() => { if (box.isConnected && activeTab !== 'search') renderModalContent(); });
-  }, 6000);
+  }, 15000);
 
   modalRef = popup({
     title: '👥 Arkadaşlarım, İstekler & Çevrimiçi Durum',

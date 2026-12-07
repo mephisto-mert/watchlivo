@@ -1189,3 +1189,147 @@ test("v322 stream resilience: reportBrokenStreamSource demotes broken sources fo
   assert.equal(isBrokenStreamSource({ tmdbId: "15260", mtype: "tv", season: 8, episode: 1, source: "VidMoly" }), true, "Reported source must be flagged broken");
   assert.equal(isBrokenStreamSource({ tmdbId: "15260", mtype: "tv", season: 8, episode: 1, source: "Drive HD 1" }), false, "Other healthy sources on same episode must remain unaffected");
 });
+
+test("v338 quota guard: D1-backed room lifecycle incurs ZERO KV puts and WatchlivoRoomDO supports WS Hibernation wake", async () => {
+  const kvStore = new Map();
+  let kvPutCalls = 0;
+  const d1Rows = new Map();
+  const makeD1Mock = () => ({
+    prepare(sql) {
+      let args = [];
+      const stmt = {
+        bind(...vals) { args = vals; return stmt; },
+        async run() {
+          if (/INSERT INTO edge_rooms/i.test(sql)) {
+            const isClosed = /closed\s*=\s*1/i.test(sql) || /\(\?, '\{\}', 1, \?\)/i.test(sql);
+            const id = String(args[0]);
+            const data = isClosed ? "{}" : String(args[1]);
+            const updatedAt = isClosed ? Number(args[1]) : Number(args[2]);
+            d1Rows.set(id, { id, data, closed: isClosed ? 1 : 0, updated_at: updatedAt });
+          } else if (/DELETE FROM edge_rooms/i.test(sql)) {
+            d1Rows.delete(String(args[0]));
+          }
+          return { success: true };
+        },
+        async first() {
+          if (/SELECT data, closed, updated_at FROM edge_rooms/i.test(sql)) {
+            return d1Rows.get(String(args[0])) || null;
+          }
+          return null;
+        },
+      };
+      return stmt;
+    },
+  });
+
+  const hibSockets = new Set();
+  const storageMap = new Map();
+  const sentMessages = [];
+  const makeFakeServerWs = () => {
+    let attachment = null;
+    return {
+      accepted: false,
+      closedCode: null,
+      accept() { this.accepted = true; },
+      serializeAttachment(v) { attachment = structuredClone(v); },
+      deserializeAttachment() { return attachment ? structuredClone(attachment) : null; },
+      send(msg) { sentMessages.push(JSON.parse(msg)); },
+      close(code) { this.closedCode = code; hibSockets.delete(this); },
+    };
+  };
+
+  const env = {
+    ROOM_TOKEN_SECRET: "test_secret_watchlivo_v338_hibernation",
+    ROOMS_DB: makeD1Mock(),
+    WATCHLIVO_KV: {
+      async get(k, type) {
+        const v = kvStore.get(k);
+        if (v === undefined) return null;
+        return type === "json" ? JSON.parse(v) : v;
+      },
+      async put(k, v) { kvPutCalls += 1; kvStore.set(k, String(v)); },
+      async delete(k) { kvStore.delete(k); },
+    },
+  };
+
+  // 1. Create room + sync + close in D1 fallback mode -> 0 KV puts
+  const createRes = await handleEdgeRoomCreate(
+    new Request("https://watchlivo.online/api/rooms", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Zero KV Odası", username: "HostTest", privacy: "public", clientId: "h_z1" }),
+    }),
+    env,
+    jsonResp
+  );
+  assert.equal(createRes.status, 200);
+  const created = await createRes.json();
+  const roomId = created.room.id;
+  await syncPost(env, roomId, { type: "heartbeat", clientId: created.clientId, clientToken: created.clientToken, currentTime: 15 });
+  await syncPost(env, roomId, { type: "close_room", clientId: created.clientId, clientToken: created.clientToken });
+  assert.equal(kvPutCalls, 0, "D1-backed room lifecycle + close must incur ZERO KV puts");
+
+  // 2. Hibernating WatchlivoRoomDO wakes up with this.room === null and processes ping & chat via webSocketMessage
+  const state = {
+    storage: {
+      async get(k) { return storageMap.has(k) ? structuredClone(storageMap.get(k)) : undefined; },
+      async put(k, v) { storageMap.set(k, structuredClone(v)); },
+      async delete(k) { storageMap.delete(k); },
+    },
+    acceptWebSocket(ws) { hibSockets.add(ws); },
+    getWebSockets() { return Array.from(hibSockets); },
+  };
+  const roomDo = new WatchlivoRoomDO(state, env);
+  const doRoomId = "hib_room_test";
+  await roomDo.fetch(new Request(`https://do.local/create?roomId=${doRoomId}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "Hib Oda", username: "HibHost", privacy: "public", clientId: "h_hib1" }),
+  }));
+
+  const serverWs = makeFakeServerWs();
+  const origWsPair = globalThis.WebSocketPair;
+  const OrigResponse = globalThis.Response;
+  globalThis.WebSocketPair = function MockWebSocketPair() {
+    return { 0: { client: true }, 1: serverWs };
+  };
+  globalThis.Response = class extends OrigResponse {
+    constructor(body, init) {
+      if (init && init.status === 101 && init.webSocket) {
+        return { status: 101, ok: true, webSocket: init.webSocket, headers: new Headers(init.headers || {}) };
+      }
+      super(body, init);
+    }
+  };
+  try {
+    const wsResp = await roomDo.fetch(new Request(`https://do.local/ws?roomId=${doRoomId}&clientId=h_hib2&username=Misafir2`, {
+      headers: { Upgrade: "websocket" },
+    }));
+    assert.equal(wsResp.status, 101);
+    assert.equal(serverWs.accepted, false, "Hibernation mode MUST NOT call server.accept() after state.acceptWebSocket()");
+    assert.equal(hibSockets.size, 1);
+    const meta = serverWs.deserializeAttachment();
+    assert.equal(meta.roomId, doRoomId);
+    assert.ok(meta.cid);
+
+    // Simulate Durable Object waking from hibernation (in-memory fields wiped)
+    roomDo.room = null;
+    sentMessages.length = 0;
+
+    await roomDo.webSocketMessage(serverWs, JSON.stringify({ type: "ping", t0: 123, t0Epoch: Date.now() }));
+    assert.ok(sentMessages.some((m) => m.type === "pong" && m.t0 === 123), "Woken DO must answer ping with pong");
+
+    sentMessages.length = 0;
+    await roomDo.webSocketMessage(serverWs, JSON.stringify({ type: "chat", text: "Hibernation mesajı!" }));
+    assert.ok(sentMessages.some((m) => m.type === "chat" && m.message?.text === "Hibernation mesajı!"), "Woken DO must broadcast chat after hibernation");
+
+    hibSockets.delete(serverWs);
+    await roomDo.webSocketClose(serverWs);
+    assert.equal(hibSockets.size, 0);
+    assert.ok(roomDo.room.participants[meta.cid].wsDisconnectedAt > 0, "webSocketClose must persist disconnect timestamp");
+  } finally {
+    if (origWsPair === undefined) delete globalThis.WebSocketPair;
+    else globalThis.WebSocketPair = origWsPair;
+    globalThis.Response = OrigResponse;
+  }
+});

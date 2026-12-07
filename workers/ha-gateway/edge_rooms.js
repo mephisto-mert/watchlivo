@@ -2198,23 +2198,49 @@ export class WatchlivoRoomDO {
     return this.room;
   }
 
+  _usesHibernation() {
+    return (
+      typeof this.state?.acceptWebSocket === "function" &&
+      typeof this.state?.getWebSockets === "function"
+    );
+  }
+
+  _getSocketEntries() {
+    if (this._usesHibernation()) {
+      const entries = [];
+      for (const ws of this.state.getWebSockets()) {
+        let meta = null;
+        try {
+          if (typeof ws.deserializeAttachment === "function") meta = ws.deserializeAttachment();
+        } catch {}
+        entries.push([ws, meta || this.sockets.get(ws) || {}]);
+      }
+      return entries;
+    }
+    return Array.from(this.sockets.entries());
+  }
+
+  _dropSocket(ws) {
+    this.sockets.delete(ws);
+  }
+
   async _save() {
     if (this.room) await this.state.storage.put("room", this.room);
   }
 
   _broadcast(pkt, excludeWs = null) {
     const str = JSON.stringify(pkt);
-    for (const [ws] of this.sockets.entries()) {
+    for (const [ws] of this._getSocketEntries()) {
       if (ws === excludeWs) continue;
-      try { ws.send(str); } catch { this.sockets.delete(ws); }
+      try { ws.send(str); } catch { this._dropSocket(ws); }
     }
   }
 
   _unicast(targetCid, pkt) {
     const str = JSON.stringify(pkt);
-    for (const [ws, meta] of this.sockets.entries()) {
+    for (const [ws, meta] of this._getSocketEntries()) {
       if (meta?.cid !== targetCid) continue;
-      try { ws.send(str); } catch { this.sockets.delete(ws); }
+      try { ws.send(str); } catch { this._dropSocket(ws); }
     }
   }
 
@@ -2223,13 +2249,13 @@ export class WatchlivoRoomDO {
       this._broadcast(item.ev, excludeWs);
       return;
     }
-    for (const [ws, meta] of this.sockets.entries()) {
+    for (const [ws, meta] of this._getSocketEntries()) {
       if (ws === excludeWs) continue;
       try {
         const scopedRoom = await serializeEdgeRoom(rm, meta?.cid || "", this.env);
         ws.send(JSON.stringify({ ...item.ev, room: scopedRoom }));
       } catch {
-        this.sockets.delete(ws);
+        this._dropSocket(ws);
       }
     }
   }
@@ -2238,12 +2264,12 @@ export class WatchlivoRoomDO {
     if (!Array.isArray(targetCids) || !targetCids.length) return;
     const kickSet = new Set(targetCids.map((x) => String(x || "")));
     const payload = JSON.stringify({ type: "kicked", roomId });
-    for (const [ws, meta] of this.sockets.entries()) {
+    for (const [ws, meta] of this._getSocketEntries()) {
       const uidKey = meta?.verifiedUid ? `uid:${String(meta.verifiedUid).trim().toLowerCase()}` : "";
       if (!kickSet.has(meta?.cid) && !(uidKey && kickSet.has(uidKey))) continue;
       try { ws.send(payload); } catch {}
       try { ws.close(4008, "kicked"); } catch {}
-      this.sockets.delete(ws);
+      this._dropSocket(ws);
     }
   }
 
@@ -2545,8 +2571,28 @@ export class WatchlivoRoomDO {
 
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
-      server.accept();
-      this.sockets.set(server, { cid, uid: blockUid, verifiedUid, uname });
+      const wsMeta = {
+        roomId,
+        cid,
+        uid: blockUid,
+        verifiedUid: verifiedUid || "",
+        uname,
+        curated: Boolean(curatedSeed || rm.curated),
+        tokVerified: true,
+      };
+      if (this._usesHibernation()) {
+        this.state.acceptWebSocket(server);
+        try { server.serializeAttachment(wsMeta); } catch {}
+      } else {
+        server.accept();
+        this.sockets.set(server, wsMeta);
+        server.addEventListener("message", async (ev) => {
+          await this._handleWsMessage(server, ev.data, wsMeta);
+        });
+        server.addEventListener("close", async () => {
+          await this._handleWsClose(server, wsMeta);
+        });
+      }
       const initTok = tokVerified ? suppliedTok : await signRoomClientToken(roomId, cid, this.env);
       tokVerified = true;
       const roomPayload = await serializeEdgeRoom(rm, cid, this.env);
@@ -2555,93 +2601,6 @@ export class WatchlivoRoomDO {
       for (const item of initAct.pushedEvents || []) {
         await this._broadcastRoomEvent(rm, item, server);
       }
-
-      server.addEventListener("message", async (ev) => {
-        const kbMsg = getKickBanStatus(rm, cid, rm.participants?.[cid]?.verifiedUid || blockUid);
-        if (kbMsg.blocked) {
-          try { server.send(JSON.stringify({ type: "kicked", roomId, banned: kbMsg.banned })); } catch {}
-          try { server.close(4008, "kicked"); } catch {}
-          this.sockets.delete(server);
-          return;
-        }
-        let msg; try { msg = JSON.parse(ev.data); } catch { return; }
-        if (msg.type === "ping") {
-          const tNow = nowSec();
-          if (rm.participants?.[cid]) {
-            rm.participants[cid].lastSeen = tNow;
-          }
-          server.send(JSON.stringify({ type: "pong", t0: msg.t0, t0Epoch: msg.t0Epoch, serverTime: tNow }));
-          if (rm.privacy === "public" && (!rm._lastIdxSync || tNow - rm._lastIdxSync > 45)) {
-            rm._lastIdxSync = tNow;
-            await syncPublicRoomIndex(roomId, await serializeEdgeRoom(rm, "", this.env), this.env);
-          }
-          return;
-        }
-        if (msg.type === "close_room") {
-          if (curatedSeed || rm.curated || !tokVerified || !isHostOrCreator(rm, cid)) {
-            const errTxt = "Sadece oda kurucusu odayı kapatabilir.";
-            server.send(JSON.stringify({ type: "error", error: errTxt, message: errTxt }));
-            return;
-          }
-          await this._closeRoom(roomId);
-          return;
-        }
-        const pr = pruneStaleParticipants(rm, this._activeWsCids());
-        const res = applyRoomAction(rm, cid, msg, { tokenVerified: true, verifiedUid });
-        if (res.pendingPassword !== undefined) {
-          await setRoomPassword(rm, res.pendingPassword);
-        }
-        if (res.dirty || pr || res.pendingPassword !== undefined) await this._save();
-        if (res.kickedTargets?.length) {
-          this._ejectKickedSockets(roomId, res.kickedTargets);
-        }
-        if (res.forbiddenError) {
-          server.send(JSON.stringify({ type: "error", error: res.forbiddenError, message: res.forbiddenError }));
-          return;
-        }
-        if (res.rateLimitedError) {
-          server.send(JSON.stringify({
-            type: "error",
-            error: "rate_limited",
-            message: res.rateLimitedError,
-            clientMsgId: String(res.rateLimitedClientMsgId || msg?.clientMsgId || ""),
-          }));
-          return;
-        }
-        if (Array.isArray(res.batchErrors) && res.batchErrors.length) {
-          for (const be of res.batchErrors) {
-            server.send(JSON.stringify({
-              type: "error",
-              error: be.error || "rate_limited",
-              message: be.message || "",
-              clientMsgId: String(be.clientMsgId || ""),
-            }));
-          }
-        }
-        if (msg.type === "leave" || msg.type === "host_action" || pr) {
-          await syncPublicRoomIndex(roomId, await serializeEdgeRoom(rm, "", this.env), this.env);
-        }
-        for (const item of res.pushedEvents) {
-          const echoToSender = ["chat", "chat_cleared", "msg_deleted", "profile_updated", "poll_updated", "msg_reacted", "queue_updated", "vote_updated", "skip_votes", "hand_raised", "host_action", "media_changed"].includes(item.ev.type);
-          await this._broadcastRoomEvent(rm, item, echoToSender ? null : server);
-        }
-        for (const sig of res.privateSignals) {
-          this._unicast(sig.targetId, sig);
-        }
-      });
-      server.addEventListener("close", async () => {
-        this.sockets.delete(server);
-        if (this._activeWsCids().has(cid)) return;
-        const closedMark = await this.state.storage.get("closed").catch(() => false);
-        if (closedMark || !this.room) return;
-        const p = rm.participants?.[cid];
-        if (p) {
-          const tClose = nowSec();
-          p.lastSeen = tClose - 27;
-          p.wsDisconnectedAt = tClose;
-          await this._save();
-        }
-      });
       return new Response(null, { status: 101, webSocket: client });
     }
 
@@ -2803,7 +2762,7 @@ export class WatchlivoRoomDO {
     }
     const tSyncNow = nowSec();
     let idxNeedsRefresh = false;
-    if (rm.privacy === "public" && (!rm._lastIdxSync || tSyncNow - rm._lastIdxSync > 45)) {
+    if (rm.privacy === "public" && (!rm._lastIdxSync || tSyncNow - rm._lastIdxSync > 90)) {
       rm._lastIdxSync = tSyncNow;
       idxNeedsRefresh = true;
     }
@@ -2815,9 +2774,149 @@ export class WatchlivoRoomDO {
     return Response.json(syncPayload);
   }
 
-  _activeWsCids() {
+  async webSocketMessage(ws, message) {
+    let meta = null;
+    try {
+      if (typeof ws?.deserializeAttachment === "function") meta = ws.deserializeAttachment();
+    } catch {}
+    await this._handleWsMessage(ws, message, meta || this.sockets.get(ws) || {});
+  }
+
+  async webSocketClose(ws) {
+    let meta = null;
+    try {
+      if (typeof ws?.deserializeAttachment === "function") meta = ws.deserializeAttachment();
+    } catch {}
+    await this._handleWsClose(ws, meta || this.sockets.get(ws) || {});
+  }
+
+  async webSocketError(ws) {
+    let meta = null;
+    try {
+      if (typeof ws?.deserializeAttachment === "function") meta = ws.deserializeAttachment();
+    } catch {}
+    await this._handleWsClose(ws, meta || this.sockets.get(ws) || {});
+  }
+
+  async _handleWsMessage(ws, rawData, meta = {}) {
+    const cid = String(meta?.cid || "");
+    if (!cid) return;
+    const roomId = String(meta?.roomId || this.room?.id || "");
+    const blockUid = String(meta?.uid || "");
+    const verifiedUid = String(meta?.verifiedUid || "");
+    const isCurated = Boolean(meta?.curated);
+    const tokVerified = meta?.tokVerified !== false;
+    const closedMark = await this.state.storage.get("closed").catch(() => false);
+    if (closedMark && !isCurated) {
+      try { ws.send(JSON.stringify({ type: "room_closed", roomId, roomClosed: true })); } catch {}
+      try { ws.close(4010, "room_closed"); } catch {}
+      this._dropSocket(ws);
+      return;
+    }
+    const rm = this.room || (roomId ? await this._load(roomId, null, getCuratedSeed(roomId)) : null);
+    if (!rm) {
+      try { ws.close(4010, "room_not_found"); } catch {}
+      this._dropSocket(ws);
+      return;
+    }
+    const kbMsg = getKickBanStatus(rm, cid, rm.participants?.[cid]?.verifiedUid || blockUid);
+    if (kbMsg.blocked) {
+      try { ws.send(JSON.stringify({ type: "kicked", roomId, banned: kbMsg.banned })); } catch {}
+      try { ws.close(4008, "kicked"); } catch {}
+      this._dropSocket(ws);
+      return;
+    }
+    const text = typeof rawData === "string"
+      ? rawData
+      : (rawData ? new TextDecoder().decode(rawData) : "");
+    let msg; try { msg = JSON.parse(text); } catch { return; }
+    if (msg.type === "ping") {
+      const tNow = nowSec();
+      if (rm.participants?.[cid]) {
+        rm.participants[cid].lastSeen = tNow;
+      }
+      ws.send(JSON.stringify({ type: "pong", t0: msg.t0, t0Epoch: msg.t0Epoch, serverTime: tNow }));
+      if (rm.privacy === "public" && (!rm._lastIdxSync || tNow - rm._lastIdxSync > 90)) {
+        rm._lastIdxSync = tNow;
+        await syncPublicRoomIndex(rm.id || roomId, await serializeEdgeRoom(rm, "", this.env), this.env);
+      }
+      return;
+    }
+    if (msg.type === "close_room") {
+      if (isCurated || rm.curated || !tokVerified || !isHostOrCreator(rm, cid)) {
+        const errTxt = "Sadece oda kurucusu odayı kapatabilir.";
+        ws.send(JSON.stringify({ type: "error", error: errTxt, message: errTxt }));
+        return;
+      }
+      await this._closeRoom(rm.id || roomId);
+      return;
+    }
+    const pr = pruneStaleParticipants(rm, this._activeWsCids());
+    const res = applyRoomAction(rm, cid, msg, { tokenVerified: true, verifiedUid });
+    if (res.pendingPassword !== undefined) {
+      await setRoomPassword(rm, res.pendingPassword);
+    }
+    if (res.dirty || pr || res.pendingPassword !== undefined) await this._save();
+    if (res.kickedTargets?.length) {
+      this._ejectKickedSockets(rm.id || roomId, res.kickedTargets);
+    }
+    if (res.forbiddenError) {
+      ws.send(JSON.stringify({ type: "error", error: res.forbiddenError, message: res.forbiddenError }));
+      return;
+    }
+    if (res.rateLimitedError) {
+      ws.send(JSON.stringify({
+        type: "error",
+        error: "rate_limited",
+        message: res.rateLimitedError,
+        clientMsgId: String(res.rateLimitedClientMsgId || msg?.clientMsgId || ""),
+      }));
+      return;
+    }
+    if (Array.isArray(res.batchErrors) && res.batchErrors.length) {
+      for (const be of res.batchErrors) {
+        ws.send(JSON.stringify({
+          type: "error",
+          error: be.error || "rate_limited",
+          message: be.message || "",
+          clientMsgId: String(be.clientMsgId || ""),
+        }));
+      }
+    }
+    if (msg.type === "leave" || msg.type === "host_action" || pr) {
+      await syncPublicRoomIndex(rm.id || roomId, await serializeEdgeRoom(rm, "", this.env), this.env);
+    }
+    for (const item of res.pushedEvents) {
+      const echoToSender = ["chat", "chat_cleared", "msg_deleted", "profile_updated", "poll_updated", "msg_reacted", "queue_updated", "vote_updated", "skip_votes", "hand_raised", "host_action", "media_changed"].includes(item.ev.type);
+      await this._broadcastRoomEvent(rm, item, echoToSender ? null : ws);
+    }
+    for (const sig of res.privateSignals) {
+      this._unicast(sig.targetId, sig);
+    }
+  }
+
+  async _handleWsClose(ws, meta = {}) {
+    this._dropSocket(ws);
+    const cid = String(meta?.cid || "");
+    if (!cid || this._activeWsCids(ws).has(cid)) return;
+    const closedMark = await this.state.storage.get("closed").catch(() => false);
+    if (closedMark) return;
+    const roomId = String(meta?.roomId || this.room?.id || "");
+    const rm = this.room || (roomId ? await this._load(roomId, null, getCuratedSeed(roomId)) : null);
+    if (!rm) return;
+    const p = rm.participants?.[cid];
+    if (p) {
+      const tClose = nowSec();
+      p.lastSeen = tClose - 27;
+      p.wsDisconnectedAt = tClose;
+      await this._save();
+    }
+  }
+
+  _activeWsCids(excludeWs = null) {
     const s = new Set();
-    for (const meta of this.sockets.values()) {
+    for (const [ws, meta] of this._getSocketEntries()) {
+      if (excludeWs && ws === excludeWs) continue;
       if (meta?.cid) s.add(meta.cid);
     }
     return s;
@@ -2828,18 +2927,18 @@ export class WatchlivoRoomDO {
       return false;
     }
     this._broadcast({ type: "room_closed", roomId });
-    for (const [ws] of this.sockets.entries()) {
+    for (const [ws] of this._getSocketEntries()) {
       try { ws.close(4010, "room_closed"); } catch {}
     }
     this.sockets.clear();
     await this.state.storage.delete("room");
     await this.state.storage.put("closed", true);
     this.room = null;
-    if (this.env?.WATCHLIVO_KV) {
+    const d1Closed = await d1MarkRoomClosed(this.env, roomId);
+    if (!d1Closed && this.env?.WATCHLIVO_KV) {
       await this.env.WATCHLIVO_KV.put(`room_closed:${roomId}`, "1", { expirationTtl: 3600 }).catch(() => {});
-      await removePublicRoomIndex(roomId, this.env);
     }
-    await d1MarkRoomClosed(this.env, roomId);
+    await removePublicRoomIndex(roomId, this.env);
     return true;
   }
 }
@@ -2932,10 +3031,11 @@ export async function listGlobalPublicRooms(env) {
 }
 
 export async function saveGlobalPublicRooms(env, list) {
+  let d1Ok = false;
   if (env?.ROOMS_DB) {
-    await d1PutRoom(env, "__public_index__", list);
+    d1Ok = await d1PutRoom(env, "__public_index__", list);
   }
-  if (env?.WATCHLIVO_KV) {
+  if (!d1Ok && env?.WATCHLIVO_KV) {
     await env.WATCHLIVO_KV.put("rooms:public_index", JSON.stringify(list), { expirationTtl: 21600 }).catch(() => {});
   }
 }
@@ -3096,8 +3196,8 @@ export async function handleEdgeRoomCreate(request, env, jsonResp) {
       color: body.color || "#27DCC8",
     }, { initialDirty: true, tokenVerified: true, verifiedUid });
     memSetRoom(roomId, rm);
-    await d1PutRoom(env, roomId, rm);
-    if (env.WATCHLIVO_KV) await env.WATCHLIVO_KV.put(`room:${roomId}`, JSON.stringify(rm), { expirationTtl: 43200 }).catch(() => {});
+    const d1Ok = await d1PutRoom(env, roomId, rm);
+    if (!d1Ok && env.WATCHLIVO_KV) await env.WATCHLIVO_KV.put(`room:${roomId}`, JSON.stringify(rm), { expirationTtl: 43200 }).catch(() => {});
     out = { ok: true, clientId: cid, clientToken: await signRoomClientToken(roomId, cid, env), room: await serializeEdgeRoom(rm, cid, env) };
   }
   if ((env.ROOMS_DB || env.WATCHLIVO_KV) && out?.room?.privacy === "public") {
@@ -3160,8 +3260,8 @@ export async function handleEdgeRoomSync(roomId, request, env, jsonResp, curated
       const data = await r.json();
       if (body.type === "close_room" && r.ok && data?.roomClosed && !seed) {
         memMarkClosed(roomId);
-        await d1MarkRoomClosed(env, roomId);
-        if (env.WATCHLIVO_KV) {
+        const d1Closed = await d1MarkRoomClosed(env, roomId);
+        if (!d1Closed && env.WATCHLIVO_KV) {
           await env.WATCHLIVO_KV.put(`room_closed:${roomId}`, "1", { expirationTtl: 3600 }).catch(() => {});
         }
         await removePublicRoomIndex(roomId, env);
@@ -3278,10 +3378,12 @@ export async function handleEdgeRoomSync(roomId, request, env, jsonResp, curated
       return jsonResp({ ok: false, error: seed || rm.curated ? "Sabit 7/24 odalar kapatılamaz." : "Sadece oda kurucusu odayı kapatabilir." }, 403);
     }
     memMarkClosed(roomId);
-    await d1MarkRoomClosed(env, roomId);
+    const d1Closed = await d1MarkRoomClosed(env, roomId);
     if (env.WATCHLIVO_KV) {
       await env.WATCHLIVO_KV.delete(`room:${roomId}`).catch(() => {});
-      await env.WATCHLIVO_KV.put(`room_closed:${roomId}`, "1", { expirationTtl: 3600 }).catch(() => {});
+      if (!d1Closed) {
+        await env.WATCHLIVO_KV.put(`room_closed:${roomId}`, "1", { expirationTtl: 3600 }).catch(() => {});
+      }
     }
     await removePublicRoomIndex(roomId, env);
     return jsonResp({ ok: true, roomClosed: true });
@@ -3304,7 +3406,7 @@ export async function handleEdgeRoomSync(roomId, request, env, jsonResp, curated
   }
   const tStoreNow = nowSec();
   const keepaliveDue = Boolean(!hadParticipant || (tStoreNow - prevSeen >= 12));
-  const idxRefresh = Boolean(rm.privacy === "public" && (!rm._lastIdxSync || tStoreNow - rm._lastIdxSync > 45));
+  const idxRefresh = Boolean(rm.privacy === "public" && (!rm._lastIdxSync || tStoreNow - rm._lastIdxSync > 90));
   if (idxRefresh) rm._lastIdxSync = tStoreNow;
   memSetRoom(roomId, rm);
   const serialized = await serializeEdgeRoom(rm, cid, env);
@@ -3319,8 +3421,8 @@ export async function handleEdgeRoomSync(roomId, request, env, jsonResp, curated
     idxRefresh
   );
   if (mustPersist) {
-    await d1PutRoom(env, roomId, rm);
-    if (env.WATCHLIVO_KV && (isNewRoom || res.dirty || pruned || healed || res.pendingPassword !== undefined || idxRefresh)) {
+    const d1Ok = await d1PutRoom(env, roomId, rm);
+    if (!d1Ok && env.WATCHLIVO_KV && (isNewRoom || res.dirty || pruned || healed || res.pendingPassword !== undefined || idxRefresh)) {
       await env.WATCHLIVO_KV.put(`room:${roomId}`, JSON.stringify(rm), { expirationTtl: 43200 }).catch(() => {});
     }
     if (
@@ -3398,8 +3500,8 @@ export async function handleEdgeRoomInfo(roomId, request, env, jsonResp, curated
       const pruned = pruneStaleParticipants(rm);
       memSetRoom(roomId, rm);
       if (healed || pruned) {
-        await d1PutRoom(env, roomId, rm);
-        if (env.WATCHLIVO_KV) {
+        const d1Ok = await d1PutRoom(env, roomId, rm);
+        if (!d1Ok && env.WATCHLIVO_KV) {
           await env.WATCHLIVO_KV.put(`room:${roomId}`, JSON.stringify(rm), { expirationTtl: 43200 }).catch(() => {});
         }
       }
@@ -3413,8 +3515,8 @@ export async function handleEdgeRoomInfo(roomId, request, env, jsonResp, curated
   const pruned = pruneStaleParticipants(rm);
   memSetRoom(roomId, rm);
   if (pruned) {
-    await d1PutRoom(env, roomId, rm);
-    if (env.WATCHLIVO_KV) {
+    const d1Ok = await d1PutRoom(env, roomId, rm);
+    if (!d1Ok && env.WATCHLIVO_KV) {
       await env.WATCHLIVO_KV.put(`room:${roomId}`, JSON.stringify(rm), { expirationTtl: 43200 }).catch(() => {});
     }
   }

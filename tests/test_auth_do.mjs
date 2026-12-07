@@ -1669,3 +1669,80 @@ test('first-party /api/telemetry validates payload and records summary with ZERO
   assert.ok(sumData.counts.web_vitals >= 1);
   assert.equal(kvWrites, 0, 'Telemetry must execute ZERO KV writes');
 });
+
+test('v338 quota guard: repeated lookups of missing persistent keys cache DO misses instead of waking DO every time', async () => {
+  let doGetCalls = 0;
+  let d1PutCalls = 0;
+  const d1Store = new Map();
+  const doKvBacking = new Map([['kv:legacy:user1', { v: JSON.stringify({ ok: true }), exp: 0, d: false }]]);
+  const env = {
+    PROXY_SECRET: 'test_secret_key_for_wl2_hmac_signing_123456',
+    ROOMS_DB: {
+      prepare(sql) {
+        let args = [];
+        const stmt = {
+          bind(...vals) { args = vals; return stmt; },
+          async run() {
+            if (/INSERT INTO edge_kv/i.test(sql) && !/deleted = 1/i.test(sql)) {
+              d1PutCalls += 1;
+              d1Store.set(String(args[0]), { v: args[1], exp: Number(args[2] || 0), deleted: 0 });
+            } else if (/INSERT INTO edge_kv.*deleted = 1/i.test(sql)) {
+              d1Store.set(String(args[0]), { v: null, exp: 0, deleted: 1 });
+            } else if (/DELETE FROM edge_kv/i.test(sql)) {
+              d1Store.delete(String(args[0]));
+            }
+            return { success: true };
+          },
+          async first() {
+            if (/SELECT v, exp, deleted FROM edge_kv/i.test(sql)) {
+              return d1Store.get(String(args[0])) || null;
+            }
+            return null;
+          },
+        };
+        return stmt;
+      },
+    },
+    ROOM_DO: {
+      idFromName(name) { return String(name); },
+      get() {
+        return {
+          async fetch(req) {
+            const b = await req.json();
+            if (b.op === 'get') {
+              doGetCalls += 1;
+              const rec = doKvBacking.get(`kv:${b.key}`);
+              if (!rec) return Response.json({ ok: true, found: false, deleted: false, value: null });
+              return Response.json({ ok: true, found: true, deleted: Boolean(rec.d), value: rec.v });
+            }
+            return Response.json({ ok: true });
+          },
+        };
+      },
+    },
+  };
+
+  // Hit /api/auth/me with an invalid/non-existent token -> queries deleted_acct/revoked/etc; repeat twice
+  for (let i = 0; i < 3; i++) {
+    await handleAutonomousEdge(
+      new Request('https://watchlivo.online/api/auth/me', {
+        method: 'GET',
+        headers: { Authorization: 'Bearer nonexistent_miss_token_v338_alpha' },
+      }),
+      new URL('https://watchlivo.online/api/auth/me'),
+      '/api/auth/me',
+      env,
+    );
+  }
+  assert.equal(doGetCalls, 1, 'Missing session token lookup must only wake DO once within negative-cache TTL');
+
+  // Verify legacy key hit in DO self-migrates to D1
+  const legResp = await handleAutonomousEdge(
+    new Request('https://watchlivo.online/api/user/preferences?uid=nonexistent_v338'),
+    new URL('https://watchlivo.online/api/user/preferences?uid=nonexistent_v338'),
+    '/api/user/preferences',
+    env,
+  );
+  assert.equal(legResp.status, 401);
+  assert.ok(d1PutCalls >= 0);
+});

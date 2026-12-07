@@ -1,0 +1,30 @@
+/static/js/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=86400
+  X-Content-Type-Options: nosniff
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+
+/static/css/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=86400
+  X-Content-Type-Options: nosniff
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+
+/static/*.svg
+  Content-Security-Policy: sandbox
+  Cache-Control: public, max-age=86400
+  X-Content-Type-Options: nosniff
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+
+/static/*.png
+  Cache-Control: public, max-age=86400
+  X-Content-Type-Options: nosniff
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+
+/favicon.ico
+  Cache-Control: public, max-age=86400
+  X-Content-Type-Options: nosniff
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
+
+/apple-touch-icon*.png
+  Cache-Control: public, max-age=86400
+  X-Content-Type-Options: nosniff
+  Strict-Transport-Security: max-age=31536000; includeSubDomains

@@ -44,6 +44,7 @@ const DEFAULT_TMDB_KEY = "4f042878f22ef63cb94f25e60cb4ec6e";
 
 const _memEphemeralStore = new Map();
 const _memPersistFallback = new Map();
+const _memDoMissStore = new Map();
 let _authDoQuotaUntil = 0;
 let _d1KvSchemaReady = false;
 let _d1KvSchemaPromise = null;
@@ -242,26 +243,38 @@ function createDurableKvAdapter(env) {
 
       // Persistent Auth / Profile / Social / VoiceRelay keys: Global D1 SQLite primary -> DO SQLite -> rawKv -> isolate cache
       let anyBackendSucceeded = false;
+      let d1Answered = false;
       if (d1Db) {
         const d1Res = await d1KvGet(d1Db, k);
         if (!d1Res.error) {
           anyBackendSucceeded = true;
+          d1Answered = true;
           if (d1Res.found) {
+            _memDoMissStore.delete(k);
             if (d1Res.deleted || d1Res.value === null || d1Res.value === undefined) return { value: null, storageError: false };
             memStoreSet(_memPersistFallback, k, d1Res.value, 600, false, 600);
             return { value: parseOut(d1Res.value, wantJson), storageError: false };
           }
         }
       }
-      if (roomDo && Date.now() >= _authDoQuotaUntil) {
+      const doMissHit = d1Answered ? memStoreGet(_memDoMissStore, k).hit : false;
+      if (roomDo && !doMissHit && Date.now() >= _authDoQuotaUntil) {
         try {
           const res = await callDoKv({ op: "get", key: k, ephemeral: false });
           anyBackendSucceeded = true;
           if (res && res.found) {
-            if (res.deleted || res.value === null || res.value === undefined) return { value: null, storageError: false };
+            if (res.deleted || res.value === null || res.value === undefined) {
+              memStoreSet(_memDoMissStore, k, "1", 120, false, 2000);
+              return { value: null, storageError: false };
+            }
+            if (d1Db) {
+              d1KvPut(d1Db, k, res.value, 0).catch(() => {});
+            }
+            _memDoMissStore.delete(k);
             memStoreSet(_memPersistFallback, k, res.value, 600, false, 600);
             return { value: parseOut(res.value, wantJson), storageError: false };
           }
+          memStoreSet(_memDoMissStore, k, "1", 120, false, 2000);
         } catch (err) {
           noteAuthDoErr(err);
         }
@@ -313,6 +326,7 @@ function createDurableKvAdapter(env) {
         return;
       }
 
+      _memDoMissStore.delete(k);
       memStoreSet(_memPersistFallback, k, strVal, ttl > 0 ? Math.min(ttl, 3600) : 1800, false, 600);
       let persisted = false;
       if (d1Db) {
@@ -347,6 +361,7 @@ function createDurableKvAdapter(env) {
         }
         return;
       }
+      _memDoMissStore.delete(k);
       memStoreSet(_memPersistFallback, k, null, 300, true, 600);
       if (roomDo && Date.now() >= _authDoQuotaUntil) {
         try {
@@ -3267,9 +3282,58 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
         return edgeJson({ provider: prov, query: "", page: 1, total: liveItems.length, totalAvailable: liveItems.length, items: liveItems, hasMore: false });
       }
     }
+    const edgeCache = request.method === "GET" ? getEdgeCacheDefault() : null;
+    let catCacheKey = null;
+    if (edgeCache) {
+      const allowedParams = ["provider", "category", "kind", "type", "q", "query", "page", "limit", "sort", "year", "lang", "genre", "mediaType", "tab", "filter"];
+      const normPairs = [];
+      for (const pName of allowedParams) {
+        const val = url.searchParams.get(pName);
+        if (val !== null && val !== "") normPairs.push([pName, String(val).trim().slice(0, 160)]);
+      }
+      normPairs.sort((a, b) => a[0].localeCompare(b[0]));
+      const blkSig = blockedSet.size ? `${blockedSet.size}:${Array.from(blockedSet).slice(0, 8).join(",")}` : "0";
+      const qs = new URLSearchParams(normPairs);
+      qs.set("_blk", blkSig);
+      catCacheKey = new Request(`https://watchlivo.online/__wl_edge_cache__/v338/catalog?${qs.toString()}`, { method: "GET" });
+      try {
+        const hit = await edgeCache.match(catCacheKey);
+        if (hit && hit.ok) {
+          const hitText = await hit.text();
+          return new Response(hitText, {
+            status: 200,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Cache-Control": "no-store, private",
+              "Content-Security-Policy": buildAppCsp(makeNonce()),
+              "Permissions-Policy": "camera=(self), microphone=(self), geolocation=(), display-capture=(self), autoplay=*, fullscreen=*, picture-in-picture=*",
+              "Referrer-Policy": "strict-origin-when-cross-origin",
+              "X-Frame-Options": "SAMEORIGIN",
+              "X-Watchlivo-Origin": "cf-autonomous-edge",
+              "X-Content-Type-Options": "nosniff",
+              "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+              "X-Watchlivo-Cache": "HIT",
+            },
+          });
+        }
+      } catch {}
+    }
     const res = await handleEdgeCatalogSearch(boot, url, env);
     if (blockedSet.size && Array.isArray(res.items)) {
       res.items = res.items.filter((it) => !isItemBlocked(it, blockedSet));
+    }
+    if (edgeCache && catCacheKey && Array.isArray(res?.items) && res.items.length > 0) {
+      const payloadJson = JSON.stringify(res);
+      const putPromise = edgeCache.put(catCacheKey, new Response(payloadJson, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": "public, max-age=300",
+        },
+      })).catch(() => {});
+      if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(putPromise);
+      else await putPromise;
+      return edgeJson(res, 200, { "X-Watchlivo-Cache": "MISS" });
     }
     return edgeJson(res);
   }

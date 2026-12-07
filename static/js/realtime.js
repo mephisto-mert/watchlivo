@@ -1,8 +1,8 @@
 // Realtime transport: WebSocket first (Rave mesh socket parity), HTTP polling fallback + P2P DataChannel/BroadcastChannel bridge.
-import { clock } from './sync.js?v=20261207_v337';
-import { api } from './api.js?v=20261207_v337';
-import { state } from './store.js?v=20261207_v337';
-import { isRoomMediaPlaying, normalizeRoomMediaState } from './store.js?v=20261207_v337';
+import { clock } from './sync.js?v=20261207_v338';
+import { api } from './api.js?v=20261207_v338';
+import { state } from './store.js?v=20261207_v338';
+import { isRoomMediaPlaying, normalizeRoomMediaState } from './store.js?v=20261207_v338';
 
 const COUNTRY = ((navigator.language || '').split('-')[1] || '').toUpperCase().slice(0, 2);
 
@@ -321,7 +321,7 @@ export class MeshConnection {
       this.ping();
       setTimeout(() => !this.closed && this.ws?.readyState === 1 && this.ping(), 700);
       setTimeout(() => !this.closed && this.ws?.readyState === 1 && this.ping(), 2000);
-      this.pingTimer = setInterval(() => this.ping(), 15000);
+      this.pingTimer = setInterval(() => this.ping(), 25000);
       while (this.outQueue.length && this.ws?.readyState === 1) {
         try { this.ws.send(JSON.stringify(this.outQueue.shift())); } catch (e) { break; }
       }
