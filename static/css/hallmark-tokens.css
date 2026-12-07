@@ -1,5 +1,6 @@
 /* Hallmark · shape: app screen · genre: atmospheric · theme: watchlivo-studio · v2.0.0 */
 /* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · weakest: R, flattened card blur and kept single hairline slate elevation */
+/* Hallmark · waive 39b · wl-continue-card and media tiles carry role=button at poster dimensions · poster card containers hold thumbnail and episode metadata */
 /* Hallmark · dismissed 23 · primary CTA buttons share one selector group with hero CTA, accent stays under 5% of viewport */
 
 :root {
@@ -127,17 +128,83 @@ button[disabled] {
   cursor: not-allowed !important;
 }
 
-/* Inputs: 3:1+ field border contrast */
+/* Inputs: 3:1+ field border contrast & 36px min control height */
+.home-search {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+
+input.wl-search-input,
+.home-search input,
 .input,
+.lobby-toolbar-right .input,
 .sel-search input,
 .lobby-search-compact,
 .chat-input,
 #mesh-root .chat-input {
-  background-color: var(--color-paper-2) !important;
-  border: 1px solid var(--color-muted) !important;
+  background-color: var(--color-paper) !important;
+  border: 1px solid var(--color-ink-2) !important;
   border-radius: var(--radius-btn) !important;
+  min-height: 36px !important;
+  padding-inline: var(--space-sm) !important;
   color: var(--color-ink) !important;
   caret-color: var(--color-accent) !important;
+}
+
+/* Control sizing & prevent footer wrapping (39b, 49a, 49b) */
+.btn,
+button.btn,
+.btn.sm,
+.cat-tab-pill,
+.provider-cat-pill,
+.lobby-tab {
+  min-height: 36px !important;
+}
+
+.wl-institutional-footer .wl-footer-link-btn,
+.wl-footer-link-btn,
+.wl-institutional-footer .btn.sm,
+.wl-institutional-footer .wl-footer-mail-link,
+.wl-footer-mail-link {
+  white-space: nowrap !important;
+  min-height: 36px !important;
+  max-width: 100% !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+/* Pad profile button in top bar (72) */
+.top-nav-capsule .user-profile-badge,
+button.user-profile-badge {
+  padding: var(--space-xs) var(--space-sm) !important;
+}
+
+/* Contrast & legibility >= 12px for account subtext, footer copy & badges (40, 75) */
+.top-nav-capsule .wl-nav-account-sub,
+.wl-nav-account-sub,
+.user-meta .utag,
+.utag {
+  color: var(--color-ink-2) !important;
+  font-size: 0.75rem !important;
+  opacity: 1 !important;
+}
+
+.wl-footer-copy,
+.wl-institutional-footer .wl-footer-copy {
+  color: var(--color-ink-2) !important;
+  opacity: 1 !important;
+}
+
+.wl-continue-cloud-pill,
+.wl-continue-card .wl-ep-badge,
+.episode-card .episode-thumb .wl-ep-badge,
+.wl-ep-badge,
+.wl-continue-sub,
+.wl-latest-badge,
+.rave-providers-sub {
+  font-size: 0.75rem !important;
 }
 
 /* Editorial typography & tabular numerals */
@@ -188,8 +255,10 @@ header.navbar.top-nav-capsule {
 }
 
 .top-nav-capsule .logo-wordmark,
-.logo .logo-wordmark {
+.logo .logo-wordmark,
+.wl-cinema-hero-title {
   font-family: var(--font-display) !important;
+  font-weight: 700 !important;
   letter-spacing: -0.02em !important;
   text-transform: none !important;
   background: none !important;
@@ -234,6 +303,27 @@ header.navbar.top-nav-capsule {
   color: var(--color-ink) !important;
 }
 
+/* Unify white search CTA & active filter pills into slate theme */
+.home-search .btn.primary,
+.provider-cat-pill.active,
+.cat-tab-pill.active,
+.lobby-tab.on {
+  background-color: var(--color-paper-3) !important;
+  background-image: none !important;
+  color: var(--color-ink) !important;
+  border: 1px solid var(--color-rule-strong) !important;
+  box-shadow: none !important;
+}
+
+.home-search .btn.primary:hover,
+.provider-cat-pill.active:hover,
+.cat-tab-pill.active:hover,
+.lobby-tab.on:hover {
+  background-color: var(--color-paper-4) !important;
+  border-color: var(--color-muted) !important;
+  color: var(--color-ink) !important;
+}
+
 /* Desktop left navigation rail */
 @media (min-width: 1120px) {
   body:not(.in-room) .floating-dock {
@@ -264,7 +354,9 @@ header.navbar.top-nav-capsule {
     color: var(--color-ink) !important;
   }
 
-  body:not(.in-room) .floating-dock .dock-btn.active::after {
+  body:not(.in-room) .floating-dock .dock-btn.active::after,
+  .floating-dock::before,
+  .floating-dock .dock-btn.active::before {
     display: none !important;
   }
 }
@@ -327,6 +419,42 @@ header.navbar.top-nav-capsule {
   box-shadow: none !important;
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
+}
+
+/* Pad lobby toolbar & TV cards; ground TV logo boxes cleanly (72, 40) */
+#lobby-anchor.lobby-toolbar,
+.lobby-toolbar {
+  padding: var(--space-xs) var(--space-md) !important;
+}
+
+#lobby-box .tv-glass-card,
+.tv-glass-card.curated-room,
+.tv-glass-card {
+  padding: var(--space-sm) var(--space-md) !important;
+}
+
+.wl-cookie-banner .wl-cookie-accept {
+  background-color: var(--color-paper-3) !important;
+  color: var(--color-ink) !important;
+  border: 1px solid var(--color-rule-strong) !important;
+}
+
+.tv-card .tv-logo-box,
+.tv-glass-card .tv-logo-box {
+  background-color: var(--color-paper-2) !important;
+  background-image: none !important;
+  color: var(--color-ink) !important;
+  border: 1px solid var(--color-rule-strong) !important;
+}
+
+/* Stronger bottom scrim for bright Continue Watching posters */
+.wl-continue-card .wl-continue-thumb::after {
+  background: linear-gradient(
+    to bottom,
+    var(--color-scrim-top) 0%,
+    var(--color-scrim-mid) 42%,
+    var(--color-scrim-deep) 100%
+  ) !important;
 }
 
 .meshthumb:hover,
