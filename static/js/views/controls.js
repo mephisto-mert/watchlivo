@@ -1,17 +1,17 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261208_v347';
-import { api, qs as buildQs } from '../api.js?v=20261208_v347';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261208_v347';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261208_v347';
-import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261208_v347';
-import { getProvider } from '../providers.js?v=20261208_v347';
-import { expectedPosition } from '../sync.js?v=20261208_v347';
-import { thumbFor } from './lobby.js?v=20261208_v347';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261208_v347';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261208_v347';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261208_v347';
-import { avatar } from '../profile.js?v=20261208_v347';
-import { unlockSfxAudio } from './chat.js?v=20261208_v347';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261208_v348';
+import { api, qs as buildQs } from '../api.js?v=20261208_v348';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261208_v348';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261208_v348';
+import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261208_v348';
+import { getProvider } from '../providers.js?v=20261208_v348';
+import { expectedPosition } from '../sync.js?v=20261208_v348';
+import { thumbFor } from './lobby.js?v=20261208_v348';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261208_v348';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261208_v348';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261208_v348';
+import { avatar } from '../profile.js?v=20261208_v348';
+import { unlockSfxAudio } from './chat.js?v=20261208_v348';
 
 const VIDEO_FILTERS = {
   normal: { label: '🎬 Standart (Orijinal)', css: 'none' },
@@ -2076,7 +2076,10 @@ export function buildControls(frame, ctx) {
       if (subOverlay.classList.contains('hidden')) subOverlay.classList.remove('hidden');
     }
   }
-  const tickTimer = setInterval(tick, 500);
+  const tickTimer = setInterval(() => {
+    if (typeof document !== 'undefined' && document.hidden && !host.isPiP?.()) return;
+    tick();
+  }, 500);
 
   function formatOpenInProvider(name) {
     const n = String(name || 'Orijinal').trim();
@@ -3823,7 +3826,7 @@ export function buildControls(frame, ctx) {
     }
     const prevSpecTop = isSeries ? computePrevEpSpec(m, sNum, eNum) : null;
     const nextSpecTop = isSeries ? computeNextEpSpec(m, sNum, eNum) : null;
-    const canSwitchEpNow = isLeader() || ['cohost', 'quickplay'].includes(state.mesh?.playMode || '');
+    const canSwitchEpNow = isLeader() || state.mesh?.playMode === 'cohost';
     prevEpTopBtn.classList.toggle('hidden', !isSeries || Boolean(prevSpecTop?.isPremiere) || !canSwitchEpNow);
     nextEpTopBtn.classList.toggle('hidden', !isSeries || Boolean(nextSpecTop?.isFinale) || !canSwitchEpNow);
     if (isSeries) {

@@ -1,12 +1,12 @@
 // Watchlivo Auth, Account & Profile System (Supabase Auth + Watchlivo Cloud — Zero Guest Mode).
-import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261208_v347';
-import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261208_v347';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261208_v347';
+import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261208_v348';
+import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261208_v348';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261208_v348';
 import {
   state, set, setUiPref, getFriends, isFriend, getWatchHistory,
   syncCloudUserMedia, resetCloudSyncState, pushYtPrefsAction, invalidateYtFeedCache, pushCloudUserPrefs,
   syncSocialState, searchUsersServer, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
-} from './store.js?v=20261208_v347';
+} from './store.js?v=20261208_v348';
 
 const KEY = 'vortex_profile_v2';
 const VAULT_KEY = 'watchlivo_accounts_vault';
@@ -1937,7 +1937,7 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
                   a.href = URL.createObjectURL(blob);
                   a.download = `watchlivo-yedek-${new Date().toISOString().slice(0, 10)}.json`;
                   a.click();
-                  setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+                  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
                   toast('💾 Hesap tercihlerin ve geçmişin JSON olarak indirildi');
                 } catch (_) { toast('Yedek oluşturulamadı'); }
               },

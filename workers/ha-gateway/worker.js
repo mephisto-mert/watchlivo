@@ -7,7 +7,7 @@
  * Stream Proxy:     Cloudflare Service Binding STREAM_PROXY (watchlivo-stream-proxy)
  */
 
-import { handleAutonomousEdge } from "./edge_autonomous.js";
+import { handleAutonomousEdge, runScheduledCleanup } from "./edge_autonomous.js";
 export { WatchlivoRoomDO } from "./edge_rooms.js";
 
 const DEFAULT_SECONDARY_ORIGIN = "https://watchlivo-origin-eu.onrender.com";
@@ -276,7 +276,7 @@ function buildGracefulOverloadResponse(request, url) {
   crypto.getRandomValues(nonceBytes);
   const nonce = btoa(String.fromCharCode(...nonceBytes));
   const retryHref = url ? `${normalizeSafePath(url.pathname)}${url.search ? `${url.search}&_r=${Date.now()}` : `?_r=${Date.now()}`}` : `/?_r=${Date.now()}`;
-  const html = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="3"><title>Watchlivo — Bağlanıyor...</title><style>body{margin:0;background:#06090e;color:#e6edf3;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center}.box{padding:28px;max-width:360px}.sp{width:36px;height:36px;border:3px solid rgba(39,220,200,.2);border-top-color:#27DCC8;border-radius:50%;animation:s .8s linear infinite;margin:0 auto 16px}@keyframes s{to{transform:rotate(360deg)}}h1{font-size:18px;margin:0 0 8px}p{font-size:13px;color:#8b949e;margin:0 0 18px}.btn{display:inline-block;padding:10px 20px;border-radius:10px;background:#27DCC8;color:#041014;font-weight:700;font-size:14px;text-decoration:none}</style></head><body><div class="box"><div class="sp"></div><h1>Watchlivo'ya bağlanılıyor...</h1><p>Yayın sunucusu hazırlanıyor, sayfa otomatik açılacak.</p><a class="btn" href="${retryHref}">Şimdi Bağlan</a></div><script nonce="${nonce}">(function(){var busy=false;function p(){if(busy)return;busy=true;fetch('/api/health?_t='+Date.now(),{cache:'no-store'}).then(function(r){if(r&&r.ok){var u=new URL(location.href);u.searchParams.set('_r',String(Date.now()));location.replace(u.toString());return;}busy=false;}).catch(function(){busy=false;});}setInterval(p,1500);setTimeout(p,600);})();</script></body></html>`;
+  const html = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Watchlivo — Bağlanıyor...</title><style>body{margin:0;background:#06090e;color:#e6edf3;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center}.box{padding:28px;max-width:360px}.sp{width:36px;height:36px;border:3px solid rgba(39,220,200,.2);border-top-color:#27DCC8;border-radius:50%;animation:s .8s linear infinite;margin:0 auto 16px}@keyframes s{to{transform:rotate(360deg)}}h1{font-size:18px;margin:0 0 8px}p{font-size:13px;color:#8b949e;margin:0 0 18px}.btn{display:inline-block;padding:10px 20px;border-radius:10px;background:#27DCC8;color:#041014;font-weight:700;font-size:14px;text-decoration:none}</style></head><body><div class="box"><div class="sp"></div><h1>Watchlivo'ya bağlanılıyor...</h1><p>Yayın sunucusu hazırlanıyor, sayfa otomatik açılacak.</p><a class="btn" href="${retryHref}">Şimdi Bağlan</a></div><script nonce="${nonce}">(function(){var busy=false;function p(){if(busy)return;busy=true;fetch('/api/health?_t='+Date.now(),{cache:'no-store'}).then(function(r){if(r&&r.ok){var u=new URL(location.href);u.searchParams.set('_r',String(Date.now()));location.replace(u.toString());return;}busy=false;}).catch(function(){busy=false;});}setInterval(p,1500);setTimeout(p,600);})();</script></body></html>`;
   return new Response(html, {
     status: 503,
     headers: {
@@ -473,8 +473,8 @@ async function safeFetchSecondary(
   }
   const ua = request.headers.get("user-agent") || "";
   const isBotUa = BOT_UA_RE.test(ua);
-  const rootCacheKey = isIdempotent && safePath === "/" && !isBotUa ? new Request("https://watchlivo.online/__wl_edge_cache__/v223/__root_shell__", { method: "GET" }) : null;
-  const staticCacheKey = isIdempotent && isStaticCacheablePath(safePath) && !request.headers.get("range") ? new Request(`https://watchlivo.online/__wl_edge_cache__/v223/static${safePath}${url.search}`, { method: "GET" }) : null;
+  const rootCacheKey = isIdempotent && safePath === "/" && !isBotUa ? new Request("https://watchlivo.online/__wl_edge_cache__/v348/__root_shell__", { method: "GET" }) : null;
+  const staticCacheKey = isIdempotent && isStaticCacheablePath(safePath) && !request.headers.get("range") ? new Request(`https://watchlivo.online/__wl_edge_cache__/v348/static${safePath}${url.search}`, { method: "GET" }) : null;
 
   let sawExplicitSuspension = false;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -614,7 +614,7 @@ export default {
       const edgeCache = getEdgeCache();
       if (edgeCache && (request.method === "GET" || request.method === "HEAD") && !request.headers.get("range") && isStaticCacheablePath(safePath)) {
         try {
-          const staticKey = new Request(`https://watchlivo.online/__wl_edge_cache__/v223/static${safePath}${url.search}`, { method: "GET" });
+          const staticKey = new Request(`https://watchlivo.online/__wl_edge_cache__/v348/static${safePath}${url.search}`, { method: "GET" });
           const cachedStatic = await edgeCache.match(staticKey);
           if (cachedStatic) {
             const h = new Headers(cachedStatic.headers);
@@ -1035,7 +1035,10 @@ export default {
         signal: AbortSignal.timeout(12_000),
       });
     ctx.waitUntil(
-      pingOnce().catch(() => pingOnce()).catch(() => null)
+      Promise.allSettled([
+        pingOnce().catch(() => pingOnce()),
+        runScheduledCleanup(env),
+      ])
     );
   },
 };

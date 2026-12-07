@@ -36,3 +36,9 @@ workers/ha-gateway/public/
 workers/ha-gateway/.wrangler/
 workers/ha-gateway/node_modules/
 *.ipa
+*.obj
+_antigravity_tool_probe.txt
+wrangler.jsonc
+Baslat_GestureMouse.bat
+Gesture-Controlled-Virtual-Mouse/
+yolunu-ciz/

@@ -639,7 +639,7 @@ async function getBootstrap(env) {
     } catch {}
   }
   _curatedMap = new Map(DEFAULT_CURATED_LIVE_ROOMS.map((rm) => [rm.id, rm]));
-  return { version: "20261202_v324", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
+  return { version: "20261208_v348", catalog: [], curatedRooms: DEFAULT_CURATED_LIVE_ROOMS, newReleases: [], latestEpisodes: [] };
 }
 
 function makeNonce() {
@@ -1495,7 +1495,7 @@ export async function fetchLiveSinemaccVizyonMovies(env, { forceRefresh = false,
     };
   };
 
-  const verified = (await Promise.all(rawCands.slice(0, 18).map(verifyCand))).filter(Boolean);
+  const verified = (await Promise.all(rawCands.slice(0, 10).map(verifyCand))).filter(Boolean);
   if (verified.length >= 4) {
     _liveVizyonMemCache.ts = now;
     _liveVizyonMemCache.items = verified;
@@ -4521,6 +4521,9 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
   const roomInfoMatch = safePath.match(/^\/api\/(?:rooms|rave\/meshes)\/([^/]+)(?:\/info)?$/);
   if (roomInfoMatch && (request.method === "GET" || request.method === "HEAD")) {
     return await handleEdgeRoomInfo(decodeURIComponent(roomInfoMatch[1]), request, env, edgeJson, _curatedMap);
+  }
+  if (roomInfoMatch && request.method === "DELETE") {
+    return await handleEdgeRoomSync(decodeURIComponent(roomInfoMatch[1]), request, env, edgeJson, _curatedMap, { defaultAction: "close_room" });
   }
 
   // 7. Durable DO/KV-backed Auth & Per-User Lists
@@ -7645,4 +7648,12 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
   }
 
   return await serveSpaIndex(env, request.method);
+}
+
+export async function runScheduledCleanup(env) {
+  if (!env?.ROOMS_DB) return;
+  try {
+    const nowEpoch = Math.floor(Date.now() / 1000);
+    await env.ROOMS_DB.prepare("DELETE FROM edge_kv WHERE (exp > 0 AND exp < ?) OR deleted = 1").bind(nowEpoch).run();
+  } catch {}
 }

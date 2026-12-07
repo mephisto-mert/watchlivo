@@ -1,7 +1,7 @@
 // Watchlivo Institutional Footer, On-Page SEO Hub, FAQ Accordion, Legal Modals & Contact/DMCA Engine (v125)
-import { h, popup, toast, openDownloadModal } from '../ui.js?v=20261208_v347';
-import { api, isEdgeUnavailable, humanApiError } from '../api.js?v=20261208_v347';
-import { state } from '../store.js?v=20261208_v347';
+import { h, popup, toast, openDownloadModal } from '../ui.js?v=20261208_v348';
+import { api, isEdgeUnavailable, humanApiError } from '../api.js?v=20261208_v348';
+import { state } from '../store.js?v=20261208_v348';
 
 export const OFFICIAL_CONTACT_EMAIL = 'jokallame0@gmail.com';
 
@@ -159,10 +159,11 @@ export function openLegalModal(initialTab = 'about') {
     tabsRow.querySelectorAll('.wl-legal-tab-btn').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === key);
     });
+    const safeExtUrl = encodeURI(String(sec.url || '')).replace(/"/g, '%22');
     bodyBox.innerHTML = `
       <div class="wl-legal-sec-head">
         <h3>${sec.title}</h3>
-        <a class="wl-legal-ext-link" href="${sec.url}" target="_blank" rel="noopener">🔗 Tam Sayfa Görünümü (${sec.url})</a>
+        <a class="wl-legal-ext-link" href="${safeExtUrl}" target="_blank" rel="noopener noreferrer">🔗 Tam Sayfa Görünümü (${safeExtUrl})</a>
       </div>
       <div class="wl-legal-prose">${sec.html}</div>
     `;
@@ -512,7 +513,7 @@ export function renderSiteFooterSection({ onSelectCategory, onScrollToTv, onRand
       h('div', { class: 'wl-footer-cols' },
         h('div', { class: 'wl-footer-col brand-col' },
           h('div', { class: 'wl-footer-brand' },
-            h('img', { src: '/static/watchlivo-logo.svg?v=20261208_v347', alt: 'Watchlivo', class: 'wl-footer-logo', width: '28', height: '28' }),
+            h('img', { src: '/static/watchlivo-logo.svg?v=20261208_v348', alt: 'Watchlivo', class: 'wl-footer-logo', width: '28', height: '28' }),
             h('span', { class: 'wl-footer-wordmark' }, 'WATCHLIVO')),
           h('p', { class: 'wl-footer-brand-desc' },
             'Arkadaşlarınla aynı anda, tek kare gecikmesiz birlikte sinema, dizi, anime, canlı TV ve müzik odaları.'),

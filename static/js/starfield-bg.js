@@ -173,7 +173,7 @@
   document.addEventListener('play', syncPauseState, true);
   document.addEventListener('pause', syncPauseState, true);
   document.addEventListener('ended', syncPauseState, true);
-  setInterval(syncPauseState, 1500);
+  setInterval(syncPauseState, 5000);
 
   const startEngine = () => {
     resize();

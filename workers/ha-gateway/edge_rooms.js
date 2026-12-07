@@ -322,10 +322,11 @@ function makeRoomSkeleton(roomId, opts = {}) {
   const cid = isCur ? "kinox_bot" : (opts.clientId || `h_${makeHexNonce(4)}`);
   const creator = String(opts.creator || opts.username || (isCur ? "Watchlivo Canlı TV" : "Misafir")).slice(0, 40);
   const rmName = String(opts.name || "Watchlivo Sinema Odası").slice(0, 64);
-  const validPlayModes = ["leader", "cohost", "autoplay", "quickplay", "vote", "free"];
+  const validPlayModes = ["leader", "cohost", "autoplay", "quickplay", "vote"];
+  const rawPlayMode = (opts.playMode === "free" || opts.playMode === "open") ? "cohost" : opts.playMode;
   const playMode = isCur
-    ? (opts.playMode || "leader")
-    : (validPlayModes.includes(opts.playMode) ? opts.playMode : "leader");
+    ? (rawPlayMode || "leader")
+    : (validPlayModes.includes(rawPlayMode) ? rawPlayMode : "leader");
   const rawVoip = opts.voipMode === "on" ? "all" : opts.voipMode;
   const voipMode = isCur
     ? "all"
@@ -1074,7 +1075,7 @@ function sanitizeChatSnapshot(raw) {
   const s = String(raw || "").trim();
   if (!s) return "";
   if (/^https:\/\//i.test(s)) return s.slice(0, 512);
-  if (/^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=]+$/i.test(s) && s.length <= 240000) return s;
+  if (/^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=]+$/i.test(s) && s.length <= 150000) return s;
   return "";
 }
 
@@ -1241,13 +1242,13 @@ function applyRoomAction(rm, cid, body, opts = {}) {
     let lastRateClientMsgId = "";
     const batchErrors = [];
     let nonSignalCount = 0;
-    for (const item of body.items.slice(0, 80)) {
+    for (const item of body.items.slice(0, 64)) {
       if (!item || typeof item !== "object") continue;
       const subType = String(item.type || "poll");
       if (subType === "batch") continue;
       if (!["webrtc_offer", "webrtc_answer", "webrtc_ice"].includes(subType)) {
         nonSignalCount += 1;
-        if (nonSignalCount > 25) continue;
+        if (nonSignalCount > 15) continue;
       }
       const sub = applyRoomAction(rm, cid, { ...sharedMeta, ...item }, opts);
       if (sub.rateLimitedError) {
@@ -1696,7 +1697,20 @@ function applyRoomAction(rm, cid, body, opts = {}) {
           time: formatIstanbulHHMM(),
           ts: t,
         };
-        rm.chat = [...(rm.chat || []).slice(-59), msg];
+        const nextChatList = [...(rm.chat || []).slice(-59), msg];
+        // Retain at most the 8 newest inline base64 snapshots in DO room state to prevent payload bloat
+        let inlineSnapCount = 0;
+        for (let ci = nextChatList.length - 1; ci >= 0; ci -= 1) {
+          const item = nextChatList[ci];
+          if (item && typeof item.snapshot === "string" && item.snapshot.startsWith("data:")) {
+            inlineSnapCount += 1;
+            if (inlineSnapCount > 8) {
+              item.snapshot = null;
+              item.snapshotExpired = true;
+            }
+          }
+        }
+        rm.chat = nextChatList;
         pushEv({ type: "chat", message: msg, ...msg });
       }
     }
@@ -1879,10 +1893,11 @@ function applyRoomAction(rm, cid, body, opts = {}) {
     if (!tokenVerified || !permitted) {
       return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError: "Bu yönetici işlemi için geçerli host doğrulaması gerekli.", rateLimitedError };
     }
-    const validPlayModes = ["leader", "cohost", "autoplay", "quickplay", "vote", "free"];
+    const validPlayModes = ["leader", "cohost", "autoplay", "quickplay", "vote"];
     const validVoipModes = ["all", "stage", "leader", "off", "on"];
-    if (subAct === "set_play_mode" && validPlayModes.includes(body.playMode)) {
-      rm.playMode = body.playMode;
+    const normPlayMode = (body.playMode === "free" || body.playMode === "open") ? "cohost" : body.playMode;
+    if (subAct === "set_play_mode" && validPlayModes.includes(normPlayMode)) {
+      rm.playMode = normPlayMode;
       pushEv({ type: "host_action", subAction: subAct, playMode: rm.playMode }, { attachRoom: true });
     } else if (subAct === "set_privacy" && !rm.curated) {
       let changed = false;
@@ -1890,8 +1905,8 @@ function applyRoomAction(rm, cid, body, opts = {}) {
         rm.privacy = body.privacy;
         changed = true;
       }
-      if (validPlayModes.includes(body.playMode)) {
-        rm.playMode = body.playMode;
+      if (validPlayModes.includes(normPlayMode)) {
+        rm.playMode = normPlayMode;
         changed = true;
       }
       if (validVoipModes.includes(body.voipMode)) {
@@ -2061,7 +2076,7 @@ function applyRoomAction(rm, cid, body, opts = {}) {
       rm.host_id = targetCid;
       rm.creatorCid = targetCid;
       rm.hostTransferred = true;
-      rm.creatorUid = targetP?.verifiedUid ? String(targetP.verifiedUid).slice(0, 64) : "";
+      rm.creatorUid = (targetP?.verifiedUid || targetP?.uid) ? String(targetP.verifiedUid || targetP.uid).trim().slice(0, 64) : "";
       if (targetP?.name) rm.creator = targetP.name;
       rm.co_hosts = Array.from(new Set([
         ...(rm.co_hosts || []).filter((x) => x !== prevHostCid && x !== prevCreatorCid),
@@ -3267,9 +3282,15 @@ export async function handleEdgeRoomSync(roomId, request, env, jsonResp, curated
   if (RESERVED_CURATED_ID_RE.test(roomId) && !getCuratedSeed(roomId, curatedMap)) {
     return jsonResp({ ok: false, error: "Bu oda artık mevcut değil", roomNotFound: true }, 404);
   }
-  const body = (request.method === "GET" || request.method === "HEAD")
+  let body = (request.method === "GET" || request.method === "HEAD" || request.method === "DELETE")
     ? parseRoomGetParams(request)
     : await request.json().catch(() => ({}));
+  if (request.method === "DELETE") {
+    const jsonBody = await request.clone().json().catch(() => null);
+    if (jsonBody && typeof jsonBody === "object") body = { ...body, ...jsonBody };
+    if (!body.clientId) body.clientId = request.headers.get("x-watchlivo-client-id") || "";
+    if (!body.clientToken) body.clientToken = request.headers.get("x-watchlivo-client-token") || "";
+  }
   delete body.__curatedSeed;
   if (opts?.defaultAction && !body.type) {
     body.type = opts.defaultAction;
