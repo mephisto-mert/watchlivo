@@ -1,16 +1,16 @@
 // Provider selection views by kind (Rave YouTubeSelection / WebSelection / Catalog / upload).
-import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261207_v335';
-import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261207_v335';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261207_v335';
-import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261207_v335';
-import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261207_v335';
-import { profileSetup } from '../profile.js?v=20261207_v335';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261207_v335';
+import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261207_v337';
+import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261207_v337';
+import { parseVideoUrl, getProvider } from '../providers.js?v=20261207_v337';
+import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261207_v337';
+import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261207_v337';
+import { profileSetup } from '../profile.js?v=20261207_v337';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261207_v337';
 import {
   getFavorites, isFavoriteMedia, toggleFavoriteMedia, getMusicHistory, saveMusicHistory, clearMusicHistory,
   getWatchHistory, clearWatchHistory, saveWatchProgress, findSavedProgress,
   getYtPrefs, recordYtSearchQuery, fetchPersonalizedYtFeed, subscribe, state,
-} from '../store.js?v=20261207_v335';
+} from '../store.js?v=20261207_v337';
 
 const _resolveMemCache = new Map();
 const _resolveInflight = new Map();
@@ -731,6 +731,13 @@ function itemMatchesCat(it, catId) {
     );
   }
   if (cats.includes(catId)) return true;
+  if (catId === 'action' && (gids.includes(28) || gids.includes(12) || gids.includes(10759))) return true;
+  if (catId === 'scifi' && (gids.includes(878) || gids.includes(14) || gids.includes(10765))) return true;
+  if (catId === 'drama' && (gids.includes(18) || gids.includes(80))) return true;
+  if (catId === 'comedy' && (gids.includes(35) || gids.includes(10749))) return true;
+  if (catId === 'horror' && (gids.includes(27) || gids.includes(53) || gids.includes(9648))) return true;
+  if (catId === 'animation' && (gids.includes(16) || gids.includes(10751))) return true;
+  if (catId === 'doc' && (gids.includes(99) || gids.includes(36) || gids.includes(10752))) return true;
   if (catId === 'trend') return Number(it.rating || 0) >= 7.5;
   return false;
 }
@@ -755,7 +762,7 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
         style: { fontSize: '.72rem', padding: '3px 9px' },
         onclick: () => { filterMinYear = y; renderAdvFilters(); renderCategoryView(); },
       }, lbl)),
-      h('span', { style: { opacity: '0.28' } }, '|'),
+      h('span', { class: 'wl-filter-sep', style: { opacity: '0.28' } }, '|'),
       ...rateOpts.map(([r, lbl]) => h('button', {
         type: 'button',
         class: `btn sm ${filterMinRating === r ? 'primary' : 'ghost'}`,
@@ -796,6 +803,9 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
   let warmAllStarted = false;
   let warmQueryAllKey = '';
   let ioObserver = null;
+  const shelfExtraItems = new Map();
+  const shelfBackfillRequested = new Set();
+  let backfillSeq = 0;
 
   const mergeUniqueItems = (existing, incoming, tagCat = '') => {
     const map = new Map();
@@ -1203,29 +1213,41 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
       { id: 'animation', title: 'Animasyon & Aile' },
       { id: 'doc', title: 'Belgesel & Tarih' },
     ];
-    const sections = [];
-    const shownFirstInShelf = new Set();
-    for (const sh of shelves) {
-      let list = currentItems.filter((it) => itemMatchesCat(it, sh.id));
-      if (!list.length) continue;
-      if (sh.id === 'trend') {
+    const buildShelfList = (shId, shownSet = new Set()) => {
+      const localMatches = currentItems.filter((it) => itemMatchesCat(it, shId));
+      const extras = shelfExtraItems.get(shId) || [];
+      let list = mergeUniqueItems(localMatches, extras, shId);
+      if (shId === 'trend') {
         list = [...list].sort((a, b) => (Boolean(b.poster && String(b.poster).includes('image.tmdb.org')) - Boolean(a.poster && String(a.poster).includes('image.tmdb.org'))) || (Number(b.voteCount || 0) - Number(a.voteCount || 0)));
       } else {
-        const fresh = list.filter((it) => !shownFirstInShelf.has(`${it.mediaType}:${it.tmdbId || it.id}`));
-        const rest = list.filter((it) => shownFirstInShelf.has(`${it.mediaType}:${it.tmdbId || it.id}`));
+        list = [...list].sort((a, b) => (Boolean(b.poster && String(b.poster).includes('image.tmdb.org')) - Boolean(a.poster && String(a.poster).includes('image.tmdb.org'))));
+        const fresh = list.filter((it) => !shownSet.has(`${it.mediaType}:${it.tmdbId || it.id}`));
+        const rest = list.filter((it) => shownSet.has(`${it.mediaType}:${it.tmdbId || it.id}`));
         list = [...fresh, ...rest];
       }
+      return list;
+    };
+    const buildShelfSection = (sh, list) => h('section', { class: 'cat-section', 'data-shelf': sh.id },
+      h('div', { class: 'cat-sec-head' },
+        h('h3', {}, `${sh.title}`),
+        h('button', {
+          type: 'button',
+          class: 'cat-see-all',
+          onclick: () => selectCategory(sh.id),
+        }, `Tümünü Gör →`)),
+      h('div', { class: 'cat-shelf-row' }, ...list.slice(0, 16).map(makePoster)));
+
+    const sections = [];
+    const shownFirstInShelf = new Set();
+    const sparseShelves = [];
+    for (const sh of shelves) {
+      const list = buildShelfList(sh.id, shownFirstInShelf);
+      if (list.length < 14 && !shelfBackfillRequested.has(sh.id)) {
+        sparseShelves.push(sh);
+      }
+      if (!list.length) continue;
       list.slice(0, 6).forEach((it) => shownFirstInShelf.add(`${it.mediaType}:${it.tmdbId || it.id}`));
-      sections.push(
-        h('section', { class: 'cat-section', 'data-shelf': sh.id },
-          h('div', { class: 'cat-sec-head' },
-            h('h3', {}, `${sh.title}`),
-            h('button', {
-              type: 'button',
-              class: 'cat-see-all',
-              onclick: () => selectCategory(sh.id),
-            }, `Tümünü Gör →`)),
-          h('div', { class: 'cat-shelf-row' }, ...list.slice(0, 12).map(makePoster))));
+      sections.push(buildShelfSection(sh, list));
     }
     const archiveTotal = Math.max(catalogTotals.totalAvailable || 0, currentItems.length);
     sections.push(
@@ -1235,6 +1257,49 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
         h('div', { class: 'poster-grid', id: 'cat-archive-grid' }, ...currentItems.slice(0, 24).map(makePoster)),
         makeLoadMoreFooter()));
     contentArea.replaceChildren(...sections);
+
+    if (sparseShelves.length) {
+      const mySeq = seq;
+      const myCatSeq = catSeq;
+      const myBfSeq = ++backfillSeq;
+      sparseShelves.forEach((sh) => shelfBackfillRequested.add(sh.id));
+      (async () => {
+        for (let i = 0; i < sparseShelves.length; i += 4) {
+          if (mySeq !== seq || myCatSeq !== catSeq || myBfSeq !== backfillSeq || activeCat !== 'all' || currentQuery || !body.isConnected) return;
+          const batch = sparseShelves.slice(i, i + 4);
+          const settled = await Promise.allSettled(
+            batch.map((sh) =>
+              api(`/api/rave/catalog?${qs({ provider: p.id, category: sh.id, page: 1 })}`, { timeout: 12000 })
+                .then((data) => ({ sh, data }))
+            )
+          );
+          if (mySeq !== seq || myCatSeq !== catSeq || myBfSeq !== backfillSeq || activeCat !== 'all' || currentQuery || !body.isConnected) return;
+          for (const res of settled) {
+            if (res.status !== 'fulfilled') continue;
+            const { sh, data } = res.value;
+            if (!Array.isArray(data?.items) || !data.items.length) continue;
+            shelfExtraItems.set(sh.id, mergeUniqueItems(shelfExtraItems.get(sh.id) || [], data.items, sh.id));
+            allCatalogItems = mergeUniqueItems(allCatalogItems, data.items, sh.id);
+            const mergedList = buildShelfList(sh.id, new Set());
+            const existingRow = contentArea.querySelector(`section[data-shelf="${sh.id}"] .cat-shelf-row`);
+            if (existingRow) {
+              existingRow.replaceChildren(...mergedList.slice(0, 16).map(makePoster));
+            } else {
+              const newSec = buildShelfSection(sh, mergedList);
+              const myIdx = shelves.findIndex((s) => s.id === sh.id);
+              let anchor = contentArea.querySelector('section[data-shelf="full-archive"]');
+              for (let j = myIdx + 1; j < shelves.length; j += 1) {
+                const candidate = contentArea.querySelector(`section[data-shelf="${shelves[j].id}"]`);
+                if (candidate) { anchor = candidate; break; }
+              }
+              if (anchor) contentArea.insertBefore(newSec, anchor);
+              else contentArea.append(newSec);
+            }
+          }
+          updateCategoryBadges();
+        }
+      })().catch(() => {});
+    }
   };
 
   const run = async (q) => {

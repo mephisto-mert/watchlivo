@@ -2,11 +2,11 @@
 <html lang="tr">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="robots" content="noindex, nofollow" />
   <title>Watchlivo: Masaüstü Girişi</title>
   <meta name="description" content="Watchlivo masaüstü uygulaması için güvenli hesap girişi." />
-  <link rel="icon" href="/static/watchlivo-logo.svg?v=20261207_v335" type="image/svg+xml" />
+  <link rel="icon" href="/static/watchlivo-logo.svg?v=20261207_v337" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&family=Plus+Jakarta+Sans:wght@600;700&display=swap" />
@@ -74,7 +74,7 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-lg);
+  padding: max(var(--space-lg), env(safe-area-inset-top)) max(var(--space-md), env(safe-area-inset-right)) max(var(--space-lg), env(safe-area-inset-bottom)) max(var(--space-md), env(safe-area-inset-left));
 }
 
 .auth-card {
@@ -261,12 +261,29 @@ p.desc {
     animation-duration: 0ms !important;
   }
 }
+
+@media (max-width: 360px) {
+  body {
+    padding-inline: var(--space-sm);
+  }
+  .auth-card {
+    padding: var(--space-lg) var(--space-md);
+  }
+  .auth-input {
+    padding-inline: var(--space-sm);
+  }
+  .btn-google {
+    font-size: 0.84rem;
+    padding-inline: var(--space-sm);
+    gap: var(--space-xs);
+  }
+}
   </style>
 </head>
 <body>
   <main class="auth-card">
     <div class="logo-badge">
-      <img src="/static/watchlivo-logo.svg?v=20261207_v335" alt="Watchlivo" width="36" height="36" />
+      <img src="/static/watchlivo-logo.svg?v=20261207_v337" alt="Watchlivo" width="36" height="36" />
       <span class="logo-wordmark">Watchlivo</span>
     </div>
     <h1>Masaüstü Uygulaması Girişi</h1>
@@ -291,6 +308,6 @@ p.desc {
     <div id="status" class="status-box" role="status" aria-live="polite"></div>
   </main>
 
-  <script type="module" src="/static/js/desktop-auth.js?v=20261207_v335"></script>
+  <script type="module" src="/static/js/desktop-auth.js?v=20261207_v337"></script>
 </body>
 </html>

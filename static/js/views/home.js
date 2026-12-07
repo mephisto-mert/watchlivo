@@ -1,17 +1,17 @@
 // Home (Rave Home: NavBar · Selection (provider grid + SuperSearch) · Lobby sections).
-import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261207_v335';
+import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261207_v337';
 import {
   state, set, subscribe, getFriends, getWatchHistory,
   THEME_SCHEMAS, setUiPref, transitionTheme,
   syncCloudUserMedia, syncSocialState,
   getRecentRoomsKey,
-} from '../store.js?v=20261207_v335';
-import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261207_v335';
-import { api } from '../api.js?v=20261207_v335';
-import { createSelection, openWatchHistoryModal } from './selection.js?v=20261207_v335';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261207_v335';
-import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261207_v335';
-import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261207_v335';
+} from '../store.js?v=20261207_v337';
+import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261207_v337';
+import { api } from '../api.js?v=20261207_v337';
+import { createSelection, openWatchHistoryModal } from './selection.js?v=20261207_v337';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261207_v337';
+import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261207_v337';
+import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261207_v337';
 
 let refreshTimer = null;
 let homeDrawTimer = null;
@@ -63,7 +63,7 @@ export function logo() {
       }
     },
   },
-    h('img', { src: '/static/watchlivo-logo.svg?v=20261207_v335', alt: 'Watchlivo', width: '28', height: '28' }),
+    h('img', { src: '/static/watchlivo-logo.svg?v=20261207_v337', alt: 'Watchlivo', width: '28', height: '28' }),
     h('span', { class: 'logo-wordmark' }, 'WATCHLIVO'));
 }
 
@@ -592,7 +592,11 @@ export function renderHome(app) {
     }),
     makeDockBtn('cinema', 'Sinema, Dizi & Anime Arşivi', '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z"/></svg>', false, () => {
       selection.setProvider('cinema');
-      homeScroll.scrollTo({ top: 0, behavior: 'smooth' });
+      if (window.innerWidth <= 960) {
+        setTimeout(() => document.getElementById('home-selection')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40);
+      } else {
+        homeScroll.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     }),
     makeDockBtn('rooms', 'Herkese Açık & Arkadaş Odaları', icons.rooms, false, () => {
       selection.setProvider(null);

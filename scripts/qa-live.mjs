@@ -71,40 +71,68 @@ async function verifyBrowserFlows() {
   const browser = await puppeteer.launch({ executablePath: chrome, headless: 'new', args: ['--no-sandbox'] });
 
   try {
-    for (const [w, h] of [[1440, 900], [1024, 800], [375, 812]]) {
+    const viewports = [
+      { w: 1440, h: 900, mobile: false },
+      { w: 1024, h: 800, mobile: false },
+      { w: 393, h: 852, mobile: true },
+      { w: 375, h: 812, mobile: true },
+      { w: 320, h: 568, mobile: true },
+      { w: 667, h: 375, mobile: true, landscape: true },
+    ];
+    for (const vp of viewports) {
       const page = await browser.newPage();
       const pageErrors = [];
       page.on('pageerror', (e) => pageErrors.push(e.message));
-      await page.setViewport({ width: w, height: h });
+      await page.setViewport({ width: vp.w, height: vp.h, isMobile: vp.mobile, hasTouch: vp.mobile });
       await page.goto(`${BASE_URL}/`, { waitUntil: 'networkidle2', timeout: 30000 });
       await page.waitForSelector('.floating-dock .dock-btn', { timeout: 10000 });
 
       const stats = await page.evaluate(() => {
         const overflowX = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+        const dock = document.querySelector('.floating-dock');
+        const dockRect = dock ? dock.getBoundingClientRect() : null;
         const btns = [...document.querySelectorAll('.floating-dock .dock-btn')].map((b) => b.getBoundingClientRect());
         const tops = btns.map((r) => Math.round(r.top));
+        const maxBtnBottom = btns.length ? Math.max(...btns.map((r) => r.bottom)) : 0;
+        const logo = document.querySelector('.top-nav-capsule .logo');
+        const logoRect = logo ? logo.getBoundingClientRect() : null;
+        const tvCard = document.querySelector('.tv-channels-grid .tv-glass-card');
         const hero = document.querySelector('img.wl-cinema-hero-bg');
         return {
           overflowX,
           dockCount: btns.length,
           rowSpreadPx: tops.length ? Math.max(...tops) - Math.min(...tops) : 0,
+          dockBottom: dockRect ? dockRect.bottom : 0,
+          maxBtnBottom,
+          logoWidth: logoRect ? logoRect.width : 0,
+          logoScrollW: logo ? logo.scrollWidth : 0,
+          logoClientW: logo ? logo.clientWidth : 0,
+          tvCardWidth: tvCard ? tvCard.getBoundingClientRect().width : 0,
           heroFetchPriority: hero ? (hero.fetchPriority || hero.getAttribute('fetchpriority') || '') : '',
         };
       });
 
-      assert(pageErrors.length === 0, `${w}x${h} pageErrors: ${pageErrors.join('; ')}`);
-      assert(stats.overflowX === 0, `${w}x${h} horizontal overflow: ${stats.overflowX}px`);
-      if (w === 375) {
-        assert(stats.dockCount === 6, `Mobile dock expected 6 buttons, got ${stats.dockCount}`);
-        assert(stats.rowSpreadPx <= 2, `Mobile dock wrapped onto multiple rows (spread=${stats.rowSpreadPx}px)`);
+      assert(pageErrors.length === 0, `${vp.w}x${vp.h} pageErrors: ${pageErrors.join('; ')}`);
+      assert(stats.overflowX === 0, `${vp.w}x${vp.h} horizontal overflow: ${stats.overflowX}px`);
+      if (vp.mobile) {
+        assert(stats.dockCount === 6, `${vp.w}x${vp.h} dock expected 6 buttons, got ${stats.dockCount}`);
+        assert(stats.rowSpreadPx <= 2, `${vp.w}x${vp.h} dock wrapped onto multiple rows (spread=${stats.rowSpreadPx}px)`);
+        assert(stats.logoWidth >= 32, `${vp.w}x${vp.h} logo too small (${stats.logoWidth}px)`);
+        assert(stats.logoScrollW <= stats.logoClientW + 2, `${vp.w}x${vp.h} logo clipped (scrollW=${stats.logoScrollW} > clientW=${stats.logoClientW})`);
       }
-      if (w === 1440) {
+      if (vp.w === 393 && stats.tvCardWidth > 0) {
+        assert(stats.tvCardWidth >= 300, `393x852 .tv-glass-card expected 1-column (>=300px), got ${stats.tvCardWidth}px`);
+      }
+      if (vp.landscape) {
+        assert(stats.maxBtnBottom <= stats.dockBottom + 1, `667x375 dock btn bottom (${stats.maxBtnBottom}) clipped past dock (${stats.dockBottom})`);
+      }
+      if (vp.w === 1440) {
         assert(stats.heroFetchPriority === 'high', `Hero image missing fetchpriority="high" (got "${stats.heroFetchPriority}")`);
       }
       await page.close();
     }
 
-    // Desktop Theme Studio & Sinema+ search flex verification
+    // Desktop Theme Studio, Sinema+ search flex & sparse shelf backfill verification
     const page = await browser.newPage();
     await page.setViewport({ width: 1440, height: 900 });
     await page.goto(`${BASE_URL}/`, { waitUntil: 'networkidle2', timeout: 30000 });
@@ -138,11 +166,26 @@ async function verifyBrowserFlows() {
     await page.waitForSelector('.sel-search', { timeout: 10000 });
     const selDisplay = await page.evaluate(() => getComputedStyle(document.querySelector('.sel-search')).display);
     assert(selDisplay === 'flex', `Expected Sinema+ .sel-search display:flex, got ${selDisplay}`);
+
+    // Wait up to 8s for sparse category shelf backfill (tr, anime, horror, doc >= 10 cards each)
+    await page.waitForFunction(() => {
+      return ['tr', 'anime', 'horror', 'doc'].every((id) => {
+        return document.querySelectorAll(`section[data-shelf="${id}"] .cat-shelf-row .poster`).length >= 10;
+      });
+    }, { timeout: 10000 });
+    const shelfCounts = await page.evaluate(() => {
+      const out = {};
+      for (const id of ['tr', 'anime', 'horror', 'doc', 'animation', 'dublaj']) {
+        out[id] = document.querySelectorAll(`section[data-shelf="${id}"] .cat-shelf-row .poster`).length;
+      }
+      return out;
+    });
+    console.log('   OK: Backfilled Sinema+ shelf counts:', JSON.stringify(shelfCounts));
     await page.close();
   } finally {
     await browser.close();
   }
-  console.log('   OK: 1440/1024/375 viewports, 6-tab dock, hero LCP, 4 themes, and Sinema+ flex verified.');
+  console.log('   OK: 6 desktop/mobile viewports, 6-tab dock, TV 1-col, logo, hero LCP, 4 themes, Sinema+ flex, and shelves verified.');
 }
 
 function runSloplintRender() {
