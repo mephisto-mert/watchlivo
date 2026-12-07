@@ -467,6 +467,16 @@ header.navbar.top-nav-capsule {
   background-image: none !important;
   color: var(--color-ink) !important;
   border: 1px solid var(--color-rule-strong) !important;
+  font-size: 0.75rem !important;
+  white-space: nowrap !important;
+  padding-inline: var(--space-xs) !important;
+  min-width: 76px !important;
+}
+
+.tv-badge {
+  font-size: 0.75rem !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
 }
 
 /* Stronger bottom scrim for bright Continue Watching posters */
@@ -517,6 +527,13 @@ header.navbar.top-nav-capsule {
   color: var(--color-ink) !important;
 }
 
+.invite-preview-badge {
+  color: var(--color-ink-2) !important;
+  font-size: 0.75rem !important;
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+}
+
 .dual-sub-opt.on {
   border-left: 1px solid var(--color-rule-strong) !important;
   background-color: var(--color-paper-3) !important;
@@ -539,6 +556,322 @@ header.navbar.top-nav-capsule {
   border: 1px solid var(--color-rule-strong) !important;
   border-radius: var(--radius-card) !important;
   box-shadow: none !important;
+}
+
+/* Global transitions, contrast, footer & small-control fixes */
+a.skip-link {
+  transition: transform var(--dur-micro) var(--ease-out) !important;
+  background-color: var(--color-paper-2) !important;
+  color: var(--color-ink) !important;
+}
+
+#nav-account-btn,
+.user-profile-badge {
+  transition: background-color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out) !important;
+}
+
+#lobby-search,
+#lobby-anchor .input,
+.lobby-toolbar-right input.input {
+  border: 1px solid var(--color-ink-2) !important;
+  background-color: var(--color-paper) !important;
+  color: var(--color-ink) !important;
+}
+
+.wl-footer-heading {
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  color: var(--color-ink) !important;
+  font-size: 0.875rem !important;
+}
+
+.wl-voice-search-btn,
+.wl-footer-copy-btn,
+.panel-close {
+  min-width: 32px !important;
+  min-height: 32px !important;
+}
+
+.user-profile-badge .avatar,
+.popup .avatar,
+#mesh-root .avatar,
+span.avatar {
+  background-color: var(--color-accent-soft) !important;
+  color: var(--color-ink) !important;
+  border: 1px solid var(--color-rule-strong) !important;
+  font-size: 0.75rem !important;
+  font-weight: 700 !important;
+}
+
+.cat-count {
+  background-color: var(--color-paper-4) !important;
+  color: var(--color-ink) !important;
+  font-size: 0.75rem !important;
+}
+
+.badge,
+#mesh-root .badge {
+  background-color: var(--color-accent) !important;
+  color: var(--color-accent-ink) !important;
+  font-size: 0.75rem !important;
+  min-width: 20px !important;
+  min-height: 20px !important;
+}
+
+/* Create Room Modal & .seg controls (privacy + profile language pills) */
+.seg {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)) !important;
+  gap: var(--space-xs) !important;
+}
+
+.seg button {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  gap: var(--space-2xs) !important;
+  min-height: 44px !important;
+  padding: var(--space-sm) !important;
+  background-color: var(--color-paper) !important;
+  background-image: none !important;
+  color: var(--color-ink) !important;
+  border: 1px solid var(--color-rule) !important;
+  border-radius: var(--radius-btn) !important;
+  box-shadow: none !important;
+  transition: background-color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out) !important;
+}
+
+#wl-create-room-privacy.seg button.on,
+.seg button.on {
+  background-color: var(--color-paper-3) !important;
+  background-image: none !important;
+  color: var(--color-ink) !important;
+  border-color: var(--color-accent) !important;
+  box-shadow: none !important;
+}
+
+#wl-create-room-privacy.seg button.on small,
+.seg button small {
+  display: block !important;
+  color: var(--color-ink-2) !important;
+  opacity: 1 !important;
+  font-size: 0.75rem !important;
+  line-height: 1.35 !important;
+  font-weight: 400 !important;
+  margin-top: 0 !important;
+}
+
+.popup .popup-actions .btn.primary,
+.popup .popup-options .btn.primary,
+.popup button.btn.primary,
+.popup a.btn.primary {
+  background-color: var(--color-accent) !important;
+  background-image: none !important;
+  color: var(--color-accent-ink) !important;
+  border-color: var(--color-accent) !important;
+}
+
+.popup .btn:not(.primary):not(.danger) {
+  background-color: var(--color-paper-3) !important;
+  background-image: none !important;
+  color: var(--color-ink) !important;
+  border: 1px solid var(--color-rule-strong) !important;
+}
+
+/* Profile & Auth Modal */
+.wl-auth-tab {
+  min-height: 36px !important;
+  background-color: var(--color-paper) !important;
+  background-image: none !important;
+  color: var(--color-ink-2) !important;
+  border: 1px solid var(--color-rule) !important;
+  box-shadow: none !important;
+  transition: background-color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out) !important;
+}
+
+.wl-auth-tab.on {
+  background-color: var(--color-paper-3) !important;
+  background-image: none !important;
+  color: var(--color-ink) !important;
+  border-color: var(--color-accent) !important;
+  box-shadow: none !important;
+}
+
+.avatar-choice {
+  transition: transform var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out) !important;
+}
+
+.wl-verified-pill {
+  background-color: var(--color-paper-3) !important;
+  color: var(--color-ink) !important;
+  border: 1px solid var(--color-rule-strong) !important;
+  font-size: 0.75rem !important;
+}
+
+/* Sinema+ Catalog & Friends Strip */
+.sel-prov-head {
+  background-color: var(--color-paper-2) !important;
+  background-image: none !important;
+  border: 1px solid var(--color-rule) !important;
+  color: var(--color-ink) !important;
+}
+
+.sel-provider-tag {
+  font-size: 0.75rem !important;
+  color: var(--color-ink-2) !important;
+}
+
+.sel-search .btn.primary,
+.cat-year-pill.active,
+.cat-rating-pill.active,
+#btn-toolbar-friends,
+.wl-hfs-pill {
+  background-color: var(--color-paper-3) !important;
+  background-image: none !important;
+  color: var(--color-ink) !important;
+  border: 1px solid var(--color-rule-strong) !important;
+  min-height: 36px !important;
+}
+
+.wl-home-friends-strip {
+  background-color: var(--color-paper-2) !important;
+  background-image: none !important;
+  border: 1px solid var(--color-rule) !important;
+  color: var(--color-ink) !important;
+}
+
+/* Watch Room & All In-Room Drawers / Theme Modal */
+#mesh-root .video-empty .btn,
+#mesh-root .video-empty .btn.primary,
+#mesh-root .video-empty button {
+  background-color: var(--color-accent) !important;
+  background-image: none !important;
+  color: var(--color-accent-ink) !important;
+  border-color: var(--color-accent) !important;
+}
+
+#mesh-root .discord-join-btn,
+#btn-discord-call {
+  background-color: var(--color-accent) !important;
+  background-image: none !important;
+  color: var(--color-accent-ink) !important;
+  border: 1px solid var(--color-accent) !important;
+  min-height: 32px !important;
+  padding-inline: var(--space-sm) !important;
+}
+
+#mesh-root .discord-stage-btn,
+#mesh-root .react-emoji-btn,
+#mesh-root #ctl-break-btn {
+  min-height: 32px !important;
+  min-width: 32px !important;
+}
+
+#mesh-root .chat-bar button[type="submit"],
+#mesh-root #chat-send-btn,
+#mesh-root #btn-chat-send,
+#mesh-root .msg-send,
+#mesh-root .chat-send {
+  background-color: var(--color-accent) !important;
+  background-image: none !important;
+  color: var(--color-accent-ink) !important;
+  border-color: var(--color-accent) !important;
+}
+
+#mesh-root > .navbar .nav-icon.room-nav-pill {
+  min-height: 36px !important;
+  background-color: var(--color-paper-2) !important;
+  background-image: none !important;
+  border: 1px solid var(--color-rule) !important;
+  color: var(--color-ink) !important;
+  box-shadow: none !important;
+}
+
+#mesh-root > .navbar .nav-icon.room-nav-pill.primary-pill,
+#mesh-root > .navbar .nav-icon.room-nav-pill.invite-pill,
+#mesh-root > .navbar .nav-icon.room-nav-pill.selected {
+  background-color: var(--color-paper-3) !important;
+  background-image: none !important;
+  border-color: var(--color-rule-strong) !important;
+  color: var(--color-ink) !important;
+}
+
+#mesh-root .privacy-chip {
+  background-color: var(--color-paper-3) !important;
+  border: 1px solid var(--color-rule-strong) !important;
+  color: var(--color-ink) !important;
+  font-size: 0.75rem !important;
+}
+
+#mesh-root .priv-ico,
+#mesh-root .priv-txt,
+#discord-call-badge,
+#mesh-root .d-join-short,
+#mesh-root .sysmsg-time,
+#mesh-root .break-lbl-short {
+  font-size: 0.75rem !important;
+}
+
+.panel-side {
+  background-color: var(--color-paper-2) !important;
+  color: var(--color-ink) !important;
+  border-color: var(--color-rule) !important;
+}
+
+.panel-side .drawer-tab,
+.drawer-tab {
+  min-height: 36px !important;
+  padding: var(--space-xs) var(--space-sm) !important;
+  font-size: 0.8125rem !important;
+  background-color: var(--color-paper) !important;
+  background-image: none !important;
+  color: var(--color-ink-2) !important;
+  border: 1px solid var(--color-rule) !important;
+  box-shadow: none !important;
+}
+
+.panel-side .drawer-tab.on,
+.drawer-tab.on {
+  background-color: var(--color-paper-3) !important;
+  background-image: none !important;
+  color: var(--color-ink) !important;
+  border-color: var(--color-accent) !important;
+  box-shadow: none !important;
+}
+
+.theme-sec-title {
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+  font-size: 0.875rem !important;
+  font-weight: 600 !important;
+  color: var(--color-ink-2) !important;
+}
+
+.theme-card {
+  background-color: var(--color-paper) !important;
+  color: var(--color-ink) !important;
+  border: 1px solid var(--color-rule) !important;
+  box-shadow: none !important;
+  transition: background-color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out) !important;
+}
+
+.theme-card.on {
+  background-color: var(--color-paper-3) !important;
+  color: var(--color-ink) !important;
+  border-color: var(--color-accent) !important;
+  box-shadow: none !important;
+}
+
+.panel-side .btn,
+.panel-side a.btn {
+  background-image: none !important;
+  white-space: nowrap !important;
+}
+
+.panel-side .btn.primary {
+  background-color: var(--color-accent) !important;
+  color: var(--color-accent-ink) !important;
+  border-color: var(--color-accent) !important;
 }
 
 /* Preserve edge-to-edge fullscreen playback */

@@ -1,6 +1,6 @@
-// Watchlivo Service Worker v20261207_v328
+// Watchlivo Service Worker v20261207_v330
 // Watchlivo Rave-Parity Service Worker (Versioned Static Cache + Network-Only HTML/API + Offline Fallback + Push)
-const STATIC_CACHE = 'watchlivo-static-20261207_v328';
+const STATIC_CACHE = 'watchlivo-static-20261207_v330';
 const OFFLINE_HTML = `<!doctype html>
 <html lang="tr">
 <head>

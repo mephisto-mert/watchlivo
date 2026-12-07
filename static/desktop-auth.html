@@ -4,111 +4,276 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="robots" content="noindex, nofollow" />
-  <title>Watchlivo — Masaüstü Girişi</title>
-  <link rel="icon" href="/static/watchlivo-logo.svg" type="image/svg+xml" />
+  <title>Watchlivo: Masaüstü Girişi</title>
+  <meta name="description" content="Watchlivo masaüstü uygulaması için güvenli hesap girişi." />
+  <link rel="icon" href="/static/watchlivo-logo.svg?v=20261202_v255" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600;700&family=Plus+Jakarta+Sans:wght@600;700&display=swap" />
   <style>
-    :root {
-      --bg: #07080d;
-      --card: rgba(18, 20, 32, 0.95);
-      --border: rgba(255, 255, 255, 0.08);
-      --neon: #00f5d4;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-    body {
-      background: radial-gradient(circle at 50% 20%, #151828 0%, #07080d 80%);
-      color: var(--text);
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 20px;
-    }
-    .auth-card {
-      width: 100%;
-      max-width: 440px;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 20px;
-      padding: 36px 30px;
-      text-align: center;
-      box-shadow: 0 20px 60px rgba(0,0,0,0.6), 0 0 40px rgba(0, 245, 212, 0.06);
-      -webkit-backdrop-filter: blur(20px);
-      backdrop-filter: blur(20px);
-    }
-    .logo-badge {
-      display: inline-flex;
-      align-items: center;
-      gap: 10px;
-      margin-bottom: 24px;
-    }
-    .logo-badge img { width: 38px; height: 38px; }
-    .logo-badge span { font-weight: 800; font-size: 1.5rem; letter-spacing: -0.5px; }
-    .logo-badge span em { color: var(--neon); font-style: normal; }
-    h1 { font-size: 1.25rem; font-weight: 700; margin-bottom: 8px; }
-    p.desc { font-size: 0.9rem; color: var(--muted); line-height: 1.5; margin-bottom: 24px; }
-    .btn-google {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 12px;
-      width: 100%;
-      padding: 14px 20px;
-      background: #ffffff;
-      color: #1f2937;
-      border: none;
-      border-radius: 12px;
-      font-size: 1rem;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.2s ease;
-      box-shadow: 0 4px 15px rgba(0,0,0,0.2);
-    }
-    .btn-google:hover {
-      background: #f1f5f9;
-      transform: translateY(-2px);
-      box-shadow: 0 8px 25px rgba(0,0,0,0.3);
-    }
-    .status-box {
-      margin-top: 20px;
-      font-size: 0.88rem;
-      min-height: 24px;
-      transition: all 0.3s;
-    }
-    .status-ok { color: var(--neon); font-weight: 600; }
-    .status-err { color: #f43f5e; }
-    .spinner {
-      display: inline-block;
-      width: 16px;
-      height: 16px;
-      border: 2px solid rgba(0, 245, 212, 0.3);
-      border-top-color: var(--neon);
-      border-radius: 50%;
-      animation: spin 0.8s linear infinite;
-      vertical-align: middle;
-      margin-right: 6px;
-    }
-    @keyframes spin { to { transform: rotate(360deg); } }
-    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0; }
-    button:focus-visible, input:focus-visible { outline: 2px solid var(--neon) !important; outline-offset: 2px; }
+/* Hallmark · shape: app screen · genre: atmospheric · theme: watchlivo-studio · v2.0.0 */
+/* Hallmark · pre-emit critique: P5 H5 E5 S5 R5 V5 · weakest: R, single slate card with crimson primary CTA and zero neon glow */
+
+:root {
+  --color-paper: oklch(13% 0.015 262);
+  --color-paper-2: oklch(17% 0.016 262);
+  --color-paper-3: oklch(22% 0.018 262);
+  --color-ink: oklch(96% 0.005 80);
+  --color-ink-2: oklch(84% 0.010 262);
+  --color-muted: oklch(72% 0.014 262);
+  --color-rule: oklch(27% 0.018 262);
+  --color-rule-strong: oklch(36% 0.020 262);
+  --color-accent: oklch(53% 0.21 25);
+  --color-accent-hi: oklch(58% 0.22 25);
+  --color-accent-ink: oklch(98% 0.004 80);
+  --color-focus: oklch(82% 0.12 75);
+  --color-ok: oklch(72% 0.16 148);
+  --color-err: oklch(68% 0.19 22);
+
+  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-body: "DM Sans", system-ui, sans-serif;
+
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+
+  --radius-card: 12px;
+  --radius-btn: 8px;
+  --dur-micro: 120ms;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  overflow-x: clip;
+  background-color: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.5;
+  scrollbar-color: var(--color-rule-strong) var(--color-paper);
+}
+
+::selection {
+  background: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+body {
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-lg);
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+  background-color: var(--color-paper-2);
+  color: var(--color-ink);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card);
+  padding: var(--space-xl) var(--space-lg);
+  text-align: center;
+}
+
+.logo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-lg);
+}
+
+.logo-badge img {
+  width: 36px;
+  height: 36px;
+}
+
+.logo-wordmark {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 1.375rem;
+  letter-spacing: -0.02em;
+  color: var(--color-ink);
+}
+
+h1 {
+  margin: 0 0 var(--space-xs);
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--color-ink);
+  text-wrap: balance;
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+
+p.desc {
+  margin: 0 0 var(--space-lg);
+  font-size: 0.9375rem;
+  color: var(--color-ink-2);
+  line-height: 1.5;
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.auth-input {
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-sm) var(--space-md);
+  border-radius: var(--radius-btn);
+  border: 1px solid var(--color-ink-2);
+  background-color: var(--color-paper);
+  color: var(--color-ink);
+  caret-color: var(--color-accent);
+  font-family: inherit;
+  font-size: 1rem;
+}
+
+.auth-input::placeholder {
+  color: var(--color-muted);
+}
+
+.btn-google {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-sm) var(--space-md);
+  background-color: var(--color-paper-3);
+  color: var(--color-ink);
+  border: 1px solid var(--color-rule-strong);
+  border-radius: var(--radius-btn);
+  font-family: inherit;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out), transform var(--dur-micro) var(--ease-out);
+}
+
+.btn-google:hover {
+  background-color: var(--color-rule);
+  border-color: var(--color-muted);
+}
+
+.btn-google:active {
+  transform: translateY(1px);
+}
+
+.btn-google[disabled] {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.btn-primary-auth {
+  background-color: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+.btn-primary-auth:hover {
+  background-color: var(--color-accent-hi);
+  border-color: var(--color-accent-hi);
+}
+
+.status-box {
+  margin-top: var(--space-md);
+  font-size: 0.875rem;
+  min-height: 24px;
+  color: var(--color-ink-2);
+  transition: opacity var(--dur-micro) var(--ease-out);
+}
+
+.status-ok {
+  color: var(--color-ok);
+  font-weight: 600;
+}
+
+.status-err {
+  color: var(--color-err);
+}
+
+.spinner {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--color-rule-strong);
+  border-top-color: var(--color-accent);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+  vertical-align: middle;
+  margin-right: var(--space-xs);
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-focus) !important;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}
   </style>
 </head>
 <body>
   <main class="auth-card">
     <div class="logo-badge">
-      <img src="/static/watchlivo-logo.svg" alt="Watchlivo" width="38" height="38" />
-      <span>Watch<em>livo</em></span>
+      <img src="/static/watchlivo-logo.svg?v=20261202_v255" alt="Watchlivo" width="36" height="36" />
+      <span class="logo-wordmark">Watchlivo</span>
     </div>
     <h1>Masaüstü Uygulaması Girişi</h1>
     <p class="desc">Watchlivo hesabınızla doğrudan veya Google hesabınızı seçerek masaüstü uygulamasına güvenle bağlanın.</p>
-    <form id="desktop-auth-form" style="display:flex;flex-direction:column;gap:12px;">
+    <form id="desktop-auth-form" class="auth-form">
       <label for="desktop-ident" class="sr-only">E-posta veya @kullanıcıadı</label>
-      <input id="desktop-ident" type="text" autocomplete="username" placeholder="E-posta veya @kullanıcıadı (doğrudan giriş için)" style="width:100%;padding:12px 14px;border-radius:12px;border:1px solid rgba(255,255,255,0.14);background:rgba(15,23,42,0.85);color:#f8fafc;font-size:16px;" />
+      <input id="desktop-ident" class="auth-input" type="text" autocomplete="username" placeholder="E-posta veya @kullanıcıadı" />
       <label for="desktop-pw" class="sr-only">Hesap şifreniz</label>
-      <input id="desktop-pw" type="password" minlength="6" autocomplete="current-password" placeholder="Hesap şifreniz (en az 6 karakter — zorunlu)" style="width:100%;padding:12px 14px;border-radius:12px;border:1px solid rgba(255,255,255,0.14);background:rgba(15,23,42,0.85);color:#f8fafc;font-size:16px;" />
-      <button id="email-login-btn" type="button" class="btn-google" style="background:rgba(0,245,212,0.14);color:#00f5d4;border:1px solid rgba(0,245,212,0.4);">
-        <span>🔑 Watchlivo Hesabıyla Giriş Yap</span>
+      <input id="desktop-pw" class="auth-input" type="password" minlength="6" autocomplete="current-password" placeholder="Hesap şifreniz (en az 6 karakter)" />
+      <button id="email-login-btn" type="button" class="btn-google btn-primary-auth">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <rect x="3" y="11" width="18" height="11" rx="2" />
+          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+        </svg>
+        <span>Watchlivo Hesabıyla Giriş Yap</span>
       </button>
       <button id="google-btn" type="submit" class="btn-google">
         <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path fill="#EA4335" d="M12 10.2v3.9h5.5c-.2 1.2-.9 2.3-2 3l3.2 2.5c1.9-1.7 3-4.3 3-7.4 0-.7-.1-1.4-.2-2H12z"/><path fill="#34A853" d="M12 22c2.7 0 5-.9 6.7-2.4l-3.2-2.5c-.9.6-2.1 1-3.5 1-2.7 0-5-1.8-5.8-4.3H2.9v2.6C4.6 19.8 8 22 12 22z"/><path fill="#FBBC05" d="M6.2 13.8c-.2-.6-.3-1.2-.3-1.8s.1-1.2.3-1.8V7.6H2.9C2.3 8.9 2 10.4 2 12s.3 3.1.9 4.4l3.3-2.6z"/><path fill="#4285F4" d="M12 5.9c1.5 0 2.8.5 3.9 1.5l2.9-2.9C17 2.9 14.7 2 12 2 8 2 4.6 4.2 2.9 7.6l3.3 2.6c.8-2.5 3.1-4.3 5.8-4.3z"/></svg>
