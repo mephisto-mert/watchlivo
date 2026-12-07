@@ -640,10 +640,24 @@ export default {
           }
         } catch {}
       }
-      const isBinaryDownload =
+      const isApkDownload =
         safePath === "/download/apk" ||
-        isIpaDownload ||
         /^\/download\/Watchlivo.*\.apk$/i.test(safePath);
+      if (isApkDownload && env.ASSETS) {
+        try {
+          const apkAsset = await env.ASSETS.fetch(new Request("https://assets.local/static/Watchlivo-v2.0.apk"));
+          if (apkAsset.ok) {
+            const h = new Headers(apkAsset.headers);
+            h.set("Content-Type", "application/vnd.android.package-archive");
+            h.set("Content-Disposition", 'attachment; filename="Watchlivo-v2.0.apk"');
+            h.set("Cache-Control", "no-store");
+            h.set("X-Watchlivo-Origin", "cf-ha-assets-apk");
+            for (const [k, v] of Object.entries(EDGE_SECURITY_HEADERS)) h.set(k, v);
+            return new Response(request.method === "HEAD" ? null : apkAsset.body, { status: 200, headers: h });
+          }
+        } catch {}
+      }
+      const isBinaryDownload = isApkDownload || isIpaDownload;
       const isEdgeFetchPath = safePath === "/api/rave/edge-fetch";
       const isStreamProxyPath =
         safePath === "/api/rave/stream-proxy" ||

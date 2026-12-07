@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('vortexDesktop', {
   version: '2.0.0',
   partition: 'persist:vortex-drm',
   openExternal: (url) => ipcRenderer.invoke('vortex:open-external', url),
+  toggleAlwaysOnTop: () => ipcRenderer.invoke('vortex:toggle-always-on-top'),
+  toggleMiniWindow: () => ipcRenderer.invoke('vortex:toggle-mini-window'),
   startDesktopOAuth: (loginHint = '') => ipcRenderer.invoke('vortex:start-oauth', loginHint),
   onOAuthResult: (cb) => {
     if (typeof cb !== 'function') return () => {};

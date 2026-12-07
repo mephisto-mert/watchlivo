@@ -1,5 +1,6 @@
 // VORTEX Desktop Shell (Rave Electron parity): persistent DRM partition + <webview> support for Netflix/Disney+/Prime/Max/Crunchyroll/Tubi.
 const { app, BrowserWindow, session, ipcMain, shell } = require('electron');
+const fs = require('fs');
 const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
@@ -150,12 +151,14 @@ function createWindow() {
   const drmSession = session.fromPartition('persist:vortex-drm');
   drmSession.setUserAgent(CHROME_UA);
 
+  const appIconPath = path.join(__dirname, '..', 'static', 'watchlivo-icon-512.png');
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
     minWidth: 480,
     minHeight: 520,
-    backgroundColor: '#0b0a12',
+    backgroundColor: '#07080D',
+    icon: fs.existsSync(appIconPath) ? appIconPath : undefined,
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -167,6 +170,12 @@ function createWindow() {
     },
   });
   mainWindow = win;
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key === 'F11') {
+      event.preventDefault();
+      win.setFullScreen(!win.isFullScreen());
+    }
+  });
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
   });
@@ -247,6 +256,37 @@ function createWindow() {
 ipcMain.handle('vortex:open-external', (_ev, url) => {
   if (isSafeExternalHttpUrl(url)) return shell.openExternal(url);
   return false;
+});
+
+let isMiniWindow = false;
+let normalBounds = null;
+
+ipcMain.handle('vortex:toggle-always-on-top', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, alwaysOnTop: false };
+  const next = !mainWindow.isAlwaysOnTop();
+  mainWindow.setAlwaysOnTop(next);
+  return { ok: true, alwaysOnTop: next };
+});
+
+ipcMain.handle('vortex:toggle-mini-window', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return { ok: false, mini: false };
+  if (!isMiniWindow) {
+    normalBounds = mainWindow.getBounds();
+    mainWindow.setMinimumSize(360, 220);
+    mainWindow.setSize(480, 300);
+    mainWindow.setAlwaysOnTop(true);
+    isMiniWindow = true;
+  } else {
+    mainWindow.setAlwaysOnTop(false);
+    mainWindow.setMinimumSize(480, 520);
+    if (normalBounds) {
+      mainWindow.setBounds(normalBounds);
+    } else {
+      mainWindow.setSize(1280, 820);
+    }
+    isMiniWindow = false;
+  }
+  return { ok: true, mini: isMiniWindow };
 });
 
 ipcMain.handle('vortex:start-oauth', async (_ev, loginHint = '') => {

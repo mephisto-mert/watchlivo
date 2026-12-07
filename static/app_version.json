@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "packageName": "online.watchlivo.app",
+  "versionCode": 28,
+  "versionName": "2.0.8",
+  "apkUrl": "https://watchlivo.online/download/Watchlivo-v2.0.apk",
+  "fallbackUrl": "https://watchlivo.online/static/Watchlivo-v2.0.apk",
+  "sha256": "7d2ec3358440b97a75ff817378ed199feab56900f32b611eaec77492f1bbd147",
+  "sizeBytes": 63027,
+  "mandatory": true,
+  "autoInstall": true,
+  "publishedAt": "2026-12-07T20:37:13.862659+00:00",
+  "changelog": "v2.0.8: X-Watchlivo-Token 403 duzeltmesi, versionCode 28 senkronu ve dusuk kotali oda senkronizasyonu"
+}
