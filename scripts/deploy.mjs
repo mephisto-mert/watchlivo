@@ -30,6 +30,7 @@ for (const f of [
 ]) {
   run(`node --check ${f}`);
 }
+run('node scripts/bump-assets.mjs --check');
 run('node --test tests/test_auth_do.mjs tests/test_abr.mjs tests/test_room_features.mjs');
 
 console.log('\n2/4 Syncing static/ -> workers/ha-gateway/public/ & public/static/...');
@@ -49,3 +50,9 @@ if (!resp.ok) {
 }
 const health = await resp.json();
 console.log('✅ Live Health OK:', JSON.stringify(health));
+
+if (process.argv.includes('--qa')) {
+  console.log('\n5/5 Running automated live QA gate after edge propagation...');
+  await new Promise((r) => setTimeout(r, 5000));
+  run('node scripts/qa-live.mjs');
+}

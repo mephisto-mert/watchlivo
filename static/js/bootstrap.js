@@ -137,4 +137,68 @@
     try { localStorage.setItem('wl_ga_id', gaId); } catch (_) {}
     sendGaHit(gaId, 'page_view', { page_title: document.title });
   };
+
+  var _telSent = 0;
+  function reportTelemetry(type, data) {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      var payload = Object.assign({ type: String(type || '') }, data || {});
+      var json = JSON.stringify(payload);
+      if (json.length > 2000) return;
+      if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+        if (navigator.sendBeacon('/api/telemetry', new Blob([json], { type: 'application/json' }))) return;
+      }
+      fetch('/api/telemetry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: json,
+        keepalive: true,
+      }).catch(function () {});
+    } catch (_) {}
+  }
+  window.__wlReportTelemetry = reportTelemetry;
+
+  var _lcpMs = 0;
+  var _clsVal = 0;
+  var _vitalsFlushed = false;
+  if (typeof PerformanceObserver !== 'undefined') {
+    try {
+      new PerformanceObserver(function (list) {
+        var entries = list.getEntries();
+        var last = entries[entries.length - 1];
+        if (last && last.startTime) _lcpMs = Math.round(last.startTime);
+      }).observe({ type: 'largest-contentful-paint', buffered: true });
+    } catch (_) {}
+    try {
+      new PerformanceObserver(function (list) {
+        var entries = list.getEntries();
+        for (var i = 0; i < entries.length; i++) {
+          if (!entries[i].hadRecentInput) _clsVal += entries[i].value || 0;
+        }
+      }).observe({ type: 'layout-shift', buffered: true });
+    } catch (_) {}
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden' && !_vitalsFlushed && (_lcpMs > 0 || _clsVal > 0)) {
+      _vitalsFlushed = true;
+      reportTelemetry('web_vitals', { lcp: _lcpMs, cls: Number(_clsVal.toFixed(4)) });
+    }
+  });
+  window.addEventListener('error', function (ev) {
+    if (_telSent >= 3) return;
+    _telSent += 1;
+    reportTelemetry('js_error', {
+      msg: String(ev && ev.message || 'error').slice(0, 140),
+      src: String(ev && ev.filename || '').slice(0, 140),
+    });
+  });
+  window.addEventListener('unhandledrejection', function (ev) {
+    if (_telSent >= 3) return;
+    _telSent += 1;
+    var r = ev && ev.reason;
+    reportTelemetry('js_error', {
+      msg: String((r && r.message) || r || 'unhandledrejection').slice(0, 140),
+      src: 'promise',
+    });
+  });
 })();

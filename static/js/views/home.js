@@ -1,17 +1,17 @@
 // Home (Rave Home: NavBar · Selection (provider grid + SuperSearch) · Lobby sections).
-import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261202_v324';
+import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261207_v335';
 import {
   state, set, subscribe, getFriends, getWatchHistory,
   THEME_SCHEMAS, setUiPref, transitionTheme,
   syncCloudUserMedia, syncSocialState,
   getRecentRoomsKey,
-} from '../store.js?v=20261202_v324';
-import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261202_v324';
-import { api } from '../api.js?v=20261202_v255';
-import { createSelection, openWatchHistoryModal } from './selection.js?v=20261202_v324';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261202_v299';
-import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261202_v324';
-import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261207_v334';
+} from '../store.js?v=20261207_v335';
+import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261207_v335';
+import { api } from '../api.js?v=20261207_v335';
+import { createSelection, openWatchHistoryModal } from './selection.js?v=20261207_v335';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261207_v335';
+import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261207_v335';
+import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261207_v335';
 
 let refreshTimer = null;
 let homeDrawTimer = null;
@@ -63,7 +63,7 @@ export function logo() {
       }
     },
   },
-    h('img', { src: '/static/watchlivo-logo.svg?v=20261207_v331', alt: 'Watchlivo', width: '28', height: '28' }),
+    h('img', { src: '/static/watchlivo-logo.svg?v=20261207_v335', alt: 'Watchlivo', width: '28', height: '28' }),
     h('span', { class: 'logo-wordmark' }, 'WATCHLIVO'));
 }
 
@@ -655,7 +655,7 @@ export function renderHome(app) {
     h('div', { class: 'wl-theme-strip-pills' },
       ...THEME_SCHEMAS.map((t) => h('button', {
         type: 'button',
-        class: `wl-theme-pill ${(state.uiPrefs?.theme || 'indigo') === t.id ? 'active' : ''}`,
+        class: `wl-theme-pill ${(state.uiPrefs?.theme || 'crimson-salon') === t.id ? 'active' : ''}`,
         'data-theme-pill': t.id,
         title: `${t.name} (${t.badge}) — ${t.desc}`,
         style: { '--pill-accent': t.accent, '--pill-accent-2': t.accent2 || t.accent },
@@ -716,11 +716,17 @@ export function renderHome(app) {
     const fallbackDesc = isTv
       ? 'Arkadaşlarınla aynı anda, tek kare gecikmesiz Türkçe altyazı ve dublaj seçenekleriyle birlikte izle.'
       : 'Yüksek çözünürlüklü görüntü ve anlık senkronizasyonla özel sinema odanda arkadaşlarınla birlikte izle.';
+    const tmdbMatch = String(bgUrl || '').match(/^https:\/\/image\.tmdb\.org\/t\/p\/(?:w\d+|original)\/(.+)$/);
     const heroImg = bgUrl ? h('img', {
       class: 'wl-cinema-hero-bg',
       src: bgUrl,
+      ...(tmdbMatch ? {
+        srcset: `https://image.tmdb.org/t/p/w780/${tmdbMatch[1]} 780w, https://image.tmdb.org/t/p/w1280/${tmdbMatch[1]} 1280w`,
+        sizes: '(max-width: 768px) 100vw, 1280px',
+      } : {}),
       alt: item.title || '',
       loading: 'eager',
+      fetchpriority: 'high',
       decoding: 'async',
       onerror: (e) => {
         const p = String(item?.poster || '').trim();
@@ -892,7 +898,7 @@ export function renderHome(app) {
     setNavBadge('nav-dm-btn', Number(state.social?.totalUnread || 0), true);
     setNavBadge('nav-history-btn', getWatchHistory().length, false);
     friendsStripEl?._refresh?.();
-    const curTheme = state.uiPrefs?.theme || 'indigo';
+    const curTheme = state.uiPrefs?.theme || 'crimson-salon';
     themeStripEl.querySelectorAll('.wl-theme-pill').forEach((b) => b.classList.toggle('active', b.dataset.themePill === curTheme));
   });
   syncSocialState().catch(() => {});

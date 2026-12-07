@@ -82,6 +82,44 @@
   --neon-cyan: var(--color-accent);
 }
 
+:root[data-theme="oled-cinema"] {
+  --color-paper: oklch(4% 0.006 262);
+  --color-paper-2: oklch(9% 0.010 262);
+  --color-paper-3: oklch(14% 0.012 262);
+  --color-paper-4: oklch(19% 0.014 262);
+  --color-rule: oklch(20% 0.012 262);
+  --color-rule-strong: oklch(30% 0.016 262);
+  --color-accent: oklch(55% 0.21 25);
+  --color-accent-hi: oklch(60% 0.22 25);
+  --color-accent-ink: oklch(98% 0.004 80);
+}
+
+:root[data-theme="amber-projector"] {
+  --color-paper: oklch(13% 0.014 55);
+  --color-paper-2: oklch(17% 0.016 55);
+  --color-paper-3: oklch(22% 0.018 55);
+  --color-paper-4: oklch(26% 0.018 55);
+  --color-rule: oklch(27% 0.018 55);
+  --color-rule-strong: oklch(37% 0.020 55);
+  --color-accent: oklch(65% 0.16 68);
+  --color-accent-hi: oklch(71% 0.17 68);
+  --color-accent-soft: oklch(25% 0.05 68);
+  --color-accent-ink: oklch(14% 0.02 55);
+}
+
+:root[data-theme="arctic-studio"] {
+  --color-paper: oklch(13% 0.016 250);
+  --color-paper-2: oklch(17% 0.018 250);
+  --color-paper-3: oklch(22% 0.020 250);
+  --color-paper-4: oklch(26% 0.020 250);
+  --color-rule: oklch(27% 0.020 250);
+  --color-rule-strong: oklch(37% 0.022 250);
+  --color-accent: oklch(54% 0.18 255);
+  --color-accent-hi: oklch(60% 0.19 255);
+  --color-accent-soft: oklch(24% 0.06 255);
+  --color-accent-ink: oklch(98% 0.004 80);
+}
+
 html,
 body {
   overflow-x: clip !important;
@@ -254,6 +292,36 @@ h3,
   overflow-wrap: break-word;
   min-width: 0;
   text-shadow: none !important;
+}
+
+h1,
+h2,
+h3,
+.hero-title,
+.hero-main-title,
+.wl-cinema-hero-title,
+.wl-continue-heading,
+.rave-providers-title,
+.lobby-sec-title,
+.lobby-heading,
+.logo-wordmark,
+.wl-footer-heading,
+.tv-badge {
+  font-weight: 700 !important;
+}
+
+.btn,
+.dock-btn,
+.cat-tab-pill,
+.provider-cat-pill,
+.lobby-tab,
+.provider-corner-tag,
+.wl-footer-copy-btn,
+.wl-cinema-hero-meta,
+.wl-continue-sub,
+.wl-ep-badge,
+.wl-faq-question {
+  font-weight: 600 !important;
 }
 
 .wl-continue-heading::before,

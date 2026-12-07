@@ -1,17 +1,17 @@
 // Side panels for Rave mesh/view: MeshList · Settings · Vote · Friends(Invite) · Globe · Participants.
-import { h, icons, toast, confirmPopup, fill, openThemeModal, handleWindowsAppDownload } from '../ui.js?v=20261202_v324';
+import { h, icons, toast, confirmPopup, fill, openThemeModal, handleWindowsAppDownload } from '../ui.js?v=20261207_v335';
 import {
   state, setUiPref, subscribe, isLeader, isHostOnly, isFriend,
   getWatchHistory, getMusicHistory,
   syncSocialState, sendFriendRequest, updateFriendAction, sendRoomInvite,
-} from '../store.js?v=20261202_v324';
-import { avatar } from '../profile.js?v=20261202_v324';
-import { clock } from '../sync.js?v=20261202_v324';
-import { fetchRooms, meshThumb, thumbFor, openFriendsManagerModal, openRoomInviteModal } from './lobby.js?v=20261202_v324';
-import { copyInvite, inviteUrl } from './chat.js?v=20261202_v324';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261202_v324';
-import { resolveMedia } from './selection.js?v=20261202_v324';
-import { resolveMusicItem, resolveCatalogItem } from './selection-kinds.js?v=20261202_v324';
+} from '../store.js?v=20261207_v335';
+import { avatar } from '../profile.js?v=20261207_v335';
+import { clock } from '../sync.js?v=20261207_v335';
+import { fetchRooms, meshThumb, thumbFor, openFriendsManagerModal, openRoomInviteModal } from './lobby.js?v=20261207_v335';
+import { copyInvite, inviteUrl } from './chat.js?v=20261207_v335';
+import { parseVideoUrl, getProvider } from '../providers.js?v=20261207_v335';
+import { resolveMedia } from './selection.js?v=20261207_v335';
+import { resolveMusicItem, resolveCatalogItem } from './selection-kinds.js?v=20261207_v335';
 
 const seg = (options, current, onPick, disabled) => h('div', { class: 'seg' }, options.map(([k, label, desc]) =>
   h('button', { class: current === k ? 'on' : '', disabled: disabled ? true : null, 'data-value': k, onclick: () => onPick(k) }, label, desc ? h('small', {}, desc) : null)));
@@ -322,8 +322,23 @@ function Vote(ctx) {
     const skipNeeded = state.mesh?.skipNeeded || Math.max(1, Math.floor(humanCount / 2) + 1);
     const skipVotes = state.mesh?.skipVotes || state.mesh?.skip_votes || [];
 
+    const autoNext = state.uiPrefs?.autoNextQueue !== false;
     fill(voteBody,
       h('div', { class: 'sel-note' }, mode === 'vote' ? 'Oylayalım: en çok oy alan video sıradaki olur.' : mode === 'autoplay' ? 'Otomatik Oynat: sıradaki video bitince otomatik başlar.' : mode === 'leader' ? "Liderin Seçimi: herkes sıraya video önerebilir, lider başlatır." : mode === 'cohost' ? 'Ortak Kontrol: herkes videoyu oynatıp sarabilir ve sıraya ekleyebilir.' : 'Hemen Oynat: seçilen video hemen oynar.'),
+      lead ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', padding: '4px 10px 8px' } },
+        h('button', {
+          type: 'button',
+          class: `btn sm ${autoNext ? 'on' : ''}`,
+          onclick: () => {
+            setUiPref({ autoNextQueue: !autoNext });
+            update();
+          },
+        }, `Otomatik Geçiş: ${autoNext ? 'Açık' : 'Kapalı'}`),
+        q.length ? h('button', {
+          type: 'button',
+          class: 'btn sm primary',
+          onclick: () => playQueueIndex(0, q[0]?.id),
+        }, '⏭ Sıradakini Oynat') : null) : null,
       m?.voteEndsAt && m.voteEndsAt * 1000 > nowMs() ? h('div', { style: { display: 'flex', justifyContent: 'center' } }, pie) : null,
       q.length ? h('div', { class: 'vote-list' }, q.map((it, i) => {
         const votes = (it.votes || []).length;

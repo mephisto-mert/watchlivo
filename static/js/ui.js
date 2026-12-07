@@ -1,5 +1,5 @@
 // VORTEX UI core: element helper, icons, popups (Rave PopUp parity), toasts, and Dark Theme/Schema studio.
-import { state, setUiPref, transitionTheme, THEME_SCHEMAS } from './store.js?v=20261202_v324';
+import { state, setUiPref, transitionTheme, THEME_SCHEMAS } from './store.js?v=20261207_v335';
 
 const SVG = (d, extra = '') => `<svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" ${extra}>${d}</svg>`;
 
@@ -578,7 +578,7 @@ export function buildThemeStudio() {
   const draw = () => {
     const scroller = wrap.closest('.popup, .panel-body');
     const prevScroll = scroller ? scroller.scrollTop : 0;
-    const prefs = state.uiPrefs || { theme: 'supabase', ambient: 'low', density: 'comfortable', cardStyle: 'glass' };
+    const prefs = state.uiPrefs || { theme: 'crimson-salon', ambient: 'low', density: 'comfortable', cardStyle: 'glass' };
 
     wrap.replaceChildren(
       h('div', { class: 'theme-sec-title' }, '🎨 Sinema Temaları'),
@@ -618,6 +618,25 @@ export function buildThemeStudio() {
         type: 'button',
         class: prefs.density === k ? 'on' : '',
         onclick: () => { setUiPref({ density: k }); draw(); },
+      }, lbl, h('small', {}, dsc)))),
+      h('div', { class: 'theme-sec-title' }, '🔊 Varsayılan Ses & Altyazı'),
+      h('div', { class: 'seg' }, [
+        ['tr-sub', 'Türkçe Altyazı', 'Önce Türkçe altyazılı kaynak'],
+        ['tr-dub', 'Türkçe Dublaj', 'Önce Türkçe seslendirme'],
+        ['orig', 'Orijinal Ses', 'Varsayılan orijinal ses'],
+      ].map(([k, lbl, dsc]) => h('button', {
+        type: 'button',
+        class: (prefs.audioLangPref || 'tr-sub') === k ? 'on' : '',
+        onclick: () => { setUiPref({ audioLangPref: k }); draw(); },
+      }, lbl, h('small', {}, dsc)))),
+      h('div', { class: 'theme-sec-title' }, '🎙️ Sesli Sohbet Miksajı (Ducking)'),
+      h('div', { class: 'seg' }, [
+        [true, 'Otomatik Kısma Açık', 'Arkadaşın konuşurken video sesi dengelenir'],
+        [false, 'Otomatik Kısma Kapalı', 'Video sesi her zaman sabit kalır'],
+      ].map(([val, lbl, dsc]) => h('button', {
+        type: 'button',
+        class: (prefs.voiceDucking !== false) === val ? 'on' : '',
+        onclick: () => { setUiPref({ voiceDucking: val }); draw(); },
       }, lbl, h('small', {}, dsc)))));
     if (scroller && prevScroll > 0) scroller.scrollTop = prevScroll;
   };

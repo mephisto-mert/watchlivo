@@ -1,37 +1,41 @@
 // Minimal reactive store (mirrors Rave's redux slices: self, view, mesh, selection, uiPrefs/theme schemas).
-import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261202_v255';
+import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261207_v335';
 const _STORE_SINGLETON = (typeof window !== 'undefined' && window.__wlStoreSingleton) || null;
 const listeners = _STORE_SINGLETON ? _STORE_SINGLETON.listeners : new Set();
 const UI_PREFS_KEY = 'vortex_ui_prefs_v1';
 
 export const THEME_SCHEMAS = [
-  { id: 'supabase',   name: 'Zümrüt Stüdyo',    badge: 'Zümrüt Kontrast',    desc: 'Obsidyen zemin & zümrüt-turkuaz stüdyo', swatch: 'linear-gradient(135deg, #06090e 0%, #0d1f1d 100%)', bg: '#06090e', accent: '#27dcc8', accent2: '#10b981', ink: '#041014' },
-  { id: 'vercel',     name: 'Saf OLED Siyah',   badge: 'Gerçek Siyah',       desc: '#000000 OLED & gümüş sinema kontrastı',  swatch: 'linear-gradient(135deg, #000000 0%, #111318 100%)', bg: '#000000', accent: '#38bdf8', accent2: '#e2e8f0', ink: '#041014' },
-  { id: 'graphite',   name: 'Antrasit Sinema',  badge: 'Göz Dostu',          desc: 'Mat antrasit uzun maraton salonu',       swatch: 'linear-gradient(135deg, #0d0f14 0%, #181c26 100%)', bg: '#0d0f14', accent: '#818cf8', accent2: '#a5b4fc', ink: '#070914' },
-  { id: 't3chat',     name: 'Kozmik Fuşya',     badge: 'Sosyal Parti',       desc: 'Gece moru & neon eflatun enerjisi',      swatch: 'linear-gradient(135deg, #0c0916 0%, #1e1136 100%)', bg: '#0c0916', accent: '#c084fc', accent2: '#f472b6', ink: '#090412' },
-  { id: 'indigo',     name: 'Gece IMAX',        badge: 'Varsayılan · IMAX',  desc: 'Derin gece mavisi & okyanus ışıltısı',   swatch: 'linear-gradient(135deg, #060b16 0%, #0f2042 100%)', bg: '#060b16', accent: '#60a5fa', accent2: '#38bdf8', ink: '#040b16' },
-  { id: 'amber',      name: 'Altın Loca VIP',   badge: 'Sıcak Kehribar',     desc: 'Altın-kehribar özel gösterim salonu',    swatch: 'linear-gradient(135deg, #0e0b07 0%, #271c0c 100%)', bg: '#0e0b07', accent: '#f59e0b', accent2: '#fbbf24', ink: '#140c02' },
-  { id: 'catppuccin', name: 'Kadife Gece',      badge: 'Anime & Pastel',     desc: 'Yumuşak mocha & pastel lavanta dokusu',  swatch: 'linear-gradient(135deg, #11111b 0%, #1e1e2e 100%)', bg: '#11111b', accent: '#b4befe', accent2: '#cba6f7', ink: '#0b0b14' },
-  { id: 'mint',       name: 'Kuzey Işığı',      badge: 'Canlı Yayın',        desc: 'Arduvaz gece & nane yeşili netlik',      swatch: 'linear-gradient(135deg, #071013 0%, #0d2629 100%)', bg: '#071013', accent: '#2dd4bf', accent2: '#14b8a6', ink: '#031210' },
+  { id: 'crimson-salon',   name: 'Kızıl Salon',        badge: 'Varsayılan · Stüdyo', desc: 'Arduvaz zemin & sinema kızılı odak',        swatch: 'linear-gradient(135deg, #070912 0%, #2a1216 100%)', bg: '#070912', accent: '#df3333', accent2: '#ef4444', ink: '#fafafa' },
+  { id: 'oled-cinema',     name: 'Saf OLED Sinema',    badge: 'Gerçek Siyah',        desc: 'Koyu OLED kontrast & sinema kızılı',        swatch: 'linear-gradient(135deg, #000000 0%, #1c1014 100%)', bg: '#000000', accent: '#e53935', accent2: '#f87171', ink: '#fafafa' },
+  { id: 'amber-projector', name: 'Kehribar Projektör', badge: 'Sıcak Sinema',        desc: 'Sıcak projektör kehribarı & koyu arduvaz', swatch: 'linear-gradient(135deg, #0d0b08 0%, #2b1e0e 100%)', bg: '#0d0b08', accent: '#d98a1c', accent2: '#f0a83a', ink: '#120c03' },
+  { id: 'arctic-studio',   name: 'Gece Stüdyo',        badge: 'Derin Arduvaz',       desc: 'Soğuk arduvaz zemin & kobalt vurgu',        swatch: 'linear-gradient(135deg, #070a12 0%, #11203d 100%)', bg: '#070a12', accent: '#2563eb', accent2: '#3b82f6', ink: '#fafafa' },
 ];
 
 const LEGACY_THEME_MAP = {
-  obsidian: 'indigo',
-  oled: 'vercel',
-  crimson: 't3chat',
-  midnight: 'indigo',
-  emerald: 'mint',
+  indigo: 'crimson-salon',
+  crimson: 'crimson-salon',
+  t3chat: 'crimson-salon',
+  midnight: 'crimson-salon',
+  vercel: 'oled-cinema',
+  oled: 'oled-cinema',
+  obsidian: 'oled-cinema',
+  amber: 'amber-projector',
+  graphite: 'amber-projector',
+  supabase: 'arctic-studio',
+  mint: 'arctic-studio',
+  emerald: 'arctic-studio',
+  catppuccin: 'arctic-studio',
 };
 
 function normalizeThemeId(id) {
-  if (!id) return 'indigo';
+  if (!id) return 'crimson-salon';
   const mapped = LEGACY_THEME_MAP[id] || id;
-  return THEME_SCHEMAS.some((t) => t.id === mapped) ? mapped : 'indigo';
+  return THEME_SCHEMAS.some((t) => t.id === mapped) ? mapped : 'crimson-salon';
 }
 
 function loadUiPrefs() {
   const defaults = {
-    theme: 'indigo',
+    theme: 'crimson-salon',
     ambient: 'medium',
     density: 'comfortable',
     cardStyle: 'glass',
@@ -39,6 +43,8 @@ function loadUiPrefs() {
     subColor: 'white',
     subDual: false,
     subOffsetSec: 0,
+    audioLangPref: 'tr-sub',
+    autoNextQueue: true,
     voiceDucking: true,
     notifChime: true,
   };
@@ -86,6 +92,8 @@ export function applyUiPrefs(prefs = state?.uiPrefs) {
   root.style.setProperty('--sub-bg', bgMap[prefs.subColor] || 'rgba(7, 8, 13, 0.75)');
   if (typeof window !== 'undefined') {
     window.__kinoxVoiceDuckEnabled = prefs.voiceDucking !== false;
+    window.__wlAudioLangPref = prefs.audioLangPref || 'tr-sub';
+    window.__wlAutoNextQueue = prefs.autoNextQueue !== false;
     try {
       localStorage.setItem('vortex_voice_duck', prefs.voiceDucking === false ? '0' : '1');
       localStorage.setItem('vortex_notif_chime', prefs.notifChime === false ? '0' : '1');

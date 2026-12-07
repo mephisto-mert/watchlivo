@@ -1,6 +1,6 @@
 // Universal Cross-Browser Voice Note Recorder (12kHz WAV), Byte-Range Player & Voice Search Engine.
 // Guarantees 100% playback compatibility across iOS Safari, Android Chrome, WebView, Firefox & Desktop.
-import { ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261202_v299';
+import { ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261207_v335';
 
 let activeGlobalVoiceAudio = null;
 

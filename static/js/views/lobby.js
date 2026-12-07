@@ -1,13 +1,13 @@
 // Lobby (Rave Lobby + MeshThumbFC): sectioned grid of live rooms + 7/24 cinema + Friends & Nearby.
-import { h, icons, popup, toast, proxyPosterUrl, healPosterError } from '../ui.js?v=20261202_v324';
-import { avatar, openDmModal } from '../profile.js?v=20261202_v324';
-import { getProvider } from '../providers.js?v=20261202_v324';
-import { api, qs } from '../api.js?v=20261202_v255';
+import { h, icons, popup, toast, proxyPosterUrl, healPosterError } from '../ui.js?v=20261207_v335';
+import { avatar, openDmModal } from '../profile.js?v=20261207_v335';
+import { getProvider } from '../providers.js?v=20261207_v335';
+import { api, qs } from '../api.js?v=20261207_v335';
 import {
   state, set, getFriends, isFriend, getRecentRoomsKey, getRoomSnapshotsKey,
   syncSocialState, searchUsersServer, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
-} from '../store.js?v=20261202_v324';
-import { expectedPosition } from '../sync.js?v=20261202_v324';
+} from '../store.js?v=20261207_v335';
+import { expectedPosition } from '../sync.js?v=20261207_v335';
 
 const LIVE_BRANDS = {
   'tv-trt1':        { label: 'TRT 1',        sub: 'ULUSAL · DİZİ & MAÇ',    c1: '#e11d48', c2: '#4c0519' },
@@ -769,16 +769,27 @@ export function renderHomeFriendsStrip(onOpenRoom) {
           const pState = f.presenceState || (f.online ? 'online' : 'offline');
           const wRoom = f.hideWatching ? null : f.watchingRoom;
           const fRoomId = wRoom?.roomId || f.roomId || '';
+          const liveMatch = fRoomId ? (lastLobbyRooms || []).find((r) => r && r.id === fRoomId) : null;
+          const viewerTag = liveMatch && Number(liveMatch.count) > 0 ? ` · ${liveMatch.count} izleyici` : '';
           const inCurrentRoom = Boolean(state.mesh?.id && (f.roomId === state.mesh.id || fRoomId === state.mesh.id));
+          const activateChip = () => {
+            if (inCurrentRoom) return;
+            if (fRoomId && onOpenRoom) {
+              onOpenRoom(liveMatch || { id: fRoomId, name: wRoom?.roomName || f.roomName });
+            } else {
+              openDmModal(f.uid);
+            }
+          };
           return h('div', {
             class: `wl-hfs-chip is-${pState}`,
-            onclick: () => {
-              if (inCurrentRoom) return;
-              if (fRoomId && onOpenRoom) {
-                const liveMatch = (lastLobbyRooms || []).find((r) => r && r.id === fRoomId);
-                onOpenRoom(liveMatch || { id: fRoomId, name: wRoom?.roomName || f.roomName });
-              } else {
-                openDmModal(f.uid);
+            role: 'button',
+            tabindex: '0',
+            'aria-label': inCurrentRoom ? `${f.name} odada` : (fRoomId ? `${f.name} odasına katıl` : `${f.name} ile mesajlaş`),
+            onclick: activateChip,
+            onkeydown: (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                activateChip();
               }
             },
           },
@@ -787,7 +798,7 @@ export function renderHomeFriendsStrip(onOpenRoom) {
               h('span', { class: `wl-pres-dot is-${pState}` })),
             h('div', { class: 'wl-hfs-chip-meta' },
               h('b', {}, f.name),
-              h('span', {}, inCurrentRoom ? '✅ Odada' : (wRoom ? `🎬 ${wRoom.mediaTitle || wRoom.roomName}` : (f.online ? (pState === 'idle' ? '🌙 Uzakta' : '🟢 Çevrimiçi') : (f.status || '⚫ Çevrimdışı'))))),
+              h('span', {}, inCurrentRoom ? '✅ Odada' : (wRoom ? `🎬 ${wRoom.mediaTitle || wRoom.roomName}${viewerTag}` : (f.online ? (pState === 'idle' ? '🌙 Uzakta' : '🟢 Çevrimiçi') : (f.status || '⚫ Çevrimdışı'))))),
             inCurrentRoom
               ? h('span', { class: 'wl-hfs-join-tag' }, '✅ Odada')
               : (fRoomId ? h('span', { class: 'wl-hfs-join-tag' }, '▶ Katıl') : null));

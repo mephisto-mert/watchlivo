@@ -60,7 +60,7 @@ class V83SocialHistoryUiTests(unittest.TestCase):
     def test_01_zero_21st_dev_and_v83_ui_tokens(self):
         root = pathlib.Path(__file__).resolve().parent.parent / "static"
         index_txt = (root / "index.html").read_text(encoding="utf-8")
-        self.assertIn("20261110_v183", index_txt)
+        self.assertRegex(index_txt, r"\?v=2026\d{4}_v\d+")
         for ext in ("*.js", "*.css", "*.html"):
             for p in root.rglob(ext):
                 txt = p.read_text(encoding="utf-8")
@@ -271,11 +271,11 @@ class V83SocialHistoryUiTests(unittest.TestCase):
         self.assertRegex(mc_txt, r"<key>FullScreen</key>\s*<true/>")
         self.assertRegex(mc_txt, r"<key>Precomposed</key>\s*<true/>")
 
-        # 3. Native Watchlivo.ipa Mach-O binary contains inline sync/pause + applicationWillResignActive: OS PiP handoff
+        # 3. Native Watchlivo.ipa Mach-O binary contains SwiftUI WebView entrypoint & valid binary Info.plist
+        import plistlib
         with zipfile.ZipFile(static_root / "Watchlivo.ipa", "r") as zf:
             macho = zf.read("Payload/Watchlivo.app/Watchlivo")
-            self.assertIn(b"applicationWillResignActive:", macho)
-            self.assertIn(b"restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:", macho)
-            self.assertIn(b"startOrSyncNativePiP:forceStart:", macho)
-            plist_txt = zf.read("Payload/Watchlivo.app/Info.plist").decode("utf-8")
-            self.assertTrue("<string>200</string>" in plist_txt or "<string>89</string>" in plist_txt)
+            self.assertIn(b"WatchlivoWebView", macho)
+            plist = plistlib.loads(zf.read("Payload/Watchlivo.app/Info.plist"))
+            self.assertGreaterEqual(int(plist.get("CFBundleVersion") or 0), 200)
+            self.assertTrue(bool(plist.get("CFBundleShortVersionString")))

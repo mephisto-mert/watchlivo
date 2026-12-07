@@ -138,6 +138,10 @@ function getEdgeCacheDefault() {
   }
 }
 
+const TELEMETRY_TYPES = new Set(["web_vitals", "js_error", "player_stall", "abr_downshift"]);
+const _telemetryRing = [];
+const _telemetryCounts = { web_vitals: 0, js_error: 0, player_stall: 0, abr_downshift: 0 };
+
 function memStoreGet(map, key) {
   const rec = map.get(key);
   if (!rec) return { hit: false, value: null };
@@ -7538,6 +7542,39 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
   }
   if (safePath === "/api/rave/analytics") {
     return edgeJson({ ok: true, recorded: true, mode: "cf-autonomous-edge" });
+  }
+  if (safePath === "/api/telemetry" && request.method === "POST") {
+    const rawText = await request.text().catch(() => "");
+    if (!rawText || rawText.length > 2048) {
+      return edgeJson({ ok: false, error: "invalid_payload_size" }, 400);
+    }
+    let body = null;
+    try { body = JSON.parse(rawText); } catch { body = null; }
+    const evType = body && typeof body === "object" ? String(body.type || "") : "";
+    if (!TELEMETRY_TYPES.has(evType)) {
+      return edgeJson({ ok: false, error: "invalid_telemetry_type" }, 400);
+    }
+    const entry = {
+      type: evType,
+      lcp: Number.isFinite(Number(body.lcp)) ? Math.round(Number(body.lcp)) : undefined,
+      cls: Number.isFinite(Number(body.cls)) ? Number(Number(body.cls).toFixed(4)) : undefined,
+      duration: Number.isFinite(Number(body.duration)) ? Math.round(Number(body.duration)) : undefined,
+      msg: body.msg ? String(body.msg).slice(0, 140) : undefined,
+      src: body.src ? String(body.src).slice(0, 140) : undefined,
+      ts: Date.now(),
+    };
+    _telemetryCounts[evType] = (_telemetryCounts[evType] || 0) + 1;
+    _telemetryRing.push(entry);
+    if (_telemetryRing.length > 50) _telemetryRing.shift();
+    return edgeJson({ ok: true, recorded: true, mode: "cf-autonomous-edge" }, 200, { "Cache-Control": "no-store" });
+  }
+  if (safePath === "/api/telemetry/summary" && request.method === "GET") {
+    return edgeJson({
+      ok: true,
+      counts: { ..._telemetryCounts },
+      recentCount: _telemetryRing.length,
+      mode: "cf-autonomous-edge",
+    }, 200, { "Cache-Control": "no-store" });
   }
   if (safePath.startsWith("/api/")) {
     return edgeJson({ ok: false, error: "not_found" }, 404);

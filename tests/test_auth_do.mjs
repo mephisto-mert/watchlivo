@@ -1606,3 +1606,66 @@ test('v324 cross-device cloud preferences sync: OLED, DND, language profile, nig
   assert.equal(data.preferences.watchlistFolders.map['27205'], '🎬 Film Gecesi');
   assert.equal(data.preferences.watchlistFolders.map['999'], undefined, 'Orphan folder mappings must be stripped');
 });
+
+test('first-party /api/telemetry validates payload and records summary with ZERO KV writes', async () => {
+  let kvWrites = 0;
+  const env = {
+    PROXY_SECRET: 'test_secret_key_for_telemetry_123456',
+    WATCHLIVO_KV: {
+      async get() { return null; },
+      async put() { kvWrites += 1; },
+      async delete() { kvWrites += 1; },
+    },
+  };
+
+  const okResp = await handleAutonomousEdge(
+    new Request('https://watchlivo.online/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'web_vitals', lcp: 920, cls: 0.012 }),
+    }),
+    new URL('https://watchlivo.online/api/telemetry'),
+    '/api/telemetry',
+    env,
+  );
+  assert.equal(okResp.status, 200);
+  const okData = await okResp.json();
+  assert.equal(okData.ok, true);
+  assert.equal(okData.recorded, true);
+
+  const badTypeResp = await handleAutonomousEdge(
+    new Request('https://watchlivo.online/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'unknown_metric' }),
+    }),
+    new URL('https://watchlivo.online/api/telemetry'),
+    '/api/telemetry',
+    env,
+  );
+  assert.equal(badTypeResp.status, 400);
+
+  const bigResp = await handleAutonomousEdge(
+    new Request('https://watchlivo.online/api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'js_error', msg: 'x'.repeat(2100) }),
+    }),
+    new URL('https://watchlivo.online/api/telemetry'),
+    '/api/telemetry',
+    env,
+  );
+  assert.equal(bigResp.status, 400);
+
+  const sumResp = await handleAutonomousEdge(
+    new Request('https://watchlivo.online/api/telemetry/summary'),
+    new URL('https://watchlivo.online/api/telemetry/summary'),
+    '/api/telemetry/summary',
+    env,
+  );
+  assert.equal(sumResp.status, 200);
+  const sumData = await sumResp.json();
+  assert.equal(sumData.ok, true);
+  assert.ok(sumData.counts.web_vitals >= 1);
+  assert.equal(kvWrites, 0, 'Telemetry must execute ZERO KV writes');
+});

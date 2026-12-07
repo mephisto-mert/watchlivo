@@ -95,7 +95,7 @@ if __name__ == "__main__":
     check("extract-video blocks SSRF to loopback", s == 422, f"{s} {r}")
     s, r = call("/api/rave/oembed?url=https://vimeo.com/22439234")
     check("vimeo oembed", s == 200 and r.get("title"), r.get("title", ""))
-    s, r = call("/api/rooms/create", {"name": "Test Odası", "creator": "Tester",
+    s, r = call("/api/rooms/create", {"name": "Test Odası", "creator": "Tester", "media": {"provider": "youtube", "videoId": "dQw4w9WgXcQ"}})
     room = r.get("room", {})
     check("create room with media", s == 200 and room.get("media", {}).get("videoId") == "dQw4w9WgXcQ", room.get("id", ""))
     rid = room.get("id", "x")
