@@ -95,6 +95,7 @@ public class WatchlivoCamOverlay extends FrameLayout {
     }
 
     private final ConcurrentHashMap<String, RemoteBubble> remoteBubbles = new ConcurrentHashMap<>();
+    private final Set<String> activeCamIds = Collections.synchronizedSet(new HashSet<>());
 
     public WatchlivoCamOverlay(Context ctx, ExecutorService pool) {
         super(ctx);
@@ -163,6 +164,11 @@ public class WatchlivoCamOverlay extends FrameLayout {
     }
 
     public void syncActiveCamPeers(final Map<String, String> peerIdToName) {
+        final Set<String> nextIds = peerIdToName != null ? new HashSet<>(peerIdToName.keySet()) : Collections.emptySet();
+        synchronized (activeCamIds) {
+            activeCamIds.clear();
+            activeCamIds.addAll(nextIds);
+        }
         mainHandler.post(() -> {
             Set<String> activeIds = peerIdToName != null ? peerIdToName.keySet() : Collections.emptySet();
             for (String existing : new HashSet<>(remoteBubbles.keySet())) {
@@ -203,6 +209,7 @@ public class WatchlivoCamOverlay extends FrameLayout {
 
     public void updateRemoteFrame(final String peerId, final String peerName, final byte[] jpegBytes) {
         if (peerId == null || peerId.isEmpty() || jpegBytes == null || jpegBytes.length == 0) return;
+        if (!activeCamIds.contains(peerId)) return;
         RemoteBubble existing = remoteBubbles.get(peerId);
         if (existing != null && existing.decoding) return;
         if (existing != null) existing.decoding = true;
@@ -212,6 +219,12 @@ public class WatchlivoCamOverlay extends FrameLayout {
                 final Bitmap bmp = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.length);
                 if (bmp == null) return;
                 mainHandler.post(() -> {
+                    if (!activeCamIds.contains(peerId)) {
+                        if (!bmp.isRecycled()) {
+                            try { bmp.recycle(); } catch (Throwable ignored) {}
+                        }
+                        return;
+                    }
                     RemoteBubble rb = remoteBubbles.get(peerId);
                     if (rb == null) {
                         rb = createRemoteBubble(peerId, peerName != null ? peerName : "Katılımcı");
@@ -240,6 +253,7 @@ public class WatchlivoCamOverlay extends FrameLayout {
 
     public void clearAll() {
         stopSelfCamera();
+        activeCamIds.clear();
         mainHandler.post(() -> {
             for (RemoteBubble rb : remoteBubbles.values()) {
                 if (rb != null) {

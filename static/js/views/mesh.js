@@ -1,17 +1,17 @@
 // Mesh controller: connection, server messages, playback actions, play-mode rules (Rave Mesh parity).
-import { h, popup, toast, setBackground } from '../ui.js?v=20261208_v349';
-import { api } from '../api.js?v=20261208_v349';
-import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat, safeStorageSet } from '../store.js?v=20261208_v349';
-import { resolveMusicItem } from './selection-kinds.js?v=20261208_v349';
-import { MeshConnection } from '../realtime.js?v=20261208_v349';
-import { PlayerHost, mediaKey } from '../players/host.js?v=20261208_v349';
-import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261208_v349';
-import { buildLayout } from './mesh-layout.js?v=20261208_v349';
-import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261208_v349';
-import { Voice } from '../voice.js?v=20261208_v349';
-import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261208_v349';
-import { ensureHlsJs } from '../players/hls-loader.js?v=20261208_v349';
-import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261208_v349';
+import { h, popup, toast, setBackground } from '../ui.js?v=20261208_v350';
+import { api } from '../api.js?v=20261208_v350';
+import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat, safeStorageSet } from '../store.js?v=20261208_v350';
+import { resolveMusicItem } from './selection-kinds.js?v=20261208_v350';
+import { MeshConnection } from '../realtime.js?v=20261208_v350';
+import { PlayerHost, mediaKey } from '../players/host.js?v=20261208_v350';
+import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261208_v350';
+import { buildLayout } from './mesh-layout.js?v=20261208_v350';
+import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261208_v350';
+import { Voice } from '../voice.js?v=20261208_v350';
+import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261208_v350';
+import { ensureHlsJs } from '../players/hls-loader.js?v=20261208_v350';
+import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261208_v350';
 
 let ctx = null;
 
@@ -50,6 +50,18 @@ export function loadSavedChat(id) {
     return Array.from(byId.values()).sort((a, b) => Number(a.ts || 0) - Number(b.ts || 0)).slice(-80);
   } catch (e) { return []; }
 }
+function stripLocalAudioDataUrls(list) {
+  return (list || []).map((m) => {
+    if (!m || !m.audioNote || typeof m.audioNote !== 'object') return m;
+    if (m.audioNote.url) {
+      const { dataUrl: _drop, ...slimAudio } = m.audioNote;
+      return { ...m, audioNote: slimAudio };
+    }
+    const { audioNote: _dropWhole, ...rest } = m;
+    return rest;
+  });
+}
+
 function removeSavedChatMsg(id, msgId) {
   try {
     if (!id || !msgId) return;
@@ -57,7 +69,7 @@ function removeSavedChatMsg(id, msgId) {
     const serialized = JSON.stringify(filtered);
     try { sessionStorage.setItem(chatKey(id), serialized); } catch (_) {}
     const localSafe = serialized.length > 160000
-      ? JSON.stringify(filtered.map(({ audioNote, ...rest }) => rest))
+      ? JSON.stringify(stripLocalAudioDataUrls(filtered))
       : serialized;
     try { localStorage.setItem(chatKey(id), localSafe); } catch (_) {}
   } catch (_) {}
@@ -76,7 +88,11 @@ function flushSavedChat(room) {
     const nowSec = Date.now() / 1000;
     const existing = loadSavedChat(room.id).filter((m) => (!deletedSet || !deletedSet.has(m.id)) && (effectiveClearedSec <= 0 || toSec(m.ts) > effectiveClearedSec));
     const incoming = (room.chat || []).filter((m) => m && m.id && !m.system && (!deletedSet || !deletedSet.has(m.id)) && (effectiveClearedSec <= 0 || toSec(m.ts) > effectiveClearedSec));
-    if (effectiveClearedSec > 0 && !existing.length && !incoming.length) return;
+    if (effectiveClearedSec > 0 && !existing.length && !incoming.length) {
+      safeStorageSet(typeof sessionStorage !== 'undefined' ? sessionStorage : null, chatKey(room.id), '[]');
+      safeStorageSet(typeof localStorage !== 'undefined' ? localStorage : null, chatKey(room.id), '[]');
+      return;
+    }
     const byId = new Map();
     for (const m of [...existing, ...incoming]) {
       if (m && m.id && !m.system) {
@@ -91,7 +107,7 @@ function flushSavedChat(room) {
     const serialized = JSON.stringify(merged);
     safeStorageSet(typeof sessionStorage !== 'undefined' ? sessionStorage : null, chatKey(room.id), serialized);
     const localSafe = serialized.length > 160000
-      ? JSON.stringify(merged.map(({ audioNote, ...rest }) => rest))
+      ? JSON.stringify(stripLocalAudioDataUrls(merged))
       : serialized;
     safeStorageSet(typeof localStorage !== 'undefined' ? localStorage : null, chatKey(room.id), localSafe);
   } catch (e) { /* ignore */ }
@@ -126,9 +142,10 @@ function reconcileSelfVoiceState(room) {
   const parts = Array.isArray(room.participants) ? room.participants : [];
   const meP = parts.find((x) => x && x.id === state.clientId);
   const voipMode = room.voipMode || 'all';
+  const hasVoipPriv = isHostOnly() || (room.co_hosts || []).includes(state.clientId) || Boolean(meP?.isCoHost);
   const blockedByMode = voipMode === 'off'
-    || (voipMode === 'leader' && !isLeader())
-    || (voipMode === 'stage' && meP && !meP.isHost && !meP.isCoHost && !meP.isStageSpeaker);
+    || (voipMode === 'leader' && !hasVoipPriv)
+    || (voipMode === 'stage' && meP && !hasVoipPriv && !meP.isStageSpeaker);
   const lastLocalMs = Number(ctx.voice.lastLocalVoiceAt || 0);
   const inLocalGrace = Boolean(lastLocalMs && (Date.now() - lastLocalMs) < 4500);
   const hostMutedMe = Boolean(meP && Number(meP.hostMutedAt || 0) > 0 && Number(meP.hostMutedAt) * 1000 > lastLocalMs);
@@ -989,6 +1006,15 @@ function onMessage(data) {
         }
       }
       break;
+    case 'pin_updated':
+      if (room) {
+        const nextPin = String(data.pinnedMessage ?? data.room?.pinnedMessage ?? '');
+        const pinnedRoom = { ...room, pinnedMessage: nextPin };
+        set({ mesh: pinnedRoom });
+        if (ctx?.conn) ctx.conn.lastRoom = pinnedRoom;
+        ctx?.layout?.update?.();
+      }
+      break;
     case 'profile_updated':
       if (room && data.cid) {
         const patch = data.profile && typeof data.profile === 'object' ? data.profile : data;
@@ -1503,6 +1529,17 @@ const actions = {
     }
     ctx.conn?.send('delete_msg', { msgId: targetId });
   },
+  pinMsg(text) {
+    if (!ctx?.conn) return;
+    const cleanText = String(text || '').trim().slice(0, 280);
+    if (state.mesh) {
+      const nextRoom = { ...state.mesh, pinnedMessage: cleanText };
+      set({ mesh: nextRoom });
+      if (ctx.conn) ctx.conn.lastRoom = nextRoom;
+      ctx.layout?.update?.();
+    }
+    ctx.conn.send('pin_msg', { text: cleanText });
+  },
   updateProfile(patch = {}) {
     if (!ctx?.conn || !patch || typeof patch !== 'object') return;
     const p = state.self || {};
@@ -1876,7 +1913,7 @@ function ensureMeshCss() {
     const link = document.createElement('link');
     link.id = 'wl-mesh-css';
     link.rel = 'stylesheet';
-    link.href = '/static/css/mesh.css?v=20261208_v349';
+    link.href = '/static/css/mesh.css?v=20261208_v350';
     link.onload = () => resolve();
     link.onerror = () => resolve();
     const lg = document.querySelector('link[href*="/static/css/liquid-glass.css"]');
@@ -2116,7 +2153,7 @@ function onPlayerEvent(ev, arg) {
     }
     const curKey = mediaKey(state.mesh?.media);
     const playMode = state.mesh?.playMode || 'leader';
-    if (ctx.lastEndedKey !== curKey && (isLeader() || isHostOnly() || ['cohost', 'quickplay', 'vote', 'autoplay'].includes(playMode))) {
+    if (ctx.lastEndedKey !== curKey && (isLeader() || isHostOnly() || ['cohost', 'vote', 'autoplay'].includes(playMode))) {
       ctx.lastEndedKey = curKey;
       actions.ended();
     }

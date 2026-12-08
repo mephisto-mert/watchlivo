@@ -35,6 +35,7 @@ jobs:
             tests/test_room_features.mjs \
             tests/test_subtitles.mjs \
             tests/test_webpush.mjs \
-            tests/test_v349_sweep.mjs
-          python3 -m py_compile rooms.py server.py
+            tests/test_v349_sweep.mjs \
+            tests/test_chat_audit_v350.mjs
+          python3 -m py_compile rooms.py server.py social_engine.py
           python3 tests/test_rooms_crypto.py

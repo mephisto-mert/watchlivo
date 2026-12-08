@@ -92,7 +92,7 @@ public class MainActivity extends Activity {
     private static final String UI_HOST = "app.watchlivo.local";
     private static final String UI_ORIGIN = "https://" + UI_HOST + "/";
     private static final String WATCHLIVO_ORIGIN = "https://watchlivo.online";
-    private static final String APP_VERSION = "4.5.0";
+    private static final String APP_VERSION = "4.5.1";
     // Dynamic Desktop Chrome UA + native Chromium UserAgentMetadata (exact installed WebView Chrome major version)
     private volatile String desktopChromeUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
     private volatile String chromeMajorVer = "134";
@@ -163,6 +163,9 @@ public class MainActivity extends Activity {
     private volatile boolean preciseSync = true;
     private volatile boolean uiReady = false;
     private volatile boolean destroyed = false;
+    private volatile boolean isHostPaused = false;
+    private volatile boolean chatMicActive = false;
+    private volatile boolean camActiveFlag = false;
 
     private volatile String activePlatform = "netflix";
     private volatile String lastAutoRoomUrl = "";
@@ -398,7 +401,7 @@ public class MainActivity extends Activity {
         camOverlay.setRelayCallback(new WatchlivoCamOverlay.FrameRelayCallback() {
             @Override
             public void onFrameReady(String b64Jpeg) {
-                if (isPostingCamFrame) return;
+                if (isPostingCamFrame || b64Jpeg == null || b64Jpeg.isEmpty() || b64Jpeg.length() > 48000) return;
                 final String rid = roomId, cid = roomClientId, ctok = roomClientToken;
                 if (rid == null || rid.isEmpty() || cid == null || cid.isEmpty()) return;
                 isPostingCamFrame = true;
@@ -408,6 +411,7 @@ public class MainActivity extends Activity {
                         .put("clientId", cid)
                         .put("clientToken", ctok)
                         .put("seq", seq)
+                        .put("kind", "cam")
                         .put("mime", "image/jpeg")
                         .put("b64", b64Jpeg);
                     callWatchlivoApi("POST", "/api/rave/voice-relay/" + urlEnc(rid), body.toString());
@@ -418,13 +422,16 @@ public class MainActivity extends Activity {
             }
             @Override
             public void onCameraStateChanged(boolean activeNow) {
+                camActiveFlag = activeNow;
                 if (nativeNetflixPlayer != null) nativeNetflixPlayer.setCamActive(activeNow);
                 postToUi(makeObj("type", "cam_state", "active", activeNow));
                 if (!roomId.isEmpty()) {
                     netPool.execute(() -> {
                         try {
-                            JSONObject vs = new JSONObject().put("type", "voice_state").put("cam", activeNow);
-                            if (activeNow) vs.put("inCall", true);
+                            JSONObject vs = new JSONObject()
+                                .put("type", "voice_state")
+                                .put("cam", activeNow)
+                                .put("inCall", activeNow || chatMicActive);
                             sendRoomSyncAction(vs);
                         } catch (Exception ignored) {}
                     });
@@ -545,12 +552,15 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
-        if (camOverlay != null) camOverlay.onHostPause();
+        isHostPaused = true;
+        boolean inPip = Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode();
+        if (camOverlay != null && !inPip) camOverlay.onHostPause();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        isHostPaused = false;
         if (camOverlay != null) camOverlay.onHostResume();
     }
 
@@ -1329,7 +1339,8 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 if (destroyed) return;
-                if (!roomId.isEmpty() && hasRemoteCamPeers && !isPollingCamRelay) {
+                boolean inPip = Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode();
+                if ((!isHostPaused || inPip) && !roomId.isEmpty() && hasRemoteCamPeers && !isPollingCamRelay) {
                     netPool.execute(() -> pollCameraRelayFrames());
                 }
                 mainHandler.postDelayed(this, 180);
@@ -1427,10 +1438,16 @@ public class MainActivity extends Activity {
             }
             case "room_sync_action": {
                 JSONObject pl = root.optJSONObject("payload");
-                if (pl != null) netPool.execute(() -> {
-                    JSONObject res = sendRoomSyncAction(pl);
-                    if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", res));
-                });
+                if (pl != null) {
+                    if ("voice_state".equals(pl.optString("type"))) {
+                        chatMicActive = !pl.optBoolean("muted", false) && pl.optBoolean("inCall", true);
+                        try { if (camActiveFlag) pl.put("inCall", true); } catch (Exception ignored) {}
+                    }
+                    netPool.execute(() -> {
+                        JSONObject res = sendRoomSyncAction(pl);
+                        if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", res));
+                    });
+                }
                 break;
             }
             case "request_create_room":
@@ -1555,6 +1572,18 @@ public class MainActivity extends Activity {
                 netPool.execute(() -> {
                     String p = "/api/rave/voice-relay/" + urlEnc(rid) + "?clientId=" + urlEnc(cid) + "&clientToken=" + urlEnc(ctok) + "&sinceTs=" + urlEnc(sinceStr);
                     JSONObject r = callWatchlivoApi("GET", p, null);
+                    if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", r));
+                });
+                break;
+            }
+            case "voice_note_upload": {
+                final JSONObject body = root.optJSONObject("body");
+                if (body == null) {
+                    if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", false)));
+                    break;
+                }
+                netPool.execute(() -> {
+                    JSONObject r = callWatchlivoApi("POST", "/api/rave/voice-note", body.toString());
                     if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", r));
                 });
                 break;
@@ -1979,7 +2008,7 @@ public class MainActivity extends Activity {
                 seenReactionIds.clear();
                 refreshPlayerPermissionState();
                 if (!roomId.isEmpty()) {
-                    postToChat(makeObj("type", "room_sync_meta", "roomId", roomId, "title", roomTitle, "isHost", roomIsHost, "connected", true));
+                    postToChat(makeObj("type", "room_sync_meta", "roomId", roomId, "title", roomTitle, "isHost", roomIsHost, "isCoHost", roomIsCoHost, "voipMode", roomVoipMode, "connected", true));
                     if (roomIsHost && nativeNetflixPlayer != null && nativeNetflixPlayer.isActive() && lastResolvedCatalogMedia != null) {
                         final JSONObject cachedMedia = lastResolvedCatalogMedia;
                         netPool.execute(() -> {
@@ -2109,6 +2138,16 @@ public class MainActivity extends Activity {
                         if (!nextCtok.isEmpty() && roomClientToken.isEmpty()) roomClientToken = nextCtok;
                         if (obj.has("room")) {
                             applyRoomSyncResponse(makeObj("ok", true, "status", 200, "data", obj), expectedEpoch, t, t);
+                        } else if ("reaction".equals(tp)) {
+                            String evCid = obj.optString("cid", "");
+                            if (evCid.isEmpty() || !evCid.equals(roomClientId)) {
+                                String em = obj.optString("emoji", "🔥");
+                                String by = obj.optString("user", obj.optString("by", ""));
+                                triggerVideoReaction(em, by);
+                                postToChat(makeObj("type", "remote_reaction", "emoji", em, "sender", by));
+                            }
+                        } else if ("chat".equals(tp) || "msg_reacted".equals(tp) || "msg_deleted".equals(tp) || "chat_cleared".equals(tp) || "pin_updated".equals(tp)) {
+                            postToChat(makeObj("type", "ws_chat_event", "payload", obj));
                         }
                     } catch (Throwable e) {
                         Log.w("Watchlivo", "WS parse error: " + e.getMessage());
@@ -2287,7 +2326,7 @@ public class MainActivity extends Activity {
         boolean unchanged = d.optBoolean("unchanged", false);
         if (!unchanged || prevRev == 0 || roomRev != prevRev) {
             postToUi(makeObj("type", "room_state_sync", "roomId", roomId, "clientId", roomClientId, "isHost", roomIsHost, "isCoHost", roomIsCoHost, "playMode", roomPlayMode, "voipMode", roomVoipMode, "canControl", canControlPlayback(), "data", roomObj));
-            postToChat(makeObj("type", "room_state_sync", "roomId", roomId, "clientId", roomClientId, "isHost", roomIsHost, "data", roomObj));
+            postToChat(makeObj("type", "room_state_sync", "roomId", roomId, "clientId", roomClientId, "isHost", roomIsHost, "isCoHost", roomIsCoHost, "voipMode", roomVoipMode, "data", roomObj));
         }
 
         JSONArray parts = roomObj.optJSONArray("participants");
@@ -2298,7 +2337,7 @@ public class MainActivity extends Activity {
                 JSONObject p = parts.optJSONObject(i);
                 if (p == null) continue;
                 String pid = p.optString("id", "");
-                if (!pid.isEmpty() && !pid.equals(roomClientId) && p.optBoolean("cam", false)) {
+                if (!pid.isEmpty() && !pid.equals(roomClientId) && (p.optBoolean("cam", false) || p.optBoolean("screen", false))) {
                     activeCams.put(pid, p.optString("name", "Katılımcı"));
                 }
             }
@@ -2893,7 +2932,7 @@ public class MainActivity extends Activity {
         try {
             JSONObject apiRes = callWatchlivoApi("GET", "/api/rave/gifs?q=" + urlEnc(q != null ? q : "") + "&mode=" + urlEnc(isImg ? "img" : "gif"), null);
             JSONObject d = apiRes != null ? apiRes.optJSONObject("data") : null;
-            JSONArray items = d != null ? d.optJSONArray("items") : null;
+            JSONArray items = d != null ? (d.optJSONArray("gifs") != null ? d.optJSONArray("gifs") : d.optJSONArray("items")) : null;
             if (items != null) {
                 for (int i = 0; i < items.length(); i++) {
                     JSONObject it = items.optJSONObject(i);

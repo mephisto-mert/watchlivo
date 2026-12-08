@@ -99,6 +99,7 @@ public partial class MainWindow : Window
 
     // Live Camera Relay state
     private bool _camActive;
+    private bool _chatMicActive;
     private int _camRelaySeq;
     private double _camRelaySinceTs;
     private bool _hasRemoteCamPeers;
@@ -1864,6 +1865,13 @@ public partial class MainWindow : Window
                     if (root.TryGetProperty("payload", out var plEl) && plEl.ValueKind == JsonValueKind.Object)
                     {
                         var dict = JsonSerializer.Deserialize<Dictionary<string, object?>>(plEl.GetRawText()) ?? [];
+                        if (plEl.TryGetProperty("type", out var ptEl) && ptEl.GetString() == "voice_state")
+                        {
+                            bool nextMic = !(plEl.TryGetProperty("muted", out var mEl) && mEl.ValueKind == JsonValueKind.True)
+                                           && (!plEl.TryGetProperty("inCall", out var icEl) || icEl.ValueKind != JsonValueKind.False);
+                            _chatMicActive = nextMic;
+                            if (_camActive) dict["inCall"] = true;
+                        }
                         var resp = await SendRoomSyncActionAsync(dict);
                         if (reqId != null) PostToChat(new { type = "rpc_reply", reqId, data = resp });
                     }
@@ -1976,6 +1984,18 @@ public partial class MainWindow : Window
                         var sinceTs = root.TryGetProperty("sinceTs", out var tsEl) && tsEl.ValueKind != JsonValueKind.Null ? tsEl.GetRawText() : "0";
                         var vr = await CallWatchlivoApiAsync("GET", $"/api/rave/voice-relay/{Uri.EscapeDataString(_roomId)}?clientId={Uri.EscapeDataString(_roomClientId)}&clientToken={Uri.EscapeDataString(_roomClientToken)}&sinceTs={Uri.EscapeDataString(sinceTs)}", null);
                         if (reqId != null) PostToChat(new { type = "rpc_reply", reqId, data = new { ok = vr.Ok, data = vr.Data } });
+                    }
+                    else if (reqId != null)
+                    {
+                        PostToChat(new { type = "rpc_reply", reqId, data = new { ok = false } });
+                    }
+                    break;
+
+                case "voice_note_upload":
+                    if (root.TryGetProperty("body", out var vnBodyEl) && vnBodyEl.ValueKind == JsonValueKind.Object)
+                    {
+                        var vnRes = await CallWatchlivoApiAsync("POST", "/api/rave/voice-note", vnBodyEl.GetRawText());
+                        if (reqId != null) PostToChat(new { type = "rpc_reply", reqId, data = new { ok = vnRes.Ok, data = vnRes.Data } });
                     }
                     else if (reqId != null)
                     {
@@ -2120,7 +2140,7 @@ public partial class MainWindow : Window
 
                 case "cam_frame":
                     var camB64 = root.TryGetProperty("b64", out var cbEl) ? (cbEl.GetString() ?? "") : "";
-                    if (!string.IsNullOrEmpty(camB64) && camB64.Length <= 60000 && _camActive)
+                    if (!string.IsNullOrEmpty(camB64) && camB64.Length <= 48000 && _camActive)
                     {
                         _selfCamDataUri = "data:image/jpeg;base64," + camB64;
                         PostToPlatform(new { type = "cam_self_preview", name = _wlUserName, dataUri = _selfCamDataUri });
@@ -2129,7 +2149,7 @@ public partial class MainWindow : Window
                             _isPostingCamFrame = true;
                             var seq = ++_camRelaySeq;
                             var ridCapture = _roomId;
-                            var body = JsonSerializer.Serialize(new { clientId = _roomClientId, clientToken = _roomClientToken, seq, mime = "image/jpeg", b64 = camB64 });
+                            var body = JsonSerializer.Serialize(new { clientId = _roomClientId, clientToken = _roomClientToken, seq, kind = "cam", mime = "image/jpeg", b64 = camB64 });
                             _ = Task.Run(async () =>
                             {
                                 try { await CallWatchlivoApiAsync("POST", $"/api/rave/voice-relay/{Uri.EscapeDataString(ridCapture)}", body); }
@@ -2452,7 +2472,7 @@ public partial class MainWindow : Window
                     RefreshControlPermissionUi();
                     if (!string.IsNullOrEmpty(_roomId))
                     {
-                        PostToChat(new { type = "room_sync_meta", roomId = _roomId, title = _roomTitle, isHost = _roomIsHost, isCoHost = _roomIsCoHost, playMode = _roomPlayMode, canControl = CanControlPlayback(), connected = true });
+                        PostToChat(new { type = "room_sync_meta", roomId = _roomId, title = _roomTitle, isHost = _roomIsHost, isCoHost = _roomIsCoHost, playMode = _roomPlayMode, voipMode = _roomVoipMode, canControl = CanControlPlayback(), connected = true });
                         _roomSyncTimer.Start();
                         StartRoomWebSocket(_roomId, _roomEpoch);
                         await PollActiveRoomSyncAsync();
@@ -2877,7 +2897,9 @@ public partial class MainWindow : Window
                     if (p.TryGetProperty("isHost", out var pih) && (pih.ValueKind == JsonValueKind.True || pih.ValueKind == JsonValueKind.False))
                         nextIsHost = pih.GetBoolean();
                 }
-                else if (!string.IsNullOrEmpty(pid) && p.TryGetProperty("cam", out var pCam) && pCam.ValueKind == JsonValueKind.True)
+                else if (!string.IsNullOrEmpty(pid)
+                         && ((p.TryGetProperty("cam", out var pCam) && pCam.ValueKind == JsonValueKind.True)
+                             || (p.TryGetProperty("screen", out var pScr) && pScr.ValueKind == JsonValueKind.True)))
                 {
                     _activeCamPeers[pid] = pname;
                 }
@@ -2906,7 +2928,7 @@ public partial class MainWindow : Window
             RefreshControlPermissionUi();
 
         bool unchanged = d.TryGetProperty("unchanged", out var uncEl) && uncEl.ValueKind == JsonValueKind.True;
-        if ((!unchanged && _roomRev != prevRev) || prevRev == 0)
+        if (!unchanged || _roomRev != prevRev || prevRev == 0)
         {
             PostToUi(new { type = "room_state_sync", roomId = _roomId, clientId = _roomClientId, isHost = _roomIsHost, isCoHost = _roomIsCoHost, playMode = _roomPlayMode, voipMode = _roomVoipMode, canControl = CanControlPlayback(), data = roomObj });
             PostToChat(new
@@ -2917,6 +2939,7 @@ public partial class MainWindow : Window
                 isHost = _roomIsHost,
                 isCoHost = _roomIsCoHost,
                 playMode = _roomPlayMode,
+                voipMode = _roomVoipMode,
                 canControl = CanControlPlayback(),
                 data = roomObj
             });
@@ -3750,7 +3773,7 @@ public partial class MainWindow : Window
             _selfCamDataUri = "";
             if (PlatformWebView.CoreWebView2 != null)
                 await PlatformWebView.CoreWebView2.ExecuteScriptAsync("window.__wlRemoveCamBubble && window.__wlRemoveCamBubble('__self__')");
-            await SendRoomSyncActionAsync(new Dictionary<string, object?> { ["type"] = "voice_state", ["cam"] = false });
+            await SendRoomSyncActionAsync(new Dictionary<string, object?> { ["type"] = "voice_state", ["cam"] = false, ["inCall"] = _chatMicActive });
         }
         else
         {
@@ -3767,24 +3790,24 @@ public partial class MainWindow : Window
             await PlatformWebView.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Jpeg, ms);
             byte[] bytes = ms.ToArray();
             if (bytes.Length == 0) return "";
-            if (bytes.Length > 150 * 1024)
+            if (bytes.Length > 100 * 1024)
             {
                 ms.Position = 0;
                 var decoder = BitmapDecoder.Create(ms, BitmapCreateOptions.PreservePixelFormat, BitmapCacheOption.OnLoad);
                 var frame = decoder.Frames[0];
-                double scale = frame.PixelWidth > 640 ? 640.0 / frame.PixelWidth : 1.0;
+                double scale = frame.PixelWidth > 560 ? 560.0 / frame.PixelWidth : 1.0;
                 BitmapSource src = scale < 0.99 ? new TransformedBitmap(frame, new System.Windows.Media.ScaleTransform(scale, scale)) : frame;
-                foreach (int q in new[] { 62, 46, 32 })
+                foreach (int q in new[] { 60, 44, 30 })
                 {
                     using var outMs = new MemoryStream();
                     var enc = new JpegBitmapEncoder { QualityLevel = q };
                     enc.Frames.Add(BitmapFrame.Create(src));
                     enc.Save(outMs);
                     bytes = outMs.ToArray();
-                    if (bytes.Length <= 155 * 1024) break;
+                    if (bytes.Length <= 100 * 1024) break;
                 }
             }
-            if (bytes.Length > 180 * 1024) return "";
+            if (bytes.Length > 145 * 1024) return "";
             return "data:image/jpeg;base64," + Convert.ToBase64String(bytes);
         }
         catch (Exception ex)

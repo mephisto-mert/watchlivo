@@ -1,6 +1,6 @@
 // Universal Cross-Browser Voice Note Recorder (12kHz WAV), Byte-Range Player & Voice Search Engine.
 // Guarantees 100% playback compatibility across iOS Safari, Android Chrome, WebView, Firefox & Desktop.
-import { ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261208_v349';
+import { ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261208_v350';
 
 let activeGlobalVoiceAudio = null;
 
@@ -325,7 +325,7 @@ export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs =
       return;
     }
     const elapsedMs = Date.now() - startedAt;
-    const rawMime = (rec.mimeType || mimeType || 'audio/mp4').replace(/^video\/mp4/i, 'audio/mp4');
+    const rawMime = (rec.mimeType || mimeType || 'audio/mp4').replace(/^video\/(mp4|webm)/i, 'audio/$1');
     const blob = new Blob(chunks, { type: rawMime });
     if (elapsedMs < 350 || blob.size < 400) {
       onError?.('Ses kaydı çok kısa');
@@ -335,7 +335,7 @@ export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs =
     const reader = new FileReader();
     reader.onerror = () => onError?.('Ses kaydı okunamadı');
     reader.onloadend = async () => {
-      let dataUrl = String(reader.result || '').replace(/^data:video\/mp4/i, 'data:audio/mp4');
+      let dataUrl = String(reader.result || '').replace(/^data:video\/(mp4|webm)/i, 'data:audio/$1');
       if (!dataUrl.includes(';base64,')) {
         onError?.('Ses kaydı işlenemedi');
         return;
@@ -365,6 +365,7 @@ export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs =
     peaks.push(Number((0.25 + Math.random() * 0.55).toFixed(2)));
     onTick?.(elapsed, peaks[peaks.length - 1]);
     if (elapsed >= maxSeconds) {
+      stopped = true;
       wantSend = true;
       clearInterval(timer);
       try { if (rec.state !== 'inactive') { rec.requestData?.(); rec.stop(); } } catch (_) {}
@@ -392,7 +393,7 @@ export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs =
 
 export function buildUniversalAudioNotePlayer(an, { h, toast } = {}) {
   if (!an || typeof h !== 'function') return null;
-  const hasHttpUrl = typeof an.url === 'string' && an.url.startsWith('/api/rave/voice-note/');
+  const hasHttpUrl = typeof an.url === 'string' && (an.url.startsWith('/api/rave/voice-note/') || /^https:\/\//i.test(an.url));
   const hasDataUrl = typeof an.dataUrl === 'string' && an.dataUrl.includes(';base64,');
   if (!hasHttpUrl && !hasDataUrl) return null;
 
@@ -437,8 +438,9 @@ export function buildUniversalAudioNotePlayer(an, { h, toast } = {}) {
     style: { height: `${Math.min(100, Math.max(22, Math.round((pk > 1 ? pk / 100 : pk) * 100)))}%` },
     onclick: (e) => {
       e.stopPropagation();
-      if (audioEl && Number.isFinite(audioEl.duration) && audioEl.duration > 0) {
-        audioEl.currentTime = (idx / barEls.length) * audioEl.duration;
+      if (audioEl) {
+        const d = (Number.isFinite(audioEl.duration) && audioEl.duration > 0) ? audioEl.duration : totalDur;
+        if (d > 0) audioEl.currentTime = (idx / barEls.length) * d;
       }
     },
   }));
@@ -497,6 +499,7 @@ export function buildUniversalAudioNotePlayer(an, { h, toast } = {}) {
         }
       }
       onStop();
+      audioEl = null;
       toast?.('Sesli mesaj oynatılamadı');
     };
     return audioEl;
@@ -523,6 +526,8 @@ export function buildUniversalAudioNotePlayer(an, { h, toast } = {}) {
               playBtn.textContent = '▶';
               window.vortexSetVoiceNotePlaying?.(false);
               revokeBlob(true);
+              audioEl = null;
+              toast?.('Sesli mesaj oynatılamadı');
             });
             return;
           }
@@ -531,6 +536,8 @@ export function buildUniversalAudioNotePlayer(an, { h, toast } = {}) {
         playBtn.textContent = '▶';
         window.vortexSetVoiceNotePlaying?.(false);
         revokeBlob(true);
+        audioEl = null;
+        toast?.('Sesli mesaj oynatılamadı');
       });
     } else {
       el.pause();

@@ -1,8 +1,8 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
-import { toast } from './ui.js?v=20261208_v349';
-import { state, isLeader } from './store.js?v=20261208_v349';
-import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261208_v349';
-import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261208_v349';
+import { toast } from './ui.js?v=20261208_v350';
+import { state, isLeader } from './store.js?v=20261208_v350';
+import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261208_v350';
+import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261208_v350';
 
 const ICE = [
   { urls: 'stun:stun.cloudflare.com:3478' },
@@ -113,7 +113,7 @@ export class Voice {
       if (this._preMicCtx && (this._preMicCtx.state === 'suspended' || this._preMicCtx.state === 'interrupted')) {
         this._preMicCtx.resume().catch(() => {});
       }
-      if (this.relayPlayCtx && (this.relayPlayCtx.state === 'suspended' || this.relayPlayCtx.state === 'interrupted')) {
+      if (this.relayPlayCtx && !this.deafened && (this.relayPlayCtx.state === 'suspended' || this.relayPlayCtx.state === 'interrupted')) {
         this.relayPlayCtx.resume().catch(() => {});
       }
     };
@@ -347,6 +347,10 @@ export class Voice {
       else if (this.inCall) this.relayPlayCtx.resume().catch(() => {});
     }
     for (const [id, st] of this.peers.entries()) {
+      if (st?._waFallbackGain) {
+        const volPct = this.getPeerVolume(id);
+        st._waFallbackGain.gain.value = (!this.inCall || this.deafened || volPct === 0) ? 0 : Math.min(2.0, volPct / 100);
+      }
       if (st?.audio) {
         const volPct = this.getPeerVolume(id);
         const effVol = (!this.inCall || this.deafened) ? 0 : volPct;
@@ -1515,7 +1519,7 @@ export class Voice {
           const st = this.peer(p.id);
           if (!had && shouldInitiate) {
             this._negotiate(p.id, st);
-          } else if (had && st && iAmActive && peerActive && !st.makingOffer && !st._applyingSignal) {
+          } else if (had && st && ((iAmActive && peerActive) || peerVisualActive) && !st.makingOffer && !st._applyingSignal) {
             const pcSt = st.pc;
             // v312: Check connectionState !== 'connected' (catches DTLS-stalled ice=connected/conn=connecting AND conn=failed!).
             const notConnected = pcSt.connectionState !== 'connected';
@@ -1523,6 +1527,7 @@ export class Voice {
             const lastActivityAt = Math.max(Number(st._lastNegAt || 0), Number(st._createdAt || 0));
             const stuckMs = nowMs - lastActivityAt;
             const isSmallId = String(selfId) < String(p.id);
+            const isViewerStuck = Boolean(peerVisualActive && !iHaveVisual);
             const activeTrCount = (pcSt.getTransceivers?.() || []).filter((t) => !t.stopped).length;
             const recreateFresh = () => {
               this._peerRecreateAt = this._peerRecreateAt || new Map();
@@ -1534,7 +1539,7 @@ export class Voice {
               const fresh = this.peer(p.id);
               if (fresh) this._negotiate(p.id, fresh);
             };
-            if (isSmallId && pcSt.connectionState === 'failed' && stuckMs > 3500) {
+            if ((isSmallId || isViewerStuck) && pcSt.connectionState === 'failed' && stuckMs > 3500) {
               // v312: Failed PC -> recreate cleanly immediately instead of wasting 19s on broken transceivers.
               recreateFresh();
             } else if (isSmallId && notConnected && activeTrCount > 2 && stuckMs > 4500) {
@@ -1546,10 +1551,10 @@ export class Voice {
               if (st._stuckNewRetries <= 1) {
                 st.iceRestartPending = true;
                 this._negotiate(p.id, st);
-              } else if (isSmallId) {
+              } else if (isSmallId || isViewerStuck) {
                 recreateFresh();
               }
-            } else if (notConnected && (pcSt.iceConnectionState === 'new' || pcSt.iceConnectionState === 'checking' || pcSt.connectionState === 'connecting') && pcSt.signalingState === 'stable' && stuckMs > 6500 && isSmallId) {
+            } else if (notConnected && (pcSt.iceConnectionState === 'new' || pcSt.iceConnectionState === 'checking' || pcSt.connectionState === 'connecting') && pcSt.signalingState === 'stable' && stuckMs > 6500 && (isSmallId || isViewerStuck)) {
               // v312: Peer stuck at new/checking/connecting (including DTLS stall) >6.5s -> ICE restart once, then clean PC recreate.
               st._stuckNewRetries = (st._stuckNewRetries || 0) + 1;
               if (st._stuckNewRetries <= 1) {
@@ -1650,8 +1655,8 @@ export class Voice {
             if (vTr.direction !== 'sendrecv') vTr.direction = 'sendrecv';
             if (vTr.sender.track !== vTrack) await vTr.sender.replaceTrack(vTrack);
             await this._applyVideoSenderParams(vTr.sender, isScreen);
-            // Only renegotiate if video transceiver was previously recvonly/inactive (never renegotiate an already-active sendrecv video track!).
-            if (!alreadySending) await this._negotiate(id, st);
+            // Renegotiate if video transceiver was previously recvonly/inactive OR peer connection dropped/was closed.
+            if (!alreadySending || st.pc?.connectionState !== 'connected') await this._negotiate(id, st);
           }
         } else if (vTrack) {
           if (!st.audioSender && !st.audioTransceiver) {
@@ -1733,20 +1738,20 @@ export class Voice {
       toast('Bu odada sesli ve görüntülü sohbet kapalı');
       return false;
     }
-    const lead = Boolean(this._isLeader?.());
-    if (voipMode === 'leader' && !lead) {
-      toast('Sadece oda başkanı mikrofon/kamera açabilir');
-      return false;
-    }
     const selfId = this.getSelfId?.();
     const parts = Array.isArray(room.participants) ? room.participants : [];
     const meP = parts.find((x) => x && x.id === selfId);
-    if (voipMode === 'stage' && !lead && !meP?.isHost && !meP?.isCoHost && !meP?.isStageSpeaker) {
+    const hasVoipPriv = Boolean(meP?.isHost || meP?.isCoHost || (room.co_hosts || []).includes(selfId) || (room.host_id && room.host_id === selfId));
+    if (voipMode === 'leader' && !hasVoipPriv) {
+      toast('Sadece oda başkanı mikrofon/kamera açabilir');
+      return false;
+    }
+    if (voipMode === 'stage' && !hasVoipPriv && !meP?.isStageSpeaker) {
       toast("🎤 Sahne Modu açık — konuşmak için '✋ Söz İste' butonunu kullanın");
       return false;
     }
     const alreadyActive = Boolean(this.micOn || this.camOn || this.screenOn);
-    if (!alreadyActive && !lead && !meP?.isHost && !meP?.isCoHost) {
+    if (!alreadyActive && !hasVoipPriv) {
       const activeSpeakers = parts.filter((p) => p && p.id !== selfId && (!p.muted || p.cam || p.screen)).length;
       if (activeSpeakers >= 8) {
         toast('Odada aynı anda en fazla 8 aktif konuşmacı olabilir');
@@ -2380,7 +2385,6 @@ export class Voice {
     sampleOnce();
     if (this._p2pStatsTimer) clearInterval(this._p2pStatsTimer);
     this._p2pStatsTimer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return;
       sampleOnce();
     }, 2200);
   }
@@ -2780,7 +2784,15 @@ export class Voice {
       let lastBubbleScale = '';
       clearInterval(this.speakTimer);
       this.speakTimer = setInterval(() => {
-        if (typeof document !== 'undefined' && document.hidden) return;
+        if (typeof document !== 'undefined' && document.hidden) {
+          if (speaking) {
+            speaking = false;
+            this.selfSpeaking = false;
+            this._updateDuckState();
+            this._emitVoiceState(false);
+          }
+          return;
+        }
         if (!this.micOn) {
           if (lastSentNorm !== 0) { lastSentNorm = 0; this.onMicLevel?.(0); }
           if (speaking) { speaking = false; this.selfSpeaking = false; this._updateDuckState(); }

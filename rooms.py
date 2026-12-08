@@ -223,7 +223,7 @@ def verify_client_token(room_id: str, token: Any) -> str:
         return ""
     cid, iat_raw, sig = parts
     # Must accept every cid this module can mint, including short ones.
-    if not re.fullmatch(r"[A-Za-z0-9_]{1,24}", cid or ""):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,24}", cid or ""):
         return ""
     try:
         iat = int(iat_raw)
@@ -727,6 +727,7 @@ def new_room(room_id: str, name: str = "", privacy: str = "public", play_mode: s
         "rev": 1,
         "participants": {},
         "chat": [],
+        "pinnedMessage": "",
         "polls": [],
         "events": [],
         "signals": [],
@@ -1264,7 +1265,7 @@ def serialize(room: Dict[str, Any], for_cid: Optional[str] = None) -> Dict[str, 
         "voteEndsAt": room["voteEndsAt"], "media": m, "queue": room["queue"],
         "skip_votes": room["skip_votes"], "skipNeeded": max(1, human_cnt // 2 + 1), "participants": ser_parts,
         "participantCount": total_p, "count": total_p, "largeRoomMode": is_large_room,
-        "chat": room["chat"][-80:], "events": recent_events, "signals": recent_signals,
+        "chat": room["chat"][-80:], "pinnedMessage": str(room.get("pinnedMessage") or ""), "events": recent_events, "signals": recent_signals,
         "serverNow": t, "rev": int(room.get("rev") or 1), "syncToken": pack_sync_token(room),
     }
 
@@ -2506,12 +2507,12 @@ def _merge_recent_chat(room: Dict[str, Any], raw_recent: Any, t_now: float, call
             if 0 <= t_now - rm_ts <= 86400.0:
                 txt_val = clean_str(rm.get("text"), 1000)
                 gif_val = clean_str(rm.get("gif"), 600)
-                if gif_val and not re.match(r"^https://(media\d*\.giphy\.com|i\.giphy\.com|media\.tenor\.com)/", gif_val):
+                if gif_val and not re.match(r"^https://([a-z0-9-]+\.)?(giphy\.com|tenor\.com|klipy\.com|wikimedia\.org|watchlivo\.online)/", gif_val, re.I):
                     gif_val = ""
                 snap_val = str(rm.get("snapshot") or "").strip()
                 if snap_val and not (
-                    (snap_val.startswith(("data:image/jpeg;base64,", "data:image/webp;base64,", "data:image/png;base64,", "data:image/gif;base64,")) and len(snap_val) <= 85000)
-                    or (snap_val.startswith(("/uploads/", "https://image.pollinations.ai/")) and len(snap_val) <= 1500)
+                    (snap_val.startswith(("data:image/jpeg;base64,", "data:image/webp;base64,", "data:image/png;base64,", "data:image/gif;base64,")) and len(snap_val) <= 240000)
+                    or (re.match(r"^(/uploads/|https://([a-z0-9-]+\.)?(tenor\.com|image\.pollinations\.ai|watchlivo\.online)/)", snap_val, re.I) and len(snap_val) <= 1500)
                 ):
                     snap_val = ""
                 raw_an = rm.get("audioNote")
@@ -2524,7 +2525,7 @@ def _merge_recent_chat(room: Dict[str, Any], raw_recent: Any, t_now: float, call
                             an_val = {k: v for k, v in an_val.items() if k != "dataUrl"}
                     except Exception:
                         an_val = None
-                    if an_val is None and str(raw_an.get("dataUrl") or "").startswith("data:audio/") and len(str(raw_an.get("dataUrl") or "")) <= 420000:
+                    if an_val is None and str(raw_an.get("dataUrl") or "").startswith(("data:audio/", "data:video/mp4", "data:video/webm")) and len(str(raw_an.get("dataUrl") or "")) <= 420000:
                         try:
                             an_dur = max(0.5, min(60.0, float(raw_an.get("duration") or 1.0)))
                         except (TypeError, ValueError):
@@ -2604,17 +2605,18 @@ def _handle_social(room, cid, data, out, name, is_host):
     if mtype == "chat":
         text = clean_str(data.get("text"), 1000)
         gif = clean_str(data.get("gif"), 600)
-        if gif and not re.match(r"^https://(media\d*\.giphy\.com|i\.giphy\.com|media\.tenor\.com)/", gif):
+        if gif and not re.match(r"^https://([a-z0-9-]+\.)?(giphy\.com|tenor\.com|klipy\.com|wikimedia\.org|watchlivo\.online)/", gif, re.I):
             gif = ""
-        snap = str(data.get("snapshot") or "").strip()
+        raw_snap_in = str(data.get("snapshot") or "").strip()
+        snap = raw_snap_in
         if snap and not (
-            (snap.startswith(("data:image/jpeg;base64,", "data:image/webp;base64,", "data:image/png;base64,", "data:image/gif;base64,")) and len(snap) <= 85000)
-            or (snap.startswith(("/uploads/", "https://image.pollinations.ai/")) and len(snap) <= 1500)
+            (snap.startswith(("data:image/jpeg;base64,", "data:image/webp;base64,", "data:image/png;base64,", "data:image/gif;base64,")) and len(snap) <= 240000)
+            or (re.match(r"^(/uploads/|https://([a-z0-9-]+\.)?(tenor\.com|image\.pollinations\.ai|watchlivo\.online)/)", snap, re.I) and len(snap) <= 1500)
         ):
             snap = ""
         raw_an = data.get("audioNote")
-        req_mid_pre = clean_str(data.get("id"), 24)
-        pre_msg_id = req_mid_pre if (req_mid_pre and re.match(r"^[a-zA-Z0-9_-]{4,24}$", req_mid_pre)) else uuid.uuid4().hex[:10]
+        req_mid_pre = clean_str(data.get("clientMsgId") or data.get("id"), 32)
+        pre_msg_id = req_mid_pre if (req_mid_pre and re.match(r"^[a-zA-Z0-9_-]{4,32}$", req_mid_pre)) else uuid.uuid4().hex[:10]
         audio_note = None
         if isinstance(raw_an, dict):
             try:
@@ -2626,7 +2628,7 @@ def _handle_social(room, cid, data, out, name, is_host):
                 audio_note = None
             if audio_note is None:
                 an_du = str(raw_an.get("dataUrl") or "").strip()
-                if an_du.startswith("data:audio/") and len(an_du) <= 420000:
+                if an_du.startswith(("data:audio/", "data:video/mp4", "data:video/webm")) and len(an_du) <= 420000:
                     try:
                         an_dur = max(0.5, min(60.0, float(raw_an.get("duration") or 1.0)))
                     except (TypeError, ValueError):
@@ -2648,6 +2650,8 @@ def _handle_social(room, cid, data, out, name, is_host):
                 vid_t = None
         except (TypeError, ValueError):
             vid_t = None
+        if raw_snap_in and not snap and not text and not gif and not audio_note:
+            out["reply"].append({"type": "error", "message": "Fotoğraf boyutu sınırı aşıyor (maks ~240 KB) veya formatı geçersiz.", "clientMsgId": pre_msg_id})
         if text or gif or snap or audio_note:
             raw_rep = data.get("replyTo")
             reply_obj = None
@@ -2764,9 +2768,36 @@ def _handle_social(room, cid, data, out, name, is_host):
         room["_explicit_chat_clear"] = True
         room["chatClearedAt"] = t_now
         room["chat"] = []
+        room["pinnedMessage"] = ""
         room["polls"] = []
         room["rev"] = int(room.get("rev") or 1) + 1
         out["broadcast"].append((_room_event(room, "chat_cleared", by=name), None))
+    elif mtype == "delete_msg":
+        target_mid = clean_str(data.get("msgId") or data.get("id"), 64)
+        chat_arr = list(room.get("chat") or [])
+        idx_del = next((i for i, m in enumerate(chat_arr) if isinstance(m, dict) and m.get("id") == target_mid), -1)
+        if idx_del >= 0:
+            tgt_m = chat_arr[idx_del]
+            is_sender = (tgt_m.get("cid") == cid)
+            if not (is_host or cid in (room.get("co_hosts") or []) or is_sender):
+                out["reply"].append({"type": "error", "message": "Bu mesajı silme yetkiniz yok."})
+                return out
+            chat_arr.pop(idx_del)
+            room["chat"] = chat_arr
+            room["rev"] = int(room.get("rev") or 1) + 1
+            del_ev = {"id": req_act_id or ("ev_" + uuid.uuid4().hex[:10]), "ts": t_now, "type": "msg_deleted", "msgId": target_mid, "cid": cid}
+            room["events"] = (room.get("events") or [])[-34:] + [del_ev]
+            out["broadcast"].append((del_ev, None))
+    elif mtype == "pin_msg":
+        if room.get("curated"):
+            out["reply"].append({"type": "error", "message": "7/24 odalarda sabitlenen mesaj değiştirilemez."})
+            return out
+        if not (is_host or cid in (room.get("co_hosts") or [])):
+            out["reply"].append({"type": "error", "message": "Mesaj sabitleme yetkisi yok."})
+            return out
+        room["pinnedMessage"] = clean_str(data.get("text"), 280)
+        room["rev"] = int(room.get("rev") or 1) + 1
+        out["broadcast"].append((_room_event(room, "pin_updated", by=name), None))
     elif mtype == "msg_react":
         msg_id = clean_str(data.get("msgId"), 24)
         emoji = clean_str(data.get("emoji"), 8)
@@ -2856,7 +2887,7 @@ def _handle_social(room, cid, data, out, name, is_host):
         can_stage_speak = bool(is_host or cid in (room.get("co_hosts") or []) or cid in stage_set)
         if "handRaised" in data:
             me["handRaised"] = bool(data["handRaised"])
-        if room["voipMode"] == "off" or (room["voipMode"] == "leader" and not is_host):
+        if room["voipMode"] == "off" or (room["voipMode"] == "leader" and not (is_host or cid in (room.get("co_hosts") or []))):
             me["muted"], me["speaking"] = True, False
             if data.get("muted") is False:
                 out["reply"].append({"type": "error", "message": "Bu odada sesli iletişim kısıtlı."})

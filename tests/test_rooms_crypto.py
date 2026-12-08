@@ -56,6 +56,95 @@ class TestRoomsCryptoAndHardening(unittest.TestCase):
         self.assertLessEqual(len(with_snap), 8)
         self.assertGreaterEqual(len(expired), 4)
 
+    def test_photo_190k_accept_and_oversize_reject_and_pin_delete(self):
+        rm = rooms.new_room("wl-chat-v350", name="Chat Audit", creator="HostUser", privacy="private", play_mode="leader")
+        host_cid = "c_host-v350"
+        co_cid = "c_co-v350"
+        rm["host_id"] = host_cid
+        rm["co_hosts"] = [co_cid]
+        rm["voipMode"] = "leader"
+        rm["participants"][host_cid] = {"id": host_cid, "name": "HostUser", "color": "#27DCC8", "muted": True}
+        rm["participants"][co_cid] = {"id": co_cid, "name": "CoUser", "color": "#38bdf8", "muted": True}
+
+        # 190 KB photo accepted and broadcast
+        snap_190 = "data:image/jpeg;base64," + ("A" * 190_000)
+        out1 = {"broadcast": [], "direct": [], "dirty": False}
+        rooms._handle_social(
+            rm, host_cid,
+            {"type": "chat", "clientMsgId": "m_ok_190", "text": "", "snapshot": snap_190},
+            out1, "HostUser", True,
+        )
+        self.assertEqual(len(rm["chat"]), 1)
+        self.assertEqual(rm["chat"][0]["snapshot"], snap_190)
+
+        # >240 KB photo explicitly rejected
+        rm["participants"][host_cid]["_rl"] = {}
+        snap_big = "data:image/jpeg;base64," + ("B" * 250_000)
+        out2 = {"broadcast": [], "direct": [], "reply": [], "dirty": False}
+        rooms._handle_social(
+            rm, host_cid,
+            {"type": "chat", "clientMsgId": "m_err_250", "text": "", "snapshot": snap_big},
+            out2, "HostUser", True,
+        )
+        self.assertEqual(len(rm["chat"]), 1)
+        self.assertTrue(any(d.get("clientMsgId") == "m_err_250" and d.get("type") == "error" for d in out2["reply"]))
+
+        # pin_msg & delete_msg
+        out3 = {"broadcast": [], "direct": [], "dirty": False}
+        rooms._handle_social(rm, host_cid, {"type": "pin_msg", "text": "Duyuru @Poyraz"}, out3, "HostUser", True)
+        self.assertEqual(rm.get("pinnedMessage"), "Duyuru @Poyraz")
+
+        mid = rm["chat"][0]["id"]
+        out4 = {"broadcast": [], "direct": [], "dirty": False}
+        rooms._handle_social(rm, host_cid, {"type": "delete_msg", "msgId": mid}, out4, "HostUser", True)
+        self.assertEqual(len(rm["chat"]), 0)
+
+        # co_hosts allowed when voipMode == "leader"
+        out5 = {"broadcast": [], "direct": [], "dirty": False}
+        rooms._handle_social(rm, co_cid, {"type": "voice_state", "inCall": True, "muted": False}, out5, "CoUser", False)
+        self.assertEqual(rm["participants"][co_cid].get("inCall"), True)
+
+    def test_voice_relay_cam_frame_and_hyphen_cid(self):
+        from starlette.testclient import TestClient
+        client = TestClient(server.app)
+        rid = "wl_relay_test_v350"
+        rm = rooms.new_room(rid, name="Relay Test", creator="HostUser", privacy="private")
+        cid = "c_cam-peer-1"
+        cid2 = "c_cam-peer-2"
+        rm["host_id"] = cid
+        rm["participants"][cid] = {"id": cid, "name": "CamUser", "color": "#27DCC8", "muted": True}
+        rm["participants"][cid2] = {"id": cid2, "name": "ViewerUser", "color": "#fff", "muted": True}
+        store_map = rooms.STORE.l1_rooms if hasattr(rooms.STORE, "l1_rooms") else rooms.STORE.rooms
+        fb_map = rooms.STORE.fallback.rooms if hasattr(rooms.STORE, "fallback") and hasattr(rooms.STORE.fallback, "rooms") else None
+        store_map[rid] = rm
+        if fb_map is not None:
+            fb_map[rid] = rm
+        tok = rooms.sign_client_token(rid, cid)
+        tok2 = rooms.sign_client_token(rid, cid2)
+        try:
+            r_post = client.post(
+                f"/api/rave/voice-relay/{rid}",
+                json={
+                    "clientId": cid,
+                    "clientToken": tok,
+                    "kind": "cam",
+                    "mime": "image/jpeg",
+                    "seq": 1,
+                    "b64": "AAAA" * 100,
+                },
+            )
+            self.assertEqual(r_post.status_code, 200)
+            self.assertEqual(r_post.json().get("ok"), True)
+
+            r_get = client.get(f"/api/rave/voice-relay/{rid}?clientId={cid2}&clientToken={tok2}&sinceTs=0")
+            self.assertEqual(r_get.status_code, 200)
+            pkts = r_get.json().get("packets", [])
+            self.assertTrue(any(p.get("fromId") == cid and p.get("kind") == "cam" for p in pkts))
+        finally:
+            store_map.pop(rid, None)
+            if fb_map is not None:
+                fb_map.pop(rid, None)
+
     def test_delete_room_route_registered(self):
         self.assertTrue(hasattr(rooms, "room_info_or_delete"))
         routes = getattr(server.app, "routes", [])

@@ -3419,7 +3419,7 @@ async def voice_relay_endpoint(request: Request):
             return JSONResponse({"ok": False, "error": "Geçersiz JSON"}, status_code=400, headers=_RELAY_HEADERS)
         if not isinstance(body, dict):
             return JSONResponse({"ok": False, "error": "Geçersiz veri"}, status_code=400, headers=_RELAY_HEADERS)
-        cid = re.sub(r"[^a-zA-Z0-9_]", "", str(body.get("clientId") or ""))[:24]
+        cid = re.sub(r"[^a-zA-Z0-9_-]", "", str(body.get("clientId") or ""))[:24]
         b64 = re.sub(r"\s+", "", str(body.get("b64") or ""))
         if not cid or not b64 or len(b64) > 80000:
             return JSONResponse({"ok": False, "error": "Geçersiz ses paketi"}, status_code=400, headers=_RELAY_HEADERS)
@@ -3454,7 +3454,13 @@ async def voice_relay_endpoint(request: Request):
             return JSONResponse({"ok": False, "error": "Hız sınırı"}, status_code=429, headers=_RELAY_HEADERS)
         seq = _safe_int(body.get("seq"), 0, lo=0, hi=999999999)
         mime = _clean(body.get("mime") or "audio/wav", 32)
-        if not mime.startswith("audio/"):
+        is_cam_frame = mime.startswith("image/jpeg") or mime.startswith("image/webp") or _clean(body.get("kind") or "", 12) == "cam"
+        if is_cam_frame:
+            if not mime.startswith(("image/jpeg", "image/webp")):
+                mime = "image/jpeg"
+            if len(b64) > 48000:
+                return JSONResponse({"ok": False, "error": "Kamera karesi çok büyük"}, status_code=400, headers=_RELAY_HEADERS)
+        elif not mime.startswith("audio/"):
             mime = "audio/wav"
         lock_map = globals().setdefault("_VOICE_RELAY_LOCKS", {})
         if len(lock_map) > 120:
@@ -3470,13 +3476,17 @@ async def voice_relay_endpoint(request: Request):
             cur = _kv_get(kv_key, None, max_age=0.12)
             buf = list(cur) if isinstance(cur, list) else list(_VOICE_RELAY_MEM.get(room_id, []))
             buf = [p for p in buf if isinstance(p, dict) and (now_t - float(p.get("ts") or 0.0) < 10.0)]
+            if is_cam_frame:
+                buf = [p for p in buf if not (isinstance(p, dict) and p.get("kind") == "cam" and p.get("fromId") == cid)]
             pkt = {"id": f"{cid}_{seq}_{int(now_t * 1000)}", "fromId": cid, "seq": seq, "ts": round(now_t, 4), "mime": mime, "b64": b64}
+            if is_cam_frame:
+                pkt["kind"] = "cam"
             buf.append(pkt)
             buf = buf[-64:]
             _VOICE_RELAY_MEM[room_id] = buf
             _kv_set(kv_key, buf, ttl_sec=20)
         return JSONResponse({"ok": True, "ts": pkt["ts"]}, headers=_RELAY_HEADERS)
-    cid_q = re.sub(r"[^a-zA-Z0-9_]", "", str(request.query_params.get("clientId") or ""))[:24]
+    cid_q = re.sub(r"[^a-zA-Z0-9_-]", "", str(request.query_params.get("clientId") or ""))[:24]
     ctok_q = str(request.query_params.get("clientToken") or "").strip()
     if not cid_q:
         return JSONResponse({"ok": False, "error": "İstemci kimliği gerekli"}, status_code=400, headers=_RELAY_HEADERS)

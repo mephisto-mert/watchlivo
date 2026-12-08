@@ -1,0 +1,269 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+  WatchlivoRoomDO,
+  applyRoomAction,
+  handleEdgeRoomCreate,
+  handleEdgeRoomSync,
+  makeRoomSkeleton,
+} from "../workers/ha-gateway/edge_rooms.js";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const jsonResp = (data, status = 200) =>
+  new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
+
+function makeMemEnv() {
+  const kvStore = new Map();
+  const doInstances = new Map();
+  const env = {
+    ROOM_TOKEN_SECRET: "test_secret_watchlivo_v350_chat",
+    WATCHLIVO_KV: {
+      async get(k, type) {
+        const v = kvStore.get(k);
+        if (v === undefined) return null;
+        return type === "json" ? JSON.parse(v) : v;
+      },
+      async put(k, v) { kvStore.set(k, String(v)); },
+      async delete(k) { kvStore.delete(k); },
+    },
+    ROOM_DO: {
+      idFromName(name) { return name; },
+      get(id) {
+        if (!doInstances.has(id)) {
+          const storageMap = new Map();
+          const state = {
+            storage: {
+              async get(k) { return storageMap.has(k) ? structuredClone(storageMap.get(k)) : undefined; },
+              async put(k, v) { storageMap.set(k, structuredClone(v)); },
+              async delete(k) { storageMap.delete(k); },
+            },
+          };
+          const inst = new WatchlivoRoomDO(state, env);
+          doInstances.set(id, {
+            fetch(input, init) {
+              const req = input instanceof Request ? input : new Request(String(input), init);
+              return inst.fetch(req);
+            },
+          });
+        }
+        return doInstances.get(id);
+      },
+    },
+  };
+  return env;
+}
+
+async function syncPost(env, roomId, body) {
+  const req = new Request(`https://watchlivo.online/api/rooms/${roomId}/sync`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const res = await handleEdgeRoomSync(roomId, req, env, jsonResp);
+  return { status: res.status, data: await res.json() };
+}
+
+async function createRoom(env, username = "HostUser", clientId = "h_host-1") {
+  const res = await handleEdgeRoomCreate(
+    new Request("https://watchlivo.online/api/rooms", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Chat Audit Room", username, clientId, privacy: "private", playMode: "leader" }),
+    }),
+    env,
+    jsonResp
+  );
+  return res.json();
+}
+
+test("edge_rooms: accepts 190 KB data-URI photo across DO sync and peer polling", async () => {
+  const env = makeMemEnv();
+  const created = await createRoom(env, "HostUser", "h_host-1");
+  assert.equal(created.ok, true);
+  const rid = created.room.id;
+  const hostCid = created.clientId;
+  const hostTok = created.clientToken;
+
+  const p2 = await syncPost(env, rid, { type: "init", clientId: "h_peer-2", username: "PeerB" });
+  const p2Cid = p2.data.clientId;
+  const p2Tok = p2.data.clientToken;
+
+  const b64 = "A".repeat(190_000);
+  const snap = `data:image/jpeg;base64,${b64}`;
+  const sendRes = await syncPost(env, rid, {
+    type: "chat",
+    clientId: hostCid,
+    clientToken: hostTok,
+    clientMsgId: "m_190k",
+    text: "",
+    snapshot: snap,
+  });
+
+  assert.equal(sendRes.status, 200);
+  assert.equal(sendRes.data.ok, true);
+  const p2Poll = await syncPost(env, rid, { type: "poll", clientId: p2Cid, clientToken: p2Tok });
+  const hit = p2Poll.data.room.chat.find((m) => m.id === "m_190k");
+  assert.ok(hit, "Peer B must receive the 190 KB photo message");
+  assert.equal(hit.snapshot, snap);
+});
+
+test("edge_rooms: explicitly rejects >240 KB photo with 403/clientMsgId instead of silent drop", async () => {
+  const rm = makeRoomSkeleton("photo_reject", "HostUser", { playMode: "leader", privacy: "private" });
+  const hostId = "c_host-2";
+  rm.host_id = hostId;
+  applyRoomAction(rm, hostId, { type: "init", username: "HostUser" }, { tokenVerified: true });
+
+  const oversized = `data:image/jpeg;base64,${"B".repeat(250_000)}`;
+  const res = applyRoomAction(rm, hostId, {
+    type: "chat",
+    clientMsgId: "m_big",
+    text: "",
+    snapshot: oversized,
+  });
+
+  assert.equal(rm.chat.length, 0);
+  assert.ok(res.forbiddenError && res.forbiddenError.length > 0, "Expected explicit forbiddenError");
+  assert.equal(res.rejectedClientMsgId, "m_big");
+});
+
+test("edge_rooms: pin_msg persists across sync, delete_msg removes message, clear_chat clears pin", async () => {
+  const env = makeMemEnv();
+  const created = await createRoom(env, "HostUser", "h_host-3");
+  const rid = created.room.id;
+  const hostCid = created.clientId;
+  const hostTok = created.clientToken;
+
+  const chatRes = await syncPost(env, rid, {
+    type: "chat",
+    clientId: hostCid,
+    clientToken: hostTok,
+    clientMsgId: "m_pin_1",
+    text: "ilk mesaj",
+  });
+  assert.equal(chatRes.data.room.chat.length, 1);
+
+  const pinRes = await syncPost(env, rid, {
+    type: "pin_msg",
+    clientId: hostCid,
+    clientToken: hostTok,
+    text: "Kurallara uyun @Ayşe_1",
+  });
+  assert.equal(pinRes.status, 200);
+  assert.equal(pinRes.data.room.pinnedMessage, "Kurallara uyun @Ayşe_1");
+
+  const delRes = await syncPost(env, rid, {
+    type: "delete_msg",
+    clientId: hostCid,
+    clientToken: hostTok,
+    msgId: "m_pin_1",
+  });
+  assert.equal(delRes.data.room.chat.length, 0);
+
+  const clearRes = await syncPost(env, rid, {
+    type: "clear_chat",
+    clientId: hostCid,
+    clientToken: hostTok,
+  });
+  assert.equal(clearRes.data.room.pinnedMessage, "");
+});
+
+test("edge_rooms: normalize video/mp4 voice notes and cap inline audioNote dataUrls at 6", () => {
+  const rm = makeRoomSkeleton("vnote_cap", "HostUser", { playMode: "leader", privacy: "private" });
+  const senders = ["c_vn_1", "c_vn_2", "c_vn_3", "c_vn_4"];
+  rm.host_id = senders[0];
+  for (const sid of senders) {
+    applyRoomAction(rm, sid, { type: "init", username: `User_${sid}` }, { tokenVerified: true });
+  }
+
+  const b64Valid = "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB";
+  for (let i = 0; i < 8; i++) {
+    const sid = senders[i % senders.length];
+    rm.participants[sid]._rl = {};
+    for (const old of rm.chat) old.ts = Number(old.ts || 0) - 5;
+    applyRoomAction(rm, sid, {
+      type: "chat",
+      clientMsgId: `vn_${i}`,
+      text: "",
+      audioNote: {
+        dataUrl: `data:video/mp4;base64,${b64Valid}`,
+        mime: "video/mp4",
+        duration: 2.5,
+      },
+    });
+  }
+  const withData = rm.chat.filter((m) => m.audioNote?.dataUrl);
+  const expired = rm.chat.filter((m) => m.audioNote?.audioExpired);
+  assert.equal(rm.chat.length, 8);
+  assert.equal(withData.length, 6);
+  assert.equal(expired.length, 2);
+  assert.equal(rm.chat[rm.chat.length - 1].audioNote.mime, "audio/mp4");
+  assert.ok(rm.chat[rm.chat.length - 1].audioNote.dataUrl.includes(";base64,"));
+});
+
+test("worker & edge_autonomous: sync maxBufBytes raised and vn: keys marked ephemeral", () => {
+  const workerSrc = fs.readFileSync(path.join(ROOT, "workers", "ha-gateway", "worker.js"), "utf8");
+  const autoSrc = fs.readFileSync(path.join(ROOT, "workers", "ha-gateway", "edge_autonomous.js"), "utf8");
+  assert.match(workerSrc, /655_360/);
+  assert.match(workerSrc, /\/api\/rave\/voice-note/);
+  assert.match(autoSrc, /k\.startsWith\("vn:"\)/);
+  assert.match(autoSrc, /isEdgeOriginAllowed/);
+});
+
+test("ui.js: sanitizeHtmlFragment strips camelCase foreignObject case-insensitively", async () => {
+  let removedForeign = false;
+  let removedScript = false;
+  const fakeNodes = [
+    {
+      tagName: "foreignObject",
+      attributes: [],
+      remove() { removedForeign = true; },
+      removeAttribute() {},
+    },
+    {
+      tagName: "script",
+      attributes: [],
+      remove() { removedScript = true; },
+      removeAttribute() {},
+    },
+    {
+      tagName: "div",
+      attributes: [{ name: "onclick", value: "alert(1)" }],
+      removedAttr: "",
+      remove() {},
+      removeAttribute(n) { this.removedAttr = n; },
+    },
+  ];
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  globalThis.window = { matchMedia: () => ({ matches: false, addEventListener() {} }), addEventListener() {} };
+  globalThis.document = {
+    documentElement: { dataset: {}, classList: { toggle() {} }, style: { setProperty() {} } },
+    body: { dataset: {}, classList: { toggle() {} }, style: { setProperty() {} } },
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+    addEventListener() {},
+    getElementById() { return null; },
+    createElement() {
+      return {
+        innerHTML: "",
+        content: {
+          querySelectorAll() { return fakeNodes; },
+        },
+      };
+    },
+  };
+  try {
+    const { sanitizeHtmlFragment } = await import("../static/js/ui.js");
+    sanitizeHtmlFragment("<svg><foreignObject><script>alert(1)</script></foreignObject></svg>");
+    assert.equal(removedForeign, true);
+    assert.equal(removedScript, true);
+    assert.equal(fakeNodes[2].removedAttr, "onclick");
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

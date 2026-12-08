@@ -824,7 +824,10 @@ export default {
         const allowVoiceNoteEdgeBuf =
           safePath === "/api/rave/voice-note" &&
           hasAutonomousEdge(env);
-        const maxBufBytes = allowVoiceNoteEdgeBuf ? 1_572_864 : MAX_BUFFER_BYTES;
+        const allowRoomSyncEdgeBuf =
+          /^\/api\/rooms\/[^/]+\/sync$/i.test(safePath) &&
+          hasAutonomousEdge(env);
+        const maxBufBytes = allowVoiceNoteEdgeBuf ? 1_572_864 : (allowRoomSyncEdgeBuf ? 655_360 : MAX_BUFFER_BYTES);
         const streamLargeToSecondary = async (streamBody) => {
           const secondaryBase = (env.SECONDARY_ORIGIN || DEFAULT_SECONDARY_ORIGIN).replace(/\/+$/, "");
           const secUrl = buildSafeOriginUrl(secondaryBase, safePath, url.search);
@@ -904,6 +907,8 @@ export default {
         safePath === "/api/rave/voice-relay" ||
         safePath.startsWith("/api/rave/voice-relay/") ||
         safePath.startsWith("/api/rave/social/voice-relay") ||
+        safePath === "/api/rave/voice-note" ||
+        safePath.startsWith("/api/rave/voice-note/") ||
         safePath.startsWith("/r/") ||
         safePath.startsWith("/join/") ||
         isStreamOrResolveRoute ||

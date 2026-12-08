@@ -1,8 +1,8 @@
 // Realtime transport: WebSocket first (Rave mesh socket parity), HTTP polling fallback + P2P DataChannel/BroadcastChannel bridge.
-import { clock } from './sync.js?v=20261208_v349';
-import { api } from './api.js?v=20261208_v349';
-import { state } from './store.js?v=20261208_v349';
-import { isRoomMediaPlaying, normalizeRoomMediaState } from './store.js?v=20261208_v349';
+import { clock } from './sync.js?v=20261208_v350';
+import { api } from './api.js?v=20261208_v350';
+import { state } from './store.js?v=20261208_v350';
+import { isRoomMediaPlaying, normalizeRoomMediaState } from './store.js?v=20261208_v350';
 
 const COUNTRY = ((navigator.language || '').split('-')[1] || '').toUpperCase().slice(0, 2);
 
@@ -566,7 +566,17 @@ export class MeshConnection {
       this.emitStatus('online');
       if (Array.isArray(res.errors) && res.errors.length) {
         for (const err of res.errors) {
-          if (err) this.onMessage?.({ type: 'error', message: String(err) });
+          if (!err) continue;
+          if (typeof err === 'object') {
+            this.onMessage?.({
+              type: 'error',
+              error: err.error || 'error',
+              message: err.message || err.error || 'İşlem başarısız',
+              ...(err.clientMsgId ? { clientMsgId: String(err.clientMsgId) } : {}),
+            });
+          } else {
+            this.onMessage?.({ type: 'error', message: String(err) });
+          }
         }
       }
       if (isPoll && (reqSeq !== this.actionSeq || this.outQueue.length > 0)) {
@@ -694,6 +704,8 @@ export class MeshConnection {
         return true;
       }
       if (res.room) {
+        // Guard preempted background polls BEFORE overwriting this.lastRoom!
+        if (isPoll && reqSeq !== this.actionSeq) return true;
         const prevRoomMedia = this.lastRoom?.media || state.mesh?.media || null;
         if ((isInit || payload.type === 'init') && reqSeq !== this.actionSeq && this.lastRoom?.media && (this.lastRoom.media.url || this.lastRoom.media.videoId)) {
           res.room = { ...res.room, media: this.lastRoom.media };
@@ -701,7 +713,6 @@ export class MeshConnection {
         this.lastRoom = res.room;
         this.participantCount = Number(res.room.participantCount || res.room.count || (res.room.participants || []).length || 1);
         this._dispatchHttpEvents(res.room, isInit);
-        if (isPoll && reqSeq !== this.actionSeq) return true;
         this.lastRev = Math.max(this.lastRev, Number(res.room.rev || 0));
         if (res.room.syncToken && res.room.syncToken !== this.syncToken) {
           this.syncToken = res.room.syncToken;
@@ -712,21 +723,27 @@ export class MeshConnection {
         const srvLastChat = chatArrRoom.length ? chatArrRoom[chatArrRoom.length - 1] : null;
         const srvLastChatId = srvLastChat ? String(srvLastChat.id || '') : '';
         const srvLastChatTs = srvLastChat ? Number(srvLastChat.ts || 0) : 0;
-        let reactTotal = 0;
-        for (let i = Math.max(0, chatArrRoom.length - 20); i < chatArrRoom.length; i += 1) {
+        let reactSig = 0;
+        for (let i = 0; i < chatArrRoom.length; i += 1) {
           const r = chatArrRoom[i]?.reactions;
           if (!r || typeof r !== 'object') continue;
           for (const em of Object.keys(r)) {
-            if (Array.isArray(r[em])) reactTotal += r[em].length;
+            const cnt = Array.isArray(r[em]) ? r[em].length : 0;
+            if (cnt > 0) {
+              const c0 = em.codePointAt(0) || 0;
+              reactSig = ((reactSig * 31) + ((i + 1) * 7) + (c0 & 0xff) + (cnt * 13)) >>> 0;
+            }
           }
         }
         const pollSig = (res.room.polls || []).map((pl) => `${pl?.id || ''}:${(pl?.options || []).map((o) => (Array.isArray(o?.votes) ? o.votes.length : 0)).join(',')}`).join(';');
         const pVoiceSig = (res.room.participants || []).map((p) => `${p.id}:${p.name || ''}:${p.avatarUrl || ''}:${p.muted}:${p.cam}:${p.screen}:${p.inCall}:${p.speaking}:${p.handRaised}:${p.isStageSpeaker}`).sort().join(',');
         const mSpeed = Number(res.room.media?.meshStatePlaybackSpeed ?? res.room.media?.rate ?? 1).toFixed(2);
-        const stamp = `${res.room.privacy}|${res.room.playMode}|${res.room.voipMode}|${Boolean(res.room.locked)}|${Number(res.room.chatClearedAt || 0)}|${res.room.name}|${res.room.participantCount || (res.room.participants || []).length}|${res.room.media?.meshStateStatus}|${mSpeed}|${res.room.media?.url}|${res.room.media?.videoId || ''}|${res.room.media?.title || ''}|${chatArrRoom.length}|${srvLastChatId}|${srvLastChatTs}|${reactTotal}|${pollSig}|${res.room.host_id}|${(res.room.polls || []).length}|${(res.room.queue || []).length}|${(res.room.skip_votes || []).length}|${pVoiceSig}`;
+        const stamp = `${Number(res.room.rev || 0)}|${res.room.privacy}|${res.room.playMode}|${res.room.voipMode}|${Boolean(res.room.locked)}|${Number(res.room.chatClearedAt || 0)}|${String(res.room.pinnedMessage || '')}|${res.room.name}|${res.room.participantCount || (res.room.participants || []).length}|${res.room.media?.meshStateStatus}|${mSpeed}|${res.room.media?.url}|${res.room.media?.videoId || ''}|${res.room.media?.title || ''}|${chatArrRoom.length}|${srvLastChatId}|${srvLastChatTs}|${reactSig}|${pollSig}|${res.room.host_id}|${(res.room.polls || []).length}|${(res.room.queue || []).length}|${(res.room.skip_votes || []).length}|${pVoiceSig}`;
         if (isInit) {
           this.onMessage?.({ type: 'init', clientId: this.clientId, room: res.room });
+          this.lastRoomStamp = stamp;
         } else if (stamp !== this.lastRoomStamp) {
+          this.lastRoomStamp = stamp;
           this.onMessage?.({ type: 'room_state', room: res.room, viaHttp: isPoll });
         } else if (isPoll && res.room.media && prevRoomMedia) {
           const nowSec = clock.now();

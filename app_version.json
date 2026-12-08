@@ -1,15 +1,15 @@
 {
   "ok": true,
   "packageName": "online.watchlivo.app",
-  "versionCode": 450,
-  "versionName": "4.5.0",
-  "desktopVersion": "4.5.0",
+  "versionCode": 451,
+  "versionName": "4.5.1",
+  "desktopVersion": "4.5.1",
   "apkUrl": "https://watchlivo.online/download/Watchlivo-v2.0.apk",
   "fallbackUrl": "https://watchlivo.online/static/Watchlivo-v2.0.apk",
-  "sha256": "4ce4ea1deef5855ab51beaaf836bb53e5d464679f673fd0b7647cd2a78ae763a",
-  "sizeBytes": 2566506,
+  "sha256": "688cbe7690c0cc0ba933fd823c6374c465038de6251dd110f6ff5618cee4f93f",
+  "sizeBytes": 2570602,
   "mandatory": true,
   "autoInstall": true,
-  "publishedAt": "2026-12-08T00:17:31.818111+00:00",
-  "changelog": "v4.5.0: Keystore AES-256-GCM token/MSL sifreleme, WebSocket gercek zamanli oda senkronu, R8/ProGuard sertlestirme, on-plan medya servisi, PiP destegi ve TLS 1.3 CDN akisi"
+  "publishedAt": "2026-12-08T00:44:11.765609+00:00",
+  "changelog": "v4.5.1: Gercek zamanli WebSocket sohbet/tepki/sabitlenen mesaj senkronu, yuksek boyutlu fotograf sıkıstırma ve teslim garantisi, sesli mesaj oynatma ve kayit destegi, GIF/ekran paylasimi iyilestirmeleri"
 }

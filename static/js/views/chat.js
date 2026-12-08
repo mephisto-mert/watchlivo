@@ -1,12 +1,12 @@
 // Chat panel (Rave Chat/Message/ChatBar + onboarding chat cards: invite, quick search, select privacy).
-import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261208_v349';
-import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261208_v349';
-import { avatar } from '../profile.js?v=20261208_v349';
-import { api, qs, humanApiError } from '../api.js?v=20261208_v349';
-import { resolveMusicItem } from './selection-kinds.js?v=20261208_v349';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261208_v349';
-import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261208_v349';
-import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261208_v349';
+import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261208_v350';
+import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261208_v350';
+import { avatar } from '../profile.js?v=20261208_v350';
+import { api, qs, humanApiError } from '../api.js?v=20261208_v350';
+import { resolveMusicItem } from './selection-kinds.js?v=20261208_v350';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261208_v350';
+import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261208_v350';
+import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261208_v350';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
 const RECENT_EMOJIS_KEY = 'wl_recent_emojis';
@@ -652,16 +652,21 @@ export function buildChat(ctx) {
         cv.height = 0;
       }
     };
+    const encodeMultiStep = (srcEl, natW, natH) => {
+      const steps = [[720, 0.74], [560, 0.58], [440, 0.46], [340, 0.36]];
+      let outUrl = '';
+      for (const [maxW, q] of steps) {
+        outUrl = encodeSource(srcEl, natW, natH, maxW, q);
+        if (outUrl && outUrl.length <= 140000) break;
+      }
+      return outUrl;
+    };
     // Low-RAM native C++ downscale first (prevents Android Chrome OOM tab kill on 12-48MP camera photos)
     if (typeof createImageBitmap === 'function') {
       let bmp = null;
       try {
-        bmp = await createImageBitmap(file, { resizeWidth: 760, resizeQuality: 'medium' });
-        let dataUrl = encodeSource(bmp, bmp.width || 1, bmp.height || 1, 760, 0.76);
-        if (dataUrl.length > 210000) {
-          dataUrl = encodeSource(bmp, bmp.width || 1, bmp.height || 1, 560, 0.58);
-        }
-        return dataUrl;
+        bmp = await createImageBitmap(file, { resizeWidth: 720, resizeQuality: 'medium' });
+        return encodeMultiStep(bmp, bmp.width || 1, bmp.height || 1);
       } catch (_) {
         // Fallback below if browser rejects resizeWidth option
       } finally {
@@ -675,11 +680,7 @@ export function buildChat(ctx) {
         try {
           const natW = img.naturalWidth || img.width || 1;
           const natH = img.naturalHeight || img.height || 1;
-          let dataUrl = encodeSource(img, natW, natH, 760, 0.76);
-          if (dataUrl.length > 210000) {
-            dataUrl = encodeSource(img, natW, natH, 560, 0.58);
-          }
-          resolve(dataUrl);
+          resolve(encodeMultiStep(img, natW, natH));
         } catch (err) {
           reject(err);
         } finally {
@@ -734,7 +735,7 @@ export function buildChat(ctx) {
           return;
         }
         const dataUrl = await compressGalleryImage(file);
-        if (!dataUrl || dataUrl.length > 235000) {
+        if (!dataUrl || dataUrl.length > 225000) {
           toast('⚠️ Fotoğraf çok büyük — lütfen daha küçük bir görsel seçin');
           return;
         }
@@ -1070,6 +1071,7 @@ export function buildChat(ctx) {
       },
       onclick: (ev) => {
         saveRecentEmoji(em);
+        if (emojiCat === 'recent') renderEmojiGrid();
         if (emojiMode === 'stage') {
           unlockSfxAudio();
           spawnReactionBurst(ev.currentTarget, em);
@@ -1143,8 +1145,15 @@ export function buildChat(ctx) {
   }, h('span', { html: icons.mic, style: { display: 'contents' } }));
   const bar = h('div', { class: 'chatbar' }, h('div', { class: 'chat-input' }, toolsBtn, input, voiceRecOverlay, voiceRecBtn, emojiToggleBtn, gifBtn, sendBtn), toolsPopover, emojiPopover, gifPanel);
   // v321: Pinned message bar & live chat search filter
-  let pinnedMsgObj = null;
+  let lastSyncedPinTxt = '';
   const pinnedTextEl = h('span', { class: 'chat-pinned-text' }, '');
+  const applyPinnedTextUi = (txt) => {
+    const clean = String(txt || '').trim();
+    if (clean === lastSyncedPinTxt && !clean === pinnedBar.classList.contains('hidden')) return;
+    lastSyncedPinTxt = clean;
+    pinnedTextEl.textContent = clean;
+    pinnedBar.classList.toggle('hidden', !clean);
+  };
   const pinnedBar = h('div', { class: 'chat-pinned-bar hidden' },
     h('span', {}, '📌'),
     pinnedTextEl,
@@ -1153,14 +1162,17 @@ export function buildChat(ctx) {
       class: 'btn sm ghost',
       style: { padding: '2px 6px', fontSize: '.7rem' },
       title: 'Sabitlemeyi kaldır',
-      onclick: () => { pinnedMsgObj = null; pinnedBar.classList.add('hidden'); },
+      onclick: () => {
+        applyPinnedTextUi('');
+        actions.pinMsg?.('');
+      },
     }, '✕'));
-  const maskSpoilerText = (raw) => String(raw || '').replace(/\|\|([^|]{1,400})\|\|/g, '[Gizli İçerik]');
+  const maskSpoilerText = (raw) => String(raw || '').replace(/\|\|(?:(?!\|\|).){1,400}\|\|/g, '[Gizli İçerik]');
   const pinChatMessage = (m) => {
     if (!m) return;
-    pinnedMsgObj = m;
-    pinnedTextEl.textContent = `${m.user || 'Üye'}: ${maskSpoilerText(m.text || '(Medya)').slice(0, 120)}`;
-    pinnedBar.classList.remove('hidden');
+    const pinStr = `${m.user || 'Üye'}: ${maskSpoilerText(m.text || '(Medya)').slice(0, 120)}`;
+    applyPinnedTextUi(pinStr);
+    actions.pinMsg?.(pinStr);
     toast('📌 Mesaj sohbetin tepesine sabitlendi');
   };
   let chatSearchQuery = '';
@@ -1236,12 +1248,15 @@ export function buildChat(ctx) {
 
   function stopVoiceRecorder(sendIt = false) {
     const st = voiceRecState;
-    restoreLiveCallMicAfterVoiceNote();
-    if (!st) return;
+    if (!st) {
+      restoreLiveCallMicAfterVoiceNote();
+      return;
+    }
     voiceRecState = null;
     voiceRecBtn.classList.remove('recording');
     voiceRecOverlay.classList.add('hidden');
     input.classList.remove('hidden');
+    if (!sendIt) setTimeout(() => restoreLiveCallMicAfterVoiceNote(), 350);
     st.stop?.(Boolean(sendIt));
   }
   if (typeof window !== 'undefined') {
@@ -1668,21 +1683,20 @@ export function buildChat(ctx) {
       toast('Bu odada sesli ve görüntülü sohbet kapalı');
       return false;
     }
-    if (voipMode === 'leader' && !isLeader()) {
+    const selfId = ctx.voice?.getSelfId?.() || state.clientId;
+    const meP = (state.mesh?.participants || []).find((x) => x.id === selfId);
+    const hasVoipPriv = isHostOnly() || (state.mesh?.co_hosts || []).includes(selfId) || Boolean(meP?.isCoHost);
+    if (voipMode === 'leader' && !hasVoipPriv) {
       toast('Sadece oda başkanı mikrofon/kamera açabilir');
       return false;
     }
-    const selfId = ctx.voice?.getSelfId?.() || state.clientId;
-    const meP = (state.mesh?.participants || []).find((x) => x.id === selfId);
-    if (voipMode === 'stage' && !isLeader()) {
-      if (!meP?.isHost && !meP?.isCoHost && !meP?.isStageSpeaker) {
-        if (!meP?.handRaised) actions.raiseHand?.();
-        else toast('🎤 Sahne Modu açık — oda liderinin söz vermesi bekleniyor ✋');
-        return false;
-      }
+    if (voipMode === 'stage' && !hasVoipPriv && !meP?.isStageSpeaker) {
+      if (!meP?.handRaised) actions.raiseHand?.();
+      else toast('🎤 Sahne Modu açık — oda liderinin söz vermesi bekleniyor ✋');
+      return false;
     }
     const alreadyActive = Boolean(ctx.voice?.micOn || ctx.voice?.camOn || ctx.voice?.screenOn);
-    if (!alreadyActive && !isLeader() && !meP?.isHost && !meP?.isCoHost) {
+    if (!alreadyActive && !hasVoipPriv) {
       const activeSpeakers = (state.mesh?.participants || []).filter((p) => p && p.id !== selfId && (!p.muted || p.cam || p.screen)).length;
       if (activeSpeakers >= 8) {
         toast('Odada aynı anda en fazla 8 aktif konuşmacı olabilir');
@@ -2130,7 +2144,7 @@ export function buildChat(ctx) {
   function renderRichMessageText(rawText) {
     const text = String(rawText || '');
     if (!text) return [];
-    const re = /(\|\|[^|]{1,400}\|\|)|(https?:\/\/[^\s<>"'`]+)|(\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b)|((?:^|[^\w@])@[a-zA-Z0-9_.\-]{2,32})/g;
+    const re = /(\|\|(?:(?!\|\|).){1,400}\|\|)|(https?:\/\/[^\s<>"'`]+)|(\b(?:\d{1,2}:)?\d{1,2}:\d{2}\b)|((?:^|[^\w@çğıöşüÇĞİÖŞÜ])@[a-zA-Z0-9_.\-çğıöşüÇĞİÖŞÜ]{2,32})/g;
     const normSelfHandle = String(state.self?.handle || '').replace(/^@/, '').trim().toLowerCase();
     const normSelfName = String(state.self?.name || '').trim().toLowerCase();
     const out = [];
@@ -2208,7 +2222,10 @@ export function buildChat(ctx) {
   }
 
   function buildAudioNoteWidget(m) {
-    return buildUniversalAudioNotePlayer(m?.audioNote, { h, toast });
+    if (!m?.audioNote) return null;
+    const player = buildUniversalAudioNotePlayer(m.audioNote, { h, toast });
+    if (player) return player;
+    return h('div', { class: 'chat-muted-note', style: { fontSize: '.76rem', color: 'var(--text-3)', fontStyle: 'italic' } }, '(Sesli mesaj süresi doldu)');
   }
 
   const pinBottomOnMediaLoad = () => {
@@ -2667,6 +2684,10 @@ export function buildChat(ctx) {
     } else {
       list.append(node);
     }
+    if (chatSearchQuery.trim()) {
+      const q = chatSearchQuery.trim().toLowerCase();
+      node.style.display = (node.textContent || '').toLowerCase().includes(q) ? '' : 'none';
+    }
     while (list.children.length > 150) {
       list.firstElementChild?.remove();
       list.firstElementChild?.classList?.remove('cont');
@@ -2958,6 +2979,9 @@ export function buildChat(ctx) {
         lastUser = prevKey;
       }
       for (const m of chatArr) append(m);
+      if (state.mesh && 'pinnedMessage' in state.mesh) {
+        applyPinnedTextUi(state.mesh.pinnedMessage || '');
+      }
       hasRenderedInitialChat = true;
       if (!isChatCollapsed() && (state.unseenChat || 0) > 0 && (list.scrollHeight - list.scrollTop - list.clientHeight < 60)) {
         set({ unseenChat: 0 });

@@ -1,5 +1,5 @@
 // VORTEX UI core: element helper, icons, popups (Rave PopUp parity), toasts, and Dark Theme/Schema studio.
-import { state, setUiPref, transitionTheme, THEME_SCHEMAS } from './store.js?v=20261208_v349';
+import { state, setUiPref, transitionTheme, THEME_SCHEMAS } from './store.js?v=20261208_v350';
 
 const SVG = (d, extra = '') => `<svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" ${extra}>${d}</svg>`;
 
@@ -90,7 +90,7 @@ export function sanitizeHtmlFragment(raw) {
   const prune = (root) => {
     const els = Array.from(root.querySelectorAll('*'));
     for (const node of els) {
-      if (_UNSAFE_HTML_TAGS.has(node.tagName)) {
+      if (_UNSAFE_HTML_TAGS.has(String(node.tagName || '').toUpperCase())) {
         node.remove();
         continue;
       }

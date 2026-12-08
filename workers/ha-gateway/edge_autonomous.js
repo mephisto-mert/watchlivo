@@ -133,6 +133,7 @@ function isEphemeralStoreKey(key) {
     k.startsWith("music:") ||
     k.startsWith("ac_tmdb_v2:") ||
     k.startsWith("ac_ep:") ||
+    k.startsWith("vn:") ||
     k.startsWith("analytics:")
   );
 }
@@ -7433,6 +7434,14 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
   }
 
   if (safePath === "/api/rave/voice-note" && request.method === "POST") {
+    if (!(await isEdgeOriginAllowed(request, env, false))) {
+      return edgeJson({ ok: false, error: "Forbidden: cross-site voice note upload not allowed" }, 403);
+    }
+    const vnIp = (request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown").split(",")[0].trim();
+    const vnRl = await bumpAuthRateLimit(env, `vn:${(await sha256Hex(vnIp)).slice(0, 16)}:${Math.floor(Date.now() / 60000)}`, _authRateLimitMap, 40);
+    if (vnRl.limited) {
+      return edgeJson({ ok: false, error: "Çok sık sesli mesaj gönderiyorsunuz. Lütfen biraz bekleyin." }, 429);
+    }
     const b = await request.json().catch(() => null);
     if (!b || typeof b !== "object") return edgeJson({ ok: false, error: "Geçersiz veri" }, 400);
     const saved = await persistEdgeAudioNote(env, b);

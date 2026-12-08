@@ -1,19 +1,19 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261208_v349';
-import { api, qs as buildQs } from '../api.js?v=20261208_v349';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261208_v349';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261208_v349';
-import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261208_v349';
-import { getProvider } from '../providers.js?v=20261208_v349';
-import { expectedPosition } from '../sync.js?v=20261208_v349';
-import { thumbFor } from './lobby.js?v=20261208_v349';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261208_v349';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261208_v349';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261208_v349';
-import { avatar } from '../profile.js?v=20261208_v349';
-import { unlockSfxAudio } from './chat.js?v=20261208_v349';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261208_v350';
+import { api, qs as buildQs } from '../api.js?v=20261208_v350';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261208_v350';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261208_v350';
+import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261208_v350';
+import { getProvider } from '../providers.js?v=20261208_v350';
+import { expectedPosition } from '../sync.js?v=20261208_v350';
+import { thumbFor } from './lobby.js?v=20261208_v350';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261208_v350';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261208_v350';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261208_v350';
+import { avatar } from '../profile.js?v=20261208_v350';
+import { unlockSfxAudio } from './chat.js?v=20261208_v350';
 
-import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261208_v349';
+import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261208_v350';
 
 const SN_ICONS = {
   fit: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M7 9h3M7 9v3M17 15h-3M17 15v-3"/></svg>',
@@ -1348,20 +1348,19 @@ export function buildControls(frame, ctx) {
       e.stopPropagation();
       if (!ctx.voice?.micOn) {
         const vMode = state.mesh?.voipMode || 'all';
+        const meP = (state.mesh?.participants || []).find((x) => x && x.id === state.clientId);
+        const hasVoipPriv = isHostOnly() || (state.mesh?.co_hosts || []).includes(state.clientId) || Boolean(meP?.isCoHost);
         if (vMode === 'off') {
           toast('Bu odada sesli sohbet kapalı');
           return;
         }
-        if (vMode === 'leader' && !isLeader()) {
+        if (vMode === 'leader' && !hasVoipPriv) {
           toast('Bu odada yalnızca oda lideri konuşabilir');
           return;
         }
-        if (vMode === 'stage' && !isLeader()) {
-          const meP = (state.mesh?.participants || []).find((x) => x && x.id === state.clientId);
-          if (!meP?.isHost && !meP?.isCoHost && !meP?.isStageSpeaker) {
-            toast("🎤 Sahne Modu açık — konuşmak için '✋ Söz İste' butonunu kullanın");
-            return;
-          }
+        if (vMode === 'stage' && !hasVoipPriv && !meP?.isStageSpeaker) {
+          toast("🎤 Sahne Modu açık — konuşmak için '✋ Söz İste' butonunu kullanın");
+          return;
         }
       }
       ctx.voice?.toggleMic?.().then?.(() => update()).catch?.(() => {});
@@ -1640,7 +1639,13 @@ export function buildControls(frame, ctx) {
       e.preventDefault();
       if (!pttHeld && ctx.voice && !ctx.voice.micOn) {
         pttHeld = true;
-        ctx.voice.toggleMic?.().then?.(() => update()).catch?.(() => {});
+        ctx.voice.toggleMic?.().then?.(() => {
+          if (!pttHeld && ctx.voice?.micOn) {
+            ctx.voice.toggleMic?.().then?.(() => update()).catch?.(() => {});
+          } else {
+            update();
+          }
+        }).catch?.(() => {});
         showOverlay('🎙️ Bas-Konuş Aktif', 900);
       }
       return;
@@ -4062,7 +4067,7 @@ export function buildControls(frame, ctx) {
       }
     },
     danmaku: (msg) => {
-      if (!msg || msg.system || (!msg.text && !msg.gif)) return;
+      if (!msg || msg.system || (!msg.text && !msg.gif && !msg.audioNote && !msg.snapshot)) return;
       const inFs = isFullscreenActive();
       if (inFs) {
         let fsStack = frame.querySelector('.fs-chat-stack');
@@ -4075,7 +4080,7 @@ export function buildControls(frame, ctx) {
         }
         const pill = h('div', { class: 'fs-chat-pill' },
           h('b', { style: { color: msg.color || '#27DCC8' } }, `${msg.user || 'İzleyici'}: `),
-          h('span', {}, msg.text || 'GIF Gönderdi'));
+          h('span', {}, msg.text || (msg.audioNote ? '🎙️ Sesli Mesaj' : msg.snapshot ? '📸 Fotoğraf Gönderdi' : 'GIF Gönderdi')));
         fsStack.append(pill);
         setTimeout(() => pill.remove(), 5500);
       }

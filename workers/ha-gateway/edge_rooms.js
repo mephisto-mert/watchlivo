@@ -381,6 +381,7 @@ function makeRoomSkeleton(roomId, opts = {}) {
     polls: [],
     pollVotes: {},
     chat: [],
+    pinnedMessage: String(opts.pinnedMessage || "").slice(0, 280),
     chatClearedAt: Number(opts.chatClearedAt || 0),
     events: [],
     signals: [],
@@ -603,6 +604,7 @@ async function serializeEdgeRoom(rm, viewerCid = "", env = null) {
     participants: parts,
     participantCount: parts.length,
     chat: (rm.chat || []).slice(-150),
+    pinnedMessage: String(rm.pinnedMessage || ""),
     chatClearedAt: Number(rm.chatClearedAt || 0),
     events: (rm.events || []).slice(-80),
     signals: filteredSignals,
@@ -1075,7 +1077,7 @@ function sanitizeChatSnapshot(raw) {
   const s = String(raw || "").trim();
   if (!s) return "";
   if (/^https:\/\//i.test(s)) return s.slice(0, 512);
-  if (/^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=]+$/i.test(s) && s.length <= 150000) return s;
+  if (/^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=]+$/i.test(s) && s.length <= 240000) return s;
   return "";
 }
 
@@ -1095,7 +1097,10 @@ function sanitizeChatAudioNote(raw) {
   }
   if (!url && !dataUrl) return null;
   let mime = String(raw.mime || "audio/webm").trim().slice(0, 48);
-  if (!mime.startsWith("audio/")) mime = "audio/webm";
+  const lowMime = mime.toLowerCase();
+  if (lowMime.startsWith("video/mp4")) mime = "audio/mp4" + mime.slice(9);
+  else if (lowMime.startsWith("video/webm")) mime = "audio/webm" + mime.slice(10);
+  else if (!lowMime.startsWith("audio/")) mime = "audio/webm";
   const dur = Math.max(0.2, Math.min(120, Number(raw.duration) || 1));
   const peaks = Array.isArray(raw.peaks)
     ? raw.peaks.slice(0, 80).map((n) => Math.max(0, Math.min(1, Number(n) || 0)))
@@ -1637,9 +1642,24 @@ function applyRoomAction(rm, cid, body, opts = {}) {
   } else if (act === "chat") {
     const cleanText = String(body.text || "").trim().slice(0, 1000);
     const cleanGif = sanitizeChatGif(body.gif);
-    const cleanSnap = sanitizeChatSnapshot(body.snapshot);
+    const rawSnap = String(body.snapshot || "").trim();
+    const cleanSnap = sanitizeChatSnapshot(rawSnap);
     const cleanAudio = sanitizeChatAudioNote(body.audioNote);
     const senderPriv = isPrivilegedInRoom(rm, cid);
+    if (rawSnap && !cleanSnap && !cleanText && !cleanGif && !cleanAudio) {
+      return {
+        dirty: false,
+        pushedEvents: [],
+        privateSignals: [],
+        kickedTargets: [],
+        roomClosed: false,
+        forbiddenError: "Fotoğraf boyutu sınırı aşıyor (maks ~240 KB) veya formatı geçersiz.",
+        rejectedClientMsgId: String(body?.clientMsgId || ""),
+        rateLimitedError: "",
+        rateLimitedClientMsgId: "",
+        batchErrors: [],
+      };
+    }
     // v322: Host-toggleable link filter + public-room chat flood guard (max 6 msgs / 4s)
     if (cleanText && rm.blockLinks && !senderPriv && /(?:https?:\/\/|www\.)\S+/i.test(cleanText)) {
       return {
@@ -1698,8 +1718,9 @@ function applyRoomAction(rm, cid, body, opts = {}) {
           ts: t,
         };
         const nextChatList = [...(rm.chat || []).slice(-149), msg];
-        // Retain at most the 8 newest inline base64 snapshots in DO room state to prevent payload bloat
+        // Retain at most the 8 newest inline base64 snapshots and 6 newest inline audioNote.dataUrl payloads
         let inlineSnapCount = 0;
+        let inlineAudioCount = 0;
         for (let ci = nextChatList.length - 1; ci >= 0; ci -= 1) {
           const item = nextChatList[ci];
           if (item && typeof item.snapshot === "string" && item.snapshot.startsWith("data:")) {
@@ -1707,6 +1728,15 @@ function applyRoomAction(rm, cid, body, opts = {}) {
             if (inlineSnapCount > 8) {
               item.snapshot = null;
               item.snapshotExpired = true;
+            }
+          }
+          if (item && item.audioNote && typeof item.audioNote === "object" && typeof item.audioNote.dataUrl === "string" && item.audioNote.dataUrl.startsWith("data:")) {
+            inlineAudioCount += 1;
+            if (inlineAudioCount > 6) {
+              delete item.audioNote.dataUrl;
+              if (!item.audioNote.url) {
+                item.audioNote.audioExpired = true;
+              }
             }
           }
         }
@@ -2115,8 +2145,20 @@ function applyRoomAction(rm, cid, body, opts = {}) {
       return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError: "Sohbeti temizleme yetkisi yok.", rateLimitedError, pendingPassword };
     }
     rm.chat = [];
+    rm.pinnedMessage = "";
     rm.chatClearedAt = t;
     pushEv({ type: "chat_cleared", chatClearedAt: rm.chatClearedAt });
+  } else if (act === "pin_msg") {
+    if (rm.curated) {
+      return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError: "7/24 odalarda sabitlenen mesaj değiştirilemez.", rateLimitedError, pendingPassword };
+    }
+    if (!tokenVerified || !isPrivilegedInRoom(rm, cid)) {
+      return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError: "Mesaj sabitleme yetkisi yok.", rateLimitedError, pendingPassword };
+    }
+    rm.pinnedMessage = String(body.text || "").trim().slice(0, 280);
+    rm.rev = (rm.rev || 1) + 1;
+    dirty = true;
+    pushEv({ type: "pin_updated", pinnedMessage: rm.pinnedMessage }, { attachRoom: true });
   } else if (act === "profile_update") {
     const pCur = rm.participants[cid] || {};
     const safePart = {
@@ -2797,7 +2839,12 @@ export class WatchlivoRoomDO {
       this._ejectKickedSockets(roomId, res.kickedTargets);
     }
     if (res.forbiddenError) {
-      return Response.json({ ok: false, error: res.forbiddenError, message: res.forbiddenError }, { status: 403 });
+      return Response.json({
+        ok: false,
+        error: res.forbiddenError,
+        message: res.forbiddenError,
+        ...(res.rejectedClientMsgId ? { clientMsgId: String(res.rejectedClientMsgId) } : {}),
+      }, { status: 403 });
     }
     if (res.rateLimitedError) {
       return Response.json({
@@ -2914,7 +2961,12 @@ export class WatchlivoRoomDO {
       this._ejectKickedSockets(rm.id || roomId, res.kickedTargets);
     }
     if (res.forbiddenError) {
-      ws.send(JSON.stringify({ type: "error", error: res.forbiddenError, message: res.forbiddenError }));
+      ws.send(JSON.stringify({
+        type: "error",
+        error: res.forbiddenError,
+        message: res.forbiddenError,
+        ...(res.rejectedClientMsgId || msg?.clientMsgId ? { clientMsgId: String(res.rejectedClientMsgId || msg.clientMsgId) } : {}),
+      }));
       return;
     }
     if (res.rateLimitedError) {
@@ -2940,7 +2992,7 @@ export class WatchlivoRoomDO {
       await syncPublicRoomIndex(rm.id || roomId, await serializeEdgeRoom(rm, "", this.env), this.env, true);
     }
     for (const item of res.pushedEvents) {
-      const echoToSender = ["chat", "chat_cleared", "msg_deleted", "profile_updated", "poll_updated", "msg_reacted", "queue_updated", "vote_updated", "skip_votes", "hand_raised", "host_action", "media_changed"].includes(item.ev.type);
+      const echoToSender = ["chat", "chat_cleared", "msg_deleted", "pin_updated", "profile_updated", "poll_updated", "msg_reacted", "queue_updated", "vote_updated", "skip_votes", "hand_raised", "host_action", "media_changed"].includes(item.ev.type);
       await this._broadcastRoomEvent(rm, item, echoToSender ? null : ws);
     }
     for (const sig of res.privateSignals) {

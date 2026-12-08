@@ -111,6 +111,34 @@ public partial class MainWindow
                                     ApplyRoomSyncResponse(new ApiCallResult(true, 200, cloned), epoch, t1, t1);
                             });
                         }
+                        else if (root.TryGetProperty("type", out var wsTypeEl) && wsTypeEl.ValueKind == JsonValueKind.String)
+                        {
+                            var wsType = wsTypeEl.GetString() ?? "";
+                            if (wsType == "reaction")
+                            {
+                                var cloned = root.Clone();
+                                await Dispatcher.InvokeAsync(() =>
+                                {
+                                    if (epoch != _roomEpoch || string.IsNullOrEmpty(_roomId)) return;
+                                    var evCid = cloned.TryGetProperty("cid", out var cEl) ? (cEl.GetString() ?? "") : "";
+                                    if (!string.IsNullOrEmpty(evCid) && evCid == _roomClientId) return;
+                                    var em = cloned.TryGetProperty("emoji", out var eEl) ? (eEl.GetString() ?? "🔥") : "🔥";
+                                    var by = cloned.TryGetProperty("user", out var uEl) ? (uEl.GetString() ?? "")
+                                           : cloned.TryGetProperty("by", out var bEl) ? (bEl.GetString() ?? "") : "";
+                                    _ = TriggerVideoReactionAsync(em, by);
+                                    PostToChat(new { type = "remote_reaction", emoji = em, user = by });
+                                });
+                            }
+                            else if (wsType == "chat" || wsType == "msg_reacted" || wsType == "msg_deleted" || wsType == "chat_cleared" || wsType == "pin_updated")
+                            {
+                                var cloned = root.Clone();
+                                await Dispatcher.InvokeAsync(() =>
+                                {
+                                    if (epoch == _roomEpoch && !string.IsNullOrEmpty(_roomId))
+                                        PostToChat(new { type = "ws_chat_event", payload = cloned });
+                                });
+                            }
+                        }
                     }
                 }
                 catch (OperationCanceledException)
