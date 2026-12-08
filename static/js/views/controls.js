@@ -1,19 +1,19 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261208_v351';
-import { api, qs as buildQs } from '../api.js?v=20261208_v351';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261208_v351';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261208_v351';
-import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261208_v351';
-import { getProvider } from '../providers.js?v=20261208_v351';
-import { expectedPosition } from '../sync.js?v=20261208_v351';
-import { thumbFor } from './lobby.js?v=20261208_v351';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261208_v351';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261208_v351';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261208_v351';
-import { avatar } from '../profile.js?v=20261208_v351';
-import { unlockSfxAudio } from './chat.js?v=20261208_v351';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261208_v352';
+import { api, qs as buildQs } from '../api.js?v=20261208_v352';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261208_v352';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261208_v352';
+import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261208_v352';
+import { getProvider } from '../providers.js?v=20261208_v352';
+import { expectedPosition } from '../sync.js?v=20261208_v352';
+import { thumbFor } from './lobby.js?v=20261208_v352';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261208_v352';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261208_v352';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261208_v352';
+import { avatar } from '../profile.js?v=20261208_v352';
+import { unlockSfxAudio } from './chat.js?v=20261208_v352';
 
-import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261208_v351';
+import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261208_v352';
 
 const SN_ICONS = {
   fit: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M7 9h3M7 9v3M17 15h-3M17 15v-3"/></svg>',
@@ -2284,7 +2284,7 @@ export function buildControls(frame, ctx) {
       await host.setMedia(m, curPos, wasPlaying);
       if (isStale()) return;
       loading.classList.add('hidden');
-      showOverlay('✅ Yayın kaynağı yeniden başlatıldı', 2200);
+      showOverlay('🔄 Mevcut kaynak tekrar deneniyor…', 2200);
       update();
       return;
     }
@@ -3607,6 +3607,12 @@ export function buildControls(frame, ctx) {
     });
     safeHandler('enterpictureinpicture', async () => {
       try {
+        let allowAutoPip = false;
+        try {
+          const pref = localStorage.getItem('vortex_auto_pip');
+          allowAutoPip = pref === 'on' || (pref !== 'off' && (Boolean(window.Android || window.isWatchlivoNativeIOS) || /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '')));
+        } catch (_) {}
+        if (!allowAutoPip) return;
         if (host.enterPiP) await host.enterPiP();
         else if (!host.isPiP?.()) await host.togglePiP?.();
         update();

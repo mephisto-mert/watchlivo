@@ -95,7 +95,7 @@ public class MainActivity extends Activity {
     private static final String UI_HOST = "app.watchlivo.local";
     private static final String UI_ORIGIN = "https://" + UI_HOST + "/";
     private static final String WATCHLIVO_ORIGIN = "https://watchlivo.online";
-    private static final String APP_VERSION = "4.5.2";
+    private static final String APP_VERSION = "4.5.3";
     // Dynamic Desktop Chrome UA + native Chromium UserAgentMetadata (exact installed WebView Chrome major version)
     private volatile String desktopChromeUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
     private volatile String chromeMajorVer = "134";
@@ -2402,11 +2402,13 @@ public class MainActivity extends Activity {
                 if (!rUrl.isEmpty() && isSafeExternalHttpUrl(rUrl) && !rUrl.equalsIgnoreCase(lastSyncedRoomMediaUrl)) {
                     lastSyncedRoomMediaUrl = rUrl;
                     String prov = media.optString("provider", "");
+                    String catProv = media.optString("catalogProvider", "");
                     String rTitle = media.optString("title", "Medya Akışı");
                     String rPoster = normalizeWatchlivoUrl(media.optString("poster", media.optString("thumbnail", "")));
                     String rStreamType = media.optString("streamType", "");
                     String rLower = rUrl.toLowerCase(Locale.ROOT);
                     boolean isWlCatalog = isWatchlivoCatalogUrl(rUrl) || !media.optString("tmdbId", "").isEmpty()
+                        || "watchlivo".equalsIgnoreCase(catProv) || "cinema".equalsIgnoreCase(catProv)
                         || "watchlivo".equalsIgnoreCase(prov) || "cinema".equalsIgnoreCase(prov) || "dizipal".equalsIgnoreCase(prov);
                     boolean isDirectStream = "local".equalsIgnoreCase(prov) || "m3u".equalsIgnoreCase(prov)
                         || "hls".equalsIgnoreCase(rStreamType) || rLower.contains(".m3u8") || rLower.endsWith(".mp4") || rLower.endsWith(".webm");
@@ -3155,7 +3157,11 @@ public class MainActivity extends Activity {
     private static boolean isWatchlivoCatalogUrl(String url) {
         if (url == null || url.isEmpty()) return false;
         String u = normalizeWatchlivoUrl(url).toLowerCase(Locale.ROOT);
-        return u.startsWith("https://watchlivo.online/api/rave/stream")
+        return u.startsWith("https://watchlivo.online/api/rave/stream-proxy")
+            || u.startsWith("https://watchlivo.online/api/rave/stream-manifest")
+            || u.startsWith("https://watchlivo.online/api/rave/stream_manifest")
+            || u.startsWith("https://watchlivo.online/api/rave/stream_chunk")
+            || u.startsWith("https://watchlivo.online/api/rave/stream")
             || u.startsWith("https://watchlivo.online/api/stream")
             || u.startsWith("https://watchlivo.online/api/proxy")
             || u.startsWith("https://watchlivo.online/api/rave/proxy")

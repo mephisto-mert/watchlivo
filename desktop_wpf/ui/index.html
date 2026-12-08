@@ -792,7 +792,9 @@ function normalizeWatchlivoUrl(raw) {
 }
 function isWatchlivoCatalogStreamUrl(u) {
   const s = normalizeWatchlivoUrl(u).toLowerCase();
-  return /^https:\/\/watchlivo\.online\/api\/(?:rave\/)?(?:stream|hls-proxy|proxy|resolve-catalog|resolve-stream)(?:\?|\/|$)/i.test(s);
+  if (!s) return false;
+  return /^https:\/\/watchlivo\.online\/api\/(?:rave\/)?(?:stream-proxy|stream-manifest|stream_manifest|stream_chunk|stream|hls-proxy|proxy|resolve-catalog|resolve-stream)(?:\?|\/|$)/i.test(s)
+    || /[?&]ext=\.?(?:m3u8|mp4|webm)\b/i.test(s);
 }
 function getProvider(id) {
   const k = String(id || '').toLowerCase();
@@ -1236,6 +1238,7 @@ function avatarColorForName(name) {
   for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
   return palette[Math.abs(h) % palette.length];
 }
+const avatarBgFor = avatarColorForName;
 
 /* ========== LIVE PUBLIC ROOMS FEED ========== */
 async function loadLiveRooms(toast = false) {
@@ -1372,8 +1375,10 @@ function joinRoomByObject(r, syncMeta = null) {
     rawUrl = 'https://www.youtube.com/watch?v=' + encodeURIComponent(String(r.media.videoId).trim());
   }
   const url = normalizeWatchlivoUrl(rawUrl);
+  const rawCatProv = String(r.media?.catalogProvider || '').trim().toLowerCase();
   const rawProv = String(r.media?.provider || '').trim().toLowerCase();
-  const isCatalogProv = /^(?:watchlivo|cinema|series|hls|dizipal|sinemacc|diziyou|hdfilm|turkce|anime|movie|tv|catalog|embed)$/i.test(rawProv);
+  const catProvRe = /^(?:watchlivo|cinema|series|hls|dizipal|sinemacc|diziyou|hdfilm|turkce|anime|movie|tv|catalog|embed)$/i;
+  const isCatalogProv = catProvRe.test(rawCatProv) || catProvRe.test(rawProv);
   const provBase = rawProv
     ? (isCatalogProv ? 'watchlivo' : (PROVIDERS.some(p => p.id === rawProv) ? rawProv : 'web'))
     : 'watchlivo';
@@ -1389,7 +1394,7 @@ function joinRoomByObject(r, syncMeta = null) {
       cmd: 'open_local_media',
       streamUrl: url,
       title: mediaTitle,
-      provider: r.media?.provider || 'watchlivo',
+      provider: isCatalogProv ? 'watchlivo' : (r.media?.provider || 'watchlivo'),
       media: r.media || null,
       fromRoomSync: true
     });
@@ -1431,7 +1436,7 @@ async function autoCreateLiveRoomForActiveVideo(provider, url, title, poster = '
         creatorId: state.clientId || state.user?.uid || '',
         uid: state.user?.uid || '',
         handle: state.user?.handle || '',
-        color: avatarBgFor(state.user?.name || 'İzleyici'),
+        color: avatarColorForName(state.user?.name || 'İzleyici'),
         avatarUrl: state.user?.avatarData || '',
         media: { url, title: title || getProvider(prov).name, provider: prov, poster: derivedPoster, thumbnail: derivedPoster }
       }
@@ -1501,7 +1506,7 @@ async function submitCreateRoom() {
         creatorId: state.clientId || state.user?.uid || '',
         uid: state.user?.uid || '',
         handle: state.user?.handle || '',
-        color: avatarBgFor(state.user?.name || 'İzleyici'),
+        color: avatarColorForName(state.user?.name || 'İzleyici'),
         avatarUrl: state.user?.avatarData || '',
         media: url ? { url, title: name, provider: prov, poster: derivedPoster, thumbnail: derivedPoster } : { title: name, provider: prov }
       }

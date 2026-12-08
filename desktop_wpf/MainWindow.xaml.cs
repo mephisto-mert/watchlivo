@@ -3016,6 +3016,7 @@ public partial class MainWindow : Window
                 rawRemoteUrl = rEmbEl.GetString() ?? "";
             var remoteTitle = mediaEl.TryGetProperty("title", out var rTitEl) ? (rTitEl.GetString() ?? _roomTitle) : _roomTitle;
             var remoteProvider = mediaEl.TryGetProperty("provider", out var rProvEl) ? (rProvEl.GetString() ?? "") : "";
+            var remoteCatProv = mediaEl.TryGetProperty("catalogProvider", out var rCpEl) ? (rCpEl.GetString() ?? "") : "";
             var remoteStreamType = mediaEl.TryGetProperty("streamType", out var rStEl) ? (rStEl.GetString() ?? "") : "";
             var remoteVidId = mediaEl.TryGetProperty("videoId", out var rVidEl) ? (rVidEl.GetString() ?? "") : "";
             if (string.IsNullOrWhiteSpace(rawRemoteUrl) && string.Equals(remoteProvider, "youtube", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(remoteVidId))
@@ -3028,6 +3029,8 @@ public partial class MainWindow : Window
             bool isCatWatch = IsCatalogWatchUrl(remoteUrl);
             bool isCatalogProvider = string.Equals(remoteStreamType, "hls", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(remoteStreamType, "mp4", StringComparison.OrdinalIgnoreCase)
+                || remoteCatProv.Equals("cinema", StringComparison.OrdinalIgnoreCase)
+                || remoteCatProv.Equals("watchlivo", StringComparison.OrdinalIgnoreCase)
                 || remoteProvider.Equals("hls", StringComparison.OrdinalIgnoreCase)
                 || remoteProvider.Equals("cinema", StringComparison.OrdinalIgnoreCase)
                 || remoteProvider.Equals("series", StringComparison.OrdinalIgnoreCase)
@@ -3654,7 +3657,11 @@ public partial class MainWindow : Window
     {
         var u = WatchlivoCatalogResolver.NormalizeWatchlivoUrl(url).Trim().ToLowerInvariant();
         if (string.IsNullOrWhiteSpace(u)) return false;
-        return u.StartsWith("https://watchlivo.online/api/rave/stream", StringComparison.Ordinal)
+        return u.StartsWith("https://watchlivo.online/api/rave/stream-proxy", StringComparison.Ordinal)
+            || u.StartsWith("https://watchlivo.online/api/rave/stream-manifest", StringComparison.Ordinal)
+            || u.StartsWith("https://watchlivo.online/api/rave/stream_manifest", StringComparison.Ordinal)
+            || u.StartsWith("https://watchlivo.online/api/rave/stream_chunk", StringComparison.Ordinal)
+            || u.StartsWith("https://watchlivo.online/api/rave/stream", StringComparison.Ordinal)
             || u.StartsWith("https://watchlivo.online/api/rave/hls-proxy", StringComparison.Ordinal)
             || u.StartsWith("https://watchlivo.online/api/rave/proxy", StringComparison.Ordinal)
             || u.StartsWith("https://watchlivo.online/api/rave/resolve-catalog", StringComparison.Ordinal)

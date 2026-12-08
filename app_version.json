@@ -1,15 +1,15 @@
 {
   "ok": true,
   "packageName": "online.watchlivo.app",
-  "versionCode": 452,
-  "versionName": "4.5.2",
-  "desktopVersion": "4.5.2",
+  "versionCode": 453,
+  "versionName": "4.5.3",
+  "desktopVersion": "4.5.3",
   "apkUrl": "https://watchlivo.online/download/Watchlivo-v2.0.apk",
   "fallbackUrl": "https://watchlivo.online/static/Watchlivo-v2.0.apk",
-  "sha256": "9ea8de623534b01aa5311c71710944cee568216d467ab09503b8e65fb2837438",
+  "sha256": "494a59cdf8a73f91bda9d6a7635656a1ed9d3788bf3ce29f17d31083f902926f",
   "sizeBytes": 2574698,
   "mandatory": true,
   "autoInstall": true,
-  "publishedAt": "2026-12-08T01:10:43.839059+00:00",
-  "changelog": "v4.5.2: Oda kurma/katılma ve katalog yayınında otomatik Netflix açılma hatası düzeltildi, sahne anlık görüntüsü paylaşımı, çoklu sesli karıştırma, TURN/ICE bekletme ve sesli mesaj ömür doğrulaması iyileştirildi"
+  "publishedAt": "2026-12-08T01:31:31.913896+00:00",
+  "changelog": "v4.5.3: Oda olusturmada avatarBgFor hatasi giderildi, stream-proxy/cinema akis tanimasi eklendi, Web oda ust cubugu CSS ve masaustu otomatik PiP sorunu duzeltildi"
 }

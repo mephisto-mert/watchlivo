@@ -957,6 +957,15 @@ export default {
             }
           } catch {}
         }
+        if (safePath === "/api/rave/resolve-catalog" && edgeResp.status === 404 && env.SECONDARY_ORIGIN && Date.now() >= secondaryCircuitOpenUntil) {
+          try {
+            const secResp = await fetchSecondary(request, url, bodyBuf, env, "render-eu-resolve-fallback");
+            if (secResp && secResp.status < 400) {
+              edgeResp.body?.cancel?.();
+              return secResp;
+            }
+          } catch {}
+        }
         if (safePath === "/api/rave/stream" && edgeResp.status === 502 && edgeResp.headers.get("X-Watchlivo-Upstream-Status") === "429" && env.SECONDARY_ORIGIN) {
           try {
             const secResp = await fetchSecondaryFast429(request, url, bodyBuf, env, "render-eu-stream-429-failover", 8500);

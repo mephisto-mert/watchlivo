@@ -1,13 +1,27 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
-import { SubtitleDubController } from './subtitles.js?v=20261208_v351';
-import { api } from '../api.js?v=20261208_v351';
-import { expectedPosition } from '../sync.js?v=20261208_v351';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261208_v351';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261208_v351';
-import { ensureHlsJs } from './hls-loader.js?v=20261208_v351';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261208_v351';
+import { SubtitleDubController } from './subtitles.js?v=20261208_v352';
+import { api } from '../api.js?v=20261208_v352';
+import { expectedPosition } from '../sync.js?v=20261208_v352';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261208_v352';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261208_v352';
+import { ensureHlsJs } from './hls-loader.js?v=20261208_v352';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261208_v352';
 
-function applyOptimalPipAttributes(v, autoPipOn = true) {
+function isAutoPipEnabledForDevice() {
+  try {
+    const pref = localStorage.getItem('vortex_auto_pip');
+    if (pref === 'off') return false;
+    if (pref === 'on') return true;
+  } catch (_) {}
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return Boolean(
+    isIosWebKit() || window.Android || window.isWatchlivoNativeIOS
+    || /Android|iPhone|iPad|iPod|Mobile/i.test(ua)
+  );
+}
+
+function applyOptimalPipAttributes(v, autoPipOn = isAutoPipEnabledForDevice()) {
   if (!v) return;
   v.playsInline = true;
   v.setAttribute('playsinline', '');
@@ -158,8 +172,7 @@ export class Html5Adapter {
     }
     try { v.referrerPolicy = 'no-referrer'; } catch (_) {}
     v.setAttribute('referrerpolicy', 'no-referrer');
-    let initialAutoPip = true;
-    try { initialAutoPip = localStorage.getItem('vortex_auto_pip') !== 'off'; } catch (_) {}
+    const initialAutoPip = isAutoPipEnabledForDevice();
     applyOptimalPipAttributes(v, initialAutoPip);
     this._healthSentSet = new Set();
     v.preload = 'auto';
@@ -412,8 +425,7 @@ export class Html5Adapter {
         this.wantPlaying = true;
       }
       try {
-        const autoPipOn = localStorage.getItem('vortex_auto_pip') !== 'off';
-        applyOptimalPipAttributes(v, autoPipOn);
+        applyOptimalPipAttributes(v, isAutoPipEnabledForDevice());
       } catch (_) {}
       this._syncAndroidPipState?.(true);
       this._syncNativeIosPip?.(true);
@@ -2666,9 +2678,7 @@ export class Html5Adapter {
   async enterAutoPiP(reason = 'visibilitychange') {
     const v = this.video;
     if (!v || this._destroyed || !this.wantPlaying || this.hasEnded) return false;
-    try {
-      if (localStorage.getItem('vortex_auto_pip') === 'off') return false;
-    } catch (_) {}
+    if (!isAutoPipEnabledForDevice()) return false;
     if (this.isPiP()) return 'already-pip';
     if (typeof document !== 'undefined' && document.documentElement?.classList?.contains('is-android-pip')) return 'already-pip';
     if (typeof window !== 'undefined' && window.__kinoxHost?._nativeIosPipActive) return 'already-pip';

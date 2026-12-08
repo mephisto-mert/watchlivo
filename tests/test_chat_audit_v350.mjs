@@ -304,5 +304,24 @@ test("desktop & android ui/index.html: no netflix fallback in getProvider, joinR
     assert.ok(scriptMatches.length > 0);
     const js = scriptMatches.map((m) => m[1]).join("\n");
     assert.doesNotThrow(() => new Function(js));
+    assert.match(js, /function avatarColorForName\(/);
+    assert.doesNotMatch(js, /color:\s*avatarBgFor\(/);
+    const catMatch = html.match(/function isWatchlivoCatalogStreamUrl\([^)]*\)\s*\{[\s\S]*?\n\}/);
+    assert.ok(catMatch);
+    assert.match(catMatch[0], /stream-proxy/);
   }
+});
+
+test("v352 regressions: static/index.html loads mesh.css stylesheet, desktop Auto-PiP disabled, worker resolve-catalog fallback", () => {
+  const indexHtml = fs.readFileSync(path.join(ROOT, "static", "index.html"), "utf8");
+  assert.match(indexHtml, /<link id="wl-mesh-css" rel="stylesheet" href="\/static\/css\/mesh\.css/);
+
+  const meshJs = fs.readFileSync(path.join(ROOT, "static", "js", "views", "mesh.js"), "utf8");
+  assert.match(meshJs, /link\[rel="stylesheet"\]\[href\*="\/static\/css\/mesh\.css"\]/);
+
+  const html5Js = fs.readFileSync(path.join(ROOT, "static", "js", "players", "html5.js"), "utf8");
+  assert.match(html5Js, /function isAutoPipEnabledForDevice\(\)/);
+
+  const workerJs = fs.readFileSync(path.join(ROOT, "workers", "ha-gateway", "worker.js"), "utf8");
+  assert.match(workerJs, /render-eu-resolve-fallback/);
 });

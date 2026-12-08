@@ -1,7 +1,7 @@
 // YouTube Ad-Free Direct HTML5/HLS/fMP4 Engine + Music Vinyl Visualizer (with youtube-nocookie.com fallback).
-import { SubtitleDubController } from './subtitles.js?v=20261208_v351';
-import { applyElementVolume, ensureIosPlaybackAudioSession, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext } from './audio-gain.js?v=20261208_v351';
-import { ensureHlsJs } from './hls-loader.js?v=20261208_v351';
+import { SubtitleDubController } from './subtitles.js?v=20261208_v352';
+import { applyElementVolume, ensureIosPlaybackAudioSession, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext } from './audio-gain.js?v=20261208_v352';
+import { ensureHlsJs } from './hls-loader.js?v=20261208_v352';
 
 let apiPromise = null;
 let _cfEdgePromise = null;
@@ -51,6 +51,20 @@ function waitForHlsJs(timeoutMs = 1800) {
   return ensureHlsJs(Math.max(timeoutMs, 4500));
 }
 
+function isYtAutoPipEnabled() {
+  try {
+    const pref = localStorage.getItem('vortex_auto_pip');
+    if (pref === 'off') return false;
+    if (pref === 'on') return true;
+  } catch (_) {}
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return Boolean(
+    window.Android || window.isWatchlivoNativeIOS
+    || /Android|iPhone|iPad|iPod|Mobile/i.test(ua)
+  );
+}
+
 function applyOptimalPipAttrs(v) {
   if (!v) return;
   v.playsInline = true;
@@ -61,11 +75,14 @@ function applyOptimalPipAttrs(v) {
   try { v.removeAttribute('disablepictureinpicture'); } catch (_) {}
   try { v.disableRemotePlayback = false; } catch (_) {}
   try {
-    const autoPipOn = localStorage.getItem('vortex_auto_pip') !== 'off';
+    const autoPipOn = isYtAutoPipEnabled();
     v.autoPictureInPicture = autoPipOn;
     if (autoPipOn) {
       v.setAttribute('autopictureinpicture', '');
       v.setAttribute('allowsPictureInPicture', 'true');
+    } else {
+      v.removeAttribute('autopictureinpicture');
+      v.removeAttribute('allowsPictureInPicture');
     }
   } catch (_) {}
 }
@@ -864,7 +881,7 @@ export class YouTubeAdapter {
   }
 
   async enterAutoPiP() {
-    try { if (localStorage.getItem('vortex_auto_pip') === 'off') return false; } catch (_) {}
+    if (!isYtAutoPipEnabled()) return false;
     if (this.isPiP()) return 'already-pip';
     if (this.video) {
       if (typeof document !== 'undefined' && document.pictureInPictureEnabled && typeof this.video.requestPictureInPicture === 'function' && this.video.readyState >= 1) {

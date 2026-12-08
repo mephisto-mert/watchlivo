@@ -818,8 +818,8 @@ function normalizeWatchlivoUrl(raw) {
 function isWatchlivoCatalogStreamUrl(u) {
   const s = normalizeWatchlivoUrl(u).toLowerCase();
   if (!s) return false;
-  return /^https:\/\/watchlivo\.online\/api\/(?:rave\/)?(?:stream|proxy|hls-proxy|resolve-catalog|resolve-stream)(?:\?|\/|$)/i.test(s)
-    || /[?&]ext=(?:m3u8|mp4|webm)\b/i.test(s);
+  return /^https:\/\/watchlivo\.online\/api\/(?:rave\/)?(?:stream-proxy|stream-manifest|stream_manifest|stream_chunk|stream|proxy|hls-proxy|resolve-catalog|resolve-stream)(?:\?|\/|$)/i.test(s)
+    || /[?&]ext=\.?(?:m3u8|mp4|webm)\b/i.test(s);
 }
 function getProvider(id) {
   const k = String(id || '').toLowerCase().trim();
@@ -1259,6 +1259,7 @@ function avatarColorForName(name) {
   for (let i = 0; i < s.length; i++) h = ((h << 5) - h + s.charCodeAt(i)) | 0;
   return palette[Math.abs(h) % palette.length];
 }
+const avatarBgFor = avatarColorForName;
 
 /* ========== LIVE PUBLIC ROOMS FEED ========== */
 async function loadLiveRooms(toast = false) {
@@ -1388,10 +1389,12 @@ function joinRoomByObject(r, syncMeta = null) {
   const rawMediaUrl = r.media?.url || r.media?.sourceUrl || r.media?.embedUrl
     || (r.media?.videoId ? ('https://www.youtube.com/watch?v=' + r.media.videoId) : '') || '';
   const url = normalizeWatchlivoUrl(rawMediaUrl);
+  const rawCatLower = String(r.media?.catalogProvider || '').toLowerCase().trim();
   const rawLower = String(r.media?.provider || '').toLowerCase().trim();
-  const isCatalogProv = ['watchlivo', 'cinema', 'series', 'dizipal', 'catalog', 'hls', 'local', 'm3u'].includes(rawLower);
+  const catalogSet = ['watchlivo', 'cinema', 'series', 'dizipal', 'sinemacc', 'diziyou', 'hdfilm', 'turkce', 'anime', 'movie', 'tv', 'catalog', 'hls', 'local', 'm3u'];
+  const isCatalogProv = catalogSet.includes(rawCatLower) || catalogSet.includes(rawLower);
   const rawProv = r.media?.provider
-    ? ((isCatalogProv || PROVIDERS.some(p => p.id === rawLower)) ? rawLower : 'web')
+    ? ((isCatalogProv || PROVIDERS.some(p => p.id === rawLower)) ? (isCatalogProv ? 'watchlivo' : rawLower) : 'web')
     : (r.media?.tmdbId ? 'watchlivo' : 'web');
   const prov = url ? detectProviderFromUrl(url, rawProv) : rawProv;
   const mediaTitle = (r.media?.title || r.name || 'Watchlivo Odası').trim();
@@ -1401,12 +1404,12 @@ function joinRoomByObject(r, syncMeta = null) {
     || r.media?.tmdbId || isCatalogProv
   ));
   if (url && isCatalogOrStream) {
-    showStageChrome(prov === 'web' ? 'watchlivo' : prov, url, mediaTitle, true);
+    showStageChrome('watchlivo', url, mediaTitle, true);
     nativeSend({
       cmd: 'open_local_media',
       streamUrl: url,
       title: mediaTitle,
-      provider: r.media?.provider || prov || 'watchlivo',
+      provider: isCatalogProv ? 'watchlivo' : (r.media?.provider || prov || 'watchlivo'),
       forceHls: String(r.media?.streamType || '').toLowerCase() === 'hls',
       media: r.media || null,
       fromRoomSync: true
@@ -1442,7 +1445,7 @@ async function autoCreateLiveRoomForActiveVideo(provider, url, title, poster = '
         creatorId: state.clientId || state.user?.uid || '',
         uid: state.user?.uid || '',
         handle: state.user?.handle || '',
-        color: avatarBgFor(state.user?.name || 'İzleyici'),
+        color: avatarColorForName(state.user?.name || 'İzleyici'),
         avatarUrl: state.user?.avatarData || '',
         media: { url, title: title || getProvider(prov).name, provider: prov, poster: derivedPoster, thumbnail: derivedPoster }
       }
@@ -1512,7 +1515,7 @@ async function submitCreateRoom() {
         creatorId: state.clientId || state.user?.uid || '',
         uid: state.user?.uid || '',
         handle: state.user?.handle || '',
-        color: avatarBgFor(state.user?.name || 'İzleyici'),
+        color: avatarColorForName(state.user?.name || 'İzleyici'),
         avatarUrl: state.user?.avatarData || '',
         media: url ? { url, title: name, provider: prov, poster: derivedPoster, thumbnail: derivedPoster } : { title: name, provider: prov }
       }
