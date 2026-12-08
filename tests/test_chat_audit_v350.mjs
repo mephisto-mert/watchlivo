@@ -346,6 +346,9 @@ test("v4.5.5 regressions: Desktop fullscreen rcMonitor, 60fps camera/relay caden
   const deskCs = fs.readFileSync(path.join(ROOT, "desktop_wpf", "MainWindow.xaml.cs"), "utf8");
   assert.match(deskCs, /_theaterMode \? mi\.rcMonitor : mi\.rcWork/);
   assert.match(deskCs, /UiWebView\.Visibility = _theaterMode \? Visibility\.Collapsed : Visibility\.Visible/);
+  assert.match(deskCs, /SetWindowPos/);
+  assert.match(deskCs, /WS_CAPTION/);
+  assert.match(deskCs, /WindowChrome\.SetWindowChrome\(this,\s*null\)/);
   assert.match(deskCs, /Interval = TimeSpan\.FromMilliseconds\(65\)/);
   assert.match(deskCs, /res\.Status == 410 \|\| res\.Status == 404/);
 

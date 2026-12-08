@@ -110,6 +110,10 @@ public partial class MainWindow : Window
 
     private WindowState _prevWindowState = WindowState.Normal;
     private ResizeMode _prevResizeMode = ResizeMode.CanResize;
+    private System.Windows.Shell.WindowChrome? _prevWindowChrome;
+    private int _prevWinStyle;
+    private RECT _prevWinRect;
+    private bool _hasSavedFullscreenRestore;
     private bool _prevChatVisibleBeforeTheater = true;
     private string _tenorApiKey = "";
     private DateTime _tenorKeyFetchedUtc = DateTime.MinValue;
@@ -152,10 +156,24 @@ public partial class MainWindow : Window
     [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr handle, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Auto)] private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+    [DllImport("user32.dll", EntryPoint = "GetWindowLong")] private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
+    [DllImport("user32.dll", EntryPoint = "SetWindowLong")] private static extern int SetWindowLong(IntPtr hWnd, int nIndex, int dwNewLong);
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
     private const int WM_NCLBUTTONDOWN = 0xA1;
     private const int HT_CAPTION = 0x2;
     private const int WM_GETMINMAXINFO = 0x0024;
     private const uint MONITOR_DEFAULTTONEAREST = 0x00000002;
+    private const int GWL_STYLE = -16;
+    private const int WS_CAPTION = 0x00C00000;
+    private const int WS_THICKFRAME = 0x00040000;
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOZORDER = 0x0004;
+    private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_FRAMECHANGED = 0x0020;
+    private const uint SWP_SHOWWINDOW = 0x0040;
+    private const uint SWP_NOOWNERZORDER = 0x0200;
 
     [StructLayout(LayoutKind.Sequential)] private struct POINT { public int x, y; }
     [StructLayout(LayoutKind.Sequential)] private struct MINMAXINFO { public POINT ptReserved, ptMaxSize, ptMaxPosition, ptMinTrackSize, ptMaxTrackSize; }
@@ -832,31 +850,79 @@ public partial class MainWindow : Window
         if (nextTheater != _theaterMode)
         {
             _theaterMode = nextTheater;
+            var hwnd = new WindowInteropHelper(this).Handle;
             if (_theaterMode)
             {
                 _prevWindowState = WindowState;
                 _prevResizeMode = ResizeMode;
                 _prevChatVisibleBeforeTheater = _chatVisible;
+                _prevWindowChrome = System.Windows.Shell.WindowChrome.GetWindowChrome(this);
                 _chatVisible = false;
                 _urlBarExpanded = false;
+                if (hwnd != IntPtr.Zero)
+                {
+                    _prevWinStyle = GetWindowLong(hwnd, GWL_STYLE);
+                    GetWindowRect(hwnd, out _prevWinRect);
+                    _hasSavedFullscreenRestore = true;
+                }
+                WindowState = WindowState.Normal;
+                System.Windows.Shell.WindowChrome.SetWindowChrome(this, null);
                 ResizeMode = ResizeMode.NoResize;
-                if (WindowState == WindowState.Maximized)
-                    WindowState = WindowState.Normal;
-                WindowState = WindowState.Maximized;
+                if (hwnd != IntPtr.Zero)
+                {
+                    SetWindowLong(hwnd, GWL_STYLE, _prevWinStyle & ~(WS_CAPTION | WS_THICKFRAME));
+                    var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                    if (monitor != IntPtr.Zero)
+                    {
+                        var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                        if (GetMonitorInfo(monitor, ref mi))
+                        {
+                            SetWindowPos(
+                                hwnd,
+                                IntPtr.Zero,
+                                mi.rcMonitor.left,
+                                mi.rcMonitor.top,
+                                mi.rcMonitor.right - mi.rcMonitor.left,
+                                mi.rcMonitor.bottom - mi.rcMonitor.top,
+                                SWP_NOOWNERZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+                        }
+                    }
+                }
                 PostToChat(new { type = "switch_tab", tab = "chat" });
             }
             else
             {
                 _chatVisible = _prevChatVisibleBeforeTheater;
-                ResizeMode = _prevResizeMode;
-                if (_prevWindowState == WindowState.Maximized)
+                if (hwnd != IntPtr.Zero && _hasSavedFullscreenRestore)
                 {
-                    if (WindowState == WindowState.Maximized)
-                        WindowState = WindowState.Normal;
-                    WindowState = WindowState.Maximized;
+                    SetWindowLong(hwnd, GWL_STYLE, _prevWinStyle);
+                    if (_prevWindowChrome != null)
+                        System.Windows.Shell.WindowChrome.SetWindowChrome(this, _prevWindowChrome);
+                    ResizeMode = _prevResizeMode;
+                    if (_prevWindowState == WindowState.Maximized)
+                    {
+                        WindowState = WindowState.Maximized;
+                        SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
+                            SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                    }
+                    else
+                    {
+                        SetWindowPos(
+                            hwnd,
+                            IntPtr.Zero,
+                            _prevWinRect.left,
+                            _prevWinRect.top,
+                            Math.Max(820, _prevWinRect.right - _prevWinRect.left),
+                            Math.Max(560, _prevWinRect.bottom - _prevWinRect.top),
+                            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                    }
+                    _hasSavedFullscreenRestore = false;
                 }
                 else
                 {
+                    if (_prevWindowChrome != null)
+                        System.Windows.Shell.WindowChrome.SetWindowChrome(this, _prevWindowChrome);
+                    ResizeMode = _prevResizeMode;
                     WindowState = _prevWindowState;
                 }
                 if (PlatformWebView.CoreWebView2?.ContainsFullScreenElement == true)
