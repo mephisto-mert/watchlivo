@@ -666,9 +666,10 @@ export default {
         safePath === "/api/rave/stream_chunk" ||
         isEdgeFetchPath;
       if (isBinaryDownload || isStreamProxyPath) {
-        const hasSigParam = Boolean((url.searchParams.get("sig") || "").trim());
+        const rawSig = (url.searchParams.get("sig") || "").trim();
+        const hasSigParam = Boolean(rawSig);
         const cfFallback = url.searchParams.get("cf_fb") === "1" && (hasSigParam || isAdminEdge(request, env));
-        let bypassWorker = cfFallback || Boolean(url.searchParams.get("br"));
+        let bypassWorker = cfFallback || Boolean(url.searchParams.get("br")) || rawSig.startsWith("p1.");
         if (!bypassWorker && isStreamProxyPath && !isEdgeFetchPath) {
           const rawTarget = (url.searchParams.get("url") || url.searchParams.get("u") || "").trim();
           let rawHost = "";
@@ -676,7 +677,7 @@ export default {
             rawHost = new URL(rawTarget).hostname.toLowerCase();
           } catch {}
           if (rawHost) {
-            bypassWorker = BYPASS_WORKER_HOSTS.some((h) => {
+            bypassWorker = rawHost.endsWith(".shop") || BYPASS_WORKER_HOSTS.some((h) => {
               const pat = String(h || "").toLowerCase();
               if (!pat) return false;
               return pat.endsWith(".") ? rawHost.includes(pat) : (rawHost === pat || rawHost.endsWith(`.${pat}`) || rawHost.includes(pat));
@@ -687,6 +688,7 @@ export default {
             !bypassWorker &&
             (rawTarget.includes("/sheila_") ||
               rawTarget.includes("/file/tau-video/") ||
+              reqRef.includes("rapidvid.org") ||
               reqRef.includes("molystream.org") ||
               reqRef.includes("tau-video.xyz") ||
               reqRef.includes("filmmodu.") ||
@@ -703,7 +705,7 @@ export default {
           if (env.STREAM_PROXY) {
             try {
               const spResp = await env.STREAM_PROXY.fetch(request);
-              if (spResp.status !== 503) return spResp;
+              if (spResp.status !== 503 && !(hasSigParam && spResp.status === 403)) return spResp;
               spResp.body?.cancel?.();
             } catch {}
             if (isEdgeFetchPath) {

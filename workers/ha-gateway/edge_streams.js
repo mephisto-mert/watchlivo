@@ -1788,8 +1788,7 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
       headers: {
         "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
         "Cache-Control": "public, max-age=1800, s-maxage=3600",
-        "Access-Control-Allow-Origin": "https://watchlivo.online",
-        Vary: "Origin",
+        "Access-Control-Allow-Origin": "*",
       },
     });
   }

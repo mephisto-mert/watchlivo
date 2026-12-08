@@ -369,4 +369,9 @@ test("v4.5.5 regressions: Desktop fullscreen rcMonitor, 60fps camera/relay caden
 
   const edgeExtJs = fs.readFileSync(path.join(ROOT, "workers", "ha-gateway", "edge_extractors.js"), "utf8");
   assert.match(edgeExtJs, /const cleanTail =/);
+
+  const gwWorkerJs = fs.readFileSync(path.join(ROOT, "workers", "ha-gateway", "worker.js"), "utf8");
+  assert.match(gwWorkerJs, /rawSig\.startsWith\("p1\."\)/);
+  assert.match(gwWorkerJs, /!\(hasSigParam && spResp\.status === 403\)/);
+  assert.doesNotMatch(edgeStreamsJs, /"Access-Control-Allow-Origin":\s*"https:\/\/watchlivo\.online"/);
 });
