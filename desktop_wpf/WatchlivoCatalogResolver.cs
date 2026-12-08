@@ -750,5 +750,193 @@ public static class WatchlivoCatalogResolver
         return fallback;
     }
 
+    public static string ExtractQueryParam(string? url, string key)
+    {
+        if (string.IsNullOrWhiteSpace(url) || string.IsNullOrWhiteSpace(key)) return "";
+        try
+        {
+            var raw = NormalizeWatchlivoUrl(url);
+            if (!Uri.TryCreate(raw, UriKind.Absolute, out var u)) return "";
+            var q = u.Query.TrimStart('?');
+            foreach (var part in q.Split('&', StringSplitOptions.RemoveEmptyEntries))
+            {
+                int eq = part.IndexOf('=');
+                var k = eq >= 0 ? Uri.UnescapeDataString(part[..eq]) : Uri.UnescapeDataString(part);
+                if (string.Equals(k, key, StringComparison.OrdinalIgnoreCase))
+                    return eq >= 0 ? Uri.UnescapeDataString(part[(eq + 1)..]).Trim() : "";
+            }
+        }
+        catch { }
+        return "";
+    }
+
+    public static async Task<bool> EnrichTracksAsync(CatalogResolution res, Func<string, Task<JsonElement?>> wlGetJsonAsync)
+    {
+        if (res == null || wlGetJsonAsync == null) return false;
+        bool changed = false;
+
+        if (string.IsNullOrWhiteSpace(res.TmdbId))
+        {
+            var tidFromUrl = ExtractQueryParam(res.PrimaryUrl, "tmdbId");
+            if (string.IsNullOrWhiteSpace(tidFromUrl)) tidFromUrl = ExtractQueryParam(res.OriginalWatchUrl, "tmdbId");
+            if (!string.IsNullOrWhiteSpace(tidFromUrl))
+                res.TmdbId = ExtractNumericTmdbId(tidFromUrl);
+        }
+        if (string.IsNullOrWhiteSpace(res.MediaType) || res.MediaType == "movie")
+        {
+            var mtFromUrl = NormalizeMediaType(ExtractQueryParam(res.PrimaryUrl, "mtype"));
+            if (!string.IsNullOrWhiteSpace(mtFromUrl)) res.MediaType = mtFromUrl;
+        }
+        int s = res.MediaType == "tv" ? Math.Max(1, res.Season) : 0;
+        int e = res.MediaType == "tv" ? Math.Max(1, res.Episode) : 0;
+
+        bool needAudioOrServers = (res.AudioTracks.Count < 2 || res.Servers.Count < 2)
+            && (!string.IsNullOrWhiteSpace(res.TmdbId) || !string.IsNullOrWhiteSpace(res.Title));
+        bool needSubs = res.SubtitleTracks.Count == 0
+            && (!string.IsNullOrWhiteSpace(res.TmdbId) || !string.IsNullOrWhiteSpace(res.ImdbId) || !string.IsNullOrWhiteSpace(res.Title));
+
+        Task<JsonElement?> resolveTask = Task.FromResult<JsonElement?>(null);
+        Task<JsonElement?> subsTask = Task.FromResult<JsonElement?>(null);
+
+        if (needAudioOrServers)
+        {
+            var rp = new List<string>();
+            if (!string.IsNullOrWhiteSpace(res.TmdbId)) rp.Add("tmdbId=" + Uri.EscapeDataString(res.TmdbId));
+            if (!string.IsNullOrWhiteSpace(res.ImdbId)) rp.Add("imdbId=" + Uri.EscapeDataString(res.ImdbId));
+            if (!string.IsNullOrWhiteSpace(res.MediaType)) rp.Add("type=" + Uri.EscapeDataString(res.MediaType));
+            if (!string.IsNullOrWhiteSpace(res.Title)) rp.Add("title=" + Uri.EscapeDataString(res.Title));
+            if (!string.IsNullOrWhiteSpace(res.OriginalTitle)) rp.Add("originalTitle=" + Uri.EscapeDataString(res.OriginalTitle));
+            if (!string.IsNullOrWhiteSpace(res.Year)) rp.Add("year=" + Uri.EscapeDataString(res.Year));
+            if (res.MediaType == "tv")
+            {
+                rp.Add("season=" + s.ToString(CultureInfo.InvariantCulture));
+                rp.Add("episode=" + e.ToString(CultureInfo.InvariantCulture));
+            }
+            rp.Add("authSatisfied=1");
+            resolveTask = wlGetJsonAsync("/api/rave/resolve-catalog?" + string.Join("&", rp));
+        }
+
+        if (needSubs)
+        {
+            var sp = new List<string>();
+            if (!string.IsNullOrWhiteSpace(res.TmdbId)) sp.Add("tmdbId=" + Uri.EscapeDataString(res.TmdbId));
+            if (!string.IsNullOrWhiteSpace(res.ImdbId)) sp.Add("imdbId=" + Uri.EscapeDataString(res.ImdbId));
+            if (!string.IsNullOrWhiteSpace(res.MediaType))
+            {
+                sp.Add("type=" + Uri.EscapeDataString(res.MediaType));
+                sp.Add("mediaType=" + Uri.EscapeDataString(res.MediaType));
+            }
+            if (!string.IsNullOrWhiteSpace(res.Title)) sp.Add("title=" + Uri.EscapeDataString(res.Title));
+            if (!string.IsNullOrWhiteSpace(res.OriginalTitle)) sp.Add("originalTitle=" + Uri.EscapeDataString(res.OriginalTitle));
+            if (!string.IsNullOrWhiteSpace(res.Year)) sp.Add("year=" + Uri.EscapeDataString(res.Year));
+            if (res.MediaType == "tv")
+            {
+                sp.Add("season=" + s.ToString(CultureInfo.InvariantCulture));
+                sp.Add("episode=" + e.ToString(CultureInfo.InvariantCulture));
+            }
+            subsTask = wlGetJsonAsync("/api/rave/subtitles?" + string.Join("&", sp));
+        }
+
+        await Task.WhenAll(resolveTask, subsTask);
+
+        void MergeFromJson(JsonElement? jOpt)
+        {
+            if (jOpt is not JsonElement j || j.ValueKind != JsonValueKind.Object) return;
+
+            if (j.TryGetProperty("servers", out var srvArr) && srvArr.ValueKind == JsonValueKind.Array)
+            {
+                var seenSrvUrls = new HashSet<string>(res.Servers.Select(x => NormalizeWatchlivoUrl(x.Url)), StringComparer.OrdinalIgnoreCase);
+                foreach (var sv in srvArr.EnumerateArray())
+                {
+                    if (sv.ValueKind != JsonValueKind.Object) continue;
+                    var u = NormalizeWatchlivoUrl(GetStr(sv, "url"));
+                    if (string.IsNullOrEmpty(u) || !seenSrvUrls.Add(u)) continue;
+                    res.Servers.Add(new StreamServer
+                    {
+                        Id = GetStr(sv, "id", $"srv-{res.Servers.Count + 1}"),
+                        Label = CleanAudioRawLabel(GetStr(sv, "label", $"Sunucu {res.Servers.Count + 1}")),
+                        Url = u,
+                        StreamType = DetectStreamType(GetStr(sv, "streamType"), u),
+                    });
+                    changed = true;
+                }
+            }
+
+            if (j.TryGetProperty("audioTracks", out var audArr) && audArr.ValueKind == JsonValueKind.Array)
+            {
+                var seenAudUrls = new HashSet<string>(res.AudioTracks.Select(x => NormalizeWatchlivoUrl(x.Url)), StringComparer.OrdinalIgnoreCase);
+                var counters = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (var ex in res.AudioTracks)
+                {
+                    var key = Regex.Replace(SafeStr(ex.Label), @"\s*\(\d+\)$", "");
+                    counters[key] = counters.GetValueOrDefault(key, 0) + 1;
+                }
+                foreach (var a in audArr.EnumerateArray())
+                {
+                    if (a.ValueKind != JsonValueKind.Object) continue;
+                    var u = NormalizeWatchlivoUrl(GetStr(a, "url"));
+                    if (string.IsNullOrEmpty(u) || !seenAudUrls.Add(u)) continue;
+                    var lang = SafeStr(GetStr(a, "audioLang", GetStr(a, "lang"))).ToLowerInvariant();
+                    res.AudioTracks.Add(new AudioOption
+                    {
+                        Id = GetStr(a, "id", $"aud-{res.AudioTracks.Count + 1}"),
+                        Lang = lang,
+                        Label = SanitizeAudioLabel(GetStr(a, "label"), lang, counters),
+                        Url = u,
+                    });
+                    changed = true;
+                }
+            }
+
+            foreach (var propName in new[] { "subtitleTracks", "subtitles" })
+            {
+                if (!j.TryGetProperty(propName, out var subArr) || subArr.ValueKind != JsonValueKind.Array) continue;
+                var seenSubUrls = new HashSet<string>(res.SubtitleTracks.Select(x => NormalizeWatchlivoUrl(x.Url)), StringComparer.OrdinalIgnoreCase);
+                var subCounters = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (var ex in res.SubtitleTracks)
+                {
+                    var key = Regex.Replace(SafeStr(ex.Label), @"\s*\(\d+\)$", "");
+                    subCounters[key] = subCounters.GetValueOrDefault(key, 0) + 1;
+                }
+                foreach (var sub in subArr.EnumerateArray())
+                {
+                    if (sub.ValueKind != JsonValueKind.Object) continue;
+                    var u = NormalizeWatchlivoUrl(GetStr(sub, "url"));
+                    if (string.IsNullOrEmpty(u) || !seenSubUrls.Add(u)) continue;
+                    var lang = SafeStr(GetStr(sub, "lang", "tr")).ToLowerInvariant();
+                    if (string.IsNullOrEmpty(lang)) lang = "tr";
+                    res.SubtitleTracks.Add(new SubtitleOption
+                    {
+                        Id = GetStr(sub, "id", $"sub-{res.SubtitleTracks.Count + 1}"),
+                        Lang = lang,
+                        Label = SanitizeSubtitleLabel(GetStr(sub, "label"), lang, subCounters),
+                        Url = u,
+                    });
+                    changed = true;
+                }
+            }
+        }
+
+        MergeFromJson(await resolveTask);
+        MergeFromJson(await subsTask);
+
+        if (res.SubtitleTracks.Count > 1)
+        {
+            static int SubRank(SubtitleOption sOpt)
+            {
+                var l = SafeStr(sOpt.Lang).ToLowerInvariant();
+                if (l.StartsWith("tr")) return 0;
+                if (l.StartsWith("en")) return 1;
+                return 2;
+            }
+            res.SubtitleTracks = res.SubtitleTracks
+                .OrderBy(SubRank)
+                .ThenBy(sOpt => sOpt.Label, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+
+        return changed;
+    }
+
     private static string SafeStr(string? s) => string.IsNullOrWhiteSpace(s) ? "" : s.Trim();
 }

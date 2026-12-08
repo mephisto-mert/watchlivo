@@ -377,4 +377,13 @@ test("v4.5.5 regressions: Desktop fullscreen rcMonitor, 60fps camera/relay caden
   assert.match(gwWorkerJs, /rawSig\.startsWith\("p1\."\)/);
   assert.match(gwWorkerJs, /!\(hasSigParam && spResp\.status === 403\)/);
   assert.doesNotMatch(edgeStreamsJs, /"Access-Control-Allow-Origin":\s*"https:\/\/watchlivo\.online"/);
+
+  const resolverCs = fs.readFileSync(path.join(ROOT, "desktop_wpf", "WatchlivoCatalogResolver.cs"), "utf8");
+  assert.match(resolverCs, /EnrichTracksAsync/);
+  assert.match(resolverCs, /\/api\/rave\/subtitles\?/);
+  assert.match(deskCs, /catalog_tracks_updated/);
+  const localPlayerHtml = fs.readFileSync(path.join(ROOT, "desktop_wpf", "ui", "player", "local_player.html"), "utf8");
+  assert.match(localPlayerHtml, /AUDIO_TRACKS_UPDATED/);
+  assert.match(localPlayerHtml, /activeHls\.audioTrack\s*=/);
+  assert.match(localPlayerHtml, /catalog_tracks_updated/);
 });

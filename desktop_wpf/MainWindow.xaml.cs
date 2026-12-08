@@ -2631,12 +2631,16 @@ public partial class MainWindow : Window
                             else
                             {
                                 await EnsureCatalogPlayerPageAsync();
+                                var tidFromUrl = WatchlivoCatalogResolver.ExtractQueryParam(streamUrl, "tmdbId");
+                                var mtFromUrl = WatchlivoCatalogResolver.ExtractQueryParam(streamUrl, "mtype");
                                 var directRes = new CatalogResolution
                                 {
                                     Provider = _activePlatform,
                                     Title = initCatTitle,
                                     SeriesTitle = initCatTitle,
                                     OriginalTitle = initCatTitle,
+                                    TmdbId = tidFromUrl,
+                                    MediaType = string.IsNullOrWhiteSpace(mtFromUrl) ? "movie" : mtFromUrl,
                                     PrimaryUrl = streamUrl,
                                     OriginalWatchUrl = streamUrl,
                                     StreamType = streamUrl.Contains(".mp4", StringComparison.OrdinalIgnoreCase) ? "mp4" : "hls",
@@ -2647,6 +2651,7 @@ public partial class MainWindow : Window
                                 _lastReportedTitle = initCatTitle;
                                 PostToPlatform(new { type = "catalog_init", resolution = directRes, streamUrl, inRoom = !string.IsNullOrEmpty(_roomId), canControl = CanControlPlayback(), camActive = _camActive });
                                 PostToUi(new { type = "platform_nav", provider = _activePlatform, url = streamUrl, title = initCatTitle });
+                                _ = EnrichActiveCatalogTracksAsync(directRes, _catalogLoadSeq);
                             }
                         }
                         else
@@ -3868,6 +3873,7 @@ public partial class MainWindow : Window
                 canControl = CanControlPlayback(),
                 camActive = _camActive
             });
+            _ = EnrichActiveCatalogTracksAsync(res, seq);
             PostToUi(new { type = "movie_detected", provider = res.Provider, url = !string.IsNullOrEmpty(res.OriginalWatchUrl) ? res.OriginalWatchUrl : res.PrimaryUrl, title = res.Title, poster = res.Poster });
             PostToChat(new { type = "movie_detected", provider = res.Provider, url = res.PrimaryUrl, title = res.Title, poster = res.Poster });
 
@@ -3884,6 +3890,27 @@ public partial class MainWindow : Window
             App.LogError("StartCatalogPlaybackAsync", ex);
             PostToPlatform(new { type = "catalog_error", message = !string.IsNullOrEmpty(ex.Message) ? ex.Message : "İçerik yüklenemedi." });
         }
+    }
+
+    private async Task EnrichActiveCatalogTracksAsync(CatalogResolution res, int seq)
+    {
+        try
+        {
+            bool changed = await WatchlivoCatalogResolver.EnrichTracksAsync(res, WlGetJsonAsync);
+            if (!changed || seq != _catalogLoadSeq) return;
+            await Dispatcher.InvokeAsync(() =>
+            {
+                if (seq != _catalogLoadSeq) return;
+                PostToPlatform(new
+                {
+                    type = "catalog_tracks_updated",
+                    audioTracks = res.AudioTracks,
+                    subtitleTracks = res.SubtitleTracks,
+                    servers = res.Servers
+                });
+            });
+        }
+        catch { }
     }
 
     private async Task FollowRemoteCatalogMediaAsync(JsonElement mediaEl, string remoteUrl, string remoteTitle, string remoteProvider)
@@ -3909,6 +3936,7 @@ public partial class MainWindow : Window
             _lastReportedTitle = res.Title;
             PostToPlatform(new { type = "catalog_init", resolution = res, streamUrl = res.PrimaryUrl, inRoom = !string.IsNullOrEmpty(_roomId), canControl = CanControlPlayback(), camActive = _camActive });
             PostToUi(new { type = "platform_nav", provider = res.Provider, url = res.PrimaryUrl, title = res.Title });
+            _ = EnrichActiveCatalogTracksAsync(res, seq);
             return;
         }
 
