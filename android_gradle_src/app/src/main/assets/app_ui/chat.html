@@ -290,6 +290,7 @@ img.ic.dark { filter: invert(1); }
       <button type="button" class="comp-ic" id="btn-at" data-act="toggle-pop" data-val="mention" title="Katılımcı Etiketle (@)"><img class="ic" src="icons/at.png" alt=""></button>
       <button type="button" class="comp-ic" id="btn-em" data-act="toggle-pop" data-val="emoji" title="Tepki Gönder"><img class="ic" src="icons/smile.png" alt=""></button>
       <button type="button" class="comp-ic" id="btn-md" data-act="toggle-pop" data-val="media" title="GIF / Görsel Gönder"><img class="ic" src="icons/image.png" alt=""></button>
+      <button type="button" class="comp-ic" id="btn-snap" data-act="capture-scene" title="Sahne Görüntüsü Paylaş"><img class="ic" src="icons/cam.png" alt=""></button>
       <button type="button" class="comp-ic vnote-rec-btn" id="btn-vnote" data-act="toggle-vnote" title="Sesli Mesaj Kaydet"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2"/><path d="M12 19v3M8 22h8"/><circle cx="19" cy="5" r="2.2" fill="currentColor" stroke="none"/></svg></button>
       <button type="button" class="comp-ic" data-act="copy-link" title="Oda Davet Bağlantısını Kopyala"><img class="ic" src="icons/share.png" alt=""></button>
     </div>
@@ -515,6 +516,9 @@ const st = {
   audioQueue: [],
   audioPlaying: false,
   activeAudioEl: null,
+  playCtx: null,
+  activeAudioSources: new Set(),
+  micProc: null,
   lastVoiceTs: 0,
   voiceSeq: 0,
   seenVoiceIds: new Set(),
@@ -588,15 +592,51 @@ function scrollToBottom(force = false) {
 }
 
 /* ========== LIVE VOICE RELAY (/api/rave/voice-relay/{id}) ========== */
+function getPlayAudioCtx() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  if (!st.playCtx || st.playCtx.state === 'closed') st.playCtx = new Ctx();
+  if (st.playCtx.state === 'suspended') st.playCtx.resume().catch(() => {});
+  return st.playCtx;
+}
+
 function pumpAudioQueue() {
-  if (st.audioPlaying || !st.audioQueue.length) return;
+  if (!st.audioQueue.length) return;
+  const vol = Math.max(0, Math.min(1, Number(st.prefs.incomingVol ?? 100) / 100));
+  if (vol <= 0.01) { st.audioQueue = []; return; }
+  const ctx = getPlayAudioCtx();
+  if (ctx) {
+    while (st.audioQueue.length) {
+      const item = st.audioQueue.shift();
+      if (!item || !item.b64) continue;
+      try {
+        const bin = atob(item.b64);
+        const buf = new ArrayBuffer(bin.length);
+        const u8 = new Uint8Array(buf);
+        for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+        ctx.decodeAudioData(buf).then((decoded) => {
+          const src = ctx.createBufferSource();
+          const gain = ctx.createGain();
+          gain.gain.value = vol;
+          src.buffer = decoded;
+          src.connect(gain);
+          gain.connect(ctx.destination);
+          st.activeAudioSources.add(src);
+          src.onended = () => { st.activeAudioSources.delete(src); try { src.disconnect(); gain.disconnect(); } catch (_) {} };
+          src.start(0);
+        }).catch(() => {});
+      } catch (_) {}
+    }
+    return;
+  }
+  if (st.audioPlaying) return;
   const item = st.audioQueue.shift();
-  if (!item) return;
+  if (!item || !item.b64) { if (st.audioQueue.length) pumpAudioQueue(); return; }
   st.audioPlaying = true;
   try {
-    const aud = new Audio(`data:${item.mime};base64,${item.b64}`);
+    const aud = new Audio(`data:${item.mime || 'audio/wav'};base64,${item.b64}`);
     st.activeAudioEl = aud;
-    aud.volume = Math.max(0, Math.min(1, Number(st.prefs.incomingVol ?? 100) / 100));
+    aud.volume = vol;
     if (st.prefs.speakerId && st.prefs.speakerId !== 'default' && typeof aud.setSinkId === 'function') {
       aud.setSinkId(st.prefs.speakerId).catch(() => {});
     }
@@ -620,6 +660,10 @@ function clearAudioQueue() {
   if (st.activeAudioEl) {
     try { st.activeAudioEl.pause(); st.activeAudioEl.src = ''; } catch (_) {}
     st.activeAudioEl = null;
+  }
+  if (st.activeAudioSources && st.activeAudioSources.size) {
+    for (const src of st.activeAudioSources) { try { src.stop(); src.disconnect(); } catch (_) {} }
+    st.activeAudioSources.clear();
   }
   st.audioPlaying = false;
 }
@@ -675,6 +719,7 @@ function stopMicCleanly() {
   st.micSentPackets = 0;
   st.micLastPeakRms = 0;
   if (st.micRmsTimer) { clearInterval(st.micRmsTimer); st.micRmsTimer = null; }
+  if (st.micProc) { try { st.micProc.disconnect(); } catch (_) {} st.micProc = null; }
   if (st.mediaRec) { try { st.mediaRec.stop(); } catch (_) {} st.mediaRec = null; }
   if (st.stream) { try { st.stream.getTracks().forEach(t => t.stop()); } catch (_) {} st.stream = null; }
   if (st.audioCtx) { try { st.audioCtx.close(); } catch (_) {} st.audioCtx = null; }
@@ -794,7 +839,77 @@ async function toggleMic() {
     tick();
     st.micRmsTimer = setInterval(tick, 100);
 
-    if (typeof MediaRecorder !== 'undefined') {
+    const encodeWav8kBase64 = (samples, srcRate) => {
+      const targetRate = 8000;
+      const ratio = Math.max(1, srcRate / targetRate);
+      const outLen = Math.max(1, Math.floor(samples.length / ratio));
+      const buf = new ArrayBuffer(44 + outLen * 2);
+      const dv = new DataView(buf);
+      const ws = (off, str) => { for (let i = 0; i < str.length; i++) dv.setUint8(off + i, str.charCodeAt(i)); };
+      ws(0, 'RIFF'); dv.setUint32(4, 36 + outLen * 2, true); ws(8, 'WAVE');
+      ws(12, 'fmt '); dv.setUint32(16, 16, true); dv.setUint16(20, 1, true); dv.setUint16(22, 1, true);
+      dv.setUint32(24, targetRate, true); dv.setUint32(28, targetRate * 2, true);
+      dv.setUint16(32, 2, true); dv.setUint16(34, 16, true);
+      ws(36, 'data'); dv.setUint32(40, outLen * 2, true);
+      for (let i = 0; i < outLen; i++) {
+        const s0 = Math.max(-1, Math.min(1, samples[Math.min(samples.length - 1, Math.floor(i * ratio))] || 0));
+        dv.setInt16(44 + i * 2, s0 < 0 ? s0 * 0x8000 : s0 * 0x7FFF, true);
+      }
+      const bytes = new Uint8Array(buf);
+      let bin = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      }
+      return btoa(bin);
+    };
+    const startPcmRelay = () => {
+      try {
+        const proc = ac.createScriptProcessor(2048, 1, 1);
+        const pcmHold = [];
+        let holdLen = 0;
+        let holdPeak = 0;
+        const targetSamples = Math.max(4096, Math.round(ac.sampleRate * 0.9));
+        proc.onaudioprocess = (ev) => {
+          if (!st.micOn || gen !== st.micGen) return;
+          const inp = ev.inputBuffer.getChannelData(0);
+          let pk = 0;
+          for (let i = 0; i < inp.length; i++) { const av = Math.abs(inp[i]); if (av > pk) pk = av; }
+          if (pk > holdPeak) holdPeak = pk;
+          pcmHold.push(new Float32Array(inp));
+          holdLen += inp.length;
+          if (holdLen < targetSamples) return;
+          const merged = new Float32Array(holdLen);
+          let off = 0;
+          for (const seg of pcmHold) { merged.set(seg, off); off += seg.length; }
+          pcmHold.length = 0;
+          holdLen = 0;
+          const peakUsed = holdPeak;
+          holdPeak = 0;
+          const gateThr = (Number(st.prefs.noiseGate ?? 35) / 100) * 0.04;
+          if (!st.connected || !st.roomCode || peakUsed < gateThr) return;
+          const b64 = encodeWav8kBase64(merged, ac.sampleRate);
+          if (b64 && b64.length < 75000) {
+            chatRpc('voice_relay_send', { b64, mime: 'audio/wav', seq: ++st.voiceSeq }).then((res) => {
+              if (res?.ok && st.micOn && gen === st.micGen) {
+                st.micSentPackets += 1;
+                const pktEl = document.getElementById('mic-pkt-lbl');
+                if (pktEl) pktEl.textContent = `${st.micLabel} · ${st.micSentPackets} paket`;
+              }
+            }).catch(() => {});
+          }
+        };
+        const muteSink = ac.createGain();
+        muteSink.gain.value = 0;
+        srcNode.connect(proc);
+        proc.connect(muteSink);
+        muteSink.connect(ac.destination);
+        st.micProc = proc;
+        return true;
+      } catch (_) { return false; }
+    };
+    if (startPcmRelay()) {
+      // Universal 8kHz PCM WAV relay active (compatible with Web + Desktop + iOS Safari + Android)
+    } else if (typeof MediaRecorder !== 'undefined') {
       const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
       const startSlice = () => {
         if (!st.micOn || gen !== st.micGen) return;
@@ -1026,8 +1141,15 @@ function formatMessageTextHtml(rawText, msgKey) {
     const isOpen = st.revealedSpoilers.has(sk);
     return `<span class="spoiler ${isOpen ? 'open' : ''}" data-act="spoiler" data-sk="${esc(sk)}">${inner}</span>`;
   });
-  // Highlight @mentions
-  safe = safe.replace(/(^|\s)(@[A-Za-z0-9_çğıöşüÇĞİÖŞÜ.-]{2,24})/g, '$1<span class="mention-chip">$2</span>');
+  // Highlight @mentions (supports multi-word participant names + single-token handles)
+  const pNames = Array.isArray(st.participants)
+    ? st.participants.map(p => esc(String(p?.name || '').trim())).filter(n => n.length >= 2).sort((a, b) => b.length - a.length)
+    : [];
+  const pPat = pNames.map(n => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  const mRx = pPat
+    ? new RegExp(`(^|\\s)(@(?:${pPat}|[A-Za-z0-9_çğıöşüÇĞİÖŞÜ.-]{2,24}))(?=\\s|$|[.,!?;:])`, 'gi')
+    : /(^|\s)(@[A-Za-z0-9_çğıöşüÇĞİÖŞÜ.-]{2,24})/g;
+  safe = safe.replace(mRx, '$1<span class="mention-chip">$2</span>');
   // Turn Watchlivo room links into direct Join buttons
   safe = safe.replace(/https?:\/\/watchlivo\.online\/(?:room\/|\?room=)([a-zA-Z0-9_-]{4,48})/gi, (_, rid) =>
     `<button type="button" class="chat-room-join" data-act="join-chat-room" data-val="${esc(rid)}">Odaya Katıl (${esc(rid)})</button>`
@@ -1087,7 +1209,7 @@ function buildSingleMsgHtml(m, idx, msgKey) {
     if (st.prefs.hideJoinLeave && /(katıldı|ayrıldı|joined|left)/i.test(m.text || '')) return '';
     return `<div class="ev-row" data-mkey="${esc(msgKey)}"><span class="ev-ic"><img class="ic sm" src="icons/crown.png" alt=""></span><span style="color:var(--text-2);">${esc(m.text)}</span></div>`;
   }
-  return `<div class="msg" data-mkey="${esc(msgKey)}"><div class="av">${esc((m.user || 'İ')[0].toUpperCase())}</div><div class="bub"><div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;margin-bottom:2px;gap:6px;"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(m.user || 'İzleyici')}</b><div style="display:flex;align-items:center;gap:4px;flex-shrink:0;"><button type="button" class="rbtn" data-act="reply" data-idx="${idx}" title="Yanıtla"><img class="ic xs" src="icons/reply.png" alt=""></button><span style="color:var(--text-3);">${esc(m.time || '')}</span></div></div>${m.reply ? `<div class="quote">${esc(m.reply.user)}: ${esc(m.reply.text)}</div>` : ''}${renderChatContent(m, msgKey)}</div></div>`;
+  return `<div class="msg" data-mkey="${esc(msgKey)}"><div class="av"${m.color && /^#[0-9a-f]{3,8}$/i.test(String(m.color)) ? ` style="background:${esc(m.color)};color:#fff;"` : ''}>${esc((m.user || 'İ')[0].toUpperCase())}</div><div class="bub"><div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;margin-bottom:2px;gap:6px;"><b style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;${m.color && /^#[0-9a-f]{3,8}$/i.test(String(m.color)) ? `color:${esc(m.color)};` : ''}">${esc(m.user || 'İzleyici')}</b><div style="display:flex;align-items:center;gap:4px;flex-shrink:0;"><button type="button" class="rbtn" data-act="reply" data-idx="${idx}" title="Yanıtla"><img class="ic xs" src="icons/reply.png" alt=""></button><span style="color:var(--text-3);">${esc(m.time || '')}</span></div></div>${m.reply ? `<div class="quote">${esc(m.reply.user)}: ${esc(m.reply.text)}</div>` : ''}${renderChatContent(m, msgKey)}</div></div>`;
 }
 
 function renderMessagesIncremental(forceRebuild = false) {
@@ -1161,7 +1283,7 @@ function renderAll(forceMsgs = false) {
 function sanitizeReplyPreview(m) {
   const raw = String(m.text || '');
   if (raw.startsWith('[IMG]')) return '[Görsel]';
-  if (!raw) return m.gif ? '[GIF]' : '[Görsel]';
+  if (!raw) return m.gif ? '[GIF]' : (m.audioNote ? '[Sesli Mesaj]' : '[Görsel]');
   return raw.replace(/\|\|[\s\S]+?\|\|/g, '[Spoiler]').slice(0, 60);
 }
 
@@ -1194,7 +1316,7 @@ async function sendMsg(explicitText = null, mediaOpts = null) {
       pushActivityEvent('icons/shield.png', err);
     }
   } else {
-    st.msgs.push({ id: 'loc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), user: st.user.name, text, gif, snapshot, audioNote, time: hhmm(), reply });
+    st.msgs.push({ id: 'loc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5), user: st.user.name, color: st.user.color || '', text, gif, snapshot, audioNote, time: hhmm(), reply });
     if (st.msgs.length > 100) st.msgs = st.msgs.slice(-100);
     renderMessagesIncremental();
   }
@@ -1477,6 +1599,24 @@ document.addEventListener('click', async (e) => {
     }
     return;
   }
+  if (act === 'capture-scene') {
+    const snapBtn = document.getElementById('btn-snap');
+    if (snapBtn) snapBtn.disabled = true;
+    chatRpc('capture_scene', {}).then(async (res) => {
+      if (snapBtn) snapBtn.disabled = false;
+      const snap = res?.data?.snapshot || res?.snapshot || '';
+      if (res?.ok && snap) {
+        const cap = (document.getElementById('minp')?.value || '').trim();
+        await sendMsg(cap, { snapshot: snap });
+      } else {
+        pushActivityEvent('icons/image.png', res?.data?.error || res?.error || 'Sahne görüntüsü alınamadı');
+      }
+    }).catch(() => {
+      if (snapBtn) snapBtn.disabled = false;
+      pushActivityEvent('icons/image.png', 'Sahne görüntüsü alınamadı');
+    });
+    return;
+  }
   if (act === 'spoiler') {
     const sk = el.dataset.sk;
     if (sk) {
@@ -1489,7 +1629,7 @@ document.addEventListener('click', async (e) => {
   if (act === 'reply') {
     const m = st.msgs[idx];
     if (m && !m.sys) {
-      st.replyTo = { id: m.id || '', user: m.user, text: sanitizeReplyPreview(m) };
+      st.replyTo = { id: m.id || '', user: m.user, color: m.color || '', text: sanitizeReplyPreview(m) };
       renderReplyBar();
       document.getElementById('minp')?.focus();
     }
@@ -1701,6 +1841,7 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
         id: c.id || c.clientMsgId || `srv_${i}_${c.ts || ''}`,
         sys: Boolean(c.system),
         user: c.user || 'İzleyici',
+        color: c.color || '',
         text: c.text || '',
         gif: c.gif || '',
         snapshot: c.snapshot || '',
@@ -1737,6 +1878,7 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
       if (mid && !st.msgs.some(x => x.id === mid)) {
         st.msgs.push({
           id: mid, sys: Boolean(c.system), user: c.user || 'İzleyici',
+          color: c.color || '',
           text: c.text || '', gif: c.gif || '', snapshot: c.snapshot || '',
           audioNote: c.audioNote || null, reactions: c.reactions || null,
           time: c.time || hhmm(), reply: c.replyTo || null

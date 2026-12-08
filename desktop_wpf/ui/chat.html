@@ -563,30 +563,80 @@ function scrollToBottom(force = false) {
 }
 
 /* ========== LIVE VOICE RELAY (/api/rave/voice-relay/{id}) ========== */
-function pumpAudioQueue() {
-  if (st.audioPlaying || !st.audioQueue.length) return;
-  const item = st.audioQueue.shift();
-  if (!item) return;
-  st.audioPlaying = true;
+let _mixPlayCtx = null;
+function ensureMixAudioCtx() {
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!_mixPlayCtx || _mixPlayCtx.state === 'closed') _mixPlayCtx = new Ctx();
+    if (_mixPlayCtx.state === 'suspended') _mixPlayCtx.resume().catch(() => {});
+    return _mixPlayCtx;
+  } catch (_) { return null; }
+}
+
+function encodeWav8kBase64(floatSamples, srcRate) {
+  const ratio = Math.max(1, (srcRate || 48000) / 8000);
+  const outLen = Math.max(1, Math.floor(floatSamples.length / ratio));
+  const buf = new ArrayBuffer(44 + outLen * 2);
+  const v = new DataView(buf);
+  const wStr = (off, s) => { for (let i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); };
+  wStr(0, 'RIFF'); v.setUint32(4, 36 + outLen * 2, true); wStr(8, 'WAVE');
+  wStr(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 8000, true); v.setUint32(28, 16000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  wStr(36, 'data'); v.setUint32(40, outLen * 2, true);
+  for (let i = 0; i < outLen; i++) {
+    const s = Math.max(-1, Math.min(1, floatSamples[Math.min(floatSamples.length - 1, Math.floor(i * ratio))] || 0));
+    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+  }
+  const u8 = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < u8.length; i++) bin += String.fromCharCode(u8[i]);
+  return btoa(bin);
+}
+
+function playRelayAudioItemHtml5(item) {
   try {
     const aud = new Audio(`data:${item.mime};base64,${item.b64}`);
-    st.activeAudioEl = aud;
     aud.volume = Math.max(0, Math.min(1, Number(st.prefs.incomingVol ?? 100) / 100));
     if (st.prefs.speakerId && st.prefs.speakerId !== 'default' && typeof aud.setSinkId === 'function') {
       aud.setSinkId(st.prefs.speakerId).catch(() => {});
     }
-    const done = () => {
-      try { aud.pause(); aud.src = ''; } catch (_) {}
-      if (st.activeAudioEl === aud) st.activeAudioEl = null;
-      st.audioPlaying = false;
-      pumpAudioQueue();
-    };
-    aud.onended = done;
-    aud.onerror = done;
-    aud.play().catch(done);
-  } catch (_) {
-    st.audioPlaying = false;
-    pumpAudioQueue();
+    const clean = () => { try { aud.pause(); aud.src = ''; } catch (_) {} };
+    aud.onended = clean;
+    aud.onerror = clean;
+    aud.play().catch(clean);
+  } catch (_) {}
+}
+
+function pumpAudioQueue() {
+  if (!st.audioQueue.length) return;
+  const vol = Math.max(0, Math.min(1, Number(st.prefs.incomingVol ?? 100) / 100));
+  const ctx = (st.prefs.speakerId && st.prefs.speakerId !== 'default') ? null : ensureMixAudioCtx();
+  while (st.audioQueue.length) {
+    const item = st.audioQueue.shift();
+    if (!item || !item.b64) continue;
+    if (!ctx || typeof ctx.decodeAudioData !== 'function') {
+      playRelayAudioItemHtml5(item);
+      continue;
+    }
+    try {
+      const bin = atob(item.b64);
+      const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      ctx.decodeAudioData(u8.buffer.slice(0), (decoded) => {
+        try {
+          const src = ctx.createBufferSource();
+          const g = ctx.createGain();
+          g.gain.value = vol;
+          src.buffer = decoded;
+          src.connect(g);
+          g.connect(ctx.destination);
+          src.start(0);
+        } catch (_) { playRelayAudioItemHtml5(item); }
+      }, () => playRelayAudioItemHtml5(item));
+    } catch (_) {
+      playRelayAudioItemHtml5(item);
+    }
   }
 }
 
@@ -769,7 +819,52 @@ async function toggleMic() {
     tick();
     st.micRmsTimer = setInterval(tick, 100);
 
-    if (typeof MediaRecorder !== 'undefined') {
+    if (typeof ac.createScriptProcessor === 'function') {
+      const proc = ac.createScriptProcessor(2048, 1, 1);
+      const silent = ac.createGain();
+      silent.gain.value = 0;
+      srcNode.connect(proc);
+      proc.connect(silent);
+      silent.connect(ac.destination);
+      const sliceTarget = Math.max(4096, Math.round((ac.sampleRate || 48000) * 1.1));
+      let pcmAcc = [];
+      let pcmLen = 0;
+      let sendingPcm = false;
+      proc.onaudioprocess = (ev) => {
+        if (!st.micOn || gen !== st.micGen) {
+          try { proc.disconnect(); silent.disconnect(); } catch (_) {}
+          return;
+        }
+        const ch = ev.inputBuffer.getChannelData(0);
+        const cp = new Float32Array(ch.length);
+        cp.set(ch);
+        pcmAcc.push(cp);
+        pcmLen += cp.length;
+        if (pcmLen >= sliceTarget && !sendingPcm) {
+          const all = new Float32Array(pcmLen);
+          let off = 0;
+          for (const c of pcmAcc) { all.set(c, off); off += c.length; }
+          const peak = st.micLastPeakRms;
+          st.micLastPeakRms = 0;
+          pcmAcc = [];
+          pcmLen = 0;
+          const gateThr = (Number(st.prefs.noiseGate ?? 35) / 100) * 0.04;
+          if (st.connected && st.roomCode && peak >= gateThr) {
+            const b64 = encodeWav8kBase64(all, ac.sampleRate || 48000);
+            if (b64 && b64.length < 75000) {
+              sendingPcm = true;
+              chatRpc('voice_relay_send', { b64, mime: 'audio/wav', seq: ++st.voiceSeq }).then((res) => {
+                if (res?.ok && st.micOn && gen === st.micGen) {
+                  st.micSentPackets += 1;
+                  const pktEl = document.getElementById('mic-pkt-lbl');
+                  if (pktEl) pktEl.textContent = `${st.micLabel} · ${st.micSentPackets} paket`;
+                }
+              }).finally(() => { sendingPcm = false; });
+            }
+          }
+        }
+      };
+    } else if (typeof MediaRecorder !== 'undefined') {
       const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
       const startSlice = () => {
         if (!st.micOn || gen !== st.micGen) return;
@@ -1015,7 +1110,13 @@ function formatMessageTextHtml(rawText, msgKey) {
     const isOpen = st.revealedSpoilers.has(sk);
     return `<span class="spoiler ${isOpen ? 'open' : ''}" data-act="spoiler" data-sk="${esc(sk)}">${inner}</span>`;
   });
-  // Highlight @mentions
+  // Highlight multi-word @participant names first, then single-token @mentions
+  const pNames = Array.from(new Set((st.participants || []).map(p => String(p?.name || '').trim()).filter(n => n.includes(' '))))
+    .sort((a, b) => b.length - a.length);
+  for (const pn of pNames) {
+    const escRe = esc(pn).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    safe = safe.replace(new RegExp(`(^|\\s)(@${escRe})(?=$|\\s|[.,!?:;])`, 'gi'), '$1<span class="mention-chip">$2</span>');
+  }
   safe = safe.replace(/(^|\s)(@[A-Za-z0-9_çğıöşüÇĞİÖŞÜ.-]{2,24})/g, '$1<span class="mention-chip">$2</span>');
   // Turn Watchlivo room links into direct Join buttons
   safe = safe.replace(/https?:\/\/watchlivo\.online\/(?:room\/|\?room=)([a-zA-Z0-9_-]{4,48})/gi, (_, rid) =>
@@ -1492,7 +1593,7 @@ document.addEventListener('click', async (e) => {
   if (act === 'reply') {
     const m = st.msgs[idx];
     if (m && !m.sys) {
-      st.replyTo = { id: m.id || '', user: m.user, text: sanitizeReplyPreview(m) };
+      st.replyTo = { id: m.id || '', user: m.user, text: sanitizeReplyPreview(m), color: m.color || '#00f5d4' };
       renderReplyBar();
       document.getElementById('minp')?.focus();
     }
@@ -1705,6 +1806,7 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
         id: c.id || c.clientMsgId || `srv_${i}_${c.ts || ''}`,
         sys: Boolean(c.system),
         user: c.user || 'İzleyici',
+        color: c.color || '#00f5d4',
         text: c.text || '',
         gif: c.gif || '',
         snapshot: c.snapshot || '',
@@ -1737,6 +1839,7 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
       if (mid && !st.msgs.some(x => x.id === mid)) {
         st.msgs.push({
           id: mid, sys: Boolean(c.system), user: c.user || 'İzleyici',
+          color: c.color || '#00f5d4',
           text: c.text || '', gif: c.gif || '', snapshot: c.snapshot || '',
           audioNote: c.audioNote || null, reactions: c.reactions || null,
           time: c.time || hhmm(), reply: c.replyTo || null

@@ -19,7 +19,7 @@ public sealed class UpdateCheckResult
 
 public static class UpdateChecker
 {
-    public const string CurrentVersion = "4.5.1";
+    public const string CurrentVersion = "4.5.2";
     private const string RemoteManifestUrl = "https://watchlivo.online/api/app/version";
 
     private static readonly HttpClient SharedHttp = new() { Timeout = TimeSpan.FromSeconds(6) };

@@ -1,8 +1,8 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
-import { toast } from './ui.js?v=20261208_v350';
-import { state, isLeader } from './store.js?v=20261208_v350';
-import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261208_v350';
-import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261208_v350';
+import { toast } from './ui.js?v=20261208_v351';
+import { state, isLeader } from './store.js?v=20261208_v351';
+import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261208_v351';
+import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261208_v351';
 
 const ICE = [
   { urls: 'stun:stun.cloudflare.com:3478' },
@@ -153,34 +153,50 @@ export class Voice {
   }
 
   _loadIceServers(attempt = 0) {
-    if (typeof window === 'undefined' || typeof fetch !== 'function') return;
+    if (typeof window === 'undefined' || typeof fetch !== 'function') return Promise.resolve();
     const now = Date.now();
     if (window.__wlIceFetchedAt && (now - window.__wlIceFetchedAt) < 15 * 60 * 1000 && Array.isArray(window.WATCHLIVO_ICE_SERVERS) && window.WATCHLIVO_ICE_SERVERS.length) {
-      return;
+      if (!this._iceReadyPromise) this._iceReadyPromise = Promise.resolve();
+      return this._iceReadyPromise;
+    }
+    if (attempt === 0 && this._iceReadyPromise && window.__wlIceFetchedAt && (now - window.__wlIceFetchedAt) < 10000) {
+      return this._iceReadyPromise;
     }
     window.__wlIceFetchedAt = now;
-    fetch('/api/rave/ice-servers', { cache: 'no-store' })
+    const p = fetch('/api/rave/ice-servers', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (d?.ok && Array.isArray(d.iceServers) && d.iceServers.length) {
           window.WATCHLIVO_ICE_SERVERS = d.iceServers;
           const hasTurn = d.iceServers.some((s) => String(Array.isArray(s?.urls) ? s.urls.join(',') : (s?.urls || '')).includes('turn:'));
           window.__wlTurnAvailable = hasTurn;
-          return;
+          return true;
         }
         window.__wlTurnAvailable = false;
         if (attempt < 1 && !this.destroyed) {
           window.__wlIceFetchedAt = 0;
-          setTimeout(() => this._loadIceServers(attempt + 1), 2500);
+          return new Promise((res) => setTimeout(() => res(this._loadIceServers(attempt + 1)), 900));
         }
+        return false;
       })
       .catch(() => {
         window.__wlTurnAvailable = false;
         if (attempt < 1 && !this.destroyed) {
           window.__wlIceFetchedAt = 0;
-          setTimeout(() => this._loadIceServers(attempt + 1), 2500);
+          return new Promise((res) => setTimeout(() => res(this._loadIceServers(attempt + 1)), 900));
         }
+        return false;
       });
+    this._iceReadyPromise = p;
+    return p;
+  }
+
+  async _waitIceReady(maxMs = 1500) {
+    try {
+      const p = this._iceReadyPromise || this._loadIceServers();
+      if (!p) return;
+      await Promise.race([p, new Promise((res) => setTimeout(res, maxMs))]);
+    } catch (_) {}
   }
 
   set onStateChange(fn) {
@@ -2036,6 +2052,7 @@ export class Voice {
     if (!this._canActivateVoip('mic')) return false;
     // Unlock BOTH mic & playback AudioContexts SYNCHRONOUSLY inside click gesture BEFORE await getUserMedia()!
     this._unlockAudioContextsSync(true);
+    await this._waitIceReady(1200);
     const callSeq = this._callSessionSeq;
     try {
       const hasLiveTrack = Boolean(this.stream?.getAudioTracks?.().some((t) => t.readyState === 'live'));
@@ -2227,6 +2244,7 @@ export class Voice {
       return false;
     }
     this._unlockAudioContextsSync(Boolean(withMic));
+    await this._waitIceReady(1200);
     const wantMicNow = Boolean(withMic && !this.micOn && this._canActivateVoip('mic'));
     if (wantMicNow) {
       prepareAudioSessionForMic();

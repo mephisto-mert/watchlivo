@@ -1,12 +1,12 @@
 // Chat panel (Rave Chat/Message/ChatBar + onboarding chat cards: invite, quick search, select privacy).
-import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261208_v350';
-import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261208_v350';
-import { avatar } from '../profile.js?v=20261208_v350';
-import { api, qs, humanApiError } from '../api.js?v=20261208_v350';
-import { resolveMusicItem } from './selection-kinds.js?v=20261208_v350';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261208_v350';
-import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261208_v350';
-import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261208_v350';
+import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261208_v351';
+import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261208_v351';
+import { avatar } from '../profile.js?v=20261208_v351';
+import { api, qs, humanApiError } from '../api.js?v=20261208_v351';
+import { resolveMusicItem } from './selection-kinds.js?v=20261208_v351';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261208_v351';
+import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261208_v351';
+import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261208_v351';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
 const RECENT_EMOJIS_KEY = 'wl_recent_emojis';
@@ -1237,6 +1237,7 @@ export function buildChat(ctx) {
   }
 
   let mutedLiveCallForVoiceNote = false;
+  let voiceRecCancelledWhileStarting = false;
   function restoreLiveCallMicAfterVoiceNote() {
     if (typeof window !== 'undefined') window.__wlVoiceRecActive = false;
     if (!mutedLiveCallForVoiceNote) return;
@@ -1249,6 +1250,10 @@ export function buildChat(ctx) {
   function stopVoiceRecorder(sendIt = false) {
     const st = voiceRecState;
     if (!st) {
+      if (!sendIt) voiceRecCancelledWhileStarting = true;
+      voiceRecBtn.classList.remove('recording');
+      voiceRecOverlay.classList.add('hidden');
+      input.classList.remove('hidden');
       restoreLiveCallMicAfterVoiceNote();
       return;
     }
@@ -1270,14 +1275,19 @@ export function buildChat(ctx) {
     }
     if (voiceRecStarting) return;
     voiceRecStarting = true;
+    voiceRecCancelledWhileStarting = false;
     if (typeof window !== 'undefined') window.__wlVoiceRecActive = true;
     if (ctx.voice?.micOn) {
       mutedLiveCallForVoiceNote = true;
       ctx.voice.stream?.getAudioTracks().forEach((t) => { t.enabled = false; });
     }
-    const timerLbl = h('span', { class: 'voice-rec-timer' }, '🔴 0:00');
+    const timerLbl = h('span', { class: 'voice-rec-timer' }, '🎤 Mikrofon hazırlanıyor…');
     const cancelBtn = h('button', { type: 'button', class: 'voice-rec-cancel', onclick: (e) => { e.stopPropagation(); stopVoiceRecorder(false); } }, 'İptal');
     const doneBtn = h('button', { type: 'button', class: 'voice-rec-send', onclick: (e) => { e.stopPropagation(); stopVoiceRecorder(true); } }, 'Gönder ➤');
+    voiceRecOverlay.replaceChildren(timerLbl, cancelBtn);
+    input.classList.add('hidden');
+    voiceRecOverlay.classList.remove('hidden');
+    voiceRecBtn.classList.add('recording');
     let handle = null;
     let recFailed = false;
     try {
@@ -1285,6 +1295,7 @@ export function buildChat(ctx) {
         maxSeconds: 24,
         timeoutMs: 9000,
         apiFn: api,
+        existingStream: (ctx.voice?.micOn && ctx.voice?.stream) ? ctx.voice.stream : null,
         onTick: (elapsed) => {
           timerLbl.textContent = `🔴 0:${String(elapsed).padStart(2, '0')}`;
         },
@@ -1315,7 +1326,7 @@ export function buildChat(ctx) {
       toast('Sesli mesaj kaydı başlatılamadı');
     } finally {
       voiceRecStarting = false;
-      if (!handle || destroyed || recFailed) {
+      if (!handle || destroyed || recFailed || voiceRecCancelledWhileStarting) {
         restoreLiveCallMicAfterVoiceNote();
         voiceRecBtn.classList.remove('recording');
         voiceRecOverlay.classList.add('hidden');
@@ -1323,15 +1334,13 @@ export function buildChat(ctx) {
       }
     }
     if (!handle || recFailed) return;
-    if (destroyed) {
+    if (destroyed || voiceRecCancelledWhileStarting) {
       handle.stop?.(false);
       return;
     }
     voiceRecState = handle;
+    timerLbl.textContent = '🔴 0:00';
     voiceRecOverlay.replaceChildren(timerLbl, cancelBtn, doneBtn);
-    input.classList.add('hidden');
-    voiceRecOverlay.classList.remove('hidden');
-    voiceRecBtn.classList.add('recording');
   }
 
   function setReplyTo(m) {

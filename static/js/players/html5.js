@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
-import { SubtitleDubController } from './subtitles.js?v=20261208_v350';
-import { api } from '../api.js?v=20261208_v350';
-import { expectedPosition } from '../sync.js?v=20261208_v350';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261208_v350';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261208_v350';
-import { ensureHlsJs } from './hls-loader.js?v=20261208_v350';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261208_v350';
+import { SubtitleDubController } from './subtitles.js?v=20261208_v351';
+import { api } from '../api.js?v=20261208_v351';
+import { expectedPosition } from '../sync.js?v=20261208_v351';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261208_v351';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261208_v351';
+import { ensureHlsJs } from './hls-loader.js?v=20261208_v351';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261208_v351';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;

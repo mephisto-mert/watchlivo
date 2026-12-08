@@ -2254,12 +2254,12 @@ public partial class MainWindow : Window
                     break;
 
                 case "open_platform":
-                    _activePlatform = root.TryGetProperty("provider", out var pr) ? (pr.GetString() ?? "netflix") : "netflix";
+                    _activePlatform = root.TryGetProperty("provider", out var pr) ? (pr.GetString() ?? "watchlivo") : "watchlivo";
                     var url = root.TryGetProperty("url", out var u) ? (u.GetString() ?? "") : "";
                     var openChat = root.TryGetProperty("openChat", out var oc) && oc.GetBoolean();
                     if (string.IsNullOrWhiteSpace(url))
                     {
-                        var sp = PlatformSpecs.GetValueOrDefault(_activePlatform, PlatformSpecs["web"]);
+                        var sp = PlatformSpecs.GetValueOrDefault(_activePlatform, PlatformSpecs["watchlivo"]);
                         url = sp.HomeUrl;
                     }
                     if (!IsSafeExternalHttpUrl(url))
@@ -2437,6 +2437,10 @@ public partial class MainWindow : Window
                     _roomRev = 0;
                     _lastParticipantCount = -1;
                     _isSyncingRoom = false;
+                    _stageVisible = true;
+                    _modalOverlayActive = false;
+                    _chatVisible = true;
+                    UpdateLayoutState();
                     _clockSamples = 0;
                     _clockOffsetSec = 0;
                     _bestClockRttSec = double.PositiveInfinity;
@@ -2463,9 +2467,16 @@ public partial class MainWindow : Window
                     else
                     {
                         var curWvSrc = PlatformWebView.CoreWebView2?.Source ?? "";
+                        bool hasActivePlayerMedia = !string.IsNullOrEmpty(_activeCatalogUrl) || !string.IsNullOrEmpty(_activeExternalStreamUrl) || IsWatchUrl(curWvSrc);
                         _lastSyncedRoomMediaUrl = !string.IsNullOrEmpty(_activeCatalogUrl)
                             ? _activeCatalogUrl
                             : (!string.IsNullOrEmpty(_activeExternalStreamUrl) ? _activeExternalStreamUrl : (IsWatchUrl(curWvSrc) ? curWvSrc : ""));
+                        if (!hasActivePlayerMedia)
+                        {
+                            _activePlatform = "watchlivo";
+                            await EnsureCatalogPlayerPageAsync();
+                            PostToPlatform(new { type = "catalog_loading", title = _roomTitle, message = "Oda içeriği senkronize ediliyor...", inRoom = true, canControl = CanControlPlayback() });
+                        }
                     }
                     _seenReactionIds.Clear();
                     _seenReactionOrder.Clear();
@@ -2487,7 +2498,30 @@ public partial class MainWindow : Window
                     var directFilePath = root.TryGetProperty("filePath", out var fpEl) ? (fpEl.GetString() ?? "") : "";
                     bool forceHls = root.TryGetProperty("forceHls", out var fhEl) && fhEl.ValueKind == JsonValueKind.True;
                     bool fromRoomSync = root.TryGetProperty("fromRoomSync", out var frsEl) && frsEl.ValueKind == JsonValueKind.True;
-                    if (!string.IsNullOrWhiteSpace(streamUrl) && IsSafeExternalHttpUrl(streamUrl) && IsDirectCatalogStreamUrl(streamUrl))
+                    var openMode = root.TryGetProperty("mode", out var omEl) ? (omEl.GetString() ?? "") : "";
+                    if (fromRoomSync && (string.Equals(openMode, "wait", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(streamUrl)))
+                    {
+                        var waitTitle = string.IsNullOrWhiteSpace(streamTitle) ? "Watchlivo Sinema" : streamTitle;
+                        _activePlatform = "watchlivo";
+                        _stageVisible = true;
+                        _modalOverlayActive = false;
+                        _theaterMode = false;
+                        _urlBarExpanded = false;
+                        _chatVisible = true;
+                        UpdateLayoutState();
+                        await EnsureCatalogPlayerPageAsync();
+                        PostToPlatform(new { type = "catalog_loading", title = waitTitle, message = "Oda içeriği senkronize ediliyor...", inRoom = !string.IsNullOrEmpty(_roomId), canControl = CanControlPlayback() });
+                        break;
+                    }
+                    bool isCatalogLikeProv = streamProv.Equals("watchlivo", StringComparison.OrdinalIgnoreCase)
+                        || streamProv.Equals("cinema", StringComparison.OrdinalIgnoreCase)
+                        || streamProv.Equals("series", StringComparison.OrdinalIgnoreCase)
+                        || streamProv.Equals("hls", StringComparison.OrdinalIgnoreCase)
+                        || streamProv.Equals("dizipal", StringComparison.OrdinalIgnoreCase)
+                        || streamProv.Equals("sinemacc", StringComparison.OrdinalIgnoreCase)
+                        || streamProv.Equals("diziyou", StringComparison.OrdinalIgnoreCase);
+                    if (!string.IsNullOrWhiteSpace(streamUrl) && IsSafeExternalHttpUrl(streamUrl)
+                        && (IsDirectCatalogStreamUrl(streamUrl) || isCatalogLikeProv || root.TryGetProperty("media", out _)))
                     {
                         var initCatTitle = string.IsNullOrWhiteSpace(streamTitle) ? "Watchlivo Sinema" : streamTitle;
                         _activePlatform = !string.IsNullOrWhiteSpace(streamProv) && !string.Equals(streamProv, "web", StringComparison.OrdinalIgnoreCase) ? streamProv : "watchlivo";
@@ -2976,23 +3010,51 @@ public partial class MainWindow : Window
         if (roomObj.TryGetProperty("media", out var mediaEl) && mediaEl.ValueKind == JsonValueKind.Object)
         {
             var rawRemoteUrl = mediaEl.TryGetProperty("url", out var rUrlEl) ? (rUrlEl.GetString() ?? "") : "";
-            var remoteUrl = WatchlivoCatalogResolver.NormalizeWatchlivoUrl(rawRemoteUrl);
+            if (string.IsNullOrWhiteSpace(rawRemoteUrl) && mediaEl.TryGetProperty("sourceUrl", out var rSrcEl))
+                rawRemoteUrl = rSrcEl.GetString() ?? "";
+            if (string.IsNullOrWhiteSpace(rawRemoteUrl) && mediaEl.TryGetProperty("embedUrl", out var rEmbEl))
+                rawRemoteUrl = rEmbEl.GetString() ?? "";
             var remoteTitle = mediaEl.TryGetProperty("title", out var rTitEl) ? (rTitEl.GetString() ?? _roomTitle) : _roomTitle;
             var remoteProvider = mediaEl.TryGetProperty("provider", out var rProvEl) ? (rProvEl.GetString() ?? "") : "";
+            var remoteStreamType = mediaEl.TryGetProperty("streamType", out var rStEl) ? (rStEl.GetString() ?? "") : "";
+            var remoteVidId = mediaEl.TryGetProperty("videoId", out var rVidEl) ? (rVidEl.GetString() ?? "") : "";
+            if (string.IsNullOrWhiteSpace(rawRemoteUrl) && string.Equals(remoteProvider, "youtube", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(remoteVidId))
+                rawRemoteUrl = "https://www.youtube.com/watch?v=" + remoteVidId.Trim();
+            var remoteUrl = WatchlivoCatalogResolver.NormalizeWatchlivoUrl(rawRemoteUrl);
             var remoteTmdb = mediaEl.TryGetProperty("tmdbId", out var rTmdbEl) ? (rTmdbEl.GetString() ?? "") : "";
-            bool hasInlineTracks = mediaEl.TryGetProperty("audioTracks", out var atEl) && atEl.ValueKind == JsonValueKind.Array && atEl.GetArrayLength() > 0;
+            bool hasInlineTracks = (mediaEl.TryGetProperty("audioTracks", out var atEl) && atEl.ValueKind == JsonValueKind.Array && atEl.GetArrayLength() > 0)
+                || (mediaEl.TryGetProperty("servers", out var svEl) && svEl.ValueKind == JsonValueKind.Array && svEl.GetArrayLength() > 0);
             bool isDirectStream = IsDirectCatalogStreamUrl(remoteUrl);
             bool isCatWatch = IsCatalogWatchUrl(remoteUrl);
+            bool isCatalogProvider = string.Equals(remoteStreamType, "hls", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(remoteStreamType, "mp4", StringComparison.OrdinalIgnoreCase)
+                || remoteProvider.Equals("hls", StringComparison.OrdinalIgnoreCase)
+                || remoteProvider.Equals("cinema", StringComparison.OrdinalIgnoreCase)
+                || remoteProvider.Equals("series", StringComparison.OrdinalIgnoreCase)
+                || remoteProvider.Equals("watchlivo", StringComparison.OrdinalIgnoreCase)
+                || remoteProvider.Equals("dizipal", StringComparison.OrdinalIgnoreCase)
+                || remoteProvider.Equals("sinemacc", StringComparison.OrdinalIgnoreCase)
+                || remoteProvider.Equals("diziyou", StringComparison.OrdinalIgnoreCase)
+                || remoteProvider.Equals("hdfilm", StringComparison.OrdinalIgnoreCase)
+                || remoteProvider.Equals("turkce", StringComparison.OrdinalIgnoreCase)
+                || remoteProvider.Equals("anime", StringComparison.OrdinalIgnoreCase)
+                || remoteProvider.Equals("movie", StringComparison.OrdinalIgnoreCase)
+                || remoteProvider.Equals("tv", StringComparison.OrdinalIgnoreCase)
+                || remoteProvider.Equals("catalog", StringComparison.OrdinalIgnoreCase);
             bool onRoomMediaNow = !string.IsNullOrEmpty(remoteUrl)
                 && (string.Equals(_activeCatalogUrl, remoteUrl, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(_activeExternalStreamUrl, remoteUrl, StringComparison.OrdinalIgnoreCase));
+            bool hasNewRemoteUrl = !string.IsNullOrWhiteSpace(remoteUrl) && !string.Equals(remoteUrl, _lastSyncedRoomMediaUrl, StringComparison.OrdinalIgnoreCase);
+            bool isExplicitBrowseOnly = Regex.IsMatch(remoteUrl, @"^https?://(?:www\.)?netflix\.com/(?:browse|login|profiles)/?$", RegexOptions.IgnoreCase);
 
-            bool canFollowNow = !CanControlPlayback() || (prevRev == 0 && !onRoomMediaNow);
+            bool canFollowNow = !CanControlPlayback()
+                || (prevRev == 0 && !onRoomMediaNow)
+                || (!string.IsNullOrEmpty(_roomPlayMode) && string.Equals(_roomPlayMode, "cohost", StringComparison.OrdinalIgnoreCase) && hasNewRemoteUrl && !onRoomMediaNow);
             if (canFollowNow)
             {
                 bool navigatedNow = false;
-                if (!string.IsNullOrWhiteSpace(remoteUrl) && IsSafeExternalHttpUrl(remoteUrl)
-                    && !string.Equals(remoteUrl, _lastSyncedRoomMediaUrl, StringComparison.OrdinalIgnoreCase))
+                if (!string.IsNullOrWhiteSpace(remoteUrl) && IsSafeExternalHttpUrl(remoteUrl) && hasNewRemoteUrl
+                    && !(isExplicitBrowseOnly && (!string.IsNullOrWhiteSpace(remoteTmdb) || hasInlineTracks || isCatalogProvider)))
                 {
                     _lastSyncedRoomMediaUrl = remoteUrl;
                     var curUrl = !string.IsNullOrEmpty(_activeCatalogUrl)
@@ -3002,9 +3064,9 @@ public partial class MainWindow : Window
                     if (!string.Equals(curUrl, remoteUrl, StringComparison.OrdinalIgnoreCase))
                     {
                         navigatedNow = true;
-                        if (isDirectStream || isCatWatch || hasInlineTracks)
+                        if (isDirectStream || isCatWatch || hasInlineTracks || isCatalogProvider)
                         {
-                            _ = FollowRemoteCatalogMediaAsync(mediaEl, remoteUrl, remoteTitle, remoteProvider);
+                            _ = FollowRemoteCatalogMediaAsync(mediaEl.Clone(), remoteUrl, remoteTitle, string.IsNullOrWhiteSpace(remoteProvider) ? "watchlivo" : remoteProvider);
                         }
                         else if (IsDirectStreamUrl(remoteUrl) || string.Equals(remoteProvider, "local", StringComparison.OrdinalIgnoreCase))
                         {
@@ -3016,7 +3078,7 @@ public partial class MainWindow : Window
                         }
                         else
                         {
-                            _activePlatform = DetectProviderFromUrl(remoteUrl, _activePlatform);
+                            _activePlatform = DetectProviderFromUrl(remoteUrl, string.IsNullOrWhiteSpace(remoteProvider) ? "web" : remoteProvider);
                             _activeExternalStreamUrl = "";
                             _skipCatalogInterceptUntilUtc = DateTime.UtcNow.AddSeconds(15);
                             PlatformWebView.CoreWebView2?.Navigate(remoteUrl);
@@ -3028,7 +3090,7 @@ public partial class MainWindow : Window
                 {
                     navigatedNow = true;
                     var syntheticResolve = $"{WatchlivoOrigin}/api/rave/resolve-catalog?tmdbId={Uri.EscapeDataString(remoteTmdb)}&title={Uri.EscapeDataString(remoteTitle)}&provider={Uri.EscapeDataString(string.IsNullOrWhiteSpace(remoteProvider) ? "cinema" : remoteProvider)}";
-                    _ = FollowRemoteCatalogMediaAsync(mediaEl, syntheticResolve, remoteTitle, remoteProvider);
+                    _ = FollowRemoteCatalogMediaAsync(mediaEl.Clone(), syntheticResolve, remoteTitle, remoteProvider);
                 }
                 if (!navigatedNow && (!CanControlPlayback() || (prevRev == 0 && !onRoomMediaNow)))
                     _ = ApplyRemotePlaybackDriftAsync(mediaEl);
@@ -3146,6 +3208,7 @@ public partial class MainWindow : Window
             {
                 var edgeTok = await EnsureWatchlivoEdgeTokenAsync(attempt == 1);
                 using var req = new HttpRequestMessage(new HttpMethod(upperMethod), WatchlivoOrigin + path);
+                req.Headers.TryAddWithoutValidation("Origin", WatchlivoOrigin);
                 req.Headers.Referrer = new Uri(WatchlivoOrigin + "/");
                 req.Headers.TryAddWithoutValidation("X-Watchlivo-Transport", "http-poll");
                 if (!string.IsNullOrEmpty(edgeTok)) req.Headers.TryAddWithoutValidation("X-Watchlivo-Token", edgeTok);
@@ -3593,8 +3656,11 @@ public partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(u)) return false;
         return u.StartsWith("https://watchlivo.online/api/rave/stream", StringComparison.Ordinal)
             || u.StartsWith("https://watchlivo.online/api/rave/hls-proxy", StringComparison.Ordinal)
+            || u.StartsWith("https://watchlivo.online/api/rave/proxy", StringComparison.Ordinal)
             || u.StartsWith("https://watchlivo.online/api/rave/resolve-catalog", StringComparison.Ordinal)
-            || u.StartsWith("https://watchlivo.online/api/rave/resolve-stream", StringComparison.Ordinal);
+            || u.StartsWith("https://watchlivo.online/api/rave/resolve-stream", StringComparison.Ordinal)
+            || u.StartsWith("https://watchlivo.online/api/stream", StringComparison.Ordinal)
+            || u.StartsWith("https://watchlivo.online/api/proxy", StringComparison.Ordinal);
     }
 
     private static long ParseNetflixMovieId(string? url)
@@ -3661,7 +3727,7 @@ public partial class MainWindow : Window
         await EnsureCatalogPlayerPageAsync();
         if (seq != _catalogLoadSeq) return;
 
-        var hintTitle = !string.IsNullOrWhiteSpace(req.TitleHint) ? req.TitleHint : PlatformSpecs.GetValueOrDefault(_activePlatform, PlatformSpecs["netflix"]).Name;
+        var hintTitle = !string.IsNullOrWhiteSpace(req.TitleHint) ? req.TitleHint : PlatformSpecs.GetValueOrDefault(_activePlatform, PlatformSpecs["watchlivo"]).Name;
         PostToPlatform(new { type = "catalog_loading", title = hintTitle, message = "İçerik hazırlanıyor...", inRoom = !string.IsNullOrEmpty(_roomId), canControl = CanControlPlayback() });
 
         try
@@ -3749,7 +3815,12 @@ public partial class MainWindow : Window
         _catalogLoadSeq++;
         _activeCatalogRes = null;
         _activeCatalogUrl = "";
-        var spec = PlatformSpecs.GetValueOrDefault(_activePlatform, PlatformSpecs["netflix"]);
+        if (!string.IsNullOrEmpty(_roomId))
+        {
+            PostToPlatform(new { type = "catalog_loading", title = _roomTitle, message = "Oda içeriği bekleniyor...", inRoom = true, canControl = CanControlPlayback() });
+            return Task.CompletedTask;
+        }
+        var spec = PlatformSpecs.GetValueOrDefault(_activePlatform, PlatformSpecs["watchlivo"]);
         var target = (!string.IsNullOrEmpty(_lastPlatformBrowseUrl) && !IsCatalogWatchUrl(_lastPlatformBrowseUrl))
             ? _lastPlatformBrowseUrl : spec.HomeUrl;
         _skipCatalogInterceptUntilUtc = DateTime.UtcNow.AddSeconds(2);

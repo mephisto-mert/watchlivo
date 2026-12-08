@@ -792,18 +792,22 @@ function normalizeWatchlivoUrl(raw) {
 }
 function isWatchlivoCatalogStreamUrl(u) {
   const s = normalizeWatchlivoUrl(u).toLowerCase();
-  return /^https:\/\/watchlivo\.online\/api\/rave\/(?:stream|hls-proxy|resolve-catalog|resolve-stream)(?:\?|\/|$)/i.test(s);
+  return /^https:\/\/watchlivo\.online\/api\/(?:rave\/)?(?:stream|hls-proxy|proxy|resolve-catalog|resolve-stream)(?:\?|\/|$)/i.test(s);
 }
 function getProvider(id) {
   const k = String(id || '').toLowerCase();
   if (k === 'local') return LOCAL_PROVIDER;
-  if (k === 'watchlivo' || k === 'cinema' || k === 'series' || k === 'hls') return WATCHLIVO_PROVIDER;
-  return PROVIDERS.find(p => p.id === id) || PROVIDERS[0];
+  if (/^(?:watchlivo|cinema|series|hls|dizipal|sinemacc|diziyou|hdfilm|turkce|anime|movie|tv|catalog|embed)$/i.test(k)) {
+    return WATCHLIVO_PROVIDER;
+  }
+  return PROVIDERS.find(p => p.id === id) || WATCHLIVO_PROVIDER;
 }
 function isValidEmail(e) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(e || '').trim()); }
 function isDirectStreamUrl(u) {
   const norm = normalizeWatchlivoUrl(u);
-  return /^https?:\/\/.+\.(m3u8|mp4|webm|mkv|mov|m4v)(\?.*)?$/i.test(norm) || isWatchlivoCatalogStreamUrl(norm);
+  return /^https?:\/\/.+\.(m3u8|mp4|webm|mkv|mov|m4v)(\?.*)?$/i.test(norm)
+    || /[?&]ext=\.(m3u8|mp4)\b/i.test(norm)
+    || isWatchlivoCatalogStreamUrl(norm);
 }
 function todayKey() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
 
@@ -1363,31 +1367,48 @@ function joinRoomByObject(r, syncMeta = null) {
   state.isCoHost = false;
   state.playMode = r.playMode || 'leader';
   state.canControlPlayback = Boolean(state.isHost || state.playMode === 'cohost');
-  const url = normalizeWatchlivoUrl(r.media?.url || '');
-  const rawProv = r.media?.provider
-    ? (['watchlivo', 'cinema', 'series', 'hls', 'local'].includes(String(r.media.provider).toLowerCase()) || PROVIDERS.some(p => p.id === r.media.provider) ? r.media.provider : 'web')
-    : 'web';
-  const prov = url ? detectProviderFromUrl(url, rawProv) : rawProv;
+  let rawUrl = r.media?.url || r.media?.sourceUrl || r.media?.embedUrl || '';
+  if (!rawUrl && String(r.media?.provider || '').toLowerCase() === 'youtube' && r.media?.videoId) {
+    rawUrl = 'https://www.youtube.com/watch?v=' + encodeURIComponent(String(r.media.videoId).trim());
+  }
+  const url = normalizeWatchlivoUrl(rawUrl);
+  const rawProv = String(r.media?.provider || '').trim().toLowerCase();
+  const isCatalogProv = /^(?:watchlivo|cinema|series|hls|dizipal|sinemacc|diziyou|hdfilm|turkce|anime|movie|tv|catalog|embed)$/i.test(rawProv);
+  const provBase = rawProv
+    ? (isCatalogProv ? 'watchlivo' : (PROVIDERS.some(p => p.id === rawProv) ? rawProv : 'web'))
+    : 'watchlivo';
+  const prov = url ? detectProviderFromUrl(url, provBase) : provBase;
   const mediaTitle = (r.media?.title || r.name || 'Watchlivo Odası').trim();
-  if (url && (isDirectStreamUrl(url) || isWatchlivoCatalogStreamUrl(url))) {
-    showStageChrome(prov === 'web' ? 'watchlivo' : prov, url, mediaTitle, true);
+  const stType = String(r.media?.streamType || '').toLowerCase();
+  const hasStreamPayload = isDirectStreamUrl(url) || isWatchlivoCatalogStreamUrl(url) || stType === 'hls' || stType === 'mp4' || isCatalogProv;
+  const isBrowseOnlyNetflix = /^https?:\/\/(?:www\.)?netflix\.com\/(?:browse|login|profiles)\/?$/i.test(url);
+
+  if (url && hasStreamPayload && !(isBrowseOnlyNetflix && r.media?.tmdbId)) {
+    showStageChrome('watchlivo', url, mediaTitle, true);
     nativeSend({
       cmd: 'open_local_media',
       streamUrl: url,
       title: mediaTitle,
-      provider: r.media?.provider || prov || 'watchlivo',
+      provider: r.media?.provider || 'watchlivo',
       media: r.media || null,
       fromRoomSync: true
     });
-  } else if (url && /^https?:\/\//i.test(url)) {
+  } else if (url && /^https?:\/\//i.test(url) && !isBrowseOnlyNetflix) {
     openPlatform(prov, url, true);
-  } else if (r.media?.tmdbId || (r.media?.title && !/netflix|youtube/i.test(String(r.media?.provider || '')))) {
-    showStageChrome('watchlivo', '', mediaTitle, true);
   } else {
-    openPlatform(prov === 'web' ? 'youtube' : prov, '', true);
+    showStageChrome('watchlivo', '', mediaTitle, true);
+    nativeSend({
+      cmd: 'open_local_media',
+      streamUrl: '',
+      title: mediaTitle,
+      provider: 'watchlivo',
+      media: r.media || null,
+      fromRoomSync: true,
+      mode: 'wait'
+    });
   }
   nativeSend({
-    cmd: 'room_enter', roomId: rid, title: mediaTitle || r.name || 'Watchlivo Odası', mediaUrl: url || '',
+    cmd: 'room_enter', roomId: rid, title: mediaTitle || r.name || 'Watchlivo Odası', mediaUrl: isBrowseOnlyNetflix ? '' : (url || ''),
     clientId: syncMeta?.clientId || '', clientToken: syncMeta?.clientToken || '',
     syncToken: syncMeta?.syncToken || r.syncToken || '', isHost: Boolean(state.isHost)
   });
@@ -1434,90 +1455,146 @@ function openCreateRoomModal() {
   const hasActiveHttp = state.stageOpen && /^https?:\/\//i.test(state.activeUrl || '');
   const prefillUrl = hasActiveHttp ? state.activeUrl : '';
   const prefillProv = hasActiveHttp
-    ? detectProviderFromUrl(prefillUrl, (state.activePlatformId && PROVIDERS.some(p => p.id === state.activePlatformId)) ? state.activePlatformId : 'netflix')
-    : 'netflix';
+    ? detectProviderFromUrl(prefillUrl, (state.activePlatformId && PROVIDERS.some(p => p.id === state.activePlatformId)) ? state.activePlatformId : 'watchlivo')
+    : 'watchlivo';
   const defaultTitle = (hasActiveHttp && state.activeTitle && state.activeTitle !== 'Web Tarayıcı')
     ? state.activeTitle
     : ((state.user?.name || 'Watchlivo') + ' Odası');
+  const provOptions = `<option value="watchlivo" ${prefillProv === 'watchlivo' ? 'selected' : ''}>Watchlivo Sinema / Boş Oda</option>`
+    + PROVIDERS.map(p => `<option value="${p.id}" ${p.id === prefillProv ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
   document.getElementById('modal-root').innerHTML = `<div class="modal-bg" data-act="modal-backdrop"><div class="modal-card">
     <div style="display:flex;justify-content:space-between;align-items:center;"><h3 style="font-size:15px;">Yeni Oda Oluştur</h3><button type="button" class="pill-btn xs" data-act="close-modal"><img class="ic xs" src="icons/close.png" alt=""></button></div>
     <input id="cr-name" class="inp" value="${esc(defaultTitle)}" placeholder="Oda adı">
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-      <select id="cr-prov" class="inp">${PROVIDERS.map(p => `<option value="${p.id}" ${p.id === prefillProv ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>
+      <select id="cr-prov" class="inp">${provOptions}</select>
       <select id="cr-priv" class="inp"><option value="private" ${state.prefs.defaultPrivacy === 'private' ? 'selected' : ''}>Özel (Sadece Kodla)</option><option value="friends" ${state.prefs.defaultPrivacy === 'friends' ? 'selected' : ''}>Arkadaşlar</option><option value="public" ${state.prefs.defaultPrivacy === 'public' ? 'selected' : ''}>Herkese Açık</option></select>
     </div>
     <input id="cr-url" class="inp" value="${esc(prefillUrl)}" placeholder="Video linki (isteğe bağlı — aktif videodan otomatik alınır)">
     <div id="cr-err" class="err-txt"></div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;"><button type="button" class="pill-btn sm" data-act="close-modal">İptal</button><button type="button" class="pill-btn white sm" data-act="submit-create-room">Odayı Başlat</button></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;"><button type="button" class="pill-btn sm" data-act="close-modal">İptal</button><button type="button" class="pill-btn white sm" id="btn-submit-create-room" data-act="submit-create-room">Odayı Başlat</button></div>
   </div></div>`;
 }
 
 async function submitCreateRoom() {
+  if (state._roomCreateBusy) return;
   const name = (document.getElementById('cr-name')?.value || 'Watchlivo Odası').trim();
-  const provSel = document.getElementById('cr-prov')?.value || 'netflix';
+  const provSel = document.getElementById('cr-prov')?.value || 'watchlivo';
   const privacy = document.getElementById('cr-priv')?.value || 'private';
   const rawUrl = (document.getElementById('cr-url')?.value || '').trim();
   const url = rawUrl || (state.stageOpen && /^https?:\/\//i.test(state.activeUrl || '') ? state.activeUrl : '');
   const prov = url ? detectProviderFromUrl(url, provSel) : provSel;
-  if (url && !/^https?:\/\//i.test(url)) { document.getElementById('cr-err').textContent = 'Link http:// veya https:// ile başlamalı.'; return; }
-  const derivedPoster = url ? deriveRoomPoster({ media: { url } }) : '';
-  const res = await wlApi('/api/rooms/create', {
-    method: 'POST',
-    body: {
-      name,
-      privacy,
-      playMode: state.prefs.defaultPlayMode || 'leader',
-      creator: state.user?.name || 'İzleyici',
-      creatorId: state.clientId || state.user?.uid || '',
-      uid: state.user?.uid || '',
-      handle: state.user?.handle || '',
-      color: avatarBgFor(state.user?.name || 'İzleyici'),
-      avatarUrl: state.user?.avatarData || '',
-      media: url ? { url, title: name, provider: prov, poster: derivedPoster, thumbnail: derivedPoster } : { title: name, provider: prov }
+  const errBox = document.getElementById('cr-err');
+  const btn = document.getElementById('btn-submit-create-room');
+  if (url && !/^https?:\/\//i.test(url)) { if (errBox) errBox.textContent = 'Link http:// veya https:// ile başlamalı.'; return; }
+  state._roomCreateBusy = true;
+  if (btn) { btn.disabled = true; btn.textContent = 'Oluşturuluyor…'; }
+  if (errBox) errBox.textContent = '';
+  try {
+    const derivedPoster = url ? deriveRoomPoster({ media: { url } }) : '';
+    const res = await wlApi('/api/rooms/create', {
+      method: 'POST',
+      body: {
+        name,
+        privacy,
+        playMode: state.prefs.defaultPlayMode || 'leader',
+        creator: state.user?.name || 'İzleyici',
+        creatorId: state.clientId || state.user?.uid || '',
+        uid: state.user?.uid || '',
+        handle: state.user?.handle || '',
+        color: avatarBgFor(state.user?.name || 'İzleyici'),
+        avatarUrl: state.user?.avatarData || '',
+        media: url ? { url, title: name, provider: prov, poster: derivedPoster, thumbnail: derivedPoster } : { title: name, provider: prov }
+      }
+    });
+    const d = res?.data || {};
+    const room = d.room || (d.id ? d : null);
+    if (!res?.ok || d.ok === false || !room?.id) {
+      const errMsg = d.message || d.error || res?.error || 'Oda oluşturulamadı.';
+      if (errBox) errBox.textContent = errMsg;
+      else showToast(errMsg);
+      return;
     }
-  });
-  const d = res?.data || {};
-  const room = d.room || d;
-  if (!res?.ok || !room?.id) { document.getElementById('cr-err').textContent = d.error || res?.error || 'Oda oluşturulamadı.'; return; }
-  closeModal();
-  loadLiveRooms(false);
-  joinRoomByObject(room, { clientId: d.clientId || '', clientToken: d.clientToken || '', syncToken: room.syncToken || d.syncToken || '', isHost: true });
-  showToast(`Oda hazır: ${room.id}`);
+    closeModal();
+    loadLiveRooms(false);
+    joinRoomByObject(room, { clientId: d.clientId || '', clientToken: d.clientToken || '', syncToken: room.syncToken || d.syncToken || '', isHost: true });
+    showToast(`Oda hazır: ${room.id}`);
+  } catch (err) {
+    const errMsg = 'Bağlantı hatası: ' + (err?.message || 'Oda oluşturulamadı');
+    if (errBox) errBox.textContent = errMsg;
+    else showToast(errMsg);
+  } finally {
+    state._roomCreateBusy = false;
+    if (btn) { btn.disabled = false; btn.textContent = 'Odayı Başlat'; }
+  }
 }
 
-function openJoinCodeModal(prefill = '') {
+function openJoinCodeModal(prefill = '', askPassword = false) {
   nativeSend({ cmd: 'set_modal_overlay', active: true });
   document.getElementById('modal-root').innerHTML = `<div class="modal-bg" data-act="modal-backdrop"><div class="modal-card" style="max-width:400px;">
     <div style="display:flex;justify-content:space-between;align-items:center;"><h3 style="font-size:15px;">Oda Koduyla Katıl</h3><button type="button" class="pill-btn xs" data-act="close-modal"><img class="ic xs" src="icons/close.png" alt=""></button></div>
     <input id="jc-inp" class="inp" value="${esc(prefill)}" placeholder="Oda kodu (örn: wl-a1b2c3d4e5) veya davet linki">
+    <input id="jc-pw" type="password" class="inp ${askPassword ? '' : 'hidden'}" placeholder="Oda şifresi (gerekliyse)">
     <div id="jc-err" class="err-txt"></div>
-    <div style="display:flex;justify-content:flex-end;gap:8px;"><button type="button" class="pill-btn sm" data-act="close-modal">İptal</button><button type="button" class="pill-btn white sm" data-act="submit-join-code">Katıl</button></div>
+    <div style="display:flex;justify-content:flex-end;gap:8px;"><button type="button" class="pill-btn sm" data-act="close-modal">İptal</button><button type="button" class="pill-btn white sm" id="btn-submit-join-code" data-act="submit-join-code">Katıl</button></div>
   </div></div>`;
-  setTimeout(() => document.getElementById('jc-inp')?.focus(), 40);
+  setTimeout(() => (askPassword ? document.getElementById('jc-pw') : document.getElementById('jc-inp'))?.focus(), 40);
 }
 
 async function submitJoinCode(explicitCode = null) {
+  if (state._roomJoinBusy) return;
   let code = String(explicitCode ?? document.getElementById('jc-inp')?.value ?? '').trim();
   const m = code.match(/(?:\/room\/|[?&]room=|watchlivo:\/\/room\/)([a-z0-9_-]+)/i);
   if (m) code = m[1];
+  const pw = (document.getElementById('jc-pw')?.value || '').trim();
   const errEl = document.getElementById('jc-err');
-  if (!code) { if (errEl) errEl.textContent = 'Lütfen bir oda kodu girin.'; return; }
-  if (errEl) errEl.textContent = 'Odaya bağlanılıyor…';
-  const res = await wlApi('/api/rooms/' + encodeURIComponent(code) + '/sync', {
-    method: 'POST',
-    body: { type: 'init', username: state.user?.name || 'İzleyici', uid: state.user?.uid || '' }
-  });
-  const d = res?.data || {};
-  const r = d.room || d;
-  if (!res?.ok || !d.ok || !r?.id) {
-    const msg = d.message || d.error || res?.error || 'Bu oda bulunamadı veya kapatılmış.';
-    if (errEl) errEl.textContent = 'Hata: ' + msg;
-    else showToast('Hata: ' + msg);
+  const btn = document.getElementById('btn-submit-join-code');
+  if (!code) {
+    if (errEl) errEl.textContent = 'Lütfen bir oda kodu girin.';
+    else showToast('Geçersiz oda kodu.');
     return;
   }
-  closeModal();
-  joinRoomByObject(r, { clientId: d.clientId || '', clientToken: d.clientToken || '', syncToken: r.syncToken || d.syncToken || '', isHost: Boolean(r.isHost) });
-  showToast(`"${r.name || r.id}" odasına katıldın`);
+  state._roomJoinBusy = true;
+  if (btn) { btn.disabled = true; btn.textContent = 'Bağlanıyor…'; }
+  if (errEl) errEl.textContent = 'Odaya bağlanılıyor…';
+  try {
+    const syncBody = { type: 'init', username: state.user?.name || 'İzleyici', uid: state.user?.uid || '' };
+    if (pw) syncBody.password = pw;
+    const res = await wlApi('/api/rooms/' + encodeURIComponent(code) + '/sync', {
+      method: 'POST',
+      body: syncBody
+    });
+    const d = res?.data || {};
+    const r = d.room || (d.id ? d : null);
+    if (d.pendingPassword || res?.status === 401 || /şifre|password/i.test(String(d.error || d.message || ''))) {
+      openJoinCodeModal(code, true);
+      const pwErr = document.getElementById('jc-err');
+      if (pwErr) pwErr.textContent = d.message || d.error || 'Bu oda şifre korumalı — lütfen şifreyi girin.';
+      else showToast('Bu oda şifre korumalı');
+      return;
+    }
+    if (d.pendingApproval || d.error === 'lobby_pending') {
+      const waitMsg = d.message || 'Oda sahibinin giriş onayı bekleniyor…';
+      if (errEl) errEl.textContent = waitMsg;
+      else showToast(waitMsg);
+      return;
+    }
+    if (!res?.ok || d.ok === false || !r?.id) {
+      const msg = d.message || d.error || res?.error || 'Bu oda bulunamadı veya kapatılmış.';
+      if (errEl) errEl.textContent = 'Hata: ' + msg;
+      else showToast('Hata: ' + msg);
+      return;
+    }
+    closeModal();
+    joinRoomByObject(r, { clientId: d.clientId || '', clientToken: d.clientToken || '', syncToken: r.syncToken || d.syncToken || '', isHost: Boolean(r.isHost) });
+    showToast(`"${r.name || r.id}" odasına katıldın`);
+  } catch (err) {
+    const msg = err?.message || 'Odaya bağlanılamadı.';
+    if (errEl) errEl.textContent = 'Hata: ' + msg;
+    else showToast('Hata: ' + msg);
+  } finally {
+    state._roomJoinBusy = false;
+    if (btn) { btn.disabled = false; btn.textContent = 'Katıl'; }
+  }
 }
 
 /* ========== STAGE & NAVIGATION ========== */
@@ -2781,7 +2858,7 @@ document.addEventListener('keydown', (e) => {
     else if (e.target.id === 'fr-search-inp') searchWatchlivoUsers();
     else if (e.target.id === 'prof-fr-search-inp') searchProfileUsers();
     else if (e.target.id === 'dm-inp') sendDmMessage();
-    else if (e.target.id === 'jc-inp') submitJoinCode();
+    else if (e.target.id === 'jc-inp' || e.target.id === 'jc-pw') submitJoinCode();
     else if (e.target.id === 'del-acct-pw') document.querySelector('[data-act="confirm-delete-account"]')?.click();
     else if (e.target.id === 'home-search-inp') {
       const q = (e.target.value || '').trim();

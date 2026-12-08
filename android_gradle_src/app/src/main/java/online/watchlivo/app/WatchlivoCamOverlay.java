@@ -551,22 +551,28 @@ public class WatchlivoCamOverlay extends FrameLayout {
                 WindowManager wm = (WindowManager) getContext().getSystemService(Context.WINDOW_SERVICE);
                 int rotation = (wm != null && wm.getDefaultDisplay() != null) ? wm.getDefaultDisplay().getRotation() : Surface.ROTATION_0;
                 Matrix matrix = new Matrix();
-                RectF viewRect = new RectF(0, 0, viewWidth, viewHeight);
-                float bufW = previewSize.getHeight();
-                float bufH = previewSize.getWidth();
-                RectF bufferRect = new RectF(0, 0, bufW, bufH);
-                float centerX = viewRect.centerX();
-                float centerY = viewRect.centerY();
-                if (rotation == Surface.ROTATION_90 || rotation == Surface.ROTATION_270) {
-                    bufferRect.offset(centerX - bufferRect.centerX(), centerY - bufferRect.centerY());
-                    matrix.setRectToRect(viewRect, bufferRect, Matrix.ScaleToFit.FILL);
-                    float scale = Math.max(
-                        (float) viewHeight / previewSize.getHeight(),
-                        (float) viewWidth / previewSize.getWidth());
-                    matrix.postScale(scale, scale, centerX, centerY);
-                    matrix.postRotate(90 * (rotation - 2), centerX, centerY);
+                float centerX = viewWidth / 2f;
+                float centerY = viewHeight / 2f;
+                boolean swapped = (rotation == Surface.ROTATION_0 || rotation == Surface.ROTATION_180);
+                float bufW = swapped ? previewSize.getHeight() : previewSize.getWidth();
+                float bufH = swapped ? previewSize.getWidth() : previewSize.getHeight();
+                if (bufW <= 0f || bufH <= 0f) { bufW = viewWidth; bufH = viewHeight; }
+                float viewRatio = (float) viewWidth / (float) viewHeight;
+                float bufRatio = bufW / bufH;
+                float scaleX = 1f;
+                float scaleY = 1f;
+                if (bufRatio > viewRatio) {
+                    scaleX = bufRatio / viewRatio;
+                } else {
+                    scaleY = viewRatio / bufRatio;
+                }
+                matrix.setScale(scaleX, scaleY, centerX, centerY);
+                if (rotation == Surface.ROTATION_90) {
+                    matrix.postRotate(270f, centerX, centerY);
+                } else if (rotation == Surface.ROTATION_270) {
+                    matrix.postRotate(90f, centerX, centerY);
                 } else if (rotation == Surface.ROTATION_180) {
-                    matrix.postRotate(180, centerX, centerY);
+                    matrix.postRotate(180f, centerX, centerY);
                 }
                 selfTexture.setTransform(matrix);
                 selfTexture.setScaleX(lensFacing == CameraCharacteristics.LENS_FACING_FRONT ? -1f : 1f);

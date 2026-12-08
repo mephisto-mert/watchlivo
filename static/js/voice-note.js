@@ -1,6 +1,6 @@
 // Universal Cross-Browser Voice Note Recorder (12kHz WAV), Byte-Range Player & Voice Search Engine.
 // Guarantees 100% playback compatibility across iOS Safari, Android Chrome, WebView, Firefox & Desktop.
-import { ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261208_v350';
+import { ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261208_v351';
 
 let activeGlobalVoiceAudio = null;
 
@@ -143,7 +143,7 @@ export function dataUrlToBlobUrl(dataUrl) {
   }
 }
 
-export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs = 9000, apiFn = null, onTick = null, onFinish = null, onError = null } = {}) {
+export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs = 9000, apiFn = null, existingStream = null, onTick = null, onFinish = null, onError = null } = {}) {
   stopActiveVoiceNoteGlobal();
   const Ctx = window.AudioContext || window.webkitAudioContext;
   let preAc = null;
@@ -159,8 +159,22 @@ export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs =
   }
   if (typeof window !== 'undefined') window.__wlVoiceRecActive = true;
   let stream = null;
+  let clonedFromCall = false;
   try {
-    stream = await acquireMicStreamSafe({ timeoutMs });
+    const liveTracks = existingStream && typeof existingStream.getAudioTracks === 'function'
+      ? existingStream.getAudioTracks().filter((t) => t && t.readyState === 'live')
+      : [];
+    if (liveTracks.length) {
+      try {
+        stream = new MediaStream(liveTracks.map((t) => t.clone()));
+        clonedFromCall = true;
+      } catch (_) {
+        stream = null;
+      }
+    }
+    if (!stream) {
+      stream = await acquireMicStreamSafe({ timeoutMs });
+    }
   } catch (err) {
     try { preAc?.close?.(); } catch (_) {}
     preAc = null;
@@ -180,7 +194,7 @@ export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs =
   const cleanupStreams = () => {
     try { stream?.getTracks?.().forEach((t) => t.stop()); } catch (_) {}
     if (typeof window !== 'undefined') window.vortexSetVoiceNotePlaying?.(false);
-    restoreMediaAudioSessionAfterMic();
+    if (!clonedFromCall) restoreMediaAudioSessionAfterMic();
   };
   const startedAt = Date.now();
   const peaks = [];
@@ -298,14 +312,20 @@ export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs =
   const mimeType = cands.find((m) => !m || MediaRecorder.isTypeSupported?.(m)) || '';
   let rec = null;
   try {
-    rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    rec = mimeType
+      ? new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 16000 })
+      : new MediaRecorder(stream, { audioBitsPerSecond: 16000 });
   } catch (_) {
     try {
-      rec = new MediaRecorder(stream);
-    } catch (recErr) {
-      cleanupStreams();
-      onError?.('Ses kaydedici başlatılamadı');
-      return null;
+      rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    } catch (__) {
+      try {
+        rec = new MediaRecorder(stream);
+      } catch (recErr) {
+        cleanupStreams();
+        onError?.('Ses kaydedici başlatılamadı');
+        return null;
+      }
     }
   }
   const chunks = [];

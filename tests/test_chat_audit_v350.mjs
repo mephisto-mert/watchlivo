@@ -267,3 +267,42 @@ test("ui.js: sanitizeHtmlFragment strips camelCase foreignObject case-insensitiv
     globalThis.window = prevWin;
   }
 });
+
+test("worker.js: voice-note GET/HEAD includes cross-store 404 fallback", () => {
+  const workerSrc = fs.readFileSync(path.join(ROOT, "workers", "ha-gateway", "worker.js"), "utf8");
+  const idx = workerSrc.lastIndexOf("/api/rave/voice-note");
+  assert.ok(idx !== -1, "voice-note route missing in worker.js");
+  const slice = workerSrc.slice(Math.max(0, idx - 600), idx + 3500);
+  assert.match(slice, /404/);
+  assert.match(slice, /fetchSecondary|safeFetchSecondary/);
+  assert.match(slice, /runAutonomousFallback/);
+});
+
+test("desktop & android ui/index.html: no netflix fallback in getProvider, joinRoomByObject, or openCreateRoomModal", () => {
+  const candidates = [
+    path.join(ROOT, "desktop_wpf", "ui", "index.html"),
+    path.join(ROOT, "android_gradle_src", "app", "src", "main", "assets", "app_ui", "index.html"),
+  ];
+  for (const fp of candidates) {
+    if (!fs.existsSync(fp)) continue;
+    const html = fs.readFileSync(fp, "utf8");
+    const gpMatch = html.match(/function getProvider\([^)]*\)\s*\{[\s\S]*?\n\}/);
+    assert.ok(gpMatch, `getProvider missing in ${fp}`);
+    assert.doesNotMatch(gpMatch[0], /PROVIDERS\[0\]/, `getProvider must NOT fall back to PROVIDERS[0] (Netflix) in ${fp}`);
+    assert.match(gpMatch[0], /WATCHLIVO_PROVIDER/);
+
+    const ocrMatch = html.match(/function openCreateRoomModal\([^)]*\)\s*\{[\s\S]*?\n\}/);
+    assert.ok(ocrMatch, `openCreateRoomModal missing in ${fp}`);
+    assert.doesNotMatch(ocrMatch[0], /:\s*'netflix'/, `openCreateRoomModal must NOT default to netflix in ${fp}`);
+    assert.match(ocrMatch[0], /'watchlivo'/);
+
+    const jrbMatch = html.match(/function joinRoomByObject\([^)]*\)\s*\{[\s\S]*?\n\}/);
+    assert.ok(jrbMatch, `joinRoomByObject missing in ${fp}`);
+    assert.doesNotMatch(jrbMatch[0], /openPlatform\(\s*prov\s*===\s*'web'\s*\?\s*'youtube'/, `joinRoomByObject must NOT force youtube/netflix fallback in ${fp}`);
+
+    const scriptMatches = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+    assert.ok(scriptMatches.length > 0);
+    const js = scriptMatches.map((m) => m[1]).join("\n");
+    assert.doesNotThrow(() => new Function(js));
+  }
+});

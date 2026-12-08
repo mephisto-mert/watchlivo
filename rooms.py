@@ -820,6 +820,8 @@ def pack_sync_token(room: Dict[str, Any]) -> str:
                 if has_big_an:
                     an_copy = dict(cm["audioNote"])
                     an_copy.pop("dataUrl", None)
+                    if not an_copy.get("url"):
+                        an_copy["audioExpired"] = True
                     cm_copy["audioNote"] = an_copy
                 if has_big_snap:
                     cm_copy.pop("snapshot", None)
@@ -841,6 +843,8 @@ def pack_sync_token(room: Dict[str, Any]) -> str:
                 if isinstance(em_copy.get("audioNote"), dict):
                     an_c = dict(em_copy["audioNote"])
                     an_c.pop("dataUrl", None)
+                    if not an_c.get("url"):
+                        an_c["audioExpired"] = True
                     em_copy["audioNote"] = an_c
                 ev_copy["message"] = em_copy
                 compact_events.append(ev_copy)

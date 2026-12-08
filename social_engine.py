@@ -3272,10 +3272,15 @@ def persist_audio_note(raw_an: Any, fallback_id: str = "") -> Optional[Dict[str,
     an_du = str(raw_an.get("dataUrl") or "").strip()
     if m_url and not an_du:
         nid = m_url.group(1)
+        local_entry = _load_voice_note_entry(nid)
+        is_valid_edge_id = bool(re.fullmatch(r"vn_[a-zA-Z0-9_-]{10,28}", nid))
+        if not local_entry and not is_valid_edge_id:
+            return None
+        resolved_mime = str((local_entry or {}).get("mime") or raw_an.get("mime") or "audio/wav")
         return {
             "id": nid,
             "url": f"/api/rave/voice-note/{nid}",
-            "mime": _clean(raw_an.get("mime") or "audio/wav", 40),
+            "mime": _clean(resolved_mime, 40),
             "duration": round(an_dur, 1),
             "peaks": norm_peaks,
         }

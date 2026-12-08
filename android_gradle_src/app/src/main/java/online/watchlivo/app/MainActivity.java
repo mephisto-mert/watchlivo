@@ -10,6 +10,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Typeface;
@@ -25,6 +27,7 @@ import android.util.Log;
 import android.util.Rational;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.PixelCopy;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -92,7 +95,7 @@ public class MainActivity extends Activity {
     private static final String UI_HOST = "app.watchlivo.local";
     private static final String UI_ORIGIN = "https://" + UI_HOST + "/";
     private static final String WATCHLIVO_ORIGIN = "https://watchlivo.online";
-    private static final String APP_VERSION = "4.5.1";
+    private static final String APP_VERSION = "4.5.2";
     // Dynamic Desktop Chrome UA + native Chromium UserAgentMetadata (exact installed WebView Chrome major version)
     private volatile String desktopChromeUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
     private volatile String chromeMajorVer = "134";
@@ -167,7 +170,7 @@ public class MainActivity extends Activity {
     private volatile boolean chatMicActive = false;
     private volatile boolean camActiveFlag = false;
 
-    private volatile String activePlatform = "netflix";
+    private volatile String activePlatform = "watchlivo";
     private volatile String lastAutoRoomUrl = "";
     private volatile long skipNativeNetflixUntilMs = 0;
     private volatile String wlAuthToken = "";
@@ -1597,6 +1600,10 @@ public class MainActivity extends Activity {
                 });
                 break;
             }
+            case "capture_scene": {
+                captureStageSnapshot(reqId);
+                break;
+            }
             case "people_popover_state": {
                 postToUi(makeObj("type", "people_popover_state", "open", root.optBoolean("open", false)));
                 break;
@@ -1651,12 +1658,25 @@ public class MainActivity extends Activity {
                 postToChat(makeObj("type", "user_reset"));
                 break;
             case "open_platform": {
-                activePlatform = root.optString("provider", "netflix");
+                activePlatform = root.optString("provider", "watchlivo");
+                if (activePlatform == null || activePlatform.trim().isEmpty()) activePlatform = "watchlivo";
                 String url = root.optString("url", "");
                 final boolean openChat = root.optBoolean("openChat", false);
                 if (url.isEmpty()) {
+                    if ("watchlivo".equalsIgnoreCase(activePlatform) || "cinema".equalsIgnoreCase(activePlatform) || "dizipal".equalsIgnoreCase(activePlatform)) {
+                        stageVisible = true; modalOverlayActive = false; theaterMode = false; urlBarExpanded = false; chatVisible = openChat;
+                        updateLayoutState();
+                        postToUi(makeObj("type", "urlbar_state", "open", false));
+                        postToUi(makeObj("type", "chat_state", "open", openChat));
+                        postToUi(makeObj("type", "theater_state", "theater", false));
+                        mainHandler.post(() -> {
+                            if (nativeNetflixPlayer != null && nativeNetflixPlayer.isActive()) nativeNetflixPlayer.stopAndHide();
+                            platformWebView.loadUrl(UI_ORIGIN + "player/local_player.html?mode=catalog&name=" + urlEnc(roomTitle.isEmpty() ? "Watchlivo Odası" : roomTitle));
+                        });
+                        break;
+                    }
                     String[] spec = PLATFORM_HOME_LOGIN.getOrDefault(activePlatform, PLATFORM_HOME_LOGIN.get("web"));
-                    url = spec != null ? spec[0] : "https://www.google.com/";
+                    url = spec != null ? spec[0] : (UI_ORIGIN + "player/local_player.html?mode=catalog");
                 }
                 if (!isSafeExternalHttpUrl(url)) {
                     postToUi(makeObj("type", "toast", "text", "Yerel/özel ağ adreslerine erişim engellendi"));
@@ -2370,7 +2390,13 @@ public class MainActivity extends Activity {
         JSONObject media = roomObj.optJSONObject("media");
         if (media != null) {
             lastRoomMedia = media;
-            String rUrl = normalizeWatchlivoUrl(media.optString("url", ""));
+            String rawMediaUrl = media.optString("url", "");
+            if (rawMediaUrl.isEmpty()) rawMediaUrl = media.optString("sourceUrl", "");
+            if (rawMediaUrl.isEmpty()) rawMediaUrl = media.optString("embedUrl", "");
+            if (rawMediaUrl.isEmpty() && !media.optString("videoId", "").isEmpty()) {
+                rawMediaUrl = "https://www.youtube.com/watch?v=" + media.optString("videoId", "");
+            }
+            String rUrl = normalizeWatchlivoUrl(rawMediaUrl);
             boolean onRoomMediaNow = !rUrl.isEmpty() && rUrl.equalsIgnoreCase(lastSyncedRoomMediaUrl);
             if (!canControlPlayback() || (prevRev == 0 && !onRoomMediaNow)) {
                 if (!rUrl.isEmpty() && isSafeExternalHttpUrl(rUrl) && !rUrl.equalsIgnoreCase(lastSyncedRoomMediaUrl)) {
@@ -2380,8 +2406,10 @@ public class MainActivity extends Activity {
                     String rPoster = normalizeWatchlivoUrl(media.optString("poster", media.optString("thumbnail", "")));
                     String rStreamType = media.optString("streamType", "");
                     String rLower = rUrl.toLowerCase(Locale.ROOT);
-                    boolean isWlCatalog = isWatchlivoCatalogUrl(rUrl) || !media.optString("tmdbId", "").isEmpty();
-                    boolean isDirectStream = "local".equalsIgnoreCase(prov) || "m3u".equalsIgnoreCase(prov) || rLower.contains(".m3u8") || rLower.endsWith(".mp4") || rLower.endsWith(".webm");
+                    boolean isWlCatalog = isWatchlivoCatalogUrl(rUrl) || !media.optString("tmdbId", "").isEmpty()
+                        || "watchlivo".equalsIgnoreCase(prov) || "cinema".equalsIgnoreCase(prov) || "dizipal".equalsIgnoreCase(prov);
+                    boolean isDirectStream = "local".equalsIgnoreCase(prov) || "m3u".equalsIgnoreCase(prov)
+                        || "hls".equalsIgnoreCase(rStreamType) || rLower.contains(".m3u8") || rLower.endsWith(".mp4") || rLower.endsWith(".webm");
                     if (isWlCatalog && nativeNetflixPlayer != null) {
                         activePlatform = !prov.isEmpty() ? prov : "watchlivo";
                         final String fp = activePlatform;
@@ -2392,7 +2420,7 @@ public class MainActivity extends Activity {
                         final String pUrl = UI_ORIGIN + "player/local_player.html?src=" + urlEnc(rUrl) + "&name=" + urlEnc(rTitle) + hlsParam;
                         mainHandler.post(() -> platformWebView.loadUrl(pUrl));
                     } else {
-                        activePlatform = detectProviderFromUrl(rUrl, activePlatform);
+                        activePlatform = detectProviderFromUrl(rUrl, !prov.isEmpty() ? prov : activePlatform);
                         final String fp = activePlatform;
                         mainHandler.post(() -> loadPlatformUrl(rUrl, fp, true));
                     }
@@ -2870,6 +2898,7 @@ public class MainActivity extends Activity {
                     activeConnections.add(c);
                     c.setRequestMethod(method.toUpperCase(Locale.ROOT));
                     c.setConnectTimeout(10000); c.setReadTimeout(12000);
+                    c.setRequestProperty("Origin", WATCHLIVO_ORIGIN);
                     c.setRequestProperty("Referer", WATCHLIVO_ORIGIN + "/");
                     c.setRequestProperty("X-Watchlivo-Transport", "http-poll");
                     if (!tok.isEmpty()) c.setRequestProperty("X-Watchlivo-Token", tok);
@@ -3127,9 +3156,78 @@ public class MainActivity extends Activity {
         if (url == null || url.isEmpty()) return false;
         String u = normalizeWatchlivoUrl(url).toLowerCase(Locale.ROOT);
         return u.startsWith("https://watchlivo.online/api/rave/stream")
+            || u.startsWith("https://watchlivo.online/api/stream")
+            || u.startsWith("https://watchlivo.online/api/proxy")
+            || u.startsWith("https://watchlivo.online/api/rave/proxy")
             || u.startsWith("https://watchlivo.online/api/rave/hls-proxy")
             || u.startsWith("https://watchlivo.online/api/rave/resolve-catalog")
             || u.startsWith("https://watchlivo.online/api/rave/resolve-stream");
+    }
+
+    private void captureStageSnapshot(final String reqId) {
+        mainHandler.post(() -> {
+            if (destroyed || platformHostFrame == null || platformHostFrame.getWidth() <= 0 || platformHostFrame.getHeight() <= 0) {
+                if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", false, "error", "Sahne hazır değil")));
+                return;
+            }
+            final int w = platformHostFrame.getWidth();
+            final int h = platformHostFrame.getHeight();
+            final Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            final Runnable encodeAndReply = () -> netPool.execute(() -> {
+                try {
+                    int tw = bmp.getWidth();
+                    int th = bmp.getHeight();
+                    Bitmap scaled = bmp;
+                    if (Math.max(tw, th) > 560) {
+                        double sc = 560.0 / Math.max(tw, th);
+                        scaled = Bitmap.createScaledBitmap(bmp, Math.max(1, (int) Math.round(tw * sc)), Math.max(1, (int) Math.round(th * sc)), true);
+                    }
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    byte[] bytes = new byte[0];
+                    for (int q : new int[]{74, 58, 45}) {
+                        baos.reset();
+                        scaled.compress(Bitmap.CompressFormat.JPEG, q, baos);
+                        bytes = baos.toByteArray();
+                        if (bytes.length <= 102400) break;
+                    }
+                    if (scaled != bmp) scaled.recycle();
+                    bmp.recycle();
+                    if (bytes.length == 0 || bytes.length > 145000) {
+                        if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", false, "error", "Görüntü çok büyük")));
+                        return;
+                    }
+                    String dataUrl = "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP);
+                    if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", true, "snapshot", dataUrl)));
+                } catch (Throwable t) {
+                    try { bmp.recycle(); } catch (Throwable ignored) {}
+                    if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", false, "error", "Sahne yakalanamadı")));
+                }
+            });
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && getWindow() != null) {
+                int[] loc = new int[2];
+                platformHostFrame.getLocationInWindow(loc);
+                android.graphics.Rect rect = new android.graphics.Rect(loc[0], loc[1], loc[0] + w, loc[1] + h);
+                try {
+                    PixelCopy.request(getWindow(), rect, bmp, copyResult -> {
+                        if (copyResult == PixelCopy.SUCCESS) {
+                            encodeAndReply.run();
+                        } else {
+                            try {
+                                Canvas c = new Canvas(bmp);
+                                platformHostFrame.draw(c);
+                            } catch (Throwable ignored) {}
+                            encodeAndReply.run();
+                        }
+                    }, mainHandler);
+                    return;
+                } catch (Throwable ignored) {}
+            }
+            try {
+                Canvas c = new Canvas(bmp);
+                platformHostFrame.draw(c);
+            } catch (Throwable ignored) {}
+            encodeAndReply.run();
+        });
     }
 
     private static boolean isCatalogWatchUrl(String url) {
@@ -3152,7 +3250,7 @@ public class MainActivity extends Activity {
         String url = normalizeWatchlivoUrl(rawUrl);
         if (isWatchlivoCatalogUrl(url) && nativeNetflixPlayer != null) {
             lastSyncedRoomMediaUrl = url;
-            String prov = (provider != null && !provider.isEmpty()) ? provider : "netflix";
+            String prov = (provider != null && !provider.isEmpty()) ? provider : "watchlivo";
             nativeNetflixPlayer.loadDirectCatalogStream(url, roomTitle, prov, lastSyncedPoster, "", null);
             return;
         }

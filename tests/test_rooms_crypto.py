@@ -154,6 +154,52 @@ class TestRoomsCryptoAndHardening(unittest.TestCase):
         ]
         self.assertTrue(len(matching) >= 1, "DELETE /api/rooms/{room_id} route missing in server.app")
 
+    def test_persist_audio_note_and_pack_sync_token_expiry(self):
+        import social_engine  # noqa: E402
+
+        # Rejects forged/arbitrary voice-note IDs
+        self.assertIsNone(social_engine.persist_audio_note({"url": "/api/rave/voice-note/forged_bad_id!"}))
+        self.assertIsNone(social_engine.persist_audio_note({"url": "/api/rave/voice-note/etc_passwd"}))
+
+        # Accepts valid edge voice-note ID format (vn_<10..28 chars>)
+        valid = social_engine.persist_audio_note({"url": "/api/rave/voice-note/vn_abc123XYZ098", "mime": "audio/wav", "duration": 1.5})
+        self.assertIsNotNone(valid)
+        self.assertEqual(valid["url"], "/api/rave/voice-note/vn_abc123XYZ098")
+        self.assertEqual(valid["id"], "vn_abc123XYZ098")
+
+        # pack_sync_token must tag audioExpired=True when stripping inline dataUrl without url
+        rm = rooms.new_room("wl-pack-vn", name="Pack VN", creator="HostUser", privacy="private")
+        rm["host_id"] = "c_host_vn"
+        ts_now = rooms.now()
+        big_du = "data:audio/wav;base64," + ("A" * 20000)
+        rm["participants"]["c_host_vn"] = {"id": "c_host_vn", "name": "HostUser", "lastSeen": ts_now}
+        rm["chat"] = [{
+            "id": "m_pack_1",
+            "user": "HostUser",
+            "text": "",
+            "time": "01:00",
+            "ts": ts_now,
+            "audioNote": {"dataUrl": big_du, "mime": "audio/wav", "duration": 1.2},
+        }]
+        rm["events"] = [{
+            "type": "chat",
+            "ts": ts_now,
+            "message": {
+                "id": "m_pack_1",
+                "user": "HostUser",
+                "text": "",
+                "audioNote": {"dataUrl": big_du, "mime": "audio/wav", "duration": 1.2},
+            },
+        }]
+        tok = rooms.pack_sync_token(rm)
+        import base64, json, zlib
+        b64 = tok.split(".", 1)[0]
+        unpacked = json.loads(zlib.decompress(base64.urlsafe_b64decode(b64 + "=" * (-len(b64) % 4))).decode())
+        self.assertTrue(unpacked["chat"][0]["audioNote"].get("audioExpired"))
+        self.assertNotIn("dataUrl", unpacked["chat"][0]["audioNote"])
+        self.assertTrue(unpacked["events"][0]["message"]["audioNote"].get("audioExpired"))
+        self.assertNotIn("dataUrl", unpacked["events"][0]["message"]["audioNote"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -948,6 +948,15 @@ export default {
       const isLargeUploadPath = safePath === "/api/upload" || safePath.startsWith("/uploads/");
       if (hasAutonomousEdge(env) && (edgeOnlyHttp || isDirectEdgeAuthRoute || (env.EDGE_PRIMARY === "1" && !isLargeUploadPath) || Date.now() < tunnelOfflineUntil)) {
         const edgeResp = await runAutonomousFallback(request, url, safePath, bodyBuf, env, ctx);
+        if ((request.method === "GET" || request.method === "HEAD") && safePath.startsWith("/api/rave/voice-note/") && edgeResp.status === 404 && env.SECONDARY_ORIGIN) {
+          try {
+            const secResp = await fetchSecondary(request, url, bodyBuf, env, "render-eu-voice-note-fallback");
+            if (secResp && secResp.status < 400) {
+              edgeResp.body?.cancel?.();
+              return secResp;
+            }
+          } catch {}
+        }
         if (safePath === "/api/rave/stream" && edgeResp.status === 502 && edgeResp.headers.get("X-Watchlivo-Upstream-Status") === "429" && env.SECONDARY_ORIGIN) {
           try {
             const secResp = await fetchSecondaryFast429(request, url, bodyBuf, env, "render-eu-stream-429-failover", 8500);
@@ -965,6 +974,13 @@ export default {
         alreadyTriedSecondary = true;
         try {
           const statefulResp = await fetchSecondary(request, url, bodyBuf, env, "render-eu-stateful");
+          if ((request.method === "GET" || request.method === "HEAD") && safePath.startsWith("/api/rave/voice-note/") && statefulResp.status === 404 && hasAutonomousEdge(env)) {
+            const edgeVnResp = await runAutonomousFallback(request, url, safePath, bodyBuf, env, ctx);
+            if (edgeVnResp && edgeVnResp.status < 400) {
+              statefulResp.body?.cancel?.();
+              return edgeVnResp;
+            }
+          }
           if (!shouldFailoverResponse(statefulResp)) {
             tunnelOfflineUntil = 0;
             return statefulResp;
