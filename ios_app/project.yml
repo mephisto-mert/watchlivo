@@ -15,8 +15,8 @@ targets:
       base:
         INFOPLIST_FILE: Info.plist
         PRODUCT_BUNDLE_IDENTIFIER: online.watchlivo.app
-        MARKETING_VERSION: 4.5.0
-        CURRENT_PROJECT_VERSION: 450
+        MARKETING_VERSION: 4.5.5
+        CURRENT_PROJECT_VERSION: 455
         SWIFT_VERSION: "5.9"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"

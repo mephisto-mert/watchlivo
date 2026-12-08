@@ -386,4 +386,11 @@ test("v4.5.5 regressions: Desktop fullscreen rcMonitor, 60fps camera/relay caden
   assert.match(localPlayerHtml, /AUDIO_TRACKS_UPDATED/);
   assert.match(localPlayerHtml, /activeHls\.audioTrack\s*=/);
   assert.match(localPlayerHtml, /catalog_tracks_updated/);
+
+  const iosYml = fs.readFileSync(path.join(ROOT, "ios_app", "project.yml"), "utf8");
+  assert.match(iosYml, /MARKETING_VERSION:\s*4\.5\.5/);
+  assert.match(iosYml, /CURRENT_PROJECT_VERSION:\s*455/);
+  const iosSwift = fs.readFileSync(path.join(ROOT, "ios_app", "Sources", "WatchlivoWebView.swift"), "utf8");
+  assert.match(iosSwift, /WatchlivoIOS\/4\.5\.5/);
+  assert.match(iosSwift, /watchlivoNativeVersion = '4\.5\.5'/);
 });
