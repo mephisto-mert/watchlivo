@@ -954,13 +954,14 @@ function openAudioSubModal() {
   const hlsAudRows = hlsAudioTracks.map((t, i) =>
     `<div class="nf-track-row ${i === currentHlsAudioIdx ? 'active' : ''}" data-hls-aud="${i}">${CHECK_SVG}<span>${esc(formatHlsLangLabel(t, i, true))}</span></div>`
   ).join('');
-  const showStreamAuds = !(hlsAudioTracks.length > 1 && auds.length <= 1);
-  const streamAudRows = showStreamAuds
-    ? auds.map((a, i) => {
-        const isActive = hlsAudioTracks.length <= 1 && i === currentAudioIdx;
-        return `<div class="nf-track-row ${isActive ? 'active' : ''}" data-aud="${i}">${CHECK_SVG}<span>${esc(a.label || 'Orijinal')}</span></div>`;
-      }).join('')
-    : '';
+  const hlsLangs = new Set(hlsAudioTracks.map(t => String(t?.lang || '').toLowerCase().split(/[-_]/)[0]).filter(Boolean));
+  const streamAudRows = auds
+    .map((a, i) => ({ a, i, lc: String(a?.lang || '').toLowerCase().split(/[-_]/)[0] }))
+    .filter(({ lc }) => !(hlsAudioTracks.length > 1 && lc && hlsLangs.has(lc)))
+    .map(({ a, i }) => {
+      const isActive = hlsAudioTracks.length <= 1 && i === currentAudioIdx;
+      return `<div class="nf-track-row ${isActive ? 'active' : ''}" data-aud="${i}">${CHECK_SVG}<span>${esc(a.label || 'Orijinal')}</span></div>`;
+    }).join('');
   const audHtml = (hlsAudRows + streamAudRows) || `<div class="nf-track-row active">${CHECK_SVG}<span>Orijinal</span></div>`;
 
   const extSubRows = subs.map((s, i) => `<div class="nf-track-row ${i === currentSubIdx && currentHlsSubIdx < 0 ? 'active' : ''}" data-sub="${i}">${CHECK_SVG}<span>${esc(s.label || 'Altyazı')}</span></div>`).join('');

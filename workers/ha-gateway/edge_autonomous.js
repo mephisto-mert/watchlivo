@@ -19,6 +19,7 @@ import {
   isCorruptOrForeignSubtitleText,
   decodeSubtitleBytes,
   reportBrokenStreamSource,
+  lookupVaultSubtitlesByTitle,
 } from "./edge_streams.js";
 import {
   DEFAULT_CURATED_LIVE_ROOMS,
@@ -4116,11 +4117,30 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     const s = Math.max(1, Number(url.searchParams.get("season") || url.searchParams.get("s") || 1) || 1);
     const e = Math.max(1, Number(url.searchParams.get("episode") || url.searchParams.get("e") || 1) || 1);
     const reqTitleSub = (url.searchParams.get("title") || "").trim().slice(0, 120);
+    const reqOrigTitleSub = (url.searchParams.get("originalTitle") || url.searchParams.get("origTitle") || "").trim().slice(0, 120);
+    const reqYearSub = (url.searchParams.get("year") || "").trim().slice(0, 10);
+    const reqIdSub = (url.searchParams.get("id") || "").trim().slice(0, 80);
+    const mergeVaultSubs = async (list) => {
+      const cur = Array.isArray(list) ? [...list] : [];
+      if (mtype === "movie" && s === 1 && e === 1 && !cur.some((x) => String(x?.lang || "").toLowerCase().startsWith("tr"))) {
+        const vSubs = await lookupVaultSubtitlesByTitle({ id: reqIdSub, title: reqTitleSub, originalTitle: reqOrigTitleSub, year: reqYearSub, mtype }, env).catch(() => []);
+        if (vSubs.length) {
+          const seenU = new Set(cur.map((x) => String(x?.url || "")));
+          const extraTr = vSubs.filter((x) => String(x?.lang || "").toLowerCase().startsWith("tr") && x?.url && !seenU.has(x.url));
+          if (extraTr.length) return [...extraTr, ...cur];
+        }
+      }
+      return cur;
+    };
     const reqDurSec = Number(url.searchParams.get("duration") || url.searchParams.get("dur") || 0) || 0;
     const subKey = `subs:v4:${mtype}:${tid || imdbId || normalizeSearchText(reqTitleSub).slice(0, 32)}:${s}:${e}`;
     if (!bypassSubCache && (tid || imdbId) && env?.WATCHLIVO_KV) {
       const cachedSubs = await env.WATCHLIVO_KV.get(subKey, "json").catch(() => null);
       if (cachedSubs && Array.isArray(cachedSubs.subtitleTracks) && cachedSubs.subtitleTracks.length) {
+        const enriched = await mergeVaultSubs(cachedSubs.subtitleTracks);
+        if (enriched.length !== cachedSubs.subtitleTracks.length) {
+          return edgeJson({ ...cachedSubs, subtitleTracks: enriched, subtitles: enriched });
+        }
         return edgeJson(cachedSubs);
       }
     }
@@ -4477,7 +4497,8 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       };
     });
 
-    const payload = { ok: true, subtitleTracks: outSubs, subtitles: outSubs, audioTracks: [], intro: null, mode: "cf-autonomous-edge" };
+    const finalOutSubs = await mergeVaultSubs(outSubs);
+    const payload = { ok: true, subtitleTracks: finalOutSubs, subtitles: finalOutSubs, audioTracks: [], intro: null, mode: "cf-autonomous-edge" };
     if (outSubs.length && env?.WATCHLIVO_KV) {
       await env.WATCHLIVO_KV.put(subKey, JSON.stringify(payload), { expirationTtl: 1800 }).catch(() => {});
     }

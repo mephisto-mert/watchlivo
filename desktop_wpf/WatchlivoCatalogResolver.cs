@@ -790,9 +790,10 @@ public static class WatchlivoCatalogResolver
         int s = res.MediaType == "tv" ? Math.Max(1, res.Season) : 0;
         int e = res.MediaType == "tv" ? Math.Max(1, res.Episode) : 0;
 
-        bool needAudioOrServers = (res.AudioTracks.Count < 2 || res.Servers.Count < 2)
+        bool hasTrSub = res.SubtitleTracks.Any(sub => SafeStr(sub.Lang).StartsWith("tr", StringComparison.OrdinalIgnoreCase));
+        bool needAudioOrServers = (res.AudioTracks.Count < 2 || res.Servers.Count < 2 || res.SubtitleTracks.Count == 0)
             && (!string.IsNullOrWhiteSpace(res.TmdbId) || !string.IsNullOrWhiteSpace(res.Title));
-        bool needSubs = res.SubtitleTracks.Count == 0
+        bool needSubs = !hasTrSub
             && (!string.IsNullOrWhiteSpace(res.TmdbId) || !string.IsNullOrWhiteSpace(res.ImdbId) || !string.IsNullOrWhiteSpace(res.Title));
 
         Task<JsonElement?> resolveTask = Task.FromResult<JsonElement?>(null);

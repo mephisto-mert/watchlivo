@@ -648,6 +648,57 @@ async function lookupVaultStream(keys, env, expectedType = "") {
   return null;
 }
 
+function slugVaultTitle(s) {
+  return String(s || "")
+    .replace(/\(\d{4}\)/g, " ")
+    .toLowerCase()
+    .replace(/ğ/g, "g")
+    .replace(/ü/g, "u")
+    .replace(/ş/g, "s")
+    .replace(/ı/g, "i")
+    .replace(/ö/g, "o")
+    .replace(/ç/g, "c")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+export function buildVaultTitleSlugKeys({ id = "", title = "", displayTitle = "", originalTitle = "", year = "", mtype = "movie" } = {}) {
+  const keys = [];
+  const addKey = (k) => {
+    if (k && !keys.includes(k)) keys.push(k);
+  };
+  const cleanId = String(id || "").trim();
+  if (cleanId && !/^\d+$/.test(cleanId)) addKey(`id:${cleanId}`);
+  if (mtype === "movie") {
+    const slugs = [];
+    for (const t of [displayTitle, title, originalTitle]) {
+      const sl = slugVaultTitle(t);
+      if (sl && sl.length >= 2 && !slugs.includes(sl)) slugs.push(sl);
+    }
+    const yr = String(year || "").trim().slice(0, 4);
+    for (const sl of slugs) {
+      addKey(`id:fhd-${sl}`);
+      if (/^\d{4}$/.test(yr)) addKey(`id:hfnl-${sl}-${yr}`);
+      addKey(`id:hfnl-${sl}`);
+    }
+    if (slugs.length >= 2) {
+      addKey(`id:fhd-${slugs[0]}-${slugs[1]}`);
+      addKey(`id:fhd-${slugs[1]}-${slugs[0]}`);
+    }
+  }
+  return keys;
+}
+
+export async function lookupVaultSubtitlesByTitle(opts, env) {
+  const keys = Array.isArray(opts) ? opts : buildVaultTitleSlugKeys(opts);
+  if (!keys.length || !env?.ASSETS) return [];
+  const entry = await lookupVaultStream(keys, env, opts?.mtype || "");
+  if (!entry || !Array.isArray(entry.subs) || !entry.subs.length) return [];
+  return formatStreamSubTracks(entry.subs);
+}
+
 function buildEmbedServers() {
   // Foreign popup-ad embed fallbacks (vidlink.pro, vidsrc, 2embed) are permanently disabled to prevent betting/popunder redirects.
   return [];
@@ -877,6 +928,11 @@ export async function handleEdgeResolveCatalog(url, env, jsonResp) {
     }
   }
   if (offUrl && isFirstEp) lookupKeys.push(`url:${offUrl}`);
+  if (isFirstEp) {
+    for (const sk of buildVaultTitleSlugKeys({ id, title: reqTitle, displayTitle: reqDisplayTitle, originalTitle: reqOrigTitle, year: reqYear, mtype })) {
+      if (!lookupKeys.includes(sk)) lookupKeys.push(sk);
+    }
+  }
 
 async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigTitle = "", tmdbId = "", bypassCache = false) {
   const m = String(id || "").match(/^ac-(\d+)(?:-\d+)?$/);
@@ -2944,8 +3000,6 @@ export function formatStreamSubTracks(rawList, primarySource = "") {
   for (const t of (Array.isArray(rawList) ? rawList : [])) {
     const rawU = String(t?.url || "").trim();
     if (!rawU || !isPublicHttpUrl(rawU) || seen.has(rawU)) continue;
-    // Strip known dead legacy vault subtitle CDN shards (verified HTTP 502)
-    if (/(?:^https?:\/\/)?subs\.rapidvid\.[a-z]+\//i.test(rawU)) continue;
     seen.add(rawU);
     const lang = normalizeSubLang(t.lang, t.label, rawU);
     const src = String(t.source || "stream").trim();
