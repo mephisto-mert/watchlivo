@@ -329,3 +329,44 @@ test("v352 regressions: static/index.html loads mesh.css stylesheet, desktop Aut
   const workerJs = fs.readFileSync(path.join(ROOT, "workers", "ha-gateway", "worker.js"), "utf8");
   assert.match(workerJs, /render-eu-resolve-fallback/);
 });
+
+test("v4.5.5 regressions: Desktop fullscreen rcMonitor, 60fps camera/relay cadence, and room_closed stage exit", () => {
+  const voiceJs = fs.readFileSync(path.join(ROOT, "static", "js", "voice.js"), "utf8");
+  assert.match(voiceJs, /const maxFramerate = isScreen \? prof\.fps : 60;/);
+  assert.match(voiceJs, /const maxBitrate = isScreen \? prof\.maxBitrate : 2200000;/);
+  assert.match(voiceJs, /contentHint\s*=\s*'motion'/);
+  assert.match(voiceJs, /\},\s*75\);/);
+
+  const meshJs = fs.readFileSync(path.join(ROOT, "static", "js", "views", "mesh.js"), "utf8");
+  const closedBlock = meshJs.match(/case 'room_closed':[\s\S]*?break;/);
+  assert.ok(closedBlock);
+  assert.match(closedBlock[0], /document\.exitFullscreen/);
+  assert.match(closedBlock[0], /document\.exitPictureInPicture/);
+
+  const deskCs = fs.readFileSync(path.join(ROOT, "desktop_wpf", "MainWindow.xaml.cs"), "utf8");
+  assert.match(deskCs, /_theaterMode \? mi\.rcMonitor : mi\.rcWork/);
+  assert.match(deskCs, /UiWebView\.Visibility = _theaterMode \? Visibility\.Collapsed : Visibility\.Visible/);
+  assert.match(deskCs, /Interval = TimeSpan\.FromMilliseconds\(65\)/);
+  assert.match(deskCs, /res\.Status == 410 \|\| res\.Status == 404/);
+
+  const deskUi = fs.readFileSync(path.join(ROOT, "desktop_wpf", "ui", "index.html"), "utf8");
+  assert.match(deskUi, /function goHome\(targetView = 'home', sendNativeCmd = true\)/);
+  assert.match(deskUi, /if \(state\.stageOpen\) goHome\('home', false\);/);
+  assert.match(deskUi, /now - __wlCam\.lastRelayTs >= 65/);
+
+  const androidJava = fs.readFileSync(
+    path.join(ROOT, "android_gradle_src", "app", "src", "main", "java", "online", "watchlivo", "app", "MainActivity.java"),
+    "utf8"
+  );
+  assert.match(androidJava, /nativeNetflixPlayer\.stopAndHide\(\)/);
+  assert.match(androidJava, /latestB64ByPeer/);
+
+  const edgeStreamsJs = fs.readFileSync(path.join(ROOT, "workers", "ha-gateway", "edge_streams.js"), "utf8");
+  assert.doesNotMatch(edgeStreamsJs, /\/\^https\?:\\\/\\\/s\\d\+\\\.\[a-z0-9-\]\+\\\.shop\\\//);
+  assert.match(edgeStreamsJs, /s10\|s14\|s15\|s17\|s18/);
+  assert.match(edgeStreamsJs, /srv\\d\+\\\.cdnimages/);
+  assert.match(edgeStreamsJs, /prefetchedVaultM3u/);
+
+  const edgeExtJs = fs.readFileSync(path.join(ROOT, "workers", "ha-gateway", "edge_extractors.js"), "utf8");
+  assert.match(edgeExtJs, /const cleanTail =/);
+});

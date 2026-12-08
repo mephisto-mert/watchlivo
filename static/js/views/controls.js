@@ -1,19 +1,19 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261208_v353';
-import { api, qs as buildQs } from '../api.js?v=20261208_v353';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261208_v353';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261208_v353';
-import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261208_v353';
-import { getProvider } from '../providers.js?v=20261208_v353';
-import { expectedPosition } from '../sync.js?v=20261208_v353';
-import { thumbFor } from './lobby.js?v=20261208_v353';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261208_v353';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261208_v353';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261208_v353';
-import { avatar } from '../profile.js?v=20261208_v353';
-import { unlockSfxAudio } from './chat.js?v=20261208_v353';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261208_v354';
+import { api, qs as buildQs } from '../api.js?v=20261208_v354';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261208_v354';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261208_v354';
+import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261208_v354';
+import { getProvider } from '../providers.js?v=20261208_v354';
+import { expectedPosition } from '../sync.js?v=20261208_v354';
+import { thumbFor } from './lobby.js?v=20261208_v354';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261208_v354';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261208_v354';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261208_v354';
+import { avatar } from '../profile.js?v=20261208_v354';
+import { unlockSfxAudio } from './chat.js?v=20261208_v354';
 
-import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261208_v353';
+import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261208_v354';
 
 const SN_ICONS = {
   fit: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M7 9h3M7 9v3M17 15h-3M17 15v-3"/></svg>',

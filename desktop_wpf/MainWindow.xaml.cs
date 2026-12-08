@@ -109,6 +109,7 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, string> _activeCamPeers = new(StringComparer.Ordinal);
 
     private WindowState _prevWindowState = WindowState.Normal;
+    private ResizeMode _prevResizeMode = ResizeMode.CanResize;
     private bool _prevChatVisibleBeforeTheater = true;
     private string _tenorApiKey = "";
     private DateTime _tenorKeyFetchedUtc = DateTime.MinValue;
@@ -758,7 +759,7 @@ public partial class MainWindow : Window
         _roomSyncTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1600) };
         _roomSyncTimer.Tick += async (_, _) => await PollActiveRoomSyncAsync();
 
-        _camPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+        _camPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(65) };
         _camPollTimer.Tick += async (_, _) => await PollCameraRelayFramesAsync();
 
         _remoteUpdateTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(30) };
@@ -834,17 +835,30 @@ public partial class MainWindow : Window
             if (_theaterMode)
             {
                 _prevWindowState = WindowState;
+                _prevResizeMode = ResizeMode;
                 _prevChatVisibleBeforeTheater = _chatVisible;
                 _chatVisible = false;
                 _urlBarExpanded = false;
+                ResizeMode = ResizeMode.NoResize;
+                if (WindowState == WindowState.Maximized)
+                    WindowState = WindowState.Normal;
                 WindowState = WindowState.Maximized;
                 PostToChat(new { type = "switch_tab", tab = "chat" });
             }
             else
             {
                 _chatVisible = _prevChatVisibleBeforeTheater;
-                if (WindowState == WindowState.Maximized && _prevWindowState != WindowState.Maximized)
+                ResizeMode = _prevResizeMode;
+                if (_prevWindowState == WindowState.Maximized)
+                {
+                    if (WindowState == WindowState.Maximized)
+                        WindowState = WindowState.Normal;
+                    WindowState = WindowState.Maximized;
+                }
+                else
+                {
                     WindowState = _prevWindowState;
+                }
                 if (PlatformWebView.CoreWebView2?.ContainsFullScreenElement == true)
                     _ = PlatformWebView.CoreWebView2.ExecuteScriptAsync("document.fullscreenElement && document.exitFullscreen().catch(()=>{})");
             }
@@ -867,10 +881,11 @@ public partial class MainWindow : Window
                 var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
                 if (GetMonitorInfo(monitor, ref mi))
                 {
-                    mmi.ptMaxPosition.x = Math.Abs(mi.rcWork.left - mi.rcMonitor.left);
-                    mmi.ptMaxPosition.y = Math.Abs(mi.rcWork.top - mi.rcMonitor.top);
-                    mmi.ptMaxSize.x = Math.Abs(mi.rcWork.right - mi.rcWork.left);
-                    mmi.ptMaxSize.y = Math.Abs(mi.rcWork.bottom - mi.rcWork.top);
+                    var boundsRect = _theaterMode ? mi.rcMonitor : mi.rcWork;
+                    mmi.ptMaxPosition.x = Math.Abs(boundsRect.left - mi.rcMonitor.left);
+                    mmi.ptMaxPosition.y = Math.Abs(boundsRect.top - mi.rcMonitor.top);
+                    mmi.ptMaxSize.x = Math.Abs(boundsRect.right - boundsRect.left);
+                    mmi.ptMaxSize.y = Math.Abs(boundsRect.bottom - boundsRect.top);
                     mmi.ptMaxTrackSize = mmi.ptMaxSize;
                     var dpi = System.Windows.Media.VisualTreeHelper.GetDpi(this);
                     mmi.ptMinTrackSize.x = (int)Math.Round(MinWidth * dpi.DpiScaleX);
@@ -1246,7 +1261,8 @@ public partial class MainWindow : Window
                 }
                 else if (pCmd == "platform_escape" && _stageVisible && _theaterMode)
                 {
-                    SetTheaterMode(false);
+                    if (_theaterMode) SetTheaterMode(false);
+                    else UpdateLayoutState();
                 }
                 else if (pCmd == "platform_cam_close")
                 {
@@ -1766,18 +1782,20 @@ public partial class MainWindow : Window
     {
         if (_stageVisible && !_modalOverlayActive)
         {
-            double topH = _urlBarExpanded ? 92 : 56;
+            double topH = _theaterMode ? 0 : (_urlBarExpanded ? 92 : 56);
             UiRow.Height = new GridLength(topH);
+            UiWebView.Visibility = _theaterMode ? Visibility.Collapsed : Visibility.Visible;
             StageRow.Height = new GridLength(1, GridUnitType.Star);
             StageGrid.Visibility = Visibility.Visible;
-            ChatCol.Width = _chatVisible ? new GridLength(356) : new GridLength(0);
-            ChatWebView.Visibility = _chatVisible ? Visibility.Visible : Visibility.Collapsed;
+            ChatCol.Width = (_chatVisible && !_theaterMode) ? new GridLength(356) : new GridLength(0);
+            ChatWebView.Visibility = (_chatVisible && !_theaterMode) ? Visibility.Visible : Visibility.Collapsed;
             if (!_videoPollTimer.IsEnabled) _videoPollTimer.Start();
         }
         else
         {
             if (_videoPollTimer.IsEnabled) _videoPollTimer.Stop();
             UiRow.Height = new GridLength(1, GridUnitType.Star);
+            UiWebView.Visibility = Visibility.Visible;
             StageRow.Height = new GridLength(0);
             StageGrid.Visibility = Visibility.Collapsed;
         }
@@ -2308,7 +2326,6 @@ public partial class MainWindow : Window
                     _activeCatalogUrl = "";
                     _stageVisible = false;
                     _chatVisible = false;
-                    _theaterMode = false;
                     _urlBarExpanded = false;
                     _modalOverlayActive = false;
                     _localMediaGuid = null;
@@ -2316,7 +2333,8 @@ public partial class MainWindow : Window
                     _activeExternalStreamUrl = "";
                     _lastAutoRoomUrl = "";
                     _lastReportedTitle = "";
-                    UpdateLayoutState();
+                    if (_theaterMode) SetTheaterMode(false);
+                    else UpdateLayoutState();
                     PlatformWebView.CoreWebView2?.Navigate("about:blank");
                     _ = LeaveActiveRoomAsync();
                     await PushAccountsToUiAsync(force: true);
@@ -2847,6 +2865,19 @@ public partial class MainWindow : Window
         StopRoomWebSocket();
         _roomSyncTimer.Stop();
         _camPollTimer.Stop();
+        _catalogLoadSeq++;
+        _activeCatalogRes = null;
+        _activeCatalogUrl = "";
+        _localMediaGuid = null;
+        _localMediaFilePath = null;
+        _activeExternalStreamUrl = "";
+        _lastAutoRoomUrl = "";
+        _lastReportedTitle = "";
+        _lastSyncedRoomMediaUrl = "";
+        _stageVisible = false;
+        _chatVisible = false;
+        _urlBarExpanded = false;
+        _modalOverlayActive = false;
         if (_camActive)
         {
             _camActive = false; _selfCamDataUri = "";
@@ -2854,8 +2885,9 @@ public partial class MainWindow : Window
             PostToUi(new { type = "cam_set_enabled", enabled = false });
             PostToPlatform(new { type = "cam_state", active = false });
         }
-        if (PlatformWebView.CoreWebView2 != null)
-            _ = PlatformWebView.CoreWebView2.ExecuteScriptAsync("window.__wlSyncCamPeers && window.__wlSyncCamPeers([]); window.__wlRemoveCamBubble && window.__wlRemoveCamBubble('__self__');");
+        SetTheaterMode(false);
+        try { PlatformWebView.CoreWebView2?.ExecuteScriptAsync("window.__wlSyncCamPeers && window.__wlSyncCamPeers([]); window.__wlRemoveCamBubble && window.__wlRemoveCamBubble('__self__');"); } catch { }
+        try { PlatformWebView.CoreWebView2?.Navigate("about:blank"); } catch { }
         RefreshControlPermissionUi();
         PostToUi(new { type = "room_closed", message = toastMsg });
         PostToUi(new { type = "toast", text = toastMsg });
@@ -2884,6 +2916,11 @@ public partial class MainWindow : Window
                 ClearRoomStateOnTermination("Odadan çıkarıldınız.");
                 return;
             }
+        }
+        if (res.Status == 410 || res.Status == 404)
+        {
+            ClearRoomStateOnTermination(res.Status == 410 ? "Oda lider tarafından kapatıldı." : "Oda kapandı veya artık mevcut değil.");
+            return;
         }
         if (!res.Ok || res.Data.ValueKind != JsonValueKind.Object) return;
         var d = res.Data;
@@ -3915,6 +3952,7 @@ public partial class MainWindow : Window
             if (d.TryGetProperty("serverTime", out var srvEl) && srvEl.TryGetDouble(out var srvT) && _camRelaySinceTs <= 0 && srvT > 0)
                 _camRelaySinceTs = Math.Max(0, srvT - 1.2);
             if (!d.TryGetProperty("packets", out var pkts) || pkts.ValueKind != JsonValueKind.Array) return;
+            var latestFrames = new Dictionary<string, (string mime, string b64)>(StringComparer.Ordinal);
             foreach (var pkt in pkts.EnumerateArray())
             {
                 if (pkt.ValueKind != JsonValueKind.Object) continue;
@@ -3928,11 +3966,20 @@ public partial class MainWindow : Window
                     var b64 = pkt.TryGetProperty("b64", out var bEl) ? (bEl.GetString() ?? "") : "";
                     if (!string.IsNullOrEmpty(b64))
                     {
-                        var peerName = _activeCamPeers.GetValueOrDefault(fromId, "Katılımcı");
-                        var dataUri = $"data:{(string.IsNullOrEmpty(mime) ? "image/jpeg" : mime)};base64,{b64}";
-                        await PlatformWebView.CoreWebView2.ExecuteScriptAsync($"window.__wlUpdateCamBubble && window.__wlUpdateCamBubble({JsonSerializer.Serialize(fromId)}, {JsonSerializer.Serialize(peerName)}, {JsonSerializer.Serialize(dataUri)}, false)");
+                        latestFrames[fromId] = (string.IsNullOrEmpty(mime) ? "image/jpeg" : mime, b64);
                     }
                 }
+            }
+            if (latestFrames.Count > 0)
+            {
+                var sb = new StringBuilder();
+                foreach (var kv in latestFrames)
+                {
+                    var peerName = _activeCamPeers.GetValueOrDefault(kv.Key, "Katılımcı");
+                    var dataUri = $"data:{kv.Value.mime};base64,{kv.Value.b64}";
+                    sb.Append($"window.__wlUpdateCamBubble && window.__wlUpdateCamBubble({JsonSerializer.Serialize(kv.Key)}, {JsonSerializer.Serialize(peerName)}, {JsonSerializer.Serialize(dataUri)}, false);");
+                }
+                await PlatformWebView.CoreWebView2.ExecuteScriptAsync(sb.ToString());
             }
         }
         catch (Exception ex)

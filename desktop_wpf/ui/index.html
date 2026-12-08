@@ -1693,7 +1693,7 @@ function navigateStageUrl(rawUrl) {
   nativeSend({ cmd: 'wv_go', url: u });
 }
 
-function goHome(targetView = 'home') {
+function goHome(targetView = 'home', sendNativeCmd = true) {
   closeModal();
   stopDesktopCamCapture();
   document.body.classList.remove('native-player-active');
@@ -1710,7 +1710,7 @@ function goHome(targetView = 'home') {
     document.getElementById('btn-st-theater')?.classList.remove('active');
     document.getElementById('main-topbar').classList.remove('hidden');
     document.getElementById('main-content').classList.remove('hidden');
-    nativeSend({ cmd: 'close_stage' });
+    if (sendNativeCmd) nativeSend({ cmd: 'close_stage' });
   }
   switchView(targetView || 'home');
 }
@@ -2911,6 +2911,9 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
     state.roomSnapshot = null;
     updateStageCamButton(false);
     const cntEl = document.getElementById('st-people-cnt'); if (cntEl) cntEl.textContent = '1';
+    if (state.stageOpen) goHome('home', false);
+    if (m.message) showToast(m.message);
+    try { loadLiveRooms(false); } catch (_) {}
     return;
   }
   if (m.type === 'cam_state') {
@@ -3137,6 +3140,7 @@ async function openCamStreamWithFallback(startIdx = 0) {
             const idxFound = state.camDeviceIds.indexOf(pDevId);
             if (idxFound >= 0) state.camDeviceIdx = idxFound;
           }
+          if (pTrack && 'contentHint' in pTrack) try { pTrack.contentHint = 'motion'; } catch (_) {}
           return { stream: probeStream, vid };
         }
         await new Promise(r => setTimeout(r, 80));
@@ -3190,6 +3194,8 @@ async function openCamStreamWithFallback(startIdx = 0) {
         const idxFound = state.camDeviceIds.indexOf(devId);
         if (idxFound >= 0) state.camDeviceIdx = idxFound;
       }
+      const vt = stream.getVideoTracks()[0];
+      if (vt && 'contentHint' in vt) try { vt.contentHint = 'motion'; } catch (_) {}
       return { stream, vid };
     } catch (err) {
       lastErr = err;
@@ -3218,25 +3224,34 @@ async function startDesktopCamCapture(forceRestart = false) {
     __wlCam.lastPreviewTs = 0;
     __wlCam.lastRelayTs = 0;
 
+    const scheduleNextFrame = () => {
+      if (!__wlCam.active || __wlCam.gen !== myGen || !__wlCam.stream) return;
+      if (typeof vid.requestVideoFrameCallback === 'function') {
+        vid.requestVideoFrameCallback((ts) => tickFrame(ts || performance.now()));
+      } else {
+        __wlCam.rafId = requestAnimationFrame(tickFrame);
+      }
+    };
+
     const tickFrame = (now) => {
       if (!__wlCam.active || __wlCam.gen !== myGen || !__wlCam.stream) return;
-      __wlCam.rafId = requestAnimationFrame(tickFrame);
+      scheduleNextFrame();
       if (__wlCam.busy || vid.readyState < 2 || vid.videoWidth <= 0 || !ctx) return;
       const elapsedPreview = now - __wlCam.lastPreviewTs;
-      if (elapsedPreview < 15) return;
+      if (elapsedPreview < 12) return;
       __wlCam.lastPreviewTs = now;
       __wlCam.busy = true;
       try {
         ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
-        let dataUrl = canvas.toDataURL('image/jpeg', 0.54);
+        let dataUrl = canvas.toDataURL('image/jpeg', 0.56);
         let b64 = dataUrl.split(',')[1] || '';
         if (b64.length > 44000) {
-          dataUrl = canvas.toDataURL('image/jpeg', 0.40);
+          dataUrl = canvas.toDataURL('image/jpeg', 0.42);
           b64 = dataUrl.split(',')[1] || '';
         }
         if (b64 && b64.length <= 46000) {
           nativeSend({ cmd: 'cam_self_preview', b64 });
-          if (now - __wlCam.lastRelayTs >= 160) {
+          if (now - __wlCam.lastRelayTs >= 65) {
             __wlCam.lastRelayTs = now;
             nativeSend({ cmd: 'cam_frame', b64 });
           }
@@ -3245,7 +3260,7 @@ async function startDesktopCamCapture(forceRestart = false) {
       finally { __wlCam.busy = false; }
     };
 
-    __wlCam.rafId = requestAnimationFrame(tickFrame);
+    scheduleNextFrame();
   } catch (err) {
     if (__wlCam.gen !== myGen) return;
     stopDesktopCamCapture();

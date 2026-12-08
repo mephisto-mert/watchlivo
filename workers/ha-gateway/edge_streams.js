@@ -1024,7 +1024,9 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       u.includes("dplayer") ||
       u.includes("playmix.uno") ||
       (u.includes("cdnimages") && (u.includes("/hls/") || u.includes("/master.txt"))) ||
-      /^https?:\/\/s\d+\.[a-z0-9-]+\.shop\//i.test(u) ||
+      /^https?:\/\/(?:s10|s14|s15|s17|s18)\.[a-z0-9-]+\.shop\//i.test(u) ||
+      /^https?:\/\/srv\d+\.cdnimages\d*\.(?:cyou|shop)\//i.test(u) ||
+      u.includes(".cyou/") ||
       u.includes(".shop/mo/") ||
       u.includes(".shop/mj/") ||
       u.includes("hdfilmcehennemi.mobi") ||
@@ -1038,10 +1040,47 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
     );
   };
   const aliveStreams = hitStreams.filter((pair) => !isDeadShardPair(pair));
-  const hit = hitRaw && aliveStreams.length ? { ...hitRaw, streams: aliveStreams } : null;
+  let hit = hitRaw && aliveStreams.length ? { ...hitRaw, streams: aliveStreams } : null;
   const vaultOnlyFlakyDl = Boolean(
     hit && aliveStreams.every((pair) => /makesomthingup|centralodsseyproud/i.test(String(Array.isArray(pair) ? pair[0] : pair?.url || "")))
   );
+  let prefetchedVaultM3u = null;
+  if (hit && !vaultOnlyFlakyDl) {
+    const probedAlive = [];
+    let hasEmbedOrMp4 = false;
+    for (const pair of hit.streams.slice(0, 3)) {
+      const rawU = Array.isArray(pair) ? pair[0] : pair?.url;
+      const knd = String(Array.isArray(pair) ? pair[1] || "" : pair?.kind || "").toLowerCase();
+      if (!rawU || !isPublicHttpUrl(rawU)) continue;
+      const isEmbedOrYt = knd === "yt" || /youtube\.com\/|youtu\.be\//i.test(rawU) || isDirectEmbedPageUrl(rawU) || (!isDirectEmbedPageUrl(rawU) && (knd.includes("embed") || rawU.includes("/embed/")));
+      const isMp4 = knd.includes("mp4") || /\.mp4(\?|$)/i.test(rawU) || rawU.includes("hakunaymatata.com") || rawU.includes("/file/tau-video/");
+      if (isEmbedOrYt || isMp4) {
+        hasEmbedOrMp4 = true;
+        probedAlive.push(pair);
+        continue;
+      }
+      try {
+        const refP = inferStreamReferer(rawU);
+        const hP = { "User-Agent": UA_CHROME, Accept: "*/*", ...(refP ? { Referer: refP } : {}) };
+        const { resp: pResp } = await fetchPublicWithRedirects(rawU, hP, 3, 2200);
+        if (pResp.ok) {
+          const pTxt = await pResp.text();
+          if (pTxt.includes("#EXTM3U")) {
+            probedAlive.push(pair);
+            if (!prefetchedVaultM3u) prefetchedVaultM3u = { rawUrl: rawU, mTxt: pTxt };
+            break;
+          }
+        } else {
+          pResp.body?.cancel?.();
+        }
+      } catch {}
+    }
+    if (probedAlive.length) {
+      hit = { ...hit, streams: [...probedAlive, ...hit.streams.filter((x) => !probedAlive.includes(x))] };
+    } else if (!hasEmbedOrMp4) {
+      hit = null;
+    }
+  }
   if (!hit || vaultOnlyFlakyDl) {
     const buildAnimeResp = (liveAc) => jsonResp({
       id: tmdbId || id,
@@ -1417,11 +1456,18 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
   const primarySrv = vaultServers[0];
   if (primarySrv && primarySrv.streamType === "hls" && primarySrv._rawUrl && isPublicHttpUrl(primarySrv._rawUrl)) {
     try {
-      const ref0 = inferStreamReferer(primarySrv._rawUrl);
-      const h0 = { "User-Agent": UA_CHROME, Accept: "*/*", ...(ref0 ? { Referer: ref0 } : {}) };
-      const { resp: mResp } = await fetchPublicWithRedirects(primarySrv._rawUrl, h0, 3, 2200);
-      if (mResp.ok) {
-        const mTxt = await mResp.text();
+      let mTxt = prefetchedVaultM3u && prefetchedVaultM3u.rawUrl === primarySrv._rawUrl ? prefetchedVaultM3u.mTxt : "";
+      if (!mTxt) {
+        const ref0 = inferStreamReferer(primarySrv._rawUrl);
+        const h0 = { "User-Agent": UA_CHROME, Accept: "*/*", ...(ref0 ? { Referer: ref0 } : {}) };
+        const { resp: mResp } = await fetchPublicWithRedirects(primarySrv._rawUrl, h0, 3, 2200);
+        if (mResp.ok) {
+          mTxt = await mResp.text();
+        } else {
+          mResp.body?.cancel?.();
+        }
+      }
+      if (mTxt) {
         const det = detectM3u8AudioLangs(mTxt);
         if (det.langs.length) {
           primarySrv.audioLangs = det.langs;
@@ -1431,8 +1477,6 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
             primarySrv.label = "📡 Sunucu 1 · Türkçe Dublaj (1080p HLS)";
           }
         }
-      } else {
-        mResp.body?.cancel?.();
       }
     } catch {}
   }

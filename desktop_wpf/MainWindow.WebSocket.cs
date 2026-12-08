@@ -68,7 +68,19 @@ public partial class MainWindow
                             if (ms.Length > 2 * 1024 * 1024) throw new InvalidDataException("WS frame exceeded 2MB limit");
                         } while (!result.EndOfMessage);
 
-                        if (result.MessageType == WebSocketMessageType.Close) break;
+                        if (result.MessageType == WebSocketMessageType.Close)
+                        {
+                            if (ws.CloseStatus == (WebSocketCloseStatus)4010 || ws.CloseStatus == (WebSocketCloseStatus)4008)
+                            {
+                                string cMsg = ws.CloseStatus == (WebSocketCloseStatus)4008 ? "Odadan çıkarıldınız." : "Oda lider tarafından kapatıldı.";
+                                await Dispatcher.InvokeAsync(() =>
+                                {
+                                    if (epoch == _roomEpoch && !string.IsNullOrEmpty(_roomId))
+                                        ClearRoomStateOnTermination(cMsg);
+                                });
+                            }
+                            break;
+                        }
                         if (ms.Length == 0) continue;
 
                         var rawJson = Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length);

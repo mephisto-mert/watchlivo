@@ -1688,7 +1688,7 @@ function navigateStageUrl(rawUrl) {
   nativeSend({ cmd: 'wv_go', url: u });
 }
 
-function goHome(targetView = 'home') {
+function goHome(targetView = 'home', sendNativeCmd = true) {
   closeModal();
   stopDesktopCamCapture();
   document.body.classList.remove('native-player-active');
@@ -1705,7 +1705,7 @@ function goHome(targetView = 'home') {
     document.getElementById('btn-st-theater')?.classList.remove('active');
     document.getElementById('main-topbar').classList.remove('hidden');
     document.getElementById('main-content').classList.remove('hidden');
-    nativeSend({ cmd: 'close_stage' });
+    if (sendNativeCmd) nativeSend({ cmd: 'close_stage' });
   }
   switchView(targetView || 'home');
 }
@@ -2900,6 +2900,9 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
     state.roomSnapshot = null;
     updateStageCamButton(false);
     const cntEl = document.getElementById('st-people-cnt'); if (cntEl) cntEl.textContent = '1';
+    if (state.stageOpen) goHome('home', false);
+    if (m.message) showToast(m.message);
+    try { loadLiveRooms(false); } catch (_) {}
     return;
   }
   if (m.type === 'cam_state') {

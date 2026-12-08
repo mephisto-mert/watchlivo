@@ -1,17 +1,17 @@
 // Mesh controller: connection, server messages, playback actions, play-mode rules (Rave Mesh parity).
-import { h, popup, toast, setBackground } from '../ui.js?v=20261208_v353';
-import { api } from '../api.js?v=20261208_v353';
-import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat, safeStorageSet } from '../store.js?v=20261208_v353';
-import { resolveMusicItem } from './selection-kinds.js?v=20261208_v353';
-import { MeshConnection } from '../realtime.js?v=20261208_v353';
-import { PlayerHost, mediaKey } from '../players/host.js?v=20261208_v353';
-import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261208_v353';
-import { buildLayout } from './mesh-layout.js?v=20261208_v353';
-import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261208_v353';
-import { Voice } from '../voice.js?v=20261208_v353';
-import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261208_v353';
-import { ensureHlsJs } from '../players/hls-loader.js?v=20261208_v353';
-import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261208_v353';
+import { h, popup, toast, setBackground } from '../ui.js?v=20261208_v354';
+import { api } from '../api.js?v=20261208_v354';
+import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat, safeStorageSet } from '../store.js?v=20261208_v354';
+import { resolveMusicItem } from './selection-kinds.js?v=20261208_v354';
+import { MeshConnection } from '../realtime.js?v=20261208_v354';
+import { PlayerHost, mediaKey } from '../players/host.js?v=20261208_v354';
+import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261208_v354';
+import { buildLayout } from './mesh-layout.js?v=20261208_v354';
+import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261208_v354';
+import { Voice } from '../voice.js?v=20261208_v354';
+import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261208_v354';
+import { ensureHlsJs } from '../players/hls-loader.js?v=20261208_v354';
+import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261208_v354';
 
 let ctx = null;
 
@@ -1176,6 +1176,10 @@ function onMessage(data) {
       break;
     case 'room_closed': {
       document.body.classList.remove('mesh-minimized');
+      try {
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+        if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+      } catch (_) {}
       const wasInitialized = Boolean(ctx?.initReceived);
       const rawErr = String(data?.error || '').trim();
       const closedMsg = rawErr
@@ -1208,8 +1212,11 @@ function onMessage(data) {
     case 'kicked': {
       document.body.classList.remove('mesh-minimized');
       const kickedId = data.roomId || room?.id || state.route?.params?.id;
-      if (typeof document !== 'undefined' && document.pictureInPictureElement) {
-        try { document.exitPictureInPicture().catch(() => {}); } catch (_) {}
+      if (typeof document !== 'undefined') {
+        try {
+          if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+          if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+        } catch (_) {}
       }
       if (kickedId) {
         forgetRoom(kickedId);
@@ -1915,7 +1922,7 @@ function ensureMeshCss() {
     const link = document.createElement('link');
     link.id = 'wl-mesh-css';
     link.rel = 'stylesheet';
-    link.href = '/static/css/mesh.css?v=20261208_v353';
+    link.href = '/static/css/mesh.css?v=20261208_v354';
     link.onload = () => resolve();
     link.onerror = () => resolve();
     const lg = document.querySelector('link[rel="stylesheet"][href*="/static/css/liquid-glass.css"]');

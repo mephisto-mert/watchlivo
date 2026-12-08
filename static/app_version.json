@@ -1,15 +1,15 @@
 {
   "ok": true,
   "packageName": "online.watchlivo.app",
-  "versionCode": 454,
-  "versionName": "4.5.4",
-  "desktopVersion": "4.5.4",
+  "versionCode": 455,
+  "versionName": "4.5.5",
+  "desktopVersion": "4.5.5",
   "apkUrl": "https://watchlivo.online/download/Watchlivo-v2.0.apk",
   "fallbackUrl": "https://watchlivo.online/static/Watchlivo-v2.0.apk",
-  "sha256": "bf2545cedbab6c3d810d702176ddcb83834722b1f9797bea969f78b44ada2ab1",
+  "sha256": "117e45eadcec21e267f8e69ed4421798b91f886ebc5a3dbdd5e567336e0f20cc",
   "sizeBytes": 2574698,
   "mandatory": true,
   "autoInstall": true,
-  "publishedAt": "2026-12-08T01:47:02.598629+00:00",
-  "changelog": "v4.5.4: Oda kurmada goreli /api/ akis URL normalizasyonu, genisletilmis Masaustu katalog saglayici tanima ve 404 kaynaklarda sonsuz tekrar dongusu korumasi"
+  "publishedAt": "2026-12-08T02:13:23.022121+00:00",
+  "changelog": "v4.5.5: Masaustu kenarsiz gercek tam ekran modu, 60 FPS akici kamera ve paket birlestirme, oda kapatmada tum istemcilerden aninda cikis ve kirik katalog kaynak duzeltmeleri"
 }

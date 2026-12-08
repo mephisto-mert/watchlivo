@@ -1,8 +1,8 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
-import { toast } from './ui.js?v=20261208_v353';
-import { state, isLeader } from './store.js?v=20261208_v353';
-import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261208_v353';
-import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261208_v353';
+import { toast } from './ui.js?v=20261208_v354';
+import { state, isLeader } from './store.js?v=20261208_v354';
+import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261208_v354';
+import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261208_v354';
 
 const ICE = [
   { urls: 'stun:stun.cloudflare.com:3478' },
@@ -264,9 +264,9 @@ export class Voice {
   async _applyVideoSenderParams(sender, isScreen = false) {
     if (!sender || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') return;
     const prof = SCREEN_SHARE_PROFILES[this._screenProfileId] || SCREEN_SHARE_PROFILES.cinema;
-    const maxBitrate = isScreen ? prof.maxBitrate : 600000;
-    const maxFramerate = isScreen ? prof.fps : 30;
-    const degradationPreference = isScreen ? prof.degradationPreference : 'balanced';
+    const maxBitrate = isScreen ? prof.maxBitrate : 2200000;
+    const maxFramerate = isScreen ? prof.fps : 60;
+    const degradationPreference = isScreen ? prof.degradationPreference : 'maintain-framerate';
     try {
       const params = sender.getParameters() || {};
       if (!Array.isArray(params.encodings) || !params.encodings.length) {
@@ -1802,11 +1802,17 @@ export class Voice {
         this._isAvatarCam = false;
         let freshCam = null;
         try {
-          freshCam = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 480 }, height: { ideal: 360 }, facingMode: 'user' }, audio: false });
+          freshCam = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60, min: 30, max: 60 }, facingMode: 'user' }, audio: false });
         } catch (camErr) {
           if (camErr?.name === 'NotAllowedError' || camErr?.name === 'SecurityError') throw camErr;
-          freshCam = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          try {
+            freshCam = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 480 }, height: { ideal: 360 }, frameRate: { ideal: 60 }, facingMode: 'user' }, audio: false });
+          } catch (_) {
+            freshCam = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+          }
         }
+        const vt = freshCam?.getVideoTracks?.()[0];
+        if (vt && 'contentHint' in vt) try { vt.contentHint = 'motion'; } catch (_) {}
         if (this.destroyed || this._callSessionSeq !== callSeq) { freshCam.getTracks().forEach((t) => t.stop()); return false; }
         if (this.camStream && this.camStream !== freshCam) {
           this.camStream.getTracks().forEach((t) => t.stop());
@@ -2513,7 +2519,7 @@ export class Voice {
           this._camRelayCanvas = document.createElement('canvas');
         }
         const c = this._camRelayCanvas;
-        const tw = this.screenOn ? 280 : 200;
+        const tw = this.screenOn ? 280 : 224;
         const th = Math.max(80, Math.round(tw * (srcVid.videoHeight / srcVid.videoWidth)));
         if (c.width !== tw || c.height !== th) {
           c.width = tw;
@@ -2521,7 +2527,7 @@ export class Voice {
         }
         const ctx2d = c.getContext('2d');
         ctx2d.drawImage(srcVid, 0, 0, tw, th);
-        const dataUrl = c.toDataURL('image/jpeg', this.screenOn ? 0.50 : 0.52);
+        const dataUrl = c.toDataURL('image/jpeg', this.screenOn ? 0.50 : 0.56);
         const commaIdx = dataUrl.indexOf(',');
         const b64 = commaIdx > 0 ? dataUrl.slice(commaIdx + 1) : '';
         if (!b64 || b64.length > 44000) return;
@@ -2533,13 +2539,13 @@ export class Voice {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ clientId: selfId, clientToken, seq: this.relaySeq, mime: 'image/jpeg', b64 }),
         })
-          .then((r) => { if (!r.ok) this._camRelayBackoffUntil = Date.now() + 3000; })
-          .catch(() => { this._camRelayBackoffUntil = Date.now() + 3000; })
+          .then((r) => { if (!r.ok) this._camRelayBackoffUntil = Date.now() + 2000; })
+          .catch(() => { this._camRelayBackoffUntil = Date.now() + 2000; })
           .finally(() => { this._camRelayInFlight = false; });
       } catch (_) {
         this._camRelayInFlight = false;
       }
-    }, 850);
+    }, 75);
   }
 
   _getClientToken(roomId) {

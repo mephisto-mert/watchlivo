@@ -4509,7 +4509,12 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
       return secondMerged?.url ? secondMerged : null;
     };
 
-    const baseInfo = { title, displayTitle, originalTitle };
+    const cleanTail = (v) => String(v || "").replace(/[.!?…]+$/g, "").trim();
+    const baseInfo = {
+      title: cleanTail(title) || String(title || "").trim(),
+      displayTitle: cleanTail(displayTitle) || String(displayTitle || "").trim(),
+      originalTitle: cleanTail(originalTitle) || String(originalTitle || "").trim(),
+    };
     const firstTry = mtype === "movie"
       ? await runMovieWaves(baseInfo)
       : (mtype === "tv" ? await runTvWaves(baseInfo) : null);

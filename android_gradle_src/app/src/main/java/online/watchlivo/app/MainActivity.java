@@ -95,7 +95,7 @@ public class MainActivity extends Activity {
     private static final String UI_HOST = "app.watchlivo.local";
     private static final String UI_ORIGIN = "https://" + UI_HOST + "/";
     private static final String WATCHLIVO_ORIGIN = "https://watchlivo.online";
-    private static final String APP_VERSION = "4.5.4";
+    private static final String APP_VERSION = "4.5.5";
     // Dynamic Desktop Chrome UA + native Chromium UserAgentMetadata (exact installed WebView Chrome major version)
     private volatile String desktopChromeUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
     private volatile String chromeMajorVer = "134";
@@ -1346,7 +1346,8 @@ public class MainActivity extends Activity {
                 if ((!isHostPaused || inPip) && !roomId.isEmpty() && hasRemoteCamPeers && !isPollingCamRelay) {
                     netPool.execute(() -> pollCameraRelayFrames());
                 }
-                mainHandler.postDelayed(this, 180);
+                long camDelay = (!isHostPaused || inPip) && !roomId.isEmpty() && hasRemoteCamPeers ? 65 : 220;
+                mainHandler.postDelayed(this, camDelay);
             }
         };
         mainHandler.postDelayed(camRelayTick, 2200);
@@ -2178,6 +2179,10 @@ public class MainActivity extends Activity {
                 public void onClosing(WebSocket ws, int code, String reason) {
                     if (ws == roomWs) roomWsConnected = false;
                     try { ws.close(1000, null); } catch (Throwable ignored) {}
+                    if (!destroyed && expectedEpoch == roomEpoch.get() && (code == 4010 || code == 4008)) {
+                        double t = System.currentTimeMillis() / 1000.0;
+                        applyRoomSyncResponse(makeObj("ok", false, "status", 410, "data", makeObj("roomClosed", code == 4010, "kicked", code == 4008)), expectedEpoch, t, t);
+                    }
                 }
 
                 @Override
@@ -2299,10 +2304,21 @@ public class MainActivity extends Activity {
             roomIsHost = false; roomIsCoHost = false; roomPlayMode = "leader"; roomVoipMode = "all"; roomHostId = "";
             lastRoomSnapshot = null; lastRoomMedia = null;
             camRelaySinceTs = 0.0; hasRemoteCamPeers = false;
+            stageVisible = false; chatVisible = false; theaterMode = false; urlBarExpanded = false; modalOverlayActive = false;
             if (camOverlay != null) camOverlay.clearAll();
+            WatchlivoMediaService.stop(this);
+            mainHandler.post(() -> {
+                if (nativeNetflixPlayer != null) nativeNetflixPlayer.stopAndHide();
+                if (platformWebView != null) platformWebView.loadUrl("about:blank");
+                updateLayoutState();
+            });
             refreshPlayerPermissionState();
             String msg = wasKicked ? "Odadan çıkarıldın." : (wasClosed ? "Oda lider tarafından kapatıldı." : "Oda bulunamadı veya kapandı.");
-            postToUi(makeObj("type", "room_closed"));
+            postToUi(makeObj("type", "urlbar_state", "open", false));
+            postToUi(makeObj("type", "chat_state", "open", false));
+            postToUi(makeObj("type", "theater_state", "theater", false));
+            postToChat(makeObj("type", "close_people_popover"));
+            postToUi(makeObj("type", "room_closed", "message", msg));
             postToUi(makeObj("type", "toast", "text", msg));
             postToChat(makeObj("type", "room_reset"));
             return;
@@ -2529,6 +2545,7 @@ public class MainActivity extends Activity {
                             if (p != null) idToName.put(p.optString("id", ""), p.optString("name", "Katılımcı"));
                         }
                     }
+                    Map<String, String> latestB64ByPeer = new HashMap<>();
                     for (int i = 0; i < pkts.length(); i++) {
                         JSONObject pkt = pkts.optJSONObject(i);
                         if (pkt == null) continue;
@@ -2540,10 +2557,15 @@ public class MainActivity extends Activity {
                         String mime = pkt.optString("mime", "");
                         if ("cam".equals(kind) || mime.startsWith("image/")) {
                             String b64 = pkt.optString("b64", "");
-                            if (!b64.isEmpty() && camOverlay != null) {
-                                byte[] jpeg = Base64.decode(b64, Base64.DEFAULT);
-                                camOverlay.updateRemoteFrame(fromId, idToName.get(fromId), jpeg);
+                            if (!b64.isEmpty()) {
+                                latestB64ByPeer.put(fromId, b64);
                             }
+                        }
+                    }
+                    if (!latestB64ByPeer.isEmpty() && camOverlay != null) {
+                        for (Map.Entry<String, String> entry : latestB64ByPeer.entrySet()) {
+                            byte[] jpeg = Base64.decode(entry.getValue(), Base64.DEFAULT);
+                            camOverlay.updateRemoteFrame(entry.getKey(), idToName.get(entry.getKey()), jpeg);
                         }
                     }
                 }

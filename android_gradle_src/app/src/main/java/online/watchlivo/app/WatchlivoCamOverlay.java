@@ -57,7 +57,7 @@ public class WatchlivoCamOverlay extends FrameLayout {
     private static final int BUBBLE_W_DP = 90;
     private static final int BUBBLE_H_DP = 120;
     private static final int TARGET_CAM_FPS = 60;
-    private static final long FRAME_INTERVAL_MS = 160;
+    private static final long FRAME_INTERVAL_MS = 65;
 
     public interface FrameRelayCallback {
         void onFrameReady(String b64Jpeg);
@@ -660,12 +660,12 @@ public class WatchlivoCamOverlay extends FrameLayout {
                         netPool.execute(() -> {
                             try {
                                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                                bmp.compress(Bitmap.CompressFormat.JPEG, 52, baos);
+                                bmp.compress(Bitmap.CompressFormat.JPEG, 56, baos);
                                 byte[] bytes = baos.toByteArray();
                                 String b64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
                                 if (b64.length() > 44000) {
                                     baos.reset();
-                                    bmp.compress(Bitmap.CompressFormat.JPEG, 40, baos);
+                                    bmp.compress(Bitmap.CompressFormat.JPEG, 42, baos);
                                     bytes = baos.toByteArray();
                                     b64 = Base64.encodeToString(bytes, Base64.NO_WRAP);
                                 }
