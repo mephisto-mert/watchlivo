@@ -1,19 +1,19 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261208_v352';
-import { api, qs as buildQs } from '../api.js?v=20261208_v352';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261208_v352';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261208_v352';
-import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261208_v352';
-import { getProvider } from '../providers.js?v=20261208_v352';
-import { expectedPosition } from '../sync.js?v=20261208_v352';
-import { thumbFor } from './lobby.js?v=20261208_v352';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261208_v352';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261208_v352';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261208_v352';
-import { avatar } from '../profile.js?v=20261208_v352';
-import { unlockSfxAudio } from './chat.js?v=20261208_v352';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261208_v353';
+import { api, qs as buildQs } from '../api.js?v=20261208_v353';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261208_v353';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261208_v353';
+import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261208_v353';
+import { getProvider } from '../providers.js?v=20261208_v353';
+import { expectedPosition } from '../sync.js?v=20261208_v353';
+import { thumbFor } from './lobby.js?v=20261208_v353';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261208_v353';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261208_v353';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261208_v353';
+import { avatar } from '../profile.js?v=20261208_v353';
+import { unlockSfxAudio } from './chat.js?v=20261208_v353';
 
-import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261208_v352';
+import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261208_v353';
 
 const SN_ICONS = {
   fit: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M7 9h3M7 9v3M17 15h-3M17 15v-3"/></svg>',
@@ -2277,7 +2277,7 @@ export function buildControls(frame, ctx) {
       }
     } catch (e) { /* ignore */ }
     if (isStale()) return;
-    if (m.url || m.videoId) {
+    if ((m.url || m.videoId) && (errorBox._autoRetryCount || 0) < 2) {
       const wasPlaying = Boolean(!host.adapter?.isPaused?.() && isRoomMediaPlaying(m));
       host.key = '';
       host.loadedUrl = '';
@@ -2289,6 +2289,16 @@ export function buildControls(frame, ctx) {
       return;
     }
     loading.classList.add('hidden');
+    if (errorBox._autoRetryTimer) { clearTimeout(errorBox._autoRetryTimer); errorBox._autoRetryTimer = null; }
+    fill(
+      errorBox,
+      h('b', {}, 'Oynatıcı hatası'),
+      h('div', { class: 'dim' }, 'Bu içerik için çalışan kaynak şu an bulunamadı — başka bir içerik seçebilirsiniz.'),
+      h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center', marginTop: '6px' } },
+        canSelectVideo() ? h('button', { class: 'btn primary', onclick: () => { if (isFullscreenActive()) toggleFullscreen(); setView('left', 'Search'); ctx.layout.update(); } }, 'Başka video seç') : null,
+        isFullscreenActive() ? h('button', { class: 'btn', onclick: () => toggleFullscreen() }, '⛶ Tam Ekrandan Çık') : null,
+      ),
+    );
     errorBox.classList.remove('hidden');
     toast('Alternatif yayın kaynağı bulunamadı.');
   }

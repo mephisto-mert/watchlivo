@@ -1,12 +1,12 @@
 // Watchlivo Auth, Account & Profile System (Supabase Auth + Watchlivo Cloud — Zero Guest Mode).
-import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261208_v352';
-import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261208_v352';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261208_v352';
+import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261208_v353';
+import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261208_v353';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261208_v353';
 import {
   state, set, setUiPref, getFriends, isFriend, getWatchHistory,
   syncCloudUserMedia, resetCloudSyncState, pushYtPrefsAction, invalidateYtFeedCache, pushCloudUserPrefs,
   syncSocialState, searchUsersServer, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
-} from './store.js?v=20261208_v352';
+} from './store.js?v=20261208_v353';
 
 const KEY = 'vortex_profile_v2';
 const VAULT_KEY = 'watchlivo_accounts_vault';

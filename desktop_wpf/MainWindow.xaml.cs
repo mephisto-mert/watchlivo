@@ -2519,7 +2519,13 @@ public partial class MainWindow : Window
                         || streamProv.Equals("hls", StringComparison.OrdinalIgnoreCase)
                         || streamProv.Equals("dizipal", StringComparison.OrdinalIgnoreCase)
                         || streamProv.Equals("sinemacc", StringComparison.OrdinalIgnoreCase)
-                        || streamProv.Equals("diziyou", StringComparison.OrdinalIgnoreCase);
+                        || streamProv.Equals("diziyou", StringComparison.OrdinalIgnoreCase)
+                        || streamProv.Equals("hdfilm", StringComparison.OrdinalIgnoreCase)
+                        || streamProv.Equals("turkce", StringComparison.OrdinalIgnoreCase)
+                        || streamProv.Equals("anime", StringComparison.OrdinalIgnoreCase)
+                        || streamProv.Equals("movie", StringComparison.OrdinalIgnoreCase)
+                        || streamProv.Equals("tv", StringComparison.OrdinalIgnoreCase)
+                        || streamProv.Equals("catalog", StringComparison.OrdinalIgnoreCase);
                     if (!string.IsNullOrWhiteSpace(streamUrl) && IsSafeExternalHttpUrl(streamUrl)
                         && (IsDirectCatalogStreamUrl(streamUrl) || isCatalogLikeProv || root.TryGetProperty("media", out _)))
                     {

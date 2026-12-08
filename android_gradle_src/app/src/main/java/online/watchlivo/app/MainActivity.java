@@ -95,7 +95,7 @@ public class MainActivity extends Activity {
     private static final String UI_HOST = "app.watchlivo.local";
     private static final String UI_ORIGIN = "https://" + UI_HOST + "/";
     private static final String WATCHLIVO_ORIGIN = "https://watchlivo.online";
-    private static final String APP_VERSION = "4.5.3";
+    private static final String APP_VERSION = "4.5.4";
     // Dynamic Desktop Chrome UA + native Chromium UserAgentMetadata (exact installed WebView Chrome major version)
     private volatile String desktopChromeUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
     private volatile String chromeMajorVer = "134";

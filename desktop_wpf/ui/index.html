@@ -1486,7 +1486,7 @@ async function submitCreateRoom() {
   const provSel = document.getElementById('cr-prov')?.value || 'watchlivo';
   const privacy = document.getElementById('cr-priv')?.value || 'private';
   const rawUrl = (document.getElementById('cr-url')?.value || '').trim();
-  const url = rawUrl || (state.stageOpen && /^https?:\/\//i.test(state.activeUrl || '') ? state.activeUrl : '');
+  const url = normalizeWatchlivoUrl(rawUrl || (state.stageOpen && /^(?:https?:\/\/|\/)/i.test(state.activeUrl || '') ? state.activeUrl : ''));
   const prov = url ? detectProviderFromUrl(url, provSel) : provSel;
   const errBox = document.getElementById('cr-err');
   const btn = document.getElementById('btn-submit-create-room');

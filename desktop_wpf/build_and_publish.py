@@ -15,7 +15,7 @@ INSTALL_DIR = Path(r'C:\Users\pc\Desktop\Watchlivo_Desktop')
 ASSETS_SRC = Path(r'C:\Users\pc\Desktop\Rave_Clone\assets\images\media\1x1')
 WL_LOGO_SVG = Path(r'C:\Users\pc\Documents\projelerim\watchlivo\static\watchlivo-logo.svg')
 WL_ICO_SRC = Path(r'C:\Users\pc\Documents\projelerim\watchlivo-icon.ico')
-APP_VERSION = '4.5.3'
+APP_VERSION = '4.5.4'
 
 
 def svg_uri(p: Path) -> str:

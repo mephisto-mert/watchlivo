@@ -309,6 +309,10 @@ test("desktop & android ui/index.html: no netflix fallback in getProvider, joinR
     const catMatch = html.match(/function isWatchlivoCatalogStreamUrl\([^)]*\)\s*\{[\s\S]*?\n\}/);
     assert.ok(catMatch);
     assert.match(catMatch[0], /stream-proxy/);
+
+    const crMatch = html.match(/async function submitCreateRoom\([^)]*\)\s*\{[\s\S]*?\n\}/);
+    assert.ok(crMatch);
+    assert.match(crMatch[0], /normalizeWatchlivoUrl\(/);
   }
 });
 

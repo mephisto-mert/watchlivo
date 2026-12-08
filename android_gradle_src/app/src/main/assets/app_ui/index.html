@@ -1497,7 +1497,7 @@ async function submitCreateRoom() {
   const provSel = document.getElementById('cr-prov')?.value || 'watchlivo';
   const privacy = document.getElementById('cr-priv')?.value || 'private';
   const rawUrl = (document.getElementById('cr-url')?.value || '').trim();
-  const url = rawUrl || (state.stageOpen && /^https?:\/\//i.test(state.activeUrl || '') ? state.activeUrl : '');
+  const url = normalizeWatchlivoUrl(rawUrl || (state.stageOpen && /^(?:https?:\/\/|\/)/i.test(state.activeUrl || '') ? state.activeUrl : ''));
   const prov = url ? detectProviderFromUrl(url, provSel) : provSel;
   if (url && !/^https?:\/\//i.test(url)) { if (errEl) errEl.textContent = 'Link http:// veya https:// ile başlamalı.'; return; }
   _roomCreateBusy = true;
