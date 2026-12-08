@@ -1,10 +1,10 @@
 // Watchlivo entry: profile bootstrap + hash router (#/ home, #/mesh/:id) — Rave home ⇄ mesh navigation parity.
-import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261208_v348';
-import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261208_v348';
-import { renderHome, destroyHome } from './views/home.js?v=20261208_v348';
-import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261208_v348';
-import { api, humanApiError } from './api.js?v=20261208_v348';
-import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261208_v348';
+import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261208_v349';
+import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261208_v349';
+import { renderHome, destroyHome } from './views/home.js?v=20261208_v349';
+import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261208_v349';
+import { api, humanApiError } from './api.js?v=20261208_v349';
+import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261208_v349';
 
 const MODULE_VER = (() => {
   try { return new URL(import.meta.url).searchParams.get('v') || '20261202_v255'; } catch (_) { return '20261202_v255'; }
@@ -16,7 +16,7 @@ let _meshModPromise = null;
 function loadMeshModule() {
   if (_meshMod) return Promise.resolve(_meshMod);
   if (!_meshModPromise) {
-    _meshModPromise = import('./views/mesh.js?v=20261208_v348')
+    _meshModPromise = import('./views/mesh.js?v=20261208_v349')
       .then((mod) => {
         _meshMod = mod;
         return mod;
@@ -711,11 +711,12 @@ function initPresenceLifecycle() {
     syncSocialState(true).catch(() => {});
   }, 450);
 
-  setInterval(() => {
+  const presenceIv = setInterval(() => {
     if (document.hidden && !state.mesh?.id) return;
     sendBeat();
     syncSocialState(false).catch(() => {});
   }, 45000);
+  window.addEventListener('pagehide', () => clearInterval(presenceIv), { once: true });
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
@@ -1429,11 +1430,12 @@ function bootstrapGoogleAnalytics4() {
     window.addEventListener('hashchange', () => {
       setTimeout(() => sendWatchlivoAnalytics('route_view'), 300);
     });
-    setInterval(() => {
+    const gaHeartbeatIv = setInterval(() => {
       if (document.visibilityState === 'visible') {
         sendWatchlivoAnalytics('heartbeat');
       }
     }, 180000);
+    window.addEventListener('pagehide', () => clearInterval(gaHeartbeatIv), { once: true });
   } catch (_) {}
 }
 

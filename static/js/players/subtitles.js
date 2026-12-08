@@ -1,5 +1,5 @@
 // Rave VideoPlayerControlsFC Subtitle (selectTextTrack / VTTCue) & Studio Multi-Audio HLS (audioTracks) Engine.
-import { applyElementVolume, isIosWebKit, releaseMediaBoost } from './audio-gain.js?v=20261208_v348';
+import { applyElementVolume, isIosWebKit, releaseMediaBoost } from './audio-gain.js?v=20261208_v349';
 
 const DEFAULT_PREFS = {
   color: 'white',       // 'white' | 'yellow' | 'cyan' | 'green' | 'pink'
@@ -11,10 +11,25 @@ const DEFAULT_PREFS = {
   shadow: true,
 };
 
+let _cachedSubPrefs = null;
+let _cachedSubLang = null;
+
+function readSavedSubLang() {
+  if (_cachedSubLang !== null) return _cachedSubLang;
+  try {
+    _cachedSubLang = typeof localStorage !== 'undefined' ? (localStorage.getItem('vortex_sub_lang') || '') : '';
+  } catch (e) {
+    _cachedSubLang = '';
+  }
+  return _cachedSubLang;
+}
+
 export function getSubPrefs() {
+  if (_cachedSubPrefs) return { ..._cachedSubPrefs };
   try {
     const raw = localStorage.getItem('vortex_sub_prefs');
-    return raw ? { ...DEFAULT_PREFS, ...JSON.parse(raw) } : { ...DEFAULT_PREFS };
+    _cachedSubPrefs = raw ? { ...DEFAULT_PREFS, ...JSON.parse(raw) } : { ...DEFAULT_PREFS };
+    return { ..._cachedSubPrefs };
   } catch (e) {
     return { ...DEFAULT_PREFS };
   }
@@ -22,7 +37,9 @@ export function getSubPrefs() {
 
 export function setSubPrefs(patch) {
   const next = { ...getSubPrefs(), ...patch };
-  try { localStorage.setItem('vortex_sub_prefs', JSON.stringify(next)); } catch (e) { /* ignore */ }
+  _cachedSubPrefs = next;
+  _cachedSubLang = null;
+  try { localStorage.setItem('vortex_sub_prefs', JSON.stringify(next)); } catch (e) { console.debug('[Watchlivo Subtitles] prefs persist skipped', e?.message); }
   return next;
 }
 
@@ -709,8 +726,7 @@ export class SubtitleDubController {
       }
       this.selectedAudioId = matchedTrack.id;
       const nowOrig = matchedTrack.id === 'orig' || String(matchedTrack.id || '').startsWith('orig-') || (matchedTrack.audioLang && matchedTrack.audioLang !== 'tr');
-      let savedSub = '';
-      try { savedSub = typeof localStorage !== 'undefined' ? (localStorage.getItem('vortex_sub_lang') || '') : ''; } catch (_) {}
+      const savedSub = readSavedSubLang();
       if (wasTrStudio && nowOrig && savedSub !== 'off' && this.media?.origLang !== 'tr' && (!this.selectedSubId || this.selectedSubId === 'off')) {
         const trSub = this.subtitleTracks.find((t) => normalizeClientSubLang(t.lang, t.label) === 'tr' || String(t.lang || t.id || '').toLowerCase().startsWith('tr'));
         if (trSub) this.setSubtitleTrack(trSub.id, true).catch(() => {});
@@ -735,8 +751,7 @@ export class SubtitleDubController {
     if (wasTrStudio && !/[?&]aud=tr\b/i.test(uClean) && (/[?&]aud=orig\b/i.test(uClean) || /hakunaymatata\.com|dragonballzfans\.xyz|vidy\.st|lightspeed\.st/i.test(uClean))) {
       const origT = this.audioTracks.find((t) => t.id === 'orig' || String(t.id || '').startsWith('orig-'));
       if (origT) this.selectedAudioId = origT.id;
-      let savedSub = '';
-      try { savedSub = typeof localStorage !== 'undefined' ? (localStorage.getItem('vortex_sub_lang') || '') : ''; } catch (_) {}
+      const savedSub = readSavedSubLang();
       if (savedSub !== 'off' && this.media?.origLang !== 'tr' && (!this.selectedSubId || this.selectedSubId === 'off')) {
         const trSub = this.subtitleTracks.find((t) => normalizeClientSubLang(t.lang, t.label) === 'tr' || String(t.lang || t.id || '').toLowerCase().startsWith('tr'));
         if (trSub) this.setSubtitleTrack(trSub.id, true).catch(() => {});
@@ -2002,16 +2017,14 @@ export class SubtitleDubController {
     this.stopDubAudio();
 
     if (!isInit && (track.id === 'tr-dub' || ((track.lang || track.audioLang) === 'tr' && track.mode !== 'tts' && /dublaj/i.test(track.label || '')))) {
-      let savedSub = '';
-      try { savedSub = typeof localStorage !== 'undefined' ? (localStorage.getItem('vortex_sub_lang') || '') : ''; } catch (_) {}
+      const savedSub = readSavedSubLang();
       if (savedSub !== 'off' && this.selectedSubId && this.selectedSubId !== 'off' && this._isTrSubId(this.selectedSubId)) {
         this._prevSubBeforeDub = this.selectedSubId;
         await this.setSubtitleTrack('off', true);
         if (this._destroyed || this._mediaSeq !== seq || this._audioTrackSeq !== myAudSeq) return null;
       }
     } else if (!isInit && this.media?.origLang !== 'tr' && (track.id === 'orig' || (track.lang !== 'tr' && track.audioLang !== 'tr'))) {
-      let savedSub = '';
-      try { savedSub = typeof localStorage !== 'undefined' ? (localStorage.getItem('vortex_sub_lang') || '') : ''; } catch (_) {}
+      const savedSub = readSavedSubLang();
       if (savedSub !== 'off' && (!this.selectedSubId || this.selectedSubId === 'off')) {
         const trFallback = this.subtitleTracks.find((t) => normalizeClientSubLang(t.lang, t.label) === 'tr' || String(t.lang || t.id || '').toLowerCase().startsWith('tr'));
         const restoreId = this._prevSubBeforeDub || trFallback?.id || '';

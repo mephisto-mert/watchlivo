@@ -1,8 +1,32 @@
 // Minimal reactive store (mirrors Rave's redux slices: self, view, mesh, selection, uiPrefs/theme schemas).
-import { api, getEdgeToken, refreshEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261208_v348';
+import { api, getEdgeToken, refreshEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261208_v349';
 const _STORE_SINGLETON = (typeof window !== 'undefined' && window.__wlStoreSingleton) || null;
 const listeners = _STORE_SINGLETON ? _STORE_SINGLETON.listeners : new Set();
 const UI_PREFS_KEY = 'vortex_ui_prefs_v1';
+
+export function safeStorageSet(storage, key, val) {
+  if (!storage || !key) return false;
+  try {
+    storage.setItem(key, val);
+    return true;
+  } catch (err) {
+    if (err && (err.name === 'QuotaExceededError' || err.code === 22)) {
+      try {
+        const pruneKeys = [];
+        for (let i = 0; i < storage.length; i += 1) {
+          const k = storage.key(i);
+          if (k && k !== key && (k.startsWith('vortex_chat_') || k === 'wl_rooms_swr_v1' || k.startsWith('vortex_hist_'))) {
+            pruneKeys.push(k);
+          }
+        }
+        for (const k of pruneKeys.slice(0, 6)) storage.removeItem(k);
+        storage.setItem(key, val);
+        return true;
+      } catch (_) {}
+    }
+    return false;
+  }
+}
 
 export const THEME_SCHEMAS = [
   { id: 'crimson-salon',   name: 'Kızıl Salon',        badge: 'Varsayılan · Stüdyo', desc: 'Arduvaz zemin & sinema kızılı odak',        swatch: 'linear-gradient(135deg, #070912 0%, #2a1216 100%)', bg: '#070912', accent: '#df3333', accent2: '#ef4444', ink: '#fafafa' },

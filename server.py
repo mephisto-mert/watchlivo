@@ -12612,7 +12612,7 @@ app = Starlette(
         Route("/api/rooms", rooms.list_rooms),
         Route("/b8f4e2a9c1d74e36a5b09f82c4e1d3a7.txt", indexnow_key_endpoint),
         Route("/api/rooms/create", rooms.create_room, methods=["POST"]),
-        Route("/api/rooms/{room_id}", rooms.room_info),
+        Route("/api/rooms/{room_id}", rooms.room_info_or_delete, methods=["GET", "DELETE"]),
         Route("/api/rooms/{room_id}/sync", rooms.http_sync, methods=["GET", "POST"]),
         Route("/api/rooms/{room_id}/poll", rooms.http_sync, methods=["GET", "POST"]),
         Route("/api/rooms/{room_id}/action", rooms.http_sync, methods=["POST"]),

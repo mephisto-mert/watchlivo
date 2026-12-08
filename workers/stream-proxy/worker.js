@@ -8,12 +8,29 @@ const UA137 =
 const HAKUNA_UA =
   "com.community.oneroom/50020115 (Linux; U; Android 15; en_US; OPPO CPH2579; Build/AP3A.240905.015.A2; Cronet/140.0.7339.51)";
 
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
+const BASE_CORS_HEADERS = {
   "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
   "Access-Control-Allow-Headers": "Range, If-Range, Content-Type",
   "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
 };
+
+function getCorsHeaders(request = null) {
+  const origin = request?.headers?.get?.("Origin") || "";
+  const allowed = (
+    origin === "https://watchlivo.online" ||
+    origin === "https://www.watchlivo.online" ||
+    origin === "https://player.watchlivo.local" ||
+    origin === "https://appassets.androidplatform.net" ||
+    /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?$/i.test(origin)
+  );
+  return {
+    ...BASE_CORS_HEADERS,
+    "Access-Control-Allow-Origin": allowed ? origin : "https://watchlivo.online",
+    Vary: "Origin",
+  };
+}
+
+const CORS_HEADERS = getCorsHeaders(null);
 
 function jsonResponse(obj, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(obj), {
@@ -108,7 +125,7 @@ function timingSafeEqualStr(a, b) {
 }
 
 async function deriveFallbackSecret(env) {
-  for (const k of ["VORTEX_SECRET", "UPSTASH_REDIS_REST_TOKEN", "KV_REST_API_TOKEN", "REDIS_URL"]) {
+  for (const k of ["PROXY_SECRET", "VORTEX_SECRET"]) {
     const cand = String(env?.[k] || "").trim();
     if (cand.length >= 24) {
       const key = await getHmacKey(cand);

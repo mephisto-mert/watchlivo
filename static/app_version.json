@@ -1,14 +1,15 @@
 {
   "ok": true,
   "packageName": "online.watchlivo.app",
-  "versionCode": 449,
-  "versionName": "4.4.9",
+  "versionCode": 450,
+  "versionName": "4.5.0",
+  "desktopVersion": "4.5.0",
   "apkUrl": "https://watchlivo.online/download/Watchlivo-v2.0.apk",
   "fallbackUrl": "https://watchlivo.online/static/Watchlivo-v2.0.apk",
-  "sha256": "1f2932ae3de081edbea1659a25102ae1d3e7089204772940fcb2062c332cf2c9",
-  "sizeBytes": 4500767,
+  "sha256": "4ce4ea1deef5855ab51beaaf836bb53e5d464679f673fd0b7647cd2a78ae763a",
+  "sizeBytes": 2566506,
   "mandatory": true,
   "autoInstall": true,
-  "publishedAt": "2026-12-07T23:52:52.960546+00:00",
-  "changelog": "v4.4.9: cohost yetki senkronu, PiP ve on-plan medya izinleri, bitmap bellek temizligi, spesifik ExoPlayer hata mesajlari ve HLS/https guvenlik sertlestirmesi"
+  "publishedAt": "2026-12-08T00:17:31.818111+00:00",
+  "changelog": "v4.5.0: Keystore AES-256-GCM token/MSL sifreleme, WebSocket gercek zamanli oda senkronu, R8/ProGuard sertlestirme, on-plan medya servisi, PiP destegi ve TLS 1.3 CDN akisi"
 }

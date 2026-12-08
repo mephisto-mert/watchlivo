@@ -1,17 +1,17 @@
 // Home (Rave Home: NavBar · Selection (provider grid + SuperSearch) · Lobby sections).
-import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261208_v348';
+import { h, icons, popup, toast, setBackground, openThemeModal, openDownloadModal, isNativeWatchlivoApp, isIosBrowser } from '../ui.js?v=20261208_v349';
 import {
   state, set, subscribe, getFriends, getWatchHistory,
   THEME_SCHEMAS, setUiPref, transitionTheme,
   syncCloudUserMedia, syncSocialState,
   getRecentRoomsKey,
-} from '../store.js?v=20261208_v348';
-import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261208_v348';
-import { api } from '../api.js?v=20261208_v348';
-import { createSelection, openWatchHistoryModal } from './selection.js?v=20261208_v348';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261208_v348';
-import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261208_v348';
-import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261208_v348';
+} from '../store.js?v=20261208_v349';
+import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261208_v349';
+import { api } from '../api.js?v=20261208_v349';
+import { createSelection, openWatchHistoryModal } from './selection.js?v=20261208_v349';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261208_v349';
+import { fetchRooms, renderLobbySections, thumbFor, rememberRoom, forgetRoom, openFriendsManagerModal, renderHomeFriendsStrip } from './lobby.js?v=20261208_v349';
+import { renderSiteFooterSection, initCookieConsentBanner, openLegalModal, openContactModal } from './site-footer.js?v=20261208_v349';
 
 let refreshTimer = null;
 let homeDrawTimer = null;
@@ -63,7 +63,7 @@ export function logo() {
       }
     },
   },
-    h('img', { src: '/static/watchlivo-logo.svg?v=20261208_v348', alt: 'Watchlivo', width: '28', height: '28' }),
+    h('img', { src: '/static/watchlivo-logo.svg?v=20261208_v349', alt: 'Watchlivo', width: '28', height: '28' }),
     h('span', { class: 'logo-wordmark' }, 'WATCHLIVO'));
 }
 
@@ -965,7 +965,7 @@ export function renderHome(app) {
   if (!rooms.length) lobbyBox.append(h('div', { style: { display: 'flex', justifyContent: 'center', padding: '1.5em' } }, h('div', { class: 'spinner' })));
   load();
   refreshTimer = setInterval(() => {
-    if (document.hidden) return;
+    if (document.hidden || state.mesh?.id) return;
     load();
   }, 25000);
 }

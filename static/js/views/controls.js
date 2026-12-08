@@ -1,26 +1,19 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261208_v348';
-import { api, qs as buildQs } from '../api.js?v=20261208_v348';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261208_v348';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261208_v348';
-import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261208_v348';
-import { getProvider } from '../providers.js?v=20261208_v348';
-import { expectedPosition } from '../sync.js?v=20261208_v348';
-import { thumbFor } from './lobby.js?v=20261208_v348';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261208_v348';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261208_v348';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261208_v348';
-import { avatar } from '../profile.js?v=20261208_v348';
-import { unlockSfxAudio } from './chat.js?v=20261208_v348';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261208_v349';
+import { api, qs as buildQs } from '../api.js?v=20261208_v349';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261208_v349';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261208_v349';
+import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261208_v349';
+import { getProvider } from '../providers.js?v=20261208_v349';
+import { expectedPosition } from '../sync.js?v=20261208_v349';
+import { thumbFor } from './lobby.js?v=20261208_v349';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261208_v349';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261208_v349';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261208_v349';
+import { avatar } from '../profile.js?v=20261208_v349';
+import { unlockSfxAudio } from './chat.js?v=20261208_v349';
 
-const VIDEO_FILTERS = {
-  normal: { label: '🎬 Standart (Orijinal)', css: 'none' },
-  hdr:    { label: '✨ Sinema HDR (Canlı Kontrast)', css: 'contrast(1.14) saturate(1.22) brightness(1.03)' },
-  vivid:  { label: '💎 IMAX Canlı & Keskin', css: 'contrast(1.18) saturate(1.3) brightness(1.05)' },
-  anime:  { label: '🎨 Anime & Çizgi Dizi Canlı', css: 'contrast(1.12) saturate(1.36) brightness(1.04)' },
-  night:  { label: '🌙 Gece Modu (Göz Koruma)', css: 'sepia(0.18) brightness(0.88) contrast(0.96)' },
-  vhs:    { label: '📼 Retro VHS / 90lar', css: 'contrast(1.15) saturate(0.82) sepia(0.22) hue-rotate(-6deg)' },
-};
+import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261208_v349';
 
 const SN_ICONS = {
   fit: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M7 9h3M7 9v3M17 15h-3M17 15v-3"/></svg>',
@@ -29,13 +22,6 @@ const SN_ICONS = {
 export function buildControls(frame, ctx) {
   const { actions, host } = ctx;
   const ico = (n) => h('span', { html: icons[n], style: { display: 'contents' } });
-  const toProxiedPoster = (raw) => {
-    const s = String(raw || '').trim();
-    if (!s) return '';
-    if (s.startsWith('/') || s.startsWith('data:') || s.startsWith('blob:')) return s;
-    if (typeof location !== 'undefined' && s.startsWith(location.origin)) return s;
-    return /^https?:\/\//i.test(s) ? `/api/rave/poster?url=${encodeURIComponent(s)}` : s;
-  };
   const empty = h('div', { class: 'stage-empty hidden' },
     h('h2', {}, 'Henüz bir şey oynatılmıyor'),
     h('p', {}, 'Video Ara ile bir sağlayıcı seç. Seçtiğin video odadaki herkes için aynı anda başlar.'),
@@ -2076,36 +2062,17 @@ export function buildControls(frame, ctx) {
       if (subOverlay.classList.contains('hidden')) subOverlay.classList.remove('hidden');
     }
   }
+  let _pausedTickSkip = 0;
   const tickTimer = setInterval(() => {
     if (typeof document !== 'undefined' && document.hidden && !host.isPiP?.()) return;
+    if (host.paused && !host.loading && !frame.classList.contains('hud-on')) {
+      _pausedTickSkip = (_pausedTickSkip + 1) % 4;
+      if (_pausedTickSkip !== 0) return;
+    } else {
+      _pausedTickSkip = 0;
+    }
     tick();
   }, 500);
-
-  function formatOpenInProvider(name) {
-    const n = String(name || 'Orijinal').trim();
-    const map = {
-      'Netflix': "Netflix'te Aç",
-      'Disney+': "Disney+'ta Aç",
-      'Prime Video': "Prime Video'da Aç",
-      'Max': "Max'te Aç",
-      'Apple TV+': "Apple TV+'ta Aç",
-      'Exxen': "Exxen'de Aç",
-      'BluTV': "BluTV'de Aç",
-      'GAİN': "GAİN'de Aç",
-      'TOD': "TOD'da Aç",
-      'tabii': "tabii'de Aç",
-      'TV+': "TV+'ta Aç",
-      'puhutv': "puhutv'de Aç",
-      'MUBI': "MUBI'de Aç",
-      'Crunchyroll': "Crunchyroll'da Aç",
-      'YouTube': "YouTube'da Aç",
-      'Twitch': "Twitch'te Aç",
-      'Kick': "Kick'te Aç",
-    };
-    if (map[n]) return map[n];
-    if (/[eiöü]$/i.test(n)) return `${n}'de Aç`;
-    return `${n}'da Aç`;
-  }
 
   function openOfficialPlatform() {
     const m = state.mesh?.media;

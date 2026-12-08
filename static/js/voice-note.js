@@ -1,6 +1,6 @@
 // Universal Cross-Browser Voice Note Recorder (12kHz WAV), Byte-Range Player & Voice Search Engine.
 // Guarantees 100% playback compatibility across iOS Safari, Android Chrome, WebView, Firefox & Desktop.
-import { ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261208_v348';
+import { ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261208_v349';
 
 let activeGlobalVoiceAudio = null;
 
@@ -317,6 +317,7 @@ export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs =
     onError?.('Ses kaydı sırasında hata oluştu');
   };
   rec.onstop = () => {
+    clearInterval(timer);
     cleanupStreams();
     if (!wantSend) return;
     if (!chunks.length) {
@@ -332,6 +333,7 @@ export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs =
     }
     const durSec = Math.max(0.8, Math.min(maxSeconds + 1, elapsedMs / 1000));
     const reader = new FileReader();
+    reader.onerror = () => onError?.('Ses kaydı okunamadı');
     reader.onloadend = async () => {
       let dataUrl = String(reader.result || '').replace(/^data:video\/mp4/i, 'data:audio/mp4');
       if (!dataUrl.includes(';base64,')) {

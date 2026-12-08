@@ -215,7 +215,7 @@ function originTimeoutMs(pathname) {
     pathname.startsWith("/api/rave/stream") ||
     pathname === "/api/upload"
   ) {
-    return 18_000;
+    return 12_000;
   }
   return 5_500;
 }
@@ -323,7 +323,7 @@ async function fetchOriginBase(baseOrigin, request, url, bodyBuf, env, originTag
   });
 }
 
-async function fetchSecondaryFast429(request, url, bodyBuf, env, originTag = "render-eu-429-failover", timeoutMs = 8500) {
+async function fetchSecondaryFast429(request, url, bodyBuf, env, originTag = "render-eu-429-failover", timeoutMs = 6000) {
   const secondaryBase = (env.SECONDARY_ORIGIN || "").trim().replace(/\/+$/, "");
   if (!secondaryBase) return null;
   const cleanSearch = new URLSearchParams(url.search);
@@ -842,7 +842,7 @@ export default {
               headers,
               body: streamBody,
               redirect: "manual",
-              signal: AbortSignal.timeout(28_000),
+              signal: AbortSignal.timeout(12_000),
             });
             if (resp.status === 101) return resp;
             const outH = new Headers(resp.headers);

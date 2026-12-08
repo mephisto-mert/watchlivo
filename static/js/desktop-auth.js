@@ -43,6 +43,22 @@ async function sendToDesktop(user, authToken) {
     }
     setStatus('✓ Giriş Başarılı! Watchlivo iOS uygulamasına dönülüyor...', 'ok');
     if (btn) btn.style.display = 'none';
+    try {
+      const hRes = await fetch('/api/auth/handoff-code', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({ state, platform: 'ios' }),
+      });
+      const hJson = await hRes.json().catch(() => null);
+      if (hRes.ok && hJson?.ok && hJson?.code) {
+        window.location.href = `watchlivo://auth?state=${encodeURIComponent(state)}&code=${encodeURIComponent(String(hJson.code))}`;
+        return;
+      }
+    } catch (_) {}
     const cbUrl = `watchlivo://auth?state=${encodeURIComponent(state)}&token=${encodeURIComponent(String(authToken))}`;
     window.location.href = cbUrl;
     return;

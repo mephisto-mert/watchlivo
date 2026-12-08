@@ -1,5 +1,5 @@
 // VORTEX UI core: element helper, icons, popups (Rave PopUp parity), toasts, and Dark Theme/Schema studio.
-import { state, setUiPref, transitionTheme, THEME_SCHEMAS } from './store.js?v=20261208_v348';
+import { state, setUiPref, transitionTheme, THEME_SCHEMAS } from './store.js?v=20261208_v349';
 
 const SVG = (d, extra = '') => `<svg class="icon" aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" ${extra}>${d}</svg>`;
 
@@ -81,6 +81,37 @@ export const icons = {
   palette: SVG('<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.9 0 1.6-.7 1.6-1.6 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1 0-.9.7-1.6 1.6-1.6H16c3.3 0 6-2.7 6-6 0-4.9-4.5-8.6-10-8.6z"/>'),
 };
 
+const _UNSAFE_HTML_TAGS = new Set(['SCRIPT', 'IFRAME', 'OBJECT', 'EMBED', 'FOREIGNOBJECT', 'BASE', 'META', 'LINK', 'STYLE']);
+
+export function sanitizeHtmlFragment(raw) {
+  if (typeof document === 'undefined') return String(raw ?? '');
+  const tpl = document.createElement('template');
+  tpl.innerHTML = String(raw ?? '');
+  const prune = (root) => {
+    const els = Array.from(root.querySelectorAll('*'));
+    for (const node of els) {
+      if (_UNSAFE_HTML_TAGS.has(node.tagName)) {
+        node.remove();
+        continue;
+      }
+      for (const attr of Array.from(node.attributes)) {
+        const name = attr.name.toLowerCase();
+        const val = String(attr.value || '').replace(/[\u0000-\u0020]+/g, '');
+        if (name.startsWith('on') || name === 'srcdoc') {
+          node.removeAttribute(attr.name);
+        } else if (
+          (name === 'href' || name === 'src' || name === 'action' || name === 'formaction' || name === 'xlink:href') &&
+          /^(?:javascript:|vbscript:|data:text\/html|data:application\/xhtml|data:image\/svg)/i.test(val)
+        ) {
+          node.removeAttribute(attr.name);
+        }
+      }
+    }
+  };
+  prune(tpl.content);
+  return tpl.content;
+}
+
 export function h(tag, attrs = {}, ...children) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -93,7 +124,7 @@ export function h(tag, attrs = {}, ...children) {
         else el.style[sk] = sv;
       }
     }
-    else if (k === 'html') el.innerHTML = v;
+    else if (k === 'html') el.replaceChildren(sanitizeHtmlFragment(v));
     else if (k.startsWith('on')) {
       if (typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
     } else if (k === 'dataset') Object.assign(el.dataset, v);

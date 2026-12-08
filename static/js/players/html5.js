@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
-import { SubtitleDubController } from './subtitles.js?v=20261208_v348';
-import { api } from '../api.js?v=20261208_v348';
-import { expectedPosition } from '../sync.js?v=20261208_v348';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261208_v348';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261208_v348';
-import { ensureHlsJs } from './hls-loader.js?v=20261208_v348';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261208_v348';
+import { SubtitleDubController } from './subtitles.js?v=20261208_v349';
+import { api } from '../api.js?v=20261208_v349';
+import { expectedPosition } from '../sync.js?v=20261208_v349';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261208_v349';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261208_v349';
+import { ensureHlsJs } from './hls-loader.js?v=20261208_v349';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261208_v349';
 
 function applyOptimalPipAttributes(v, autoPipOn = true) {
   if (!v) return;
@@ -178,6 +178,8 @@ export class Html5Adapter {
       if (cleanPath.endsWith('.mp4') || cleanPath.endsWith('.mkv') || cleanPath.endsWith('.webm')) return false;
       return /\.m3u8(\?|$)/i.test(str) || /\/proxy\?data=|\/api\/rave\/stream(?:\?|_manifest\?|-proxy\/)|playback\.media-streaming\.soundcloud\.cloud|cf-hls-media\.sndcdn\.com/i.test(str);
     };
+    const forbidNoCorsRetry = Boolean(this._forbidWebAudioRetry);
+    this._forbidWebAudioRetry = false;
     const syncVideoCors = (targetUrl, forNativeHls = false) => {
       const s = String(targetUrl || '');
       const isRaveCorsStream =
@@ -189,11 +191,11 @@ export class Html5Adapter {
       if (isIosNativeHls) {
         v.setAttribute('x-webkit-airplay', 'allow');
         try { v.disableRemotePlayback = false; } catch (_) {}
-        if (isRaveCorsStream && !v._retriedNoCors) v.crossOrigin = 'anonymous';
+        if (isRaveCorsStream && !v._retriedNoCors && !forbidNoCorsRetry) v.crossOrigin = 'anonymous';
         else v.removeAttribute('crossorigin');
         return;
       }
-      if (!v._retriedNoCors || s.startsWith('blob:')) v.crossOrigin = 'anonymous';
+      if ((!v._retriedNoCors && !forbidNoCorsRetry) || s.startsWith('blob:')) v.crossOrigin = 'anonymous';
       else v.removeAttribute('crossorigin');
     };
     const validStart = (Number.isFinite(startAt) && startAt > 0.5) ? Number(startAt) : 0;
@@ -209,33 +211,44 @@ export class Html5Adapter {
       const safeCover = /^(?:https?:\/\/|\/(?!\/))/i.test(rawCover)
         ? rawCover.replace(/["'()\\\r\n]/g, '')
         : '/static/watchlivo-poster.svg';
-      const esc = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-      const platName = esc(media.musicPlatformLabel || media.channel || 'Müzik & Klip');
-      const vBadge = esc(media.versionBadge || '✅ Orijinal');
-      const title = esc((media.songTitle || media.title || 'Müzik').replace(/^🎵\s*/, ''));
-      const artist = esc(media.artist || media.channel || 'Sanatçı');
+      const platText = String(media.musicPlatformLabel || media.channel || 'Müzik & Klip');
+      const vBadgeText = String(media.versionBadge || '✅ Orijinal');
+      const titleText = String((media.songTitle || media.title || 'Müzik')).replace(/^🎵\s*/, '');
+      const artistText = String(media.artist || media.channel || 'Sanatçı');
       const vinylStage = document.createElement('div');
       vinylStage.className = 'music-vinyl-stage';
       vinylStage.style.display = 'none';
-      vinylStage.innerHTML = `
-        <div class="music-vinyl-bg"></div>
-        <div class="music-vinyl-card">
-          <div class="music-vinyl-disc" id="music-vinyl-disc">
-            <img alt="" />
-            <span class="music-vinyl-hole"></span>
-          </div>
-          <div class="music-vinyl-meta">
-            <span class="music-vinyl-badge">🎵 ${platName} · ${vBadge}</span>
-            <h2 class="music-vinyl-title">${title}</h2>
-            <p class="music-vinyl-artist">${artist}</p>
-            <div class="music-eq-bars"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
-          </div>
-        </div>
-      `;
-      const bgEl = vinylStage.querySelector('.music-vinyl-bg');
-      if (bgEl) bgEl.style.backgroundImage = `url("${safeCover}")`;
-      const discImg = vinylStage.querySelector('.music-vinyl-disc img');
-      if (discImg) discImg.src = safeCover;
+      const bgEl = document.createElement('div');
+      bgEl.className = 'music-vinyl-bg';
+      bgEl.style.backgroundImage = `url("${safeCover}")`;
+      const card = document.createElement('div');
+      card.className = 'music-vinyl-card';
+      const disc = document.createElement('div');
+      disc.className = 'music-vinyl-disc';
+      disc.id = 'music-vinyl-disc';
+      const discImg = document.createElement('img');
+      discImg.alt = '';
+      discImg.src = safeCover;
+      const hole = document.createElement('span');
+      hole.className = 'music-vinyl-hole';
+      disc.append(discImg, hole);
+      const meta = document.createElement('div');
+      meta.className = 'music-vinyl-meta';
+      const badge = document.createElement('span');
+      badge.className = 'music-vinyl-badge';
+      badge.textContent = `🎵 ${platText} · ${vBadgeText}`;
+      const h2 = document.createElement('h2');
+      h2.className = 'music-vinyl-title';
+      h2.textContent = titleText;
+      const pArt = document.createElement('p');
+      pArt.className = 'music-vinyl-artist';
+      pArt.textContent = artistText;
+      const eq = document.createElement('div');
+      eq.className = 'music-eq-bars';
+      for (let i = 0; i < 8; i++) eq.appendChild(document.createElement('span'));
+      meta.append(badge, h2, pArt, eq);
+      card.append(disc, meta);
+      vinylStage.append(bgEl, card);
       const toggleBtn = document.createElement('button');
       toggleBtn.type = 'button';
       toggleBtn.id = 'btn-toggle-vinyl-mode';
@@ -1729,6 +1742,12 @@ export class Html5Adapter {
       const errCode = Number(v.error?.code || 0);
       const isFirstPartyProxy = /^\/api\/rave\//i.test(String(this.currentUrl || ''));
       if (!isFirstPartyProxy && errCode !== 3 && errCode !== 4 && v.hasAttribute('crossorigin') && !v._retriedNoCors && this.currentUrl) {
+        if (isMediaElementBoundToWebAudio(v)) {
+          this._forbidWebAudioRetry = true;
+          this._reusedVideo = null;
+          this.setMedia({ ...this.media, url: this.currentUrl }, Math.max(Number(v.currentTime || 0), this.highestPlayedPos || 0), this.wantPlaying);
+          return;
+        }
         v._retriedNoCors = true;
         v.removeAttribute('crossorigin');
         v.src = this.currentUrl;
@@ -2405,6 +2424,10 @@ export class Html5Adapter {
                 }
               }
               if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
+              const nowJumpMs = Date.now();
+              const isViewerNow = Boolean(state.mesh?.id && state.mesh.host_id && state.self?.id !== state.mesh.host_id);
+              if (isViewerNow && nowJumpMs - (this._lastWatchdogJumpAt || 0) < 6000) return;
+              this._lastWatchdogJumpAt = nowJumpMs;
               const nextR = clampSafeSeek(curT + 0.8);
               this.hls.recoverMediaError();
               this.hls.startLoad(nextR);

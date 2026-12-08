@@ -1,7 +1,7 @@
 // YouTube Ad-Free Direct HTML5/HLS/fMP4 Engine + Music Vinyl Visualizer (with youtube-nocookie.com fallback).
-import { SubtitleDubController } from './subtitles.js?v=20261208_v348';
-import { applyElementVolume, ensureIosPlaybackAudioSession, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext } from './audio-gain.js?v=20261208_v348';
-import { ensureHlsJs } from './hls-loader.js?v=20261208_v348';
+import { SubtitleDubController } from './subtitles.js?v=20261208_v349';
+import { applyElementVolume, ensureIosPlaybackAudioSession, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext } from './audio-gain.js?v=20261208_v349';
+import { ensureHlsJs } from './hls-loader.js?v=20261208_v349';
 
 let apiPromise = null;
 let _cfEdgePromise = null;
@@ -578,35 +578,45 @@ export class YouTubeAdapter {
   }
 
   _mountVinylOverlay(media) {
-    const esc = (s) => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     const rawCover = String(media.poster || media.thumbnail || '/static/watchlivo-poster.svg').trim();
     const safeCover = /^(?:https?:\/\/|\/(?!\/))/i.test(rawCover)
       ? rawCover.replace(/["'()\\\r\n]/g, '')
       : '/static/watchlivo-poster.svg';
-    const title = esc((media.songTitle || media.title || 'Müzik & Klip').replace(/^🎵\s*/, ''));
-    const artist = esc(media.artist || media.channel || 'Sanatçı');
+    const titleText = (media.songTitle || media.title || 'Müzik & Klip').replace(/^🎵\s*/, '');
+    const artistText = media.artist || media.channel || 'Sanatçı';
     const wrap = document.createElement('div');
     wrap.className = 'music-vinyl-stage';
     wrap.style.display = 'none';
-    wrap.innerHTML = `
-      <div class="music-vinyl-bg"></div>
-      <div class="music-vinyl-card">
-        <div class="music-vinyl-disc">
-          <img alt="" />
-          <span class="music-vinyl-hole"></span>
-        </div>
-        <div class="music-vinyl-meta">
-          <span class="music-vinyl-badge">🎵 WATCHLIVO HI-FI MÜZİK & KLİP SAHNESİ</span>
-          <h2 class="music-vinyl-title">${title}</h2>
-          <p class="music-vinyl-artist">${artist}</p>
-          <div class="music-eq-bars"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
-        </div>
-      </div>
-    `;
-    const bgEl = wrap.querySelector('.music-vinyl-bg');
-    if (bgEl) bgEl.style.backgroundImage = `url("${safeCover}")`;
-    const discImg = wrap.querySelector('.music-vinyl-disc img');
-    if (discImg) discImg.src = safeCover;
+    const bgEl = document.createElement('div');
+    bgEl.className = 'music-vinyl-bg';
+    bgEl.style.backgroundImage = `url("${safeCover}")`;
+    const card = document.createElement('div');
+    card.className = 'music-vinyl-card';
+    const disc = document.createElement('div');
+    disc.className = 'music-vinyl-disc';
+    const discImg = document.createElement('img');
+    discImg.alt = '';
+    discImg.src = safeCover;
+    const hole = document.createElement('span');
+    hole.className = 'music-vinyl-hole';
+    disc.append(discImg, hole);
+    const meta = document.createElement('div');
+    meta.className = 'music-vinyl-meta';
+    const badge = document.createElement('span');
+    badge.className = 'music-vinyl-badge';
+    badge.textContent = '🎵 WATCHLIVO HI-FI MÜZİK & KLİP SAHNESİ';
+    const h2 = document.createElement('h2');
+    h2.className = 'music-vinyl-title';
+    h2.textContent = titleText;
+    const pArt = document.createElement('p');
+    pArt.className = 'music-vinyl-artist';
+    pArt.textContent = artistText;
+    const eq = document.createElement('div');
+    eq.className = 'music-eq-bars';
+    for (let i = 0; i < 8; i++) eq.appendChild(document.createElement('span'));
+    meta.append(badge, h2, pArt, eq);
+    card.append(disc, meta);
+    wrap.append(bgEl, card);
     const toggleBtn = document.createElement('button');
     toggleBtn.type = 'button';
     toggleBtn.id = 'btn-toggle-vinyl-mode';

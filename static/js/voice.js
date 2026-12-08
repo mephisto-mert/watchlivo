@@ -1,8 +1,8 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
-import { toast } from './ui.js?v=20261208_v348';
-import { state, isLeader } from './store.js?v=20261208_v348';
-import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261208_v348';
-import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261208_v348';
+import { toast } from './ui.js?v=20261208_v349';
+import { state, isLeader } from './store.js?v=20261208_v349';
+import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261208_v349';
+import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261208_v349';
 
 const ICE = [
   { urls: 'stun:stun.cloudflare.com:3478' },
@@ -152,7 +152,7 @@ export class Voice {
     } catch (_) {}
   }
 
-  _loadIceServers() {
+  _loadIceServers(attempt = 0) {
     if (typeof window === 'undefined' || typeof fetch !== 'function') return;
     const now = Date.now();
     if (window.__wlIceFetchedAt && (now - window.__wlIceFetchedAt) < 15 * 60 * 1000 && Array.isArray(window.WATCHLIVO_ICE_SERVERS) && window.WATCHLIVO_ICE_SERVERS.length) {
@@ -164,9 +164,23 @@ export class Voice {
       .then((d) => {
         if (d?.ok && Array.isArray(d.iceServers) && d.iceServers.length) {
           window.WATCHLIVO_ICE_SERVERS = d.iceServers;
+          const hasTurn = d.iceServers.some((s) => String(Array.isArray(s?.urls) ? s.urls.join(',') : (s?.urls || '')).includes('turn:'));
+          window.__wlTurnAvailable = hasTurn;
+          return;
+        }
+        window.__wlTurnAvailable = false;
+        if (attempt < 1 && !this.destroyed) {
+          window.__wlIceFetchedAt = 0;
+          setTimeout(() => this._loadIceServers(attempt + 1), 2500);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        window.__wlTurnAvailable = false;
+        if (attempt < 1 && !this.destroyed) {
+          window.__wlIceFetchedAt = 0;
+          setTimeout(() => this._loadIceServers(attempt + 1), 2500);
+        }
+      });
   }
 
   set onStateChange(fn) {
@@ -1596,7 +1610,11 @@ export class Voice {
       ctx2d.fillText(this.selfSpeaking ? '🎙️ Konuşuyor...' : '📷 Canlı Avatar Kamerası', 160, 200);
     };
     draw();
-    this.synthTimer = setInterval(draw, 66);
+    if (this.synthTimer) clearInterval(this.synthTimer);
+    this.synthTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      draw();
+    }, 66);
     this._avatarCamCanvasStream = c.captureStream ? c.captureStream(15) : null;
     return this._avatarCamCanvasStream;
   }
@@ -1699,7 +1717,11 @@ export class Voice {
       ctx2d.fillText('📺 KINOX Discord Sahne & Ekran Paylaşımı Aktif', 20, 344);
     };
     draw();
-    this.screenSynthTimer = setInterval(draw, 80);
+    if (this.screenSynthTimer) clearInterval(this.screenSynthTimer);
+    this.screenSynthTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      draw();
+    }, 80);
     return c.captureStream ? c.captureStream(15) : null;
   }
 
@@ -2356,7 +2378,11 @@ export class Voice {
       }
     };
     sampleOnce();
-    this._p2pStatsTimer = setInterval(sampleOnce, 2200);
+    if (this._p2pStatsTimer) clearInterval(this._p2pStatsTimer);
+    this._p2pStatsTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      sampleOnce();
+    }, 2200);
   }
 
   _isPeerP2pConnected(peerId, forSend = false) {
@@ -2754,6 +2780,7 @@ export class Voice {
       let lastBubbleScale = '';
       clearInterval(this.speakTimer);
       this.speakTimer = setInterval(() => {
+        if (typeof document !== 'undefined' && document.hidden) return;
         if (!this.micOn) {
           if (lastSentNorm !== 0) { lastSentNorm = 0; this.onMicLevel?.(0); }
           if (speaking) { speaking = false; this.selfSpeaking = false; this._updateDuckState(); }

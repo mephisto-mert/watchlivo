@@ -51,11 +51,30 @@ export function getNetworkSnapshot(connOverride = null) {
     ? (navigator.connection || navigator.mozConnection || navigator.webkitConnection || null)
     : null);
   const effectiveType = String(conn?.effectiveType || '').toLowerCase();
-  const downlinkMbps = Number(conn?.downlink || 0);
+  let downlinkMbps = Number(conn?.downlink || 0);
   const rttMs = Number(conn?.rtt || 0);
   const saveData = Boolean(conn?.saveData);
   const lowBwPref = isLowBandwidthMode();
-  const rememberedBps = readRememberedBandwidthBps();
+  let rememberedBps = readRememberedBandwidthBps();
+  // Safari/iOS & Firefox lack navigator.connection; infer throughput from recent PerformanceResourceTiming entries if available.
+  if (!conn && downlinkMbps <= 0 && !rememberedBps && typeof performance !== 'undefined' && typeof performance.getEntriesByType === 'function') {
+    try {
+      const entries = performance.getEntriesByType('resource') || [];
+      let sumBytes = 0;
+      let sumMs = 0;
+      for (let i = Math.max(0, entries.length - 8); i < entries.length; i++) {
+        const e = entries[i];
+        const sz = Number(e?.transferSize || e?.encodedBodySize || 0);
+        const dt = Number((e?.responseEnd || 0) - (e?.responseStart || e?.startTime || 0));
+        if (sz >= 32_768 && dt >= 15) { sumBytes += sz; sumMs += dt; }
+      }
+      if (sumBytes > 0 && sumMs > 0) {
+        const estBps = Math.round((sumBytes * 8 * 1000) / sumMs);
+        rememberedBps = estBps;
+        downlinkMbps = estBps / 1_000_000;
+      }
+    } catch (_) {}
+  }
 
   const isVerySlow = Boolean(
     saveData ||

@@ -602,9 +602,9 @@ async function serializeEdgeRoom(rm, viewerCid = "", env = null) {
     pollVotes: rm.pollVotes || {},
     participants: parts,
     participantCount: parts.length,
-    chat: (rm.chat || []).slice(-60),
+    chat: (rm.chat || []).slice(-150),
     chatClearedAt: Number(rm.chatClearedAt || 0),
-    events: (rm.events || []).slice(-50),
+    events: (rm.events || []).slice(-80),
     signals: filteredSignals,
     serverNow: t,
     syncToken,
@@ -1301,7 +1301,7 @@ function applyRoomAction(rm, cid, body, opts = {}) {
       rm.rev = (rm.rev || 1) + 1;
       dirty = true;
       const leaveEv = { id: `ev_${Date.now()}_${makeHexNonce(3)}`, cid, user: uname, username: uname, ts: t, type: "user_left" };
-      rm.events = [...(rm.events || []).slice(-49), leaveEv];
+      rm.events = [...(rm.events || []).slice(-79), leaveEv];
       pushedEvents.push({ ev: leaveEv, attachRoom: true });
     }
     return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError, rateLimitedError };
@@ -1436,7 +1436,7 @@ function applyRoomAction(rm, cid, body, opts = {}) {
   const pushEv = (ev, optsEv = {}) => {
     const evId = ev.id || `ev_${Date.now()}_${makeHexNonce(3)}`;
     const fullEv = { id: evId, cid, user: uname, username: uname, ts: t, ...ev };
-    rm.events = [...(rm.events || []).slice(-49), fullEv];
+    rm.events = [...(rm.events || []).slice(-79), fullEv];
     rm.rev = (rm.rev || 1) + 1;
     pushedEvents.push({ ev: fullEv, attachRoom: Boolean(optsEv.attachRoom) });
     dirty = true;
@@ -1697,7 +1697,7 @@ function applyRoomAction(rm, cid, body, opts = {}) {
           time: formatIstanbulHHMM(),
           ts: t,
         };
-        const nextChatList = [...(rm.chat || []).slice(-59), msg];
+        const nextChatList = [...(rm.chat || []).slice(-149), msg];
         // Retain at most the 8 newest inline base64 snapshots in DO room state to prevent payload bloat
         let inlineSnapCount = 0;
         for (let ci = nextChatList.length - 1; ci >= 0; ci -= 1) {
@@ -1762,7 +1762,7 @@ function applyRoomAction(rm, cid, body, opts = {}) {
         time: formatIstanbulHHMM(),
         ts: t,
       };
-      rm.chat = [...(rm.chat || []).slice(-59), pollMsg];
+      rm.chat = [...(rm.chat || []).slice(-149), pollMsg];
       pushEv({ type: "chat", message: pollMsg, ...pollMsg });
       pushEv({ type: "poll_updated", pollId, polls: rm.polls });
     }
@@ -2937,7 +2937,7 @@ export class WatchlivoRoomDO {
       }
     }
     if (msg.type === "leave" || msg.type === "host_action" || pr) {
-      await syncPublicRoomIndex(rm.id || roomId, await serializeEdgeRoom(rm, "", this.env), this.env);
+      await syncPublicRoomIndex(rm.id || roomId, await serializeEdgeRoom(rm, "", this.env), this.env, true);
     }
     for (const item of res.pushedEvents) {
       const echoToSender = ["chat", "chat_cleared", "msg_deleted", "profile_updated", "poll_updated", "msg_reacted", "queue_updated", "vote_updated", "skip_votes", "hand_raised", "host_action", "media_changed"].includes(item.ev.type);
@@ -2990,7 +2990,7 @@ export class WatchlivoRoomDO {
     this.room = null;
     const d1Closed = await d1MarkRoomClosed(this.env, roomId);
     if (!d1Closed && this.env?.WATCHLIVO_KV) {
-      await this.env.WATCHLIVO_KV.put(`room_closed:${roomId}`, "1", { expirationTtl: 3600 }).catch(() => {});
+      await this.env.WATCHLIVO_KV.put(`room_closed:${roomId}`, "1", { expirationTtl: 86400 }).catch(() => {});
     }
     await removePublicRoomIndex(roomId, this.env);
     return true;
@@ -3103,8 +3103,25 @@ async function removePublicRoomIndex(roomId, env) {
   }
 }
 
-async function syncPublicRoomIndex(roomId, serializedRoom, env) {
+const _publicIdxLastWriteAt = new Map();
+
+async function syncPublicRoomIndex(roomId, serializedRoom, env, forceImmediate = false) {
   if ((!env?.ROOMS_DB && !env?.WATCHLIVO_KV) || !serializedRoom) return;
+  const nowMs = Date.now();
+  const nextCount = Number(serializedRoom.participantCount || 0);
+  const nextPrivacy = String(serializedRoom.privacy || "");
+  const prev = _publicIdxLastWriteAt.get(roomId);
+  if (
+    !forceImmediate &&
+    prev &&
+    (nowMs - prev.ts) < 20_000 &&
+    prev.count === nextCount &&
+    prev.privacy === nextPrivacy
+  ) {
+    return;
+  }
+  _publicIdxLastWriteAt.set(roomId, { ts: nowMs, count: nextCount, privacy: nextPrivacy });
+  if (_publicIdxLastWriteAt.size > 400) _publicIdxLastWriteAt.clear();
   const idx = await listGlobalPublicRooms(env);
   const hasViewers = Number(serializedRoom.participantCount || 0) > 0;
   if (serializedRoom.privacy === "public" && (hasViewers || serializedRoom.curated)) {
@@ -3255,7 +3272,7 @@ export async function handleEdgeRoomCreate(request, env, jsonResp) {
     out = { ok: true, clientId: cid, clientToken: await signRoomClientToken(roomId, cid, env), room: await serializeEdgeRoom(rm, cid, env) };
   }
   if ((env.ROOMS_DB || env.WATCHLIVO_KV) && out?.room?.privacy === "public") {
-    await syncPublicRoomIndex(roomId, out.room, env);
+    await syncPublicRoomIndex(roomId, out.room, env, true);
   }
   return jsonResp(out);
 }
@@ -3322,7 +3339,7 @@ export async function handleEdgeRoomSync(roomId, request, env, jsonResp, curated
         memMarkClosed(roomId);
         const d1Closed = await d1MarkRoomClosed(env, roomId);
         if (!d1Closed && env.WATCHLIVO_KV) {
-          await env.WATCHLIVO_KV.put(`room_closed:${roomId}`, "1", { expirationTtl: 3600 }).catch(() => {});
+          await env.WATCHLIVO_KV.put(`room_closed:${roomId}`, "1", { expirationTtl: 86400 }).catch(() => {});
         }
         await removePublicRoomIndex(roomId, env);
       } else if (
@@ -3334,7 +3351,8 @@ export async function handleEdgeRoomSync(roomId, request, env, jsonResp, curated
           Boolean(data.pruned) ||
           Boolean(data.idxNeedsRefresh))
       ) {
-        await syncPublicRoomIndex(roomId, data.room, env);
+        const isImmediate = body.type !== "hb" && body.type !== "heartbeat";
+        await syncPublicRoomIndex(roomId, data.room, env, isImmediate);
       }
       return jsonResp(data, r.status);
     } catch (err) {
@@ -3491,7 +3509,8 @@ export async function handleEdgeRoomSync(roomId, request, env, jsonResp, curated
       pruned ||
       idxRefresh
     ) {
-      await syncPublicRoomIndex(roomId, serialized, env);
+      const isImmediate = body.type !== "hb" && body.type !== "heartbeat";
+      await syncPublicRoomIndex(roomId, serialized, env, isImmediate);
     }
   }
   const nextTok = tokenVerified ? suppliedTok : await signRoomClientToken(roomId, cid, env);

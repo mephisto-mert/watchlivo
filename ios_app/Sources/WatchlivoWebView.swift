@@ -530,9 +530,35 @@ struct WatchlivoWebView: UIViewRepresentable {
                     }
 
                     let returnedState = cbComps.queryItems?.first(where: { $0.name == "state" })?.value ?? ""
+                    let authCode = cbComps.queryItems?.first(where: { $0.name == "code" })?.value ?? ""
                     let token = cbComps.queryItems?.first(where: { $0.name == "token" })?.value ?? ""
-                    guard !expectedState.isEmpty, returnedState == expectedState, !token.isEmpty else {
+                    guard !expectedState.isEmpty, returnedState == expectedState, (!authCode.isEmpty || !token.isEmpty) else {
                         self.deliverAuthResult(callbackId: callbackId, payload: ["ok": false, "error": "Güvenlik doğrulaması eşleşmedi."])
+                        return
+                    }
+
+                    if !authCode.isEmpty {
+                        var req = URLRequest(url: URL(string: "https://watchlivo.online/api/auth/handoff-exchange")!)
+                        req.httpMethod = "POST"
+                        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                        req.httpBody = try? JSONSerialization.data(withJSONObject: ["code": authCode])
+                        URLSession.shared.dataTask(with: req) { data, _, err in
+                            DispatchQueue.main.async {
+                                guard err == nil,
+                                      let data = data,
+                                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                                      (obj["ok"] as? Bool) == true,
+                                      let exToken = (obj["authToken"] as? String) ?? (obj["token"] as? String),
+                                      !exToken.isEmpty else {
+                                    let msg = (data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?["error"] as? String)
+                                        ?? err?.localizedDescription
+                                        ?? "Oturum kodu doğrulanamadı."
+                                    self.deliverAuthResult(callbackId: callbackId, payload: ["ok": false, "error": msg])
+                                    return
+                                }
+                                self.deliverAuthResult(callbackId: callbackId, payload: ["ok": true, "token": exToken])
+                            }
+                        }.resume()
                         return
                     }
 

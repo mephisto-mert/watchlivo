@@ -1,0 +1,1210 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<link rel="icon" href="data:,">
+<title>Watchlivo Medya Oynatıcı</title>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+html, body {
+  width: 100%; height: 100%; background: #000; color: #f8fafc;
+  font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  overflow: hidden; display: flex; flex-direction: column;
+}
+.stage { flex: 1; position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #000; }
+video { width: 100%; height: 100%; outline: none; background: #000; object-fit: contain; }
+::cue { background: rgba(0,0,0,0.82); color: #fff; font-size: 1.08em; text-shadow: 0 1px 4px rgba(0,0,0,0.9); }
+
+/* Legacy Local HUD */
+.hud {
+  position: absolute; top: 10px; left: 12px; right: 12px; z-index: 20;
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 7px 12px; border-radius: 10px;
+  background: rgba(11,13,20,0.86); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.14);
+  font-size: 12px; opacity: 0; transition: opacity 0.2s ease; pointer-events: none;
+}
+.stage:hover .hud, .hud.pinned { opacity: 1; pointer-events: auto; }
+.title { font-weight: 800; color: #00f5d4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.hud-actions { display: flex; gap: 6px; align-items: center; flex-wrap: nowrap; flex-shrink: 0; }
+.btn, .sel {
+  padding: 4px 9px; border-radius: 7px; border: 1px solid rgba(255,255,255,0.2);
+  background: rgba(255,255,255,0.08); color: #fff; font-size: 11px; font-weight: 700;
+  cursor: pointer; white-space: nowrap; outline: none;
+}
+.btn:hover, .sel:hover { background: rgba(0,245,212,0.22); border-color: rgba(0,245,212,0.5); }
+.sel option { background: #141418; color: #fff; }
+.hidden { display: none !important; }
+
+/* Watchlivo Netflix-Style Studio HUD */
+.nf-hud {
+  position: absolute; inset: 0; z-index: 22; pointer-events: none;
+  display: flex; flex-direction: column; justify-content: space-between;
+  opacity: 0; transition: opacity 0.22s ease;
+}
+.nf-hud.visible { opacity: 1; }
+.nf-hud.visible .nf-topbar,
+.nf-hud.visible .nf-bottombar { pointer-events: auto; }
+
+.nf-topbar {
+  display: flex; align-items: center; gap: 10px; padding: 14px 18px 26px;
+  background: linear-gradient(180deg, rgba(5,6,10,0.92) 0%, rgba(5,6,10,0.45) 60%, rgba(5,6,10,0) 100%);
+}
+.nf-title {
+  flex: 1; min-width: 0; font-size: 15px; font-weight: 700; color: #f8fafc;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  text-shadow: 0 2px 8px rgba(0,0,0,0.8);
+}
+.wl-pill-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 12px; border-radius: 99px;
+  background: rgba(20, 24, 36, 0.86); border: 1px solid rgba(255,255,255,0.16);
+  color: #f8fafc; font-size: 12px; font-weight: 700; cursor: pointer;
+  backdrop-filter: blur(10px); transition: all 0.16s ease; white-space: nowrap;
+}
+.wl-pill-btn:hover { background: rgba(34, 41, 58, 0.94); border-color: rgba(255,255,255,0.34); }
+.wl-pill-btn.icon-only { padding: 7px 9px; }
+.wl-pill-btn.cam-active { background: rgba(12, 34, 40, 0.94); border-color: #00f5d4; color: #00f5d4; }
+.wl-pill-btn svg { width: 16px; height: 16px; flex-shrink: 0; }
+
+.nf-bottombar {
+  display: flex; flex-direction: column; gap: 10px; padding: 28px 18px 14px;
+  background: linear-gradient(0deg, rgba(5,6,10,0.94) 0%, rgba(5,6,10,0.58) 55%, rgba(5,6,10,0) 100%);
+}
+.nf-progress-wrap {
+  position: relative; height: 18px; display: flex; align-items: center; cursor: pointer;
+}
+.nf-progress-wrap.locked { cursor: not-allowed; opacity: 0.65; }
+.nf-track {
+  position: relative; width: 100%; height: 4px; border-radius: 99px;
+  background: rgba(255,255,255,0.22); transition: height 0.12s ease;
+}
+.nf-progress-wrap:not(.locked):hover .nf-track { height: 6px; }
+.nf-buf { position: absolute; left: 0; top: 0; bottom: 0; width: 0%; border-radius: 99px; background: rgba(255,255,255,0.35); }
+.nf-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0%; border-radius: 99px; background: #e50914; }
+.nf-thumb {
+  position: absolute; top: 50%; transform: translate(-50%, -50%) scale(0);
+  width: 13px; height: 13px; border-radius: 50%; background: #e50914;
+  box-shadow: 0 0 8px rgba(229,9,20,0.75); transition: transform 0.12s ease;
+}
+.nf-progress-wrap:not(.locked):hover .nf-thumb { transform: translate(-50%, -50%) scale(1); }
+.nf-hover-time {
+  position: absolute; bottom: 18px; transform: translateX(-50%);
+  padding: 2px 7px; border-radius: 5px; background: rgba(13,16,26,0.95);
+  border: 1px solid rgba(255,255,255,0.18); font-size: 11px; font-weight: 700; color: #fff;
+  pointer-events: none; display: none;
+}
+.nf-progress-wrap:not(.locked):hover .nf-hover-time { display: block; }
+
+.nf-controls-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.nf-left, .nf-right { display: flex; align-items: center; gap: 6px; }
+.nf-ic-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 34px; padding: 0 9px; border-radius: 8px;
+  background: transparent; border: 1px solid transparent; color: #f8fafc;
+  font-size: 12px; font-weight: 700; cursor: pointer; transition: all 0.15s ease; white-space: nowrap;
+}
+.nf-ic-btn:hover { background: rgba(255,255,255,0.11); border-color: rgba(255,255,255,0.16); }
+.nf-ic-btn.locked { opacity: 0.45; }
+.nf-ic-btn svg { width: 18px; height: 18px; flex-shrink: 0; }
+.nf-vol-range {
+  width: 72px; accent-color: #00f5d4; cursor: pointer; height: 4px;
+}
+.nf-time-lbl { font-size: 12px; font-weight: 600; color: #cbd5e1; margin-left: 6px; font-variant-numeric: tabular-nums; }
+.nf-strip-pill {
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 3px 5px; border-radius: 99px;
+  background: rgba(13, 16, 26, 0.88); border: 1px solid rgba(255,255,255,0.16);
+  backdrop-filter: blur(12px);
+}
+.nf-strip-pill .nf-ic-btn { height: 28px; padding: 0 10px; border-radius: 99px; font-size: 11.5px; }
+.nf-strip-pill .nf-ic-btn svg { width: 15px; height: 15px; }
+
+/* Loading & Error Status Overlay */
+.nf-status {
+  position: absolute; inset: 0; z-index: 30;
+  background: rgba(6, 7, 11, 0.94);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  padding: 24px; text-align: center;
+}
+.nf-spinner {
+  width: 36px; height: 36px; border-radius: 50%;
+  border: 3px solid rgba(255,255,255,0.16); border-top-color: #e50914;
+  animation: nfSpin 0.8s linear infinite;
+}
+@keyframes nfSpin { to { transform: rotate(360deg); } }
+.nf-status-txt { font-size: 14px; font-weight: 600; color: #e2e8f0; max-width: 440px; line-height: 1.5; white-space: pre-line; }
+.nf-status-acts { display: flex; gap: 10px; }
+.nf-act-red {
+  padding: 8px 18px; border-radius: 99px; border: none; background: #e50914; color: #fff;
+  font-size: 12.5px; font-weight: 800; cursor: pointer;
+}
+.nf-act-dark {
+  padding: 8px 18px; border-radius: 99px; border: 1px solid rgba(255,255,255,0.2);
+  background: rgba(28,32,44,0.9); color: #fff; font-size: 12.5px; font-weight: 700; cursor: pointer;
+}
+
+/* Netflix-style Dark OLED Glass Modals (Audio/Sub, Episodes, Speed) */
+.nf-modal-bg {
+  position: absolute; inset: 0; z-index: 50; background: rgba(0,0,0,0.68);
+  display: flex; align-items: flex-end; justify-content: center; padding: 18px;
+}
+.nf-modal-card {
+  width: 100%; max-width: 720px; max-height: 76vh;
+  background: #0d101a; border: 1px solid rgba(255,255,255,0.15); border-radius: 20px;
+  display: flex; flex-direction: column; overflow: hidden;
+  box-shadow: 0 24px 64px rgba(0,0,0,0.85);
+}
+.nf-modal-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 15px 20px 12px; border-bottom: 1px solid rgba(255,255,255,0.08);
+}
+.nf-modal-title { font-size: 16px; font-weight: 800; color: #fff; }
+.nf-modal-sub { font-size: 12px; color: #94a3b8; margin-top: 2px; }
+.nf-modal-close {
+  width: 30px; height: 30px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.14);
+  background: rgba(255,255,255,0.06); color: #cbd5e1; font-size: 15px; cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+}
+.nf-modal-close:hover { background: rgba(255,255,255,0.14); color: #fff; }
+.nf-modal-body { padding: 14px 20px 20px; overflow-y: auto; flex: 1; }
+
+.nf-two-col { display: grid; grid-template-columns: 1fr 1px 1fr; gap: 14px; }
+.nf-col-hdr { font-size: 12px; font-weight: 800; color: #94a3b8; padding: 0 8px 8px; text-transform: uppercase; letter-spacing: 0.4px; }
+.nf-vdiv { background: rgba(255,255,255,0.1); }
+.nf-track-list { display: flex; flex-direction: column; gap: 4px; max-height: 46vh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.22) transparent; }
+.nf-track-list::-webkit-scrollbar, .nf-ep-list::-webkit-scrollbar { width: 5px; }
+.nf-track-list::-webkit-scrollbar-track, .nf-ep-list::-webkit-scrollbar-track { background: transparent; }
+.nf-track-list::-webkit-scrollbar-thumb, .nf-ep-list::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.22); border-radius: 99px; }
+.nf-track-row {
+  display: flex; align-items: center; gap: 9px; padding: 9px 10px; border-radius: 10px;
+  cursor: pointer; font-size: 13.5px; color: #cbd5e1; transition: background 0.12s;
+}
+.nf-track-row:hover { background: rgba(255,255,255,0.07); }
+.nf-track-row.active { background: rgba(229, 9, 20, 0.16); color: #fff; font-weight: 700; }
+.nf-chk { width: 16px; height: 16px; color: #e50914; opacity: 0; flex-shrink: 0; }
+.nf-track-row.active .nf-chk { opacity: 1; }
+
+.nf-seasons-tabs { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 12px; scrollbar-width: none; }
+.nf-seasons-tabs::-webkit-scrollbar { display: none; }
+.nf-season-tab {
+  padding: 7px 14px; border-radius: 99px; background: #141926; border: 1px solid rgba(255,255,255,0.14);
+  color: #cbd5e1; font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap;
+}
+.nf-season-tab.active { background: #e50914; border-color: #e50914; color: #fff; }
+.nf-ep-list { display: flex; flex-direction: column; gap: 8px; max-height: 48vh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.22) transparent; padding-right: 4px; }
+.nf-ep-row {
+  display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 12px;
+  background: #141926; border: 1px solid rgba(255,255,255,0.1); cursor: pointer;
+}
+.nf-ep-row:hover { border-color: rgba(255,255,255,0.28); background: #192030; }
+.nf-ep-row.active { background: rgba(229,9,20,0.16); border-color: #e50914; }
+.nf-ep-num { min-width: 24px; font-size: 15px; font-weight: 800; color: #94a3b8; }
+.nf-ep-row.active .nf-ep-num { color: #e50914; }
+.nf-ep-meta { flex: 1; min-width: 0; }
+.nf-ep-t { font-size: 13.5px; font-weight: 700; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nf-ep-rt { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+
+.nf-speed-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; padding-top: 4px; }
+.nf-speed-pill {
+  padding: 11px 6px; border-radius: 11px; background: #141926; border: 1px solid rgba(255,255,255,0.14);
+  color: #cbd5e1; font-size: 13px; font-weight: 800; text-align: center; cursor: pointer;
+}
+.nf-speed-pill.active { background: #e50914; border-color: #e50914; color: #fff; }
+
+.err-banner {
+  position: absolute; bottom: 68px; left: 50%; transform: translateX(-50%); z-index: 25;
+  display: flex; align-items: center; gap: 10px; padding: 8px 14px; border-radius: 99px;
+  background: rgba(20, 12, 16, 0.94); border: 1px solid rgba(244,63,94,0.45); color: #fda4af; font-size: 12px; font-weight: 700;
+}
+.drop-overlay {
+  position: absolute; inset: 14px; z-index: 30; border-radius: 14px;
+  border: 2px dashed #00f5d4; background: rgba(7,8,12,0.88);
+  display: none; align-items: center; justify-content: center; font-size: 15px; font-weight: 800; color: #00f5d4;
+  pointer-events: none;
+}
+.drop-overlay.show { display: flex; }
+@keyframes __wlRxFloat {
+  0%{opacity:0;transform:translate(0,0) scale(0.65)}
+  14%{opacity:1;transform:translate(var(--dx1),-36px) scale(1.18)}
+  82%{opacity:0.95;transform:translate(var(--dx2),-230px) scale(1.05)}
+  100%{opacity:0;transform:translate(var(--dx3),-310px) scale(0.92)}
+}
+</style>
+</head>
+<body>
+<div class="stage" id="stage">
+  <!-- Legacy Local Player Top HUD (hidden in Catalog Studio Mode) -->
+  <div class="hud pinned" id="hud">
+    <span class="title" id="v-title">Watchlivo Medya Oynatıcı</span>
+    <div class="hud-actions">
+      <span id="sub-status" style="font-size:11px;color:#94a3b8;max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+      <button type="button" class="btn hidden" id="sub-dec" title="Altyazı -0.5sn ([)">-0.5s</button>
+      <button type="button" class="btn hidden" id="sub-inc" title="Altyazı +0.5sn (])">+0.5s</button>
+      <select class="sel hidden" id="hls-qual" title="Kalite"></select>
+      <select class="sel" id="spd-sel" title="Oynatma Hızı">
+        <option value="0.5">0.5x</option>
+        <option value="0.75">0.75x</option>
+        <option value="1" selected>1x</option>
+        <option value="1.25">1.25x</option>
+        <option value="1.5">1.5x</option>
+        <option value="2">2x</option>
+      </select>
+      <label class="btn" title="Altyazı Ekle (.srt/.vtt)">Altyazı Ekle<input type="file" id="sub-inp" accept=".vtt,.srt" style="display:none;"></label>
+    </div>
+  </div>
+
+  <!-- Netflix-Style Watchlivo Studio HUD -->
+  <div class="nf-hud hidden" id="nf-hud">
+    <div class="nf-topbar">
+      <button type="button" class="wl-pill-btn" id="nf-btn-back" title="Platforma Dön">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>
+        <span>Geri</span>
+      </button>
+      <div class="nf-title" id="nf-title">Watchlivo</div>
+      <button type="button" class="wl-pill-btn icon-only hidden" id="nf-btn-cam" title="Kamera Aç / Kapat">
+        <svg id="nf-cam-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 16 4 2.5V5.5L16 8"/><rect x="2" y="6" width="14" height="12" rx="2"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+      </button>
+      <button type="button" class="wl-pill-btn hidden" id="nf-btn-room" title="Oda Kontrolleri">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        <span>Oda</span>
+      </button>
+    </div>
+
+    <div class="nf-bottombar">
+      <div class="nf-progress-wrap" id="nf-progress-wrap">
+        <div class="nf-hover-time" id="nf-hover-time">00:00</div>
+        <div class="nf-track">
+          <div class="nf-buf" id="nf-buf"></div>
+          <div class="nf-fill" id="nf-fill"></div>
+          <div class="nf-thumb" id="nf-thumb"></div>
+        </div>
+      </div>
+
+      <div class="nf-controls-row">
+        <div class="nf-left">
+          <button type="button" class="nf-ic-btn" id="nf-btn-play" title="Oynat / Duraklat">
+            <svg id="nf-play-svg" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4l15 8-15 8z"/></svg>
+          </button>
+          <button type="button" class="nf-ic-btn" id="nf-btn-rw" title="10 sn Geri">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><text x="8" y="15.5" fill="currentColor" stroke="none" font-size="7" font-weight="800">10</text></svg>
+          </button>
+          <button type="button" class="nf-ic-btn" id="nf-btn-ff" title="10 sn İleri">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/><text x="8" y="15.5" fill="currentColor" stroke="none" font-size="7" font-weight="800">10</text></svg>
+          </button>
+          <button type="button" class="nf-ic-btn" id="nf-btn-mute" title="Sesi Aç / Kapat">
+            <svg id="nf-vol-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          </button>
+          <input type="range" class="nf-vol-range" id="nf-vol-range" min="0" max="1" step="0.02" value="1">
+          <span class="nf-time-lbl" id="nf-time-lbl">00:00 / 00:00</span>
+        </div>
+
+        <div class="nf-right">
+          <div class="nf-strip-pill" id="nf-strip-pill">
+            <button type="button" class="nf-ic-btn hidden" id="nf-btn-episodes">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="4" rx="1"/><rect x="3" y="12" width="18" height="4" rx="1"/><line x1="3" y1="20" x2="21" y2="20"/></svg>
+              <span>Bölümler</span>
+            </button>
+            <button type="button" class="nf-ic-btn hidden" id="nf-btn-next-ep">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+              <span>Sonraki</span>
+            </button>
+            <button type="button" class="nf-ic-btn" id="nf-btn-audio-sub">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 15h4"/><path d="M15 15h2"/><path d="M7 11h2"/><path d="M13 11h4"/></svg>
+              <span>Ses ve Altyazı</span>
+            </button>
+            <button type="button" class="nf-ic-btn" id="nf-btn-speed">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 12l4-4"/><path d="M7.5 16.5h9"/></svg>
+              <span>Hız</span>
+            </button>
+          </div>
+          <button type="button" class="nf-ic-btn" id="nf-btn-fs" title="Tam Ekran (F)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/><path d="M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="nf-status hidden" id="nf-status">
+    <div class="nf-spinner" id="nf-spinner"></div>
+    <div class="nf-status-txt" id="nf-status-txt">İçerik hazırlanıyor...</div>
+    <div class="nf-status-acts hidden" id="nf-status-acts">
+      <button type="button" class="nf-act-red" id="nf-btn-retry">Tekrar Dene</button>
+      <button type="button" class="nf-act-dark" id="nf-btn-fallback-back">Geri Dön</button>
+    </div>
+  </div>
+
+  <div id="nf-modal-root"></div>
+
+  <div class="err-banner hidden" id="err-banner">
+    <span id="err-msg">Akış yüklenemedi</span>
+    <button type="button" class="btn" id="btn-retry">Yeniden Dene</button>
+  </div>
+  <div class="drop-overlay" id="drop-overlay">Video veya .SRT / .VTT Altyazı Dosyasını Buraya Bırak</div>
+  <video id="vid" controls autoplay playsinline></video>
+</div>
+
+<script src="vendor/hls.min.js"></script>
+<script>
+const params = new URLSearchParams(location.search);
+const isCatalogMode = params.get('mode') === 'catalog';
+const rawSrc = params.get('src') || '';
+const forceHlsHint = params.get('hls') === '1';
+const initName = params.get('name') || params.get('title') || 'Yerel Video';
+
+document.title = isCatalogMode ? 'Watchlivo' : initName;
+document.getElementById('v-title').textContent = initName;
+
+const vid = document.getElementById('vid');
+const stage = document.getElementById('stage');
+const hud = document.getElementById('hud');
+const nfHud = document.getElementById('nf-hud');
+const nfStatus = document.getElementById('nf-status');
+const nfSpinner = document.getElementById('nf-spinner');
+const nfStatusTxt = document.getElementById('nf-status-txt');
+const nfStatusActs = document.getElementById('nf-status-acts');
+const nfModalRoot = document.getElementById('nf-modal-root');
+const errBanner = document.getElementById('err-banner');
+const errMsg = document.getElementById('err-msg');
+const qualSel = document.getElementById('hls-qual');
+
+if (isCatalogMode) {
+  vid.controls = false;
+  hud.classList.add('hidden');
+  nfHud.classList.remove('hidden');
+} else {
+  setTimeout(() => hud.classList.remove('pinned'), 3200);
+}
+
+let activeHls = null;
+let lastSubBlobUrl = null;
+let lastVidBlobUrl = null;
+let activeMediaUrl = '';
+let activeForceHls = false;
+let hlsRetries = 0;
+let subOffsetSec = 0;
+
+// Watchlivo Studio state
+let studioActive = isCatalogMode;
+let catalogRes = null;
+let currentServerIdx = 0;
+let currentAudioIdx = 0;
+let currentSubIdx = -1;
+let inRoom = false;
+let canControlPlayback = !isCatalogMode;
+let camActive = false;
+let hudHideTimer = null;
+let pendingReadyNotif = false;
+let loadSeq = 0;
+let suppressEventUntilMs = 0;
+let rpcCounter = 0;
+const rpcPending = new Map();
+
+function postNative(payload) {
+  try { window.chrome?.webview?.postMessage(payload); } catch (_) {}
+}
+
+function callNativeRpc(cmd, payload = {}) {
+  return new Promise((resolve) => {
+    const reqId = 'prpc-' + (++rpcCounter);
+    const timer = setTimeout(() => {
+      rpcPending.delete(reqId);
+      resolve(null);
+    }, 15000);
+    rpcPending.set(reqId, (data) => {
+      clearTimeout(timer);
+      resolve(data);
+    });
+    postNative({ ...payload, cmd, reqId });
+  });
+}
+
+function showStudioHud(autoHide = true) {
+  if (!studioActive) return;
+  nfHud.classList.add('visible');
+  if (hudHideTimer) clearTimeout(hudHideTimer);
+  if (autoHide && !vid.paused && !nfModalRoot.innerHTML) {
+    hudHideTimer = setTimeout(() => {
+      if (!vid.paused && !nfModalRoot.innerHTML) nfHud.classList.remove('visible');
+    }, 4500);
+  }
+}
+
+stage.addEventListener('mousemove', () => showStudioHud(true));
+stage.addEventListener('mousedown', () => showStudioHud(true));
+
+function showStatus(msg, isError = false) {
+  nfStatus.classList.remove('hidden');
+  nfStatusTxt.textContent = msg || 'Yükleniyor...';
+  nfSpinner.classList.toggle('hidden', isError);
+  nfStatusActs.classList.toggle('hidden', !isError);
+}
+function hideStatus() {
+  nfStatus.classList.add('hidden');
+}
+
+function notifyLockedAttempt() {
+  postNative({ cmd: 'player_locked_attempt' });
+}
+
+function updateStudioButtons() {
+  document.getElementById('nf-btn-cam').classList.toggle('hidden', !inRoom);
+  document.getElementById('nf-btn-room').classList.toggle('hidden', !inRoom);
+  const camBtn = document.getElementById('nf-btn-cam');
+  camBtn.classList.toggle('cam-active', camActive);
+  document.getElementById('nf-cam-svg').innerHTML = camActive
+    ? '<path d="m16 16 4 2.5V5.5L16 8"/><rect x="2" y="6" width="14" height="12" rx="2"/>'
+    : '<path d="m16 16 4 2.5V5.5L16 8"/><rect x="2" y="6" width="14" height="12" rx="2"/><line x1="2" y1="2" x2="22" y2="22"/>';
+
+  const isTv = Boolean(catalogRes && catalogRes.mediaType === 'tv');
+  document.getElementById('nf-btn-episodes').classList.toggle('hidden', !(isTv && canControlPlayback));
+  document.getElementById('nf-btn-next-ep').classList.toggle('hidden', !(isTv && canControlPlayback));
+  document.getElementById('nf-btn-speed').classList.toggle('hidden', !canControlPlayback);
+  document.getElementById('nf-btn-audio-sub').classList.toggle('hidden', !catalogRes);
+
+  document.getElementById('nf-progress-wrap').classList.toggle('locked', !canControlPlayback);
+  document.getElementById('nf-btn-play').classList.toggle('locked', !canControlPlayback);
+  document.getElementById('nf-btn-rw').classList.toggle('locked', !canControlPlayback);
+  document.getElementById('nf-btn-ff').classList.toggle('locked', !canControlPlayback);
+}
+
+function fmtTime(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return '00:00';
+  const s = Math.floor(sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  const pad = (n) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${pad(m)}:${pad(r)}` : `${pad(m)}:${pad(r)}`;
+}
+
+function updatePlaybackUi() {
+  if (!studioActive) return;
+  const playSvg = document.getElementById('nf-play-svg');
+  playSvg.innerHTML = vid.paused
+    ? '<path d="M6 4l15 8-15 8z"/>'
+    : '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>';
+
+  const cur = Number(vid.currentTime || 0);
+  const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 0;
+  const pct = dur > 0 ? Math.max(0, Math.min(100, (cur / dur) * 100)) : 0;
+  document.getElementById('nf-fill').style.width = pct.toFixed(2) + '%';
+  document.getElementById('nf-thumb').style.left = pct.toFixed(2) + '%';
+  document.getElementById('nf-time-lbl').textContent = `${fmtTime(cur)} / ${fmtTime(dur)}`;
+
+  if (dur > 0 && vid.buffered && vid.buffered.length > 0) {
+    const bEnd = vid.buffered.end(vid.buffered.length - 1);
+    const bpct = Math.max(0, Math.min(100, (bEnd / dur) * 100));
+    document.getElementById('nf-buf').style.width = bpct.toFixed(2) + '%';
+  }
+
+  const volSvg = document.getElementById('nf-vol-svg');
+  const volRange = document.getElementById('nf-vol-range');
+  volRange.value = String(vid.muted ? 0 : (vid.volume ?? 1));
+  volSvg.innerHTML = (vid.muted || vid.volume <= 0.01)
+    ? '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/>'
+    : '<polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>';
+}
+
+function isAllowedMediaUrl(u) {
+  if (!u) return false;
+  if (u.startsWith('blob:')) return true;
+  try {
+    const parsed = new URL(u, location.href);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const h = parsed.hostname.toLowerCase();
+    if (h === 'player.watchlivo.local') return true;
+    if (h === 'localhost' || h === '127.0.0.1' || h === '::1' || h.endsWith('.watchlivo.local')) return false;
+    return true;
+  } catch (_) { return false; }
+}
+
+function showError(msg) {
+  if (studioActive) {
+    showStatus(msg || 'Video şu anda yüklenemedi.\nLütfen tekrar deneyin.', true);
+    return;
+  }
+  errMsg.textContent = msg;
+  errBanner.classList.remove('hidden');
+}
+function clearError() { errBanner.classList.add('hidden'); }
+
+function clearSubtitles() {
+  vid.querySelectorAll('track').forEach(t => t.remove());
+  if (lastSubBlobUrl) { try { URL.revokeObjectURL(lastSubBlobUrl); } catch (_) {} lastSubBlobUrl = null; }
+  subOffsetSec = 0;
+  document.getElementById('sub-status').textContent = '';
+  document.getElementById('sub-dec').classList.add('hidden');
+  document.getElementById('sub-inc').classList.add('hidden');
+}
+
+function safeAutoPlay() {
+  const p = vid.play();
+  if (p && typeof p.catch === 'function') {
+    p.catch((err) => {
+      if (err && err.name === 'NotAllowedError' && !vid.muted) {
+        vid.muted = true;
+        vid.play().catch(() => {});
+        updatePlaybackUi();
+      }
+    });
+  }
+}
+
+function normalizeWatchlivoUrl(u) {
+  const s = String(u || '').trim();
+  if (!s) return '';
+  if (s.startsWith('/')) return 'https://watchlivo.online' + s;
+  if (s.startsWith('http://watchlivo.online')) return 'https://' + s.slice(7);
+  return s;
+}
+
+function loadCatalogStream(url, streamType, seq, resumeSec = 0, allowFallback = true) {
+  if (seq !== loadSeq) return;
+  url = normalizeWatchlivoUrl(url);
+  if (!url || !isAllowedMediaUrl(url)) {
+    showError('Geçersiz medya akışı.');
+    return;
+  }
+  if (activeHls) { try { activeHls.destroy(); } catch (_) {} activeHls = null; }
+  activeMediaUrl = url;
+  qualSel.classList.add('hidden');
+  qualSel.innerHTML = '';
+  try {
+    const parsedHost = new URL(url, location.href).hostname.toLowerCase();
+    if (parsedHost === 'watchlivo.online' || parsedHost.endsWith('.watchlivo.online')) vid.crossOrigin = 'anonymous';
+    else vid.removeAttribute('crossorigin');
+  } catch (_) { vid.removeAttribute('crossorigin'); }
+  const isMp4 = streamType === 'mp4' || /\/api\/rave\/stream-proxy/i.test(url) || /\.(?:mp4|webm|mkv|mov)(?:[?#].*)?$/i.test(url);
+  const tryHls = !isMp4 && window.Hls && window.Hls.isSupported();
+
+  const onCanPlayResume = () => {
+    vid.removeEventListener('loadedmetadata', onCanPlayResume);
+    if (resumeSec > 0 && Number.isFinite(vid.duration) && resumeSec < vid.duration) {
+      suppressEventUntilMs = Date.now() + 900;
+      vid.currentTime = resumeSec;
+    }
+    if (currentSubIdx >= 0) applyCatalogSubtitle(currentSubIdx);
+  };
+  vid.addEventListener('loadedmetadata', onCanPlayResume);
+
+  if (tryHls) {
+    let manifestFailed = false;
+    const hls = new window.Hls({ enableWorker: true, maxBufferLength: 45, fragLoadingMaxRetry: 6, manifestLoadingMaxRetry: 4, levelLoadingMaxRetry: 4 });
+    activeHls = hls;
+    hls.on(window.Hls.Events.MANIFEST_PARSED, (_, data) => {
+      if (seq !== loadSeq) return;
+      const levels = data?.levels || [];
+      if (levels.length > 1) {
+        qualSel.innerHTML = '<option value="-1">Oto</option>' + levels.map((lv, i) => `<option value="${i}">${lv.height ? lv.height + 'p' : 'Seviye ' + (i + 1)}</option>`).join('');
+        qualSel.classList.remove('hidden');
+      }
+      hideStatus();
+      showStudioHud(true);
+      safeAutoPlay();
+    });
+    hls.on(window.Hls.Events.ERROR, (_, data) => {
+      if (seq !== loadSeq || !data?.fatal) return;
+      if (allowFallback && (data.details === 'manifestParsingError' || data.details === 'manifestIncompatibleCodecsError' || data.details === 'manifestLoadError')) {
+        manifestFailed = true;
+        try { hls.destroy(); } catch (_) {}
+        activeHls = null;
+        loadCatalogStream(url, 'mp4', seq, resumeSec, false);
+        return;
+      }
+      if (hlsRetries < 5) {
+        hlsRetries += 1;
+        if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
+        else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+      } else {
+        failoverCatalogServer(seq, resumeSec);
+      }
+    });
+    hls.loadSource(url);
+    hls.attachMedia(vid);
+  } else {
+    vid.src = url;
+    safeAutoPlay();
+  }
+}
+
+function failoverCatalogServer(seq, resumeSec) {
+  if (seq !== loadSeq) return;
+  if (catalogRes && Array.isArray(catalogRes.servers) && currentServerIdx + 1 < catalogRes.servers.length) {
+    currentServerIdx += 1;
+    const srv = catalogRes.servers[currentServerIdx];
+    loadCatalogStream(srv.url, srv.streamType || 'hls', seq, resumeSec, true);
+    return;
+  }
+  showError('Video şu anda yüklenemedi.\nLütfen tekrar deneyin.');
+}
+
+function loadMedia(url, forceHls = false) {
+  if (!url) return;
+  if (!isAllowedMediaUrl(url)) {
+    showError('Geçersiz medya adresi engellendi.');
+    return;
+  }
+  clearError();
+  activeMediaUrl = url;
+  activeForceHls = Boolean(forceHls);
+  hlsRetries = 0;
+  if (activeHls) { try { activeHls.destroy(); } catch (_) {} activeHls = null; }
+  qualSel.classList.add('hidden');
+  qualSel.innerHTML = '';
+
+  const isHls = forceHls || /\.m3u8(?:[?#].*)?$/i.test(url);
+  if (isHls && window.Hls && window.Hls.isSupported()) {
+    const hls = new window.Hls({ enableWorker: true, maxBufferLength: 30, fragLoadingMaxRetry: 3 });
+    activeHls = hls;
+    hls.on(window.Hls.Events.MANIFEST_PARSED, (_, data) => {
+      clearError();
+      const levels = data?.levels || [];
+      if (levels.length > 1) {
+        qualSel.innerHTML = '<option value="-1">Oto</option>' + levels.map((lv, i) => `<option value="${i}">${lv.height ? lv.height + 'p' : 'Seviye ' + (i + 1)}</option>`).join('');
+        qualSel.classList.remove('hidden');
+      }
+      vid.play().catch(() => {});
+    });
+    hls.on(window.Hls.Events.ERROR, (_, data) => {
+      if (!data?.fatal) return;
+      if (hlsRetries < 3) {
+        hlsRetries += 1;
+        if (data.type === window.Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
+        else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+        else { showError('HLS akış hatası oluştu'); }
+      } else {
+        showError('Akış yüklenemedi (' + (data.details || 'hata') + ')');
+      }
+    });
+    hls.loadSource(url);
+    hls.attachMedia(vid);
+  } else {
+    vid.src = url;
+  }
+}
+
+vid.addEventListener('error', () => {
+  if (studioActive) {
+    if (!activeHls) failoverCatalogServer(loadSeq, Number(vid.currentTime || 0));
+    return;
+  }
+  if (!activeHls && activeMediaUrl) showError('Video oynatılamadı veya biçim desteklenmiyor.');
+});
+vid.addEventListener('playing', () => {
+  clearError();
+  if (studioActive) {
+    hideStatus();
+    if (pendingReadyNotif) {
+      pendingReadyNotif = false;
+      postNative({ cmd: 'player_ready' });
+    }
+    showStudioHud(true);
+  }
+  updatePlaybackUi();
+});
+vid.addEventListener('pause', () => { updatePlaybackUi(); if (studioActive) showStudioHud(false); });
+vid.addEventListener('timeupdate', updatePlaybackUi);
+vid.addEventListener('progress', updatePlaybackUi);
+vid.addEventListener('volumechange', updatePlaybackUi);
+vid.addEventListener('ratechange', updatePlaybackUi);
+
+['play', 'pause', 'seeked'].forEach(evName => {
+  vid.addEventListener(evName, () => {
+    if (!studioActive || Date.now() < suppressEventUntilMs) return;
+    postNative({ cmd: 'platform_video_event', event: evName, currentTime: Number(vid.currentTime || 0), paused: Boolean(vid.paused), rate: Number(vid.playbackRate || 1) });
+  });
+});
+
+document.getElementById('btn-retry').addEventListener('click', () => loadMedia(activeMediaUrl, activeForceHls));
+document.getElementById('spd-sel').addEventListener('change', (e) => {
+  vid.playbackRate = Number(e.target.value) || 1;
+});
+qualSel.addEventListener('change', (e) => {
+  if (activeHls) activeHls.currentLevel = Number(e.target.value);
+});
+
+if (!isCatalogMode && rawSrc) loadMedia(rawSrc, forceHlsHint);
+
+// Subtitle helpers
+async function decodeSubtitleBytes(file) {
+  const buf = await file.arrayBuffer();
+  const u8 = new Uint8Array(buf);
+  if (u8.length >= 2 && u8[0] === 0xFF && u8[1] === 0xFE) return new TextDecoder('utf-16le').decode(buf);
+  if (u8.length >= 2 && u8[0] === 0xFE && u8[1] === 0xFF) return new TextDecoder('utf-16be').decode(buf);
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+  catch (_) {
+    try { return new TextDecoder('windows-1254').decode(buf); }
+    catch (_) { return new TextDecoder('utf-8').decode(buf); }
+  }
+}
+
+function srtToWebVtt(rawText) {
+  const clean = rawText
+    .replace(/^\uFEFF/, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/\{\\[^}]*\}/g, '')
+    .replace(/<\/?(?:font|b|i|u|s)[^>]*>/gi, '');
+  const converted = clean.replace(
+    /(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})[^\n]*/g,
+    (_, h1, m1, s1, ms1, h2, m2, s2, ms2) =>
+      `${h1.padStart(2, '0')}:${m1}:${s1}.${ms1.padEnd(3, '0')} --> ${h2.padStart(2, '0')}:${m2}:${s2}.${ms2.padEnd(3, '0')}`
+  );
+  return converted.trimStart().startsWith('WEBVTT') ? converted : ('WEBVTT\n\n' + converted);
+}
+
+function applyVttText(vttText, label, lang = 'tr') {
+  if (lastSubBlobUrl) { try { URL.revokeObjectURL(lastSubBlobUrl); } catch (_) {} }
+  lastSubBlobUrl = URL.createObjectURL(new Blob([vttText], { type: 'text/vtt;charset=utf-8' }));
+  vid.querySelectorAll('track').forEach(t => t.remove());
+  Array.from(vid.textTracks || []).forEach(t => { t.mode = 'disabled'; });
+  const tr = document.createElement('track');
+  tr.kind = 'subtitles'; tr.label = label; tr.srclang = lang; tr.src = lastSubBlobUrl; tr.default = true;
+  vid.appendChild(tr);
+  if (tr.track) tr.track.mode = 'showing';
+}
+
+async function applyCatalogSubtitle(subIdx) {
+  currentSubIdx = subIdx;
+  if (subIdx < 0 || !catalogRes || !Array.isArray(catalogRes.subtitleTracks) || !catalogRes.subtitleTracks[subIdx]) {
+    clearSubtitles();
+    return;
+  }
+  const sub = catalogRes.subtitleTracks[subIdx];
+  const res = await callNativeRpc('player_fetch_sub', { url: sub.url });
+  if (res && res.ok && res.text) {
+    const raw = String(res.text).replace(/^\uFEFF/, '');
+    const isVtt = raw.trimStart().startsWith('WEBVTT');
+    applyVttText(isVtt ? raw : srtToWebVtt(raw), sub.label || 'Altyazı', sub.lang || 'tr');
+  }
+}
+
+function shiftSubtitles(deltaSec) {
+  const track = Array.from(vid.textTracks || []).find(t => t.mode === 'showing');
+  if (!track || !track.cues) return;
+  subOffsetSec = Math.round((subOffsetSec + deltaSec) * 10) / 10;
+  const cues = Array.from(track.cues);
+  for (const c of cues) {
+    const nextStart = Math.max(0, c.startTime + deltaSec);
+    const nextEnd = Math.max(nextStart + 0.1, c.endTime + deltaSec);
+    if (deltaSec > 0) { c.endTime = nextEnd; c.startTime = nextStart; }
+    else { c.startTime = nextStart; c.endTime = nextEnd; }
+  }
+  const stEl = document.getElementById('sub-status');
+  const base = stEl.dataset.base || stEl.textContent;
+  stEl.textContent = subOffsetSec ? `${base} (${subOffsetSec > 0 ? '+' : ''}${subOffsetSec}s)` : base;
+}
+
+async function applySubtitleFile(file) {
+  if (!file) return;
+  const decoded = await decodeSubtitleBytes(file);
+  const vtt = file.name.toLowerCase().endsWith('.srt') ? srtToWebVtt(decoded) : decoded.replace(/^\uFEFF/, '');
+  applyVttText(vtt, file.name, 'tr');
+  subOffsetSec = 0;
+  const stEl = document.getElementById('sub-status');
+  stEl.dataset.base = file.name;
+  stEl.textContent = file.name;
+  document.getElementById('sub-dec').classList.remove('hidden');
+  document.getElementById('sub-inc').classList.remove('hidden');
+}
+
+document.getElementById('sub-inp').addEventListener('change', (e) => { applySubtitleFile(e.target.files?.[0]); e.target.value = ''; });
+document.getElementById('sub-dec').addEventListener('click', () => shiftSubtitles(-0.5));
+document.getElementById('sub-inc').addEventListener('click', () => shiftSubtitles(0.5));
+
+// Studio HUD interactions
+const progWrap = document.getElementById('nf-progress-wrap');
+progWrap.addEventListener('mousemove', (e) => {
+  if (!Number.isFinite(vid.duration) || vid.duration <= 0) return;
+  const r = progWrap.getBoundingClientRect();
+  const frac = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
+  const ht = document.getElementById('nf-hover-time');
+  ht.textContent = fmtTime(frac * vid.duration);
+  ht.style.left = (frac * 100).toFixed(2) + '%';
+});
+progWrap.addEventListener('click', (e) => {
+  if (!canControlPlayback) { notifyLockedAttempt(); return; }
+  if (!Number.isFinite(vid.duration) || vid.duration <= 0) return;
+  const r = progWrap.getBoundingClientRect();
+  const frac = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
+  vid.currentTime = frac * vid.duration;
+  showStudioHud(true);
+});
+
+document.getElementById('nf-btn-play').addEventListener('click', () => {
+  if (!canControlPlayback) { notifyLockedAttempt(); return; }
+  if (vid.paused) vid.play().catch(() => {}); else vid.pause();
+  showStudioHud(true);
+});
+document.getElementById('nf-btn-rw').addEventListener('click', () => {
+  if (!canControlPlayback) { notifyLockedAttempt(); return; }
+  vid.currentTime = Math.max(0, (vid.currentTime || 0) - 10);
+  showStudioHud(true);
+});
+document.getElementById('nf-btn-ff').addEventListener('click', () => {
+  if (!canControlPlayback) { notifyLockedAttempt(); return; }
+  const maxD = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 1e9;
+  vid.currentTime = Math.min(maxD, (vid.currentTime || 0) + 10);
+  showStudioHud(true);
+});
+document.getElementById('nf-btn-mute').addEventListener('click', () => {
+  vid.muted = !vid.muted;
+  updatePlaybackUi();
+  showStudioHud(true);
+});
+document.getElementById('nf-vol-range').addEventListener('input', (e) => {
+  const v = Math.max(0, Math.min(1, Number(e.target.value)));
+  vid.muted = v <= 0.005;
+  vid.volume = v;
+  updatePlaybackUi();
+});
+document.getElementById('nf-btn-fs').addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else stage.requestFullscreen?.().catch(() => {});
+});
+document.getElementById('nf-btn-back').addEventListener('click', () => postNative({ cmd: 'player_close' }));
+document.getElementById('nf-btn-fallback-back').addEventListener('click', () => postNative({ cmd: 'player_close' }));
+document.getElementById('nf-btn-retry').addEventListener('click', () => postNative({ cmd: 'player_retry' }));
+document.getElementById('nf-btn-cam').addEventListener('click', () => postNative({ cmd: 'player_toggle_cam' }));
+document.getElementById('nf-btn-room').addEventListener('click', () => postNative({ cmd: 'player_open_room_tools' }));
+document.getElementById('nf-btn-next-ep').addEventListener('click', () => {
+  if (!canControlPlayback) { notifyLockedAttempt(); return; }
+  if (!catalogRes || catalogRes.mediaType !== 'tv') return;
+  postNative({ cmd: 'player_switch_episode', season: Number(catalogRes.season || 1), episode: Number(catalogRes.episode || 1) + 1 });
+});
+document.getElementById('nf-btn-audio-sub').addEventListener('click', openAudioSubModal);
+document.getElementById('nf-btn-episodes').addEventListener('click', openEpisodesModal);
+document.getElementById('nf-btn-speed').addEventListener('click', openSpeedModal);
+
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+}
+function closeModal() {
+  nfModalRoot.innerHTML = '';
+  showStudioHud(true);
+}
+const CHECK_SVG = '<svg class="nf-chk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>';
+
+function openAudioSubModal() {
+  if (!catalogRes) return;
+  const auds = Array.isArray(catalogRes.audioTracks) ? catalogRes.audioTracks : [];
+  const subs = Array.isArray(catalogRes.subtitleTracks) ? catalogRes.subtitleTracks : [];
+  const audHtml = auds.length
+    ? auds.map((a, i) => `<div class="nf-track-row ${i === currentAudioIdx ? 'active' : ''}" data-aud="${i}">${CHECK_SVG}<span>${esc(a.label || 'Orijinal')}</span></div>`).join('')
+    : `<div class="nf-track-row active">${CHECK_SVG}<span>Orijinal</span></div>`;
+  const subHtml = `<div class="nf-track-row ${currentSubIdx < 0 ? 'active' : ''}" data-sub="-1">${CHECK_SVG}<span>Kapalı</span></div>`
+    + subs.map((s, i) => `<div class="nf-track-row ${i === currentSubIdx ? 'active' : ''}" data-sub="${i}">${CHECK_SVG}<span>${esc(s.label || 'Altyazı')}</span></div>`).join('');
+
+  nfModalRoot.innerHTML = `<div class="nf-modal-bg" id="nf-modal-bg"><div class="nf-modal-card">
+    <div class="nf-modal-head"><div><div class="nf-modal-title">Ses ve Altyazılar</div></div><button type="button" class="nf-modal-close" id="nf-modal-x">✕</button></div>
+    <div class="nf-modal-body"><div class="nf-two-col">
+      <div><div class="nf-col-hdr">Ses</div><div class="nf-track-list">${audHtml}</div></div>
+      <div class="nf-vdiv"></div>
+      <div><div class="nf-col-hdr">Altyazılar</div><div class="nf-track-list">${subHtml}</div></div>
+    </div></div>
+  </div></div>`;
+
+  document.getElementById('nf-modal-bg').addEventListener('click', (e) => { if (e.target.id === 'nf-modal-bg') closeModal(); });
+  document.getElementById('nf-modal-x').addEventListener('click', closeModal);
+  nfModalRoot.querySelectorAll('[data-aud]').forEach(el => {
+    el.addEventListener('click', () => {
+      const idx = Number(el.dataset.aud);
+      if (idx >= 0 && auds[idx]) {
+        currentAudioIdx = idx;
+        const resume = Number(vid.currentTime || 0);
+        hlsRetries = 0;
+        loadCatalogStream(auds[idx].url, catalogRes.streamType || 'hls', ++loadSeq, resume, true);
+        postNative({ cmd: 'player_audio_changed', audioIndex: idx, url: auds[idx].url });
+      }
+      closeModal();
+    });
+  });
+  nfModalRoot.querySelectorAll('[data-sub]').forEach(el => {
+    el.addEventListener('click', () => {
+      const idx = Number(el.dataset.sub);
+      applyCatalogSubtitle(idx);
+      closeModal();
+    });
+  });
+}
+
+async function openEpisodesModal() {
+  if (!canControlPlayback) { notifyLockedAttempt(); return; }
+  if (!catalogRes || catalogRes.mediaType !== 'tv') return;
+  let activeSeason = Math.max(1, Number(catalogRes.season || 1));
+  const activeEp = Math.max(1, Number(catalogRes.episode || 1));
+  const seriesTitle = catalogRes.seriesTitle || catalogRes.title || 'Bölümler';
+
+  nfModalRoot.innerHTML = `<div class="nf-modal-bg" id="nf-modal-bg"><div class="nf-modal-card">
+    <div class="nf-modal-head"><div><div class="nf-modal-title">${esc(seriesTitle)}</div><div class="nf-modal-sub" id="nf-ep-sub">${activeSeason}. Sezon · ${activeEp}. Bölüm</div></div><button type="button" class="nf-modal-close" id="nf-modal-x">✕</button></div>
+    <div class="nf-modal-body">
+      <div class="nf-seasons-tabs" id="nf-seasons-tabs"></div>
+      <div class="nf-ep-list" id="nf-ep-list"><div style="padding:24px;text-align:center;color:#94a3b8;">Bölümler yükleniyor...</div></div>
+    </div>
+  </div></div>`;
+  document.getElementById('nf-modal-bg').addEventListener('click', (e) => { if (e.target.id === 'nf-modal-bg') closeModal(); });
+  document.getElementById('nf-modal-x').addEventListener('click', closeModal);
+
+  const loadSeason = async (sNum) => {
+    activeSeason = sNum;
+    const listEl = document.getElementById('nf-ep-list');
+    if (listEl) listEl.innerHTML = '<div style="padding:24px;text-align:center;color:#94a3b8;">Yükleniyor...</div>';
+    const resp = await callNativeRpc('player_fetch_seasons', {
+      tmdbId: catalogRes.tmdbId || '',
+      title: catalogRes.originalTitle || catalogRes.seriesTitle || catalogRes.title || '',
+      provider: catalogRes.provider || 'netflix',
+      season: sNum
+    });
+    const d = resp?.data || resp || {};
+    const seasons = Array.isArray(d.seasons) && d.seasons.length ? d.seasons : [{ season: activeSeason, name: `${activeSeason}. Sezon` }];
+    const tabsEl = document.getElementById('nf-seasons-tabs');
+    if (tabsEl) {
+      tabsEl.innerHTML = seasons.map(s => `<button type="button" class="nf-season-tab ${Number(s.season) === activeSeason ? 'active' : ''}" data-s="${Number(s.season)}">${esc(s.name || (s.season + '. Sezon'))}</button>`).join('');
+      tabsEl.querySelectorAll('[data-s]').forEach(b => b.addEventListener('click', () => loadSeason(Number(b.dataset.s))));
+    }
+    const eps = Array.isArray(d.episodes) ? d.episodes : [];
+    if (listEl) {
+      if (!eps.length) {
+        listEl.innerHTML = '<div style="padding:20px;text-align:center;color:#94a3b8;">Bu sezon için bölüm listesi alınamadı.</div>';
+        return;
+      }
+      listEl.innerHTML = eps.map((ep, i) => {
+        const epN = Number(ep.episode || (i + 1));
+        const isCur = activeSeason === Number(catalogRes.season || 1) && epN === activeEp;
+        const rt = ep.runtime ? `${ep.runtime} dk` : '';
+        return `<div class="nf-ep-row ${isCur ? 'active' : ''}" data-ep="${epN}">
+          <div class="nf-ep-num">${epN}</div>
+          <div class="nf-ep-meta"><div class="nf-ep-t">${esc(ep.name || ep.title || (epN + '. Bölüm'))}</div>${rt ? `<div class="nf-ep-rt">${esc(rt)}</div>` : ''}</div>
+          ${isCur ? CHECK_SVG : ''}
+        </div>`;
+      }).join('');
+      listEl.querySelectorAll('[data-ep]').forEach(el => {
+        el.addEventListener('click', () => {
+          const epN = Number(el.dataset.ep);
+          closeModal();
+          postNative({ cmd: 'player_switch_episode', season: activeSeason, episode: epN });
+        });
+      });
+    }
+  };
+  loadSeason(activeSeason);
+}
+
+function openSpeedModal() {
+  if (!canControlPlayback) { notifyLockedAttempt(); return; }
+  const rates = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0];
+  const cur = Number(vid.playbackRate || 1);
+  nfModalRoot.innerHTML = `<div class="nf-modal-bg" id="nf-modal-bg"><div class="nf-modal-card" style="max-width:520px;">
+    <div class="nf-modal-head"><div class="nf-modal-title">Oynatma Hızı</div><button type="button" class="nf-modal-close" id="nf-modal-x">✕</button></div>
+    <div class="nf-modal-body"><div class="nf-speed-grid">${rates.map(r => `<button type="button" class="nf-speed-pill ${Math.abs(cur - r) < 0.05 ? 'active' : ''}" data-rate="${r}">${r}x</button>`).join('')}</div></div>
+  </div></div>`;
+  document.getElementById('nf-modal-bg').addEventListener('click', (e) => { if (e.target.id === 'nf-modal-bg') closeModal(); });
+  document.getElementById('nf-modal-x').addEventListener('click', closeModal);
+  nfModalRoot.querySelectorAll('[data-rate]').forEach(b => {
+    b.addEventListener('click', () => {
+      const r = Number(b.dataset.rate);
+      vid.playbackRate = r;
+      postNative({ cmd: 'player_speed', rate: r });
+      closeModal();
+    });
+  });
+}
+
+// Drag-and-drop local files (when not in catalog mode)
+const dropEl = document.getElementById('drop-overlay');
+let dragDepth = 0;
+stage.addEventListener('dragenter', (e) => { if (studioActive) return; e.preventDefault(); dragDepth += 1; dropEl.classList.add('show'); });
+stage.addEventListener('dragover', (e) => { if (!studioActive) e.preventDefault(); });
+stage.addEventListener('dragleave', (e) => { if (studioActive) return; e.preventDefault(); dragDepth = Math.max(0, dragDepth - 1); if (dragDepth === 0) dropEl.classList.remove('show'); });
+stage.addEventListener('drop', async (e) => {
+  if (studioActive) return;
+  e.preventDefault(); dragDepth = 0; dropEl.classList.remove('show');
+  const files = Array.from(e.dataTransfer?.files || []);
+  if (!files.length) return;
+  const vidFile = files.find(f => !/\.(srt|vtt)$/i.test(f.name));
+  const subFile = files.find(f => /\.(srt|vtt)$/i.test(f.name));
+  if (vidFile) {
+    clearSubtitles();
+    if (lastVidBlobUrl) { try { URL.revokeObjectURL(lastVidBlobUrl); } catch (_) {} }
+    lastVidBlobUrl = URL.createObjectURL(vidFile);
+    document.getElementById('v-title').textContent = vidFile.name;
+    document.title = vidFile.name;
+    loadMedia(lastVidBlobUrl, /\.m3u8$/i.test(vidFile.name));
+  }
+  if (subFile) await applySubtitleFile(subFile);
+});
+
+// Keyboard shortcuts with permission guard
+document.addEventListener('keydown', (e) => {
+  if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+  const k = e.key.toLowerCase();
+  if (k === 'escape' && nfModalRoot.innerHTML) { e.preventDefault(); closeModal(); return; }
+  if (k === ' ' || k === 'k') {
+    if (!canControlPlayback) { e.preventDefault(); notifyLockedAttempt(); return; }
+    if (!studioActive && e.target === vid) return;
+    e.preventDefault();
+    if (vid.paused) vid.play().catch(() => {}); else vid.pause();
+  }
+  else if (e.key === 'ArrowRight') {
+    if (!canControlPlayback) { e.preventDefault(); notifyLockedAttempt(); return; }
+    e.preventDefault(); vid.currentTime = Math.min(vid.duration || vid.currentTime + 5, vid.currentTime + 5);
+  }
+  else if (e.key === 'ArrowLeft') {
+    if (!canControlPlayback) { e.preventDefault(); notifyLockedAttempt(); return; }
+    e.preventDefault(); vid.currentTime = Math.max(0, vid.currentTime - 5);
+  }
+  else if (k === 'l') {
+    if (!canControlPlayback) { e.preventDefault(); notifyLockedAttempt(); return; }
+    e.preventDefault(); vid.currentTime = Math.min(vid.duration || vid.currentTime + 10, vid.currentTime + 10);
+  }
+  else if (k === 'j') {
+    if (!canControlPlayback) { e.preventDefault(); notifyLockedAttempt(); return; }
+    e.preventDefault(); vid.currentTime = Math.max(0, vid.currentTime - 10);
+  }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); vid.volume = Math.min(1, Math.round((vid.volume + 0.1) * 10) / 10); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); vid.volume = Math.max(0, Math.round((vid.volume - 0.1) * 10) / 10); }
+  else if (k === 'm') { e.preventDefault(); vid.muted = !vid.muted; }
+  else if (k === 'f') { e.preventDefault(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else stage.requestFullscreen?.().catch(() => {}); }
+  else if (k === 'c') {
+    const tracks = Array.from(vid.textTracks || []);
+    const t = tracks.find(x => x.mode === 'showing') || tracks[tracks.length - 1];
+    if (t) t.mode = t.mode === 'showing' ? 'hidden' : 'showing';
+  }
+  else if (e.key === '[') { shiftSubtitles(-0.5); }
+  else if (e.key === ']') { shiftSubtitles(0.5); }
+});
+
+// Unified Watchlivo telemetry & sync API consumed by MainWindow.xaml.cs
+window.__wlGetVideoState = () => ({
+  hasVideo: Boolean(vid.src || activeHls),
+  isAd: false,
+  live: Boolean(vid.duration === Infinity),
+  paused: Boolean(vid.paused),
+  currentTime: Number(vid.currentTime || 0),
+  duration: Number.isFinite(vid.duration) ? vid.duration : 0,
+  playbackRate: Number(vid.playbackRate || 1),
+  muted: Boolean(vid.muted),
+  title: catalogRes?.title || document.title || '',
+  poster: catalogRes?.poster || '',
+  url: activeMediaUrl || location.href
+});
+
+window.__wlControlVideo = (action, value) => {
+  suppressEventUntilMs = Date.now() + 900;
+  const maxD = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 1e9;
+  if (action === 'play') vid.play().catch(() => {});
+  else if (action === 'pause') vid.pause();
+  else if (action === 'toggle') { if (vid.paused) vid.play().catch(() => {}); else vid.pause(); }
+  else if (action === 'seek' && typeof value === 'number') vid.currentTime = Math.max(0, Math.min(maxD, value));
+  else if (action === 'skip' && typeof value === 'number') vid.currentTime = Math.max(0, Math.min(maxD, (vid.currentTime || 0) + value));
+  else if (action === 'rate' && typeof value === 'number') vid.playbackRate = Math.max(0.25, Math.min(4, value));
+  else if (action === 'mute') vid.muted = !vid.muted;
+  else if (action === 'volume' && typeof value === 'number') vid.volume = Math.max(0, Math.min(1, value));
+  updatePlaybackUi();
+  return { ok: true };
+};
+
+window.__wlFloatReaction = (emoji, sender) => {
+  try {
+    const mount = document.fullscreenElement || stage || document.body;
+    let host = document.getElementById('__wl-react-layer');
+    if (!host) {
+      host = document.createElement('div');
+      host.id = '__wl-react-layer';
+      host.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483646;overflow:hidden;';
+    }
+    if (host.parentNode !== mount) mount.appendChild(host);
+    const el = document.createElement('div');
+    const rightPct = 6 + Math.random() * 18;
+    el.style.cssText = `position:absolute;bottom:78px;right:${rightPct.toFixed(1)}%;display:flex;flex-direction:column;align-items:center;gap:2px;--dx1:${(Math.random()*34-17).toFixed(1)}px;--dx2:${(Math.random()*68-34).toFixed(1)}px;--dx3:${(Math.random()*88-44).toFixed(1)}px;animation:__wlRxFloat 2.15s cubic-bezier(0.22,1,0.36,1) forwards;`;
+    const emSpan = document.createElement('span');
+    emSpan.textContent = String(emoji || '🔥'); emSpan.style.fontSize = '38px'; emSpan.style.lineHeight = '1';
+    el.appendChild(emSpan);
+    if (sender) {
+      const lbl = document.createElement('span');
+      lbl.textContent = String(sender).slice(0, 16);
+      lbl.style.cssText = 'font:700 10.5px/1.2 system-ui,sans-serif;color:#fff;background:rgba(10,12,20,0.72);border:1px solid rgba(0,245,212,0.38);padding:2px 7px;border-radius:99px;';
+      el.appendChild(lbl);
+    }
+    host.appendChild(el);
+    setTimeout(() => el.remove(), 2250);
+  } catch (_) {}
+};
+
+window.chrome?.webview?.addEventListener('message', (ev) => {
+  const m = ev.data || {};
+  if (m.type === 'rpc_reply' && m.reqId && rpcPending.has(m.reqId)) {
+    const cb = rpcPending.get(m.reqId);
+    rpcPending.delete(m.reqId);
+    cb(m.data);
+    return;
+  }
+  if (m.type === 'catalog_loading') {
+    studioActive = true;
+    vid.controls = false;
+    hud.classList.add('hidden');
+    nfHud.classList.remove('hidden');
+    document.getElementById('nf-title').textContent = m.title || 'Yükleniyor...';
+    if (typeof m.inRoom === 'boolean') inRoom = m.inRoom;
+    if (typeof m.canControl === 'boolean') canControlPlayback = m.canControl;
+    updateStudioButtons();
+    showStatus(m.message || 'İçerik hazırlanıyor...', false);
+    return;
+  }
+  if (m.type === 'catalog_error') {
+    studioActive = true;
+    showStatus(m.message || 'Video şu anda yüklenemedi.', true);
+    return;
+  }
+  if (m.type === 'catalog_init' && m.resolution) {
+    studioActive = true;
+    vid.controls = false;
+    hud.classList.add('hidden');
+    nfHud.classList.remove('hidden');
+    catalogRes = m.resolution;
+    currentServerIdx = 0;
+    currentAudioIdx = 0;
+    currentSubIdx = -1;
+    clearSubtitles();
+    if (typeof m.inRoom === 'boolean') inRoom = m.inRoom;
+    if (typeof m.canControl === 'boolean') canControlPlayback = m.canControl;
+    if (typeof m.camActive === 'boolean') camActive = m.camActive;
+    document.getElementById('nf-title').textContent = catalogRes.title || 'Watchlivo';
+    document.title = catalogRes.title || 'Watchlivo';
+
+    // Default to Turkish subtitle if available cleanly
+    const subs = Array.isArray(catalogRes.subtitleTracks) ? catalogRes.subtitleTracks : [];
+    const trIdx = subs.findIndex(s => String(s.lang || '').startsWith('tr'));
+    if (trIdx >= 0) currentSubIdx = trIdx;
+
+    updateStudioButtons();
+    pendingReadyNotif = true;
+    const urlToPlay = m.streamUrl || catalogRes.primaryUrl;
+    const stType = catalogRes.streamType || 'hls';
+    hlsRetries = 0;
+    showStatus('Akış bağlanıyor...', false);
+    loadCatalogStream(urlToPlay, stType, ++loadSeq, Number(m.resumeSec || 0), true);
+    return;
+  }
+  if (m.type === 'room_control_state') {
+    if (typeof m.inRoom === 'boolean') inRoom = m.inRoom;
+    if (typeof m.canControl === 'boolean') canControlPlayback = m.canControl;
+    updateStudioButtons();
+    return;
+  }
+  if (m.type === 'cam_state') {
+    camActive = Boolean(m.active);
+    updateStudioButtons();
+  }
+});
+
+window.addEventListener('beforeunload', () => {
+  if (activeHls) { try { activeHls.destroy(); } catch (_) {} activeHls = null; }
+  if (lastSubBlobUrl) { try { URL.revokeObjectURL(lastSubBlobUrl); } catch (_) {} }
+  if (lastVidBlobUrl) { try { URL.revokeObjectURL(lastVidBlobUrl); } catch (_) {} }
+});
+</script>
+</body>
+</html>

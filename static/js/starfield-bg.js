@@ -173,7 +173,11 @@
   document.addEventListener('play', syncPauseState, true);
   document.addEventListener('pause', syncPauseState, true);
   document.addEventListener('ended', syncPauseState, true);
-  setInterval(syncPauseState, 5000);
+  if (typeof MutationObserver !== 'undefined') {
+    const appEl = document.getElementById('app') || document.body;
+    const obs = new MutationObserver(() => syncPauseState());
+    obs.observe(appEl, { childList: true, subtree: false, attributes: true, attributeFilter: ['class'] });
+  }
 
   const startEngine = () => {
     resize();

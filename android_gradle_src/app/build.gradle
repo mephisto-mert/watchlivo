@@ -1,0 +1,89 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'online.watchlivo.app'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId "online.watchlivo.app"
+        minSdk 24
+        targetSdk 35
+        versionCode 450
+        versionName "4.5.0"
+    }
+
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
+    packaging {
+        resources {
+            excludes += ['META-INF/version-control-info.textproto']
+        }
+    }
+
+    signingConfigs {
+        release {
+            def ksProps = new Properties()
+            def ksPropsFile = rootProject.file("keystore.properties")
+            if (ksPropsFile.exists()) {
+                ksPropsFile.withInputStream { ksProps.load(it) }
+            }
+            def ksPath = System.getenv("WATCHLIVO_RELEASE_KEYSTORE_PATH") ?: (project.findProperty("WATCHLIVO_RELEASE_KEYSTORE_PATH") ?: ksProps.getProperty("storeFile", ""))
+            def ksPass = System.getenv("WATCHLIVO_RELEASE_KEYSTORE_PASS") ?: (project.findProperty("WATCHLIVO_RELEASE_KEYSTORE_PASS") ?: ksProps.getProperty("storePassword", ""))
+            def kAlias = System.getenv("WATCHLIVO_RELEASE_KEY_ALIAS") ?: (project.findProperty("WATCHLIVO_RELEASE_KEY_ALIAS") ?: ksProps.getProperty("keyAlias", "watchlivo"))
+            def kPass = System.getenv("WATCHLIVO_RELEASE_KEY_PASS") ?: (project.findProperty("WATCHLIVO_RELEASE_KEY_PASS") ?: ksProps.getProperty("keyPassword", ksPass))
+            if (ksPath && ksPass && file(ksPath).exists()) {
+                storeFile file(ksPath)
+                storePassword ksPass
+                keyAlias kAlias
+                keyPassword kPass
+            }
+            enableV1Signing true
+            enableV2Signing true
+            enableV3Signing true
+            enableV4Signing false
+        }
+    }
+
+    buildTypes {
+        debug {
+            if (signingConfigs.release.storeFile != null) {
+                signingConfig signingConfigs.release
+            }
+        }
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (signingConfigs.release.storeFile != null) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError true
+        checkReleaseBuilds true
+        disable 'MissingTranslation', 'ExtraTranslation'
+    }
+}
+
+dependencies {
+    // Native Chromium UserAgentMetadata (Sec-CH-UA* + navigator.userAgentData)
+    implementation 'androidx.webkit:webkit:1.12.1'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    // Native Android Media3 ExoPlayer + MPEG-DASH + Widevine MediaDrm playback engine
+    implementation 'androidx.media3:media3-exoplayer:1.5.1'
+    implementation 'androidx.media3:media3-exoplayer-dash:1.5.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
+    implementation 'androidx.media3:media3-ui:1.5.1'
+}

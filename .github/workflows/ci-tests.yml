@@ -27,11 +27,14 @@ jobs:
             node --check "$f"
           done < <(find static/js -type f -name '*.js' -print0)
 
-      - name: Run verified Node unit test suites
+      - name: Run verified Node & Python unit test suites
         run: |
           node --test \
             tests/test_abr.mjs \
             tests/test_auth_do.mjs \
             tests/test_room_features.mjs \
             tests/test_subtitles.mjs \
-            tests/test_webpush.mjs
+            tests/test_webpush.mjs \
+            tests/test_v349_sweep.mjs
+          python3 -m py_compile rooms.py server.py
+          python3 tests/test_rooms_crypto.py

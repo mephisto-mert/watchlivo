@@ -1,17 +1,17 @@
 // Side panels for Rave mesh/view: MeshList · Settings · Vote · Friends(Invite) · Globe · Participants.
-import { h, icons, toast, confirmPopup, fill, openThemeModal, handleWindowsAppDownload } from '../ui.js?v=20261208_v348';
+import { h, icons, toast, confirmPopup, fill, openThemeModal, handleWindowsAppDownload } from '../ui.js?v=20261208_v349';
 import {
   state, setUiPref, subscribe, isLeader, isHostOnly, isFriend,
   getWatchHistory, getMusicHistory,
   syncSocialState, sendFriendRequest, updateFriendAction, sendRoomInvite,
-} from '../store.js?v=20261208_v348';
-import { avatar } from '../profile.js?v=20261208_v348';
-import { clock } from '../sync.js?v=20261208_v348';
-import { fetchRooms, meshThumb, thumbFor, openFriendsManagerModal, openRoomInviteModal } from './lobby.js?v=20261208_v348';
-import { copyInvite, inviteUrl } from './chat.js?v=20261208_v348';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261208_v348';
-import { resolveMedia } from './selection.js?v=20261208_v348';
-import { resolveMusicItem, resolveCatalogItem } from './selection-kinds.js?v=20261208_v348';
+} from '../store.js?v=20261208_v349';
+import { avatar } from '../profile.js?v=20261208_v349';
+import { clock } from '../sync.js?v=20261208_v349';
+import { fetchRooms, meshThumb, thumbFor, openFriendsManagerModal, openRoomInviteModal } from './lobby.js?v=20261208_v349';
+import { copyInvite, inviteUrl } from './chat.js?v=20261208_v349';
+import { parseVideoUrl, getProvider } from '../providers.js?v=20261208_v349';
+import { resolveMedia } from './selection.js?v=20261208_v349';
+import { resolveMusicItem, resolveCatalogItem } from './selection-kinds.js?v=20261208_v349';
 
 const seg = (options, current, onPick, disabled) => h('div', { class: 'seg' }, options.map(([k, label, desc]) =>
   h('button', { class: current === k ? 'on' : '', disabled: disabled ? true : null, 'data-value': k, onclick: () => onPick(k) }, label, desc ? h('small', {}, desc) : null)));
@@ -26,6 +26,7 @@ function MeshList() {
   };
   load();
   const t = setInterval(() => {
+    if (!el.isConnected) { clearInterval(t); return; }
     if (document.hidden) return;
     load();
   }, 25000);
@@ -256,6 +257,7 @@ function Vote(ctx) {
     if (m?.voteEndsAt && m.voteEndsAt * 1000 > nowMs()) {
       const total = 8000;
       pieTimer = setInterval(() => {
+        if (!el.isConnected) { clearInterval(pieTimer); return; }
         const rem = m.voteEndsAt * 1000 - nowMs();
         if (rem <= 0) {
           clearInterval(pieTimer);

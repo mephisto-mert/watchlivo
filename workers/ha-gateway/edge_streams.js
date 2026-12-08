@@ -387,7 +387,7 @@ async function fetchPublicWithRedirects(initialUrl, headers, maxHops = 4, timeou
         let pending = 1;
         const finishWith = (winner) => {
           if (resolved) {
-            if (winner?.r) winner.r.body?.cancel?.();
+            if (winner?.r) winner.r.body?.cancel?.().catch?.(() => {});
             return;
           }
           resolved = true;
@@ -396,7 +396,7 @@ async function fetchPublicWithRedirects(initialUrl, headers, maxHops = 4, timeou
         };
         const onOutcome = (res, isPrimary) => {
           if (resolved) {
-            res?.r?.body?.cancel?.();
+            res?.r?.body?.cancel?.().catch?.(() => {});
             return;
           }
           pending -= 1;
@@ -1744,7 +1744,8 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
       headers: {
         "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
         "Cache-Control": "public, max-age=1800, s-maxage=3600",
-        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Origin": "https://watchlivo.online",
+        Vary: "Origin",
       },
     });
   }

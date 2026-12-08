@@ -145,9 +145,11 @@ export class EmbedAdapter {
     const f = document.createElement('iframe');
     f.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
     f.allowFullscreen = true;
-    f.referrerPolicy = 'origin';
-    // Not: Gömülü oynatıcılar (vidlink, vidsrc…) "sandbox" özniteliğini algılayıp "Disable sandbox" hatası verir; bu yüzden sandbox kullanılmıyor.
-    f.removeAttribute('sandbox');
+    f.referrerPolicy = 'no-referrer';
+    // Restrict third-party embeds from opening popups or hijacking top navigation while keeping player scripts/fullscreen working.
+    const isFirstParty = this._expectedOrigin === (typeof location !== 'undefined' ? location.origin : '');
+    if (isFirstParty) f.removeAttribute('sandbox');
+    else f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-presentation allow-fullscreen');
     f.src = src;
     this.frame = f;
     window.addEventListener('message', this._onMsg);

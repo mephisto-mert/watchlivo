@@ -132,6 +132,10 @@ export function isCorsSafeMediaElement(el, rawOpts = {}) {
   return el.crossOrigin === 'anonymous';
 }
 
+export function isMediaElementBoundToWebAudio(el) {
+  return Boolean(el && (_mediaNodes.has(el) || _activeMediaEls.has(el)));
+}
+
 export function canControlElementVolume(el, rawOpts = {}) {
   if (!isIosWebKit()) return true;
   if (typeof window !== 'undefined' && window.webkit?.messageHandlers?.watchlivoVolume) return true;

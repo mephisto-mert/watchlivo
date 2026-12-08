@@ -1,4 +1,10 @@
 import {
+  buildCorsHeaders,
+  buildHardenedAppCsp,
+  makeAuthCookieHeader,
+  bumpAuthRateLimit,
+} from "./edge_security.js";
+import {
   handleEdgeResolveCatalog,
   handleEdgeHlsManifest,
   handleEdgeStreamProxy,
@@ -229,7 +235,9 @@ function createDurableKvAdapter(env) {
               memStoreSet(_memEphemeralStore, k, txt, 60);
               return { value: parseOut(txt, wantJson), storageError: false };
             }
-          } catch {}
+          } catch (ecErr) {
+            console.warn("[edge_kv] ephemeral cache match err", ecErr?.message);
+          }
         }
         if (rawKv && typeof rawKv.get === "function") {
           const legacyVal = await rawKv.get(k, "text").catch(() => null);
@@ -286,7 +294,9 @@ function createDurableKvAdapter(env) {
           rawVal = await rawKv.get(k, typeOrOpts);
           anyBackendSucceeded = true;
           rawOk = true;
-        } catch {}
+        } catch (kvErr) {
+          console.warn("[edge_kv] rawKv get err", kvErr?.message);
+        }
       }
       if (!anyBackendSucceeded) {
         return { value: null, storageError: true };
@@ -321,7 +331,9 @@ function createDurableKvAdapter(env) {
               status: 200,
               headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": `public, max-age=${effTtl}` },
             }));
-          } catch {}
+          } catch (ecPutErr) {
+            console.warn("[edge_kv] ephemeral cache put err", ecPutErr?.message);
+          }
         }
         return;
       }
@@ -462,7 +474,9 @@ async function issueAuthSessionToken(user, sv, env, request = null) {
           const c = JSON.parse(b64UrlDecodeUtf8(authToken.split(".")[1] || ""));
           if (c?.jti) jti = String(c.jti);
           if (Number(c?.exp || 0) > 0) exp = Number(c.exp);
-        } catch {}
+        } catch (tokParseErr) {
+          console.warn("[edge_auth] wl2 parse err", tokParseErr?.message);
+        }
       }
       const ua = String(request?.headers?.get("User-Agent") || "").slice(0, 180);
       const tokHashPrefix = (await sha256Hex(authToken)).slice(0, 16);
@@ -529,7 +543,9 @@ function timingSafeEqualStr(a, b) {
 
 async function hmacTokenHex(payload, env) {
   const secret = String(env?.PROXY_SECRET || env?.VORTEX_SECRET || env?.ADMIN_SECRET || "").trim();
-  if (!secret) return "";
+  if (!secret) {
+    throw new Error("WATCHLIVO_HMAC_SECRET_MISSING");
+  }
   const key = await crypto.subtle.importKey(
     "raw",
     new TextEncoder().encode(secret),
@@ -662,22 +678,8 @@ async function isGuestUidClaimed(env, uid) {
   return Boolean(v);
 }
 
-function buildAppCsp(nonce) {
-  return [
-    "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' blob: https://cdn.jsdelivr.net https://cdnjs.cloudflare.com https://www.gstatic.com https://apis.google.com https://www.youtube.com https://s.ytimg.com https://player.vimeo.com https://www.googletagmanager.com https://www.google-analytics.com https://ssl.google-analytics.com`,
-    "worker-src 'self' blob:",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' data: https://fonts.gstatic.com",
-    "img-src 'self' data: blob: https:",
-    "media-src 'self' data: blob: https:",
-    "connect-src 'self' https: wss: ws: blob: data: http://127.0.0.1:* http://localhost:*",
-    "frame-src 'self' https:",
-    "frame-ancestors 'self'",
-    "object-src 'none'",
-    "base-uri 'self'",
-    "form-action 'self'",
-  ].join("; ");
+function buildAppCsp(nonce, opts = {}) {
+  return buildHardenedAppCsp(nonce, opts);
 }
 
 function edgeJson(obj, status = 200, extra = {}) {
@@ -2995,7 +2997,29 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     return await serveSpaIndex(env, request.method);
   }
 
-  // 3. Version, Sitemap, Downloads & Static Assets via Cloudflare Workers Assets binding
+  // 3. Version, AssetLinks, Sitemap, Downloads & Static Assets via Cloudflare Workers Assets binding
+  if (safePath === "/.well-known/assetlinks.json") {
+    const assetLinks = [
+      {
+        relation: ["delegate_permission/common.handle_all_urls"],
+        target: {
+          namespace: "android_app",
+          package_name: "online.watchlivo.app",
+          sha256_cert_fingerprints: [
+            "7A:D7:86:57:21:5D:83:BE:E8:58:6F:4F:BB:C4:A9:12:AB:97:65:36:94:3B:63:AA:40:AE:AE:03:FA:BA:28:A4",
+          ],
+        },
+      },
+    ];
+    return new Response(request.method === "HEAD" ? null : JSON.stringify(assetLinks), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "public, max-age=3600",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
   if (safePath === "/sitemap.xml") {
     const today = new Date().toISOString().slice(0, 10);
     const urls = [
@@ -3151,7 +3175,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
           headers: {
             "Content-Type": "text/html; charset=utf-8",
             "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
-            "Content-Security-Policy": buildAppCsp(nonce),
+            "Content-Security-Policy": buildAppCsp(nonce, { allowLocalLoopback: true }),
             "Cross-Origin-Opener-Policy": "same-origin-allow-popups",
             "Referrer-Policy": "strict-origin-when-cross-origin",
             "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
@@ -4527,7 +4551,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
   }
 
   // 7. Durable DO/KV-backed Auth & Per-User Lists
-  if ((safePath === "/api/auth/register" || safePath === "/api/auth/login" || safePath === "/api/auth/oauth") && request.method === "POST") {
+  if ((safePath === "/api/auth/register" || safePath === "/api/auth/login" || safePath === "/api/auth/oauth" || safePath === "/api/auth/handoff-exchange") && request.method === "POST") {
     const ip = (request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown").split(",")[0].trim();
     const bucket = Math.floor(Date.now() / 60000);
     const ipHash = (await sha256Hex(ip)).slice(0, 16);
@@ -4538,11 +4562,49 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
         if (_authRateLimitMap.size <= 1000) break;
       }
     }
-    const attempts = Number(_authRateLimitMap.get(rlKey) || 0);
-    if (attempts >= 30) {
+    const rlRes = await bumpAuthRateLimit(env, rlKey, _authRateLimitMap, 30);
+    if (rlRes.limited) {
       return edgeJson({ ok: false, error: "Çok fazla deneme. Lütfen bir dakika sonra tekrar deneyin." }, 429);
     }
-    _authRateLimitMap.set(rlKey, attempts + 1);
+  }
+  if (safePath === "/api/auth/handoff-code" && request.method === "POST") {
+    const authRes = await resolveMemberUser(request, env, null);
+    if (authRes.storageError) return edgeJson({ ok: false, error: "Depolama servisi geçici olarak kullanılamıyor.", storageError: true }, 503);
+    if (!authRes.user || !authRes.token || !env?.WATCHLIVO_KV) {
+      return edgeJson({ ok: false, error: "Oturum gerekli." }, 401);
+    }
+    const b = await request.json().catch(() => ({}));
+    const reqState = String(b?.state || "").trim().slice(0, 96);
+    const rand = crypto.getRandomValues(new Uint8Array(24));
+    const code = Array.from(rand).map((x) => x.toString(16).padStart(2, "0")).join("");
+    await env.WATCHLIVO_KV.put(
+      `handoff:${code}`,
+      JSON.stringify({ token: authRes.token, user: normalizeMemberUserObj(authRes.user), state: reqState, exp: Math.floor(Date.now() / 1000) + 60 }),
+      { expirationTtl: 60 }
+    );
+    return edgeJson({ ok: true, code, expiresIn: 60 });
+  }
+  if (safePath === "/api/auth/handoff-exchange" && request.method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    const code = String(b?.code || "").trim();
+    const reqState = String(b?.state || "").trim();
+    if (!code || !/^[a-f0-9]{32,64}$/i.test(code) || !env?.WATCHLIVO_KV) {
+      return edgeJson({ ok: false, error: "Geçersiz veya süresi dolmuş kod." }, 400);
+    }
+    const key = `handoff:${code}`;
+    const recRes = await kvReadStrict(env.WATCHLIVO_KV, key, "json");
+    if (recRes.storageError) return edgeJson({ ok: false, error: "Depolama servisi geçici olarak kullanılamıyor." }, 503);
+    const rec = recRes.value;
+    await env.WATCHLIVO_KV.delete(key).catch(() => {});
+    if (!rec || !rec.token || Number(rec.exp || 0) < Math.floor(Date.now() / 1000)) {
+      return edgeJson({ ok: false, error: "Kod süresi dolmuş veya kullanılmış." }, 401);
+    }
+    if (rec.state && reqState && rec.state !== reqState) {
+      return edgeJson({ ok: false, error: "Oturum durumu eşleşmiyor." }, 403);
+    }
+    return edgeJson({ ok: true, authToken: rec.token, user: rec.user }, 200, {
+      "Set-Cookie": makeAuthCookieHeader(rec.token, 2592000),
+    });
   }
   if (safePath === "/api/auth/me" && request.method !== "DELETE") {
     const authRes = await resolveMemberUser(request, env);
@@ -4870,7 +4932,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       return edgeJson({ ok: false, error: "Bu işlem için POST veya DELETE gereklidir." }, 405, { Allow: "POST, DELETE" });
     }
     const b = await request.json().catch(() => ({}));
-    const authRes = await resolveMemberUser(request, env, b);
+    const authRes = await resolveMemberUser(request, env, null);
     if (authRes.storageError) {
       return edgeJson({ ok: false, error: "Depolama servisi geçici olarak kullanılamıyor.", storageError: true }, 503);
     }
@@ -4920,7 +4982,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
   if (safePath === "/api/auth/profile" && request.method === "POST") {
     const b = await request.json().catch(() => null);
     if (!b || typeof b !== "object") return edgeJson({ ok: false, error: "Geçersiz veri." }, 400);
-    const authRes = await resolveMemberUser(request, env, b);
+    const authRes = await resolveMemberUser(request, env, null);
     if (authRes.storageError) {
       return edgeJson({ ok: false, error: "Depolama servisi geçici olarak kullanılamıyor.", storageError: true }, 503);
     }
@@ -4993,7 +5055,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
   if ((safePath === "/api/auth/password" || safePath === "/api/auth/change-password") && (request.method === "POST" || request.method === "PUT")) {
     const b = await request.json().catch(() => null);
     if (!b || typeof b !== "object") return edgeJson({ ok: false, error: "Geçersiz veri." }, 400);
-    const authRes = await resolveMemberUser(request, env, b);
+    const authRes = await resolveMemberUser(request, env, null);
     if (authRes.storageError) {
       return edgeJson({ ok: false, error: "Depolama servisi geçici olarak kullanılamıyor.", storageError: true }, 503);
     }

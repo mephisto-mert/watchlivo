@@ -42,3 +42,11 @@ wrangler.jsonc
 Baslat_GestureMouse.bat
 Gesture-Controlled-Virtual-Mouse/
 yolunu-ciz/
+keystore.properties
+local.properties
+desktop_wpf/bin/
+desktop_wpf/obj/
+desktop_wpf/publish_out/
+android_gradle_src/build/
+android_gradle_src/.gradle/
+.wrangler/

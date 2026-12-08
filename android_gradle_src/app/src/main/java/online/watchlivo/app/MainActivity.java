@@ -1,0 +1,3266 @@
+package online.watchlivo.app;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.app.PictureInPictureParams;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Insets;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.util.Base64;
+import android.util.Log;
+import android.util.Rational;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebStorage;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import androidx.webkit.UserAgentMetadata;
+import androidx.webkit.WebSettingsCompat;
+import androidx.webkit.WebViewFeature;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.Inet4Address;
+import java.net.Inet6Address;
+import java.net.InetAddress;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+
+public class MainActivity extends Activity {
+    private static final String UI_HOST = "app.watchlivo.local";
+    private static final String UI_ORIGIN = "https://" + UI_HOST + "/";
+    private static final String WATCHLIVO_ORIGIN = "https://watchlivo.online";
+    private static final String APP_VERSION = "4.5.0";
+    // Dynamic Desktop Chrome UA + native Chromium UserAgentMetadata (exact installed WebView Chrome major version)
+    private volatile String desktopChromeUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
+    private volatile String chromeMajorVer = "134";
+    private volatile String chromeFullVer = "134.0.0.0";
+    private volatile String mobileChromeUa = "";
+    private volatile UserAgentMetadata defaultUaMetadata = null;
+    private volatile UserAgentMetadata desktopUaMetadata = null;
+    private volatile String lastSyncedTitle = "";
+    private volatile String lastSyncedPoster = "";
+    private volatile String nfSessionEmail = "";
+    private volatile String nfBuildId = "";
+    private volatile String lastPlatformBrowseUrl = "";
+    private volatile JSONObject lastResolvedCatalogMedia = null;
+    private static final int FILE_CHOOSER_REQ = 4201;
+    private static final int MIC_PERM_REQ = 4202;
+    private static final int CAM_PERM_REQ = 4203;
+    private static final int NOTIF_PERM_REQ = 4204;
+
+    private final String bridgeNonce = UUID.randomUUID().toString();
+    private final CopyOnWriteArraySet<HttpURLConnection> activeConnections = new CopyOnWriteArraySet<>();
+    private final OkHttpClient wsClient = new OkHttpClient.Builder()
+        .pingInterval(20, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(0, TimeUnit.MILLISECONDS)
+        .build();
+    private volatile WebSocket roomWs = null;
+    private volatile boolean roomWsConnected = false;
+    private volatile WatchlivoSecurePrefs securePrefs;
+
+    private WatchlivoSecurePrefs getSecurePrefs() {
+        if (securePrefs == null) {
+            securePrefs = new WatchlivoSecurePrefs(this, "watchlivo_secure");
+        }
+        return securePrefs;
+    }
+
+    private volatile String tenorApiKey = "";
+    private volatile long tenorKeyFetchedMs = 0;
+
+    private FrameLayout outerFrame;
+    private LinearLayout rootLayout;
+    private LinearLayout stageContainer;
+    private FrameLayout platformHostFrame;
+    private NativeNetflixPlayerView nativeNetflixPlayer;
+    private WatchlivoCamOverlay camOverlay;
+    private volatile boolean pendingCamStart = false;
+    private volatile double camRelaySinceTs = 0.0;
+    private volatile int camRelaySeq = 0;
+    private volatile boolean hasRemoteCamPeers = false;
+    private volatile boolean isPollingCamRelay = false;
+    private volatile boolean isPostingCamFrame = false;
+    private WebView uiWebView;
+    private WebView platformWebView;
+    private WebView chatWebView;
+
+    private View customFullscreenView;
+    private WebChromeClient.CustomViewCallback customViewCallback;
+    private PermissionRequest pendingAudioPermissionRequest;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService netPool = Executors.newFixedThreadPool(6);
+
+    private volatile boolean stageVisible = false;
+    private volatile boolean chatVisible = false;
+    private volatile boolean theaterMode = false;
+    private volatile boolean urlBarExpanded = false;
+    private volatile boolean modalOverlayActive = false;
+    private volatile boolean preciseSync = true;
+    private volatile boolean uiReady = false;
+    private volatile boolean destroyed = false;
+
+    private volatile String activePlatform = "netflix";
+    private volatile String lastAutoRoomUrl = "";
+    private volatile long skipNativeNetflixUntilMs = 0;
+    private volatile String wlAuthToken = "";
+    private volatile String wlUserName = "İzleyici";
+    private volatile String wlUserUid = "";
+    private volatile String wlEdgeToken = "";
+    private volatile long wlTokenFetchedMs = 0;
+
+    private volatile String roomId = "";
+    private volatile String roomTitle = "";
+    private volatile String roomClientId = "";
+    private volatile String roomClientToken = "";
+    private volatile String roomSyncToken = "";
+    private volatile String lastSyncedRoomMediaUrl = "";
+    private volatile boolean roomIsHost = false;
+    private volatile boolean roomIsCoHost = false;
+    private volatile String roomPlayMode = "leader";
+    private volatile String roomVoipMode = "all";
+    private volatile String roomHostId = "";
+    private volatile JSONObject lastRoomSnapshot = null;
+    private volatile JSONObject lastRoomMedia = null;
+    private volatile double clockOffsetSec = 0.0;
+    private volatile double bestClockRttSec = Double.POSITIVE_INFINITY;
+    private volatile int clockSamples = 0;
+    private volatile long lastHardSeekMs = 0;
+    private volatile int roomRev = 0;
+    private final AtomicLong roomEpoch = new AtomicLong(0);
+    private volatile boolean isSyncingRoom = false;
+    private volatile long lastRemoteApplyMs = 0;
+    private volatile long lastHeartbeatMs = 0;
+    private volatile long lastNativeEventSyncMs = 0;
+    private final Set<String> seenReactionIds = ConcurrentHashMap.newKeySet();
+
+    private volatile String pendingDeepLinkRoom = "";
+    private volatile JSONObject lastSyncedPrefs = null;
+    private ValueCallback<Uri[]> filePathCallback;
+
+    private static final Map<String, String[]> PLATFORM_HOME_LOGIN = new HashMap<>();
+    static {
+        PLATFORM_HOME_LOGIN.put("netflix", new String[]{"https://www.netflix.com/browse", "https://www.netflix.com/login", "netflix.com", "NetflixId,SecureNetflixId"});
+        PLATFORM_HOME_LOGIN.put("disney", new String[]{"https://www.disneyplus.com/home", "https://www.disneyplus.com/login", "disneyplus.com", "blueId,dss-auth"});
+        PLATFORM_HOME_LOGIN.put("prime", new String[]{"https://www.primevideo.com/", "https://www.primevideo.com/", "primevideo.com", "at-main,sess-at-main"});
+        PLATFORM_HOME_LOGIN.put("max", new String[]{"https://play.max.com/", "https://play.max.com/", "max.com", "authToken,gt"});
+        PLATFORM_HOME_LOGIN.put("hbo", new String[]{"https://play.max.com/", "https://play.max.com/", "max.com", "authToken,gt"});
+        PLATFORM_HOME_LOGIN.put("crunchyroll", new String[]{"https://www.crunchyroll.com/", "https://sso.crunchyroll.com/login", "crunchyroll.com", "etp_rt"});
+        PLATFORM_HOME_LOGIN.put("youtube", new String[]{"https://www.youtube.com/", "https://accounts.google.com/ServiceLogin?service=youtube", "youtube.com", "SAPISID,SID,LOGIN_INFO"});
+        PLATFORM_HOME_LOGIN.put("twitch", new String[]{"https://www.twitch.tv/", "https://www.twitch.tv/login", "twitch.tv", "auth-token,login"});
+        PLATFORM_HOME_LOGIN.put("drive", new String[]{"https://drive.google.com/", "https://accounts.google.com/ServiceLogin?service=wise", "drive.google.com", "SAPISID,SID"});
+        PLATFORM_HOME_LOGIN.put("gphotos", new String[]{"https://photos.google.com/", "https://accounts.google.com/ServiceLogin?service=lh2", "photos.google.com", "SAPISID,SID"});
+        PLATFORM_HOME_LOGIN.put("pluto", new String[]{"https://pluto.tv/live-tv", "https://pluto.tv/live-tv", "pluto.tv", "pluto_session"});
+        PLATFORM_HOME_LOGIN.put("tubi", new String[]{"https://tubitv.com/home", "https://tubitv.com/login", "tubitv.com", "at,user_id"});
+        PLATFORM_HOME_LOGIN.put("karaoke", new String[]{"https://www.youtube.com/results?search_query=karaoke+lyrics", "https://www.youtube.com/", "youtube.com", "SAPISID,SID"});
+        PLATFORM_HOME_LOGIN.put("soundcloud", new String[]{"https://soundcloud.com/", "https://soundcloud.com/signin", "soundcloud.com", "oauth_token"});
+        PLATFORM_HOME_LOGIN.put("vimeo", new String[]{"https://vimeo.com/watch", "https://vimeo.com/log_in", "vimeo.com", "vimeo,is_logged_in"});
+        PLATFORM_HOME_LOGIN.put("vk", new String[]{"https://vk.com/video", "https://vk.com/", "vk.com", "remixsid,remixnsid"});
+        PLATFORM_HOME_LOGIN.put("rutube", new String[]{"https://rutube.ru/", "https://rutube.ru/", "rutube.ru", "user_id"});
+        PLATFORM_HOME_LOGIN.put("x", new String[]{"https://x.com/home", "https://x.com/i/flow/login", "x.com", "auth_token"});
+        PLATFORM_HOME_LOGIN.put("web", new String[]{"https://www.google.com/", "https://www.google.com/", "", ""});
+    }
+
+    private static String buildPlatformHookJs(String nonce) {
+        String quotedNonce = JSONObject.quote(nonce != null ? nonce : "");
+        return "((__wlNonce) => {" +
+        "if (window.__wlHookReady) return; window.__wlHookReady = true;" +
+        "let __wlSuppressUntil = 0;" +
+        "function getNf(){try{const vp=window.netflix?.appContext?.state?.playerApp?.getAPI?.()?.videoPlayer;if(!vp)return null;const ids=vp.getAllPlayerSessionIds?.()||[];const w=ids.find(i=>String(i).startsWith('watch-'))||ids[0];return w?vp.getVideoPlayerBySessionId(w):null;}catch(_){return null;}}" +
+        "function queryAllMedia(root,out){if(!root)return;try{root.querySelectorAll('video,audio').forEach(el=>out.push(el));root.querySelectorAll('*').forEach(el=>{if(el.shadowRoot)queryAllMedia(el.shadowRoot,out);});}catch(_){}}" +
+        "function isYouTubeAd(){try{if(!/(^|\\.)youtube\\.com$/i.test(location.hostname||''))return false;const p=document.querySelector('.html5-video-player');return !!(p&&(p.classList.contains('ad-showing')||p.classList.contains('ad-interrupting')));}catch(_){return false;}}" +
+        "function isNetflixPreview(){try{return /(^|\\.)netflix\\.com$/i.test(location.hostname||'')&&!/^\\/watch\\//i.test(location.pathname||'');}catch(_){return false;}}" +
+        "function findV(){if(isNetflixPreview())return null;const all=[];queryAllMedia(document,all);const vs=all.filter(x=>x.tagName==='VIDEO');const isSc=/(^|\\.)soundcloud\\.com$/i.test(location.hostname||'');const pool=vs.length?vs:(isSc?all:[]);const best=pool.find(x=>!x.paused&&x.readyState>0&&((Number.isFinite(x.duration)&&x.duration>10)||x.duration===Infinity))||pool.find(x=>!x.paused&&x.readyState>0)||pool.find(x=>Number.isFinite(x.duration)&&x.duration>10)||pool[0]||null;if(best&&!best.__wlEvBound){best.__wlEvBound=true;const emit=(evName)=>{try{if(Date.now()<__wlSuppressUntil||isYouTubeAd()||isNetflixPreview())return;const st=window.__wlGetVideoState();if(!st||!st.hasVideo||st.isLive)return;window.WatchlivoPlatform&&window.WatchlivoPlatform.onVideoEvent(__wlNonce,evName,Number(st.currentTime||0),Boolean(st.paused));}catch(_){}};best.addEventListener('play',()=>emit('play'));best.addEventListener('pause',()=>emit('pause'));best.addEventListener('seeked',()=>emit('seek'));}return best;}" +
+        "function getTitle(){const nf=document.querySelector('[data-uia=\"video-title\"]');if(nf){const p=Array.from(nf.querySelectorAll('h4,span')).map(x=>(x.textContent||'').trim()).filter(Boolean);const j=[...new Set(p)].join(' · ')||(nf.textContent||'').trim();if(j)return j;}const yt=document.querySelector('h1.ytd-watch-metadata,h2.slim-video-information-title');if(yt&&yt.textContent.trim())return yt.textContent.trim();return document.title||'';}" +
+        "function getPoster(){try{const u=location.href||'';const ytm=u.match(/(?:youtube\\.com\\/(?:watch\\?(?:[^#]*&)?v=|shorts\\/|live\\/)|youtu\\.be\\/)([a-zA-Z0-9_-]{11})/);if(ytm)return 'https://i.ytimg.com/vi/'+ytm[1]+'/hqdefault.jpg';const twm=u.match(/twitch\\.tv\\/([a-zA-Z0-9_]{2,32})\\/?(?:\\?|$)/);if(twm&&!/^(directory|videos|login|settings|search)$/i.test(twm[1]))return 'https://static-cdn.jtvnw.net/previews-ttv/live_user_'+twm[1].toLowerCase()+'-440x248.jpg';const nfm=u.match(/netflix\\.com\\/watch\\/(\\d+)/);if(nfm&&window.netflix?.falcorCache?.videos?.[nfm[1]]){const vv=window.netflix.falcorCache.videos[nfm[1]];const art=vv?.storyArt?.value?.url||vv?.boxarts?.['_342x192']?.jpg?.value?.url||vv?.interestingMoment?.['_342x192']?.jpg?.value?.url||'';if(art)return art.replace(/^https?:\\/\\/occ-[^/]+\\.nflxso\\.net/i,'https://occ.a.nflxso.net');}const og=document.querySelector('meta[property=\"og:image\"],meta[name=\"twitter:image\"]')?.getAttribute('content')||'';if(/^https?:\\/\\//i.test(og))return og.replace(/^https?:\\/\\/occ-[^/]+\\.nflxso\\.net/i,'https://occ.a.nflxso.net');const v=findV();if(v&&v.poster&&/^https?:\\/\\//i.test(v.poster))return v.poster;if(/(^|\\.)netflix\\.com$/i.test(location.hostname||'')){const im=Array.from(document.querySelectorAll('img[src*=\"nflxso.net\"]')).find(x=>x.naturalWidth>=240&&!/avatar|profile/i.test(x.src));if(im)return im.src.replace(/^https?:\\/\\/occ-[^/]+\\.nflxso\\.net/i,'https://occ.a.nflxso.net');}}catch(_){}return '';}" +
+        "window.__wlFloatReaction=(emoji,sender)=>{try{let h=document.getElementById('__wl-react-layer');if(!h){h=document.createElement('div');h.id='__wl-react-layer';h.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:2147483646;overflow:hidden;';const s=document.createElement('style');s.textContent='@keyframes __wlRx{0%{opacity:0;transform:translateY(0) scale(.65)}16%{opacity:1;transform:translateY(-34px) scale(1.18)}85%{opacity:.92;transform:translateY(-190px) scale(1.04)}100%{opacity:0;transform:translateY(-260px) scale(.9)}}';h.appendChild(s);(document.body||document.documentElement).appendChild(h);}const el=document.createElement('div');el.style.cssText='position:absolute;bottom:42px;right:'+(8+Math.random()*22).toFixed(1)+'%;display:flex;flex-direction:column;align-items:center;animation:__wlRx 2.1s ease-out forwards;';const sp=document.createElement('span');sp.textContent=String(emoji||'🔥');sp.style.fontSize='34px';el.appendChild(sp);if(sender){const lb=document.createElement('span');lb.textContent=String(sender).slice(0,14);lb.style.cssText='font:700 10px sans-serif;color:#fff;background:rgba(0,0,0,.72);padding:2px 6px;border-radius:99px;';el.appendChild(lb);}h.appendChild(el);setTimeout(()=>el.remove(),2200);}catch(_){}};" +
+        "window.__wlGetVideoState=()=>{const t=getTitle(),poster=getPoster();if(isYouTubeAd()||isNetflixPreview())return{hasVideo:false,isAd:isYouTubeAd(),title:t,poster,url:location.href};const v=findV(),nf=getNf();if(!v&&!nf)return{hasVideo:false,title:t,poster,url:location.href};const cur=nf&&nf.getCurrentTime?Number(nf.getCurrentTime()||0)/1000:Number(v?.currentTime||0);const rawDur=nf&&nf.getDuration?Number(nf.getDuration()||0)/1000:Number(v?.duration||0);const isLive=(v&&v.duration===Infinity)||/(^|\\.)(twitch\\.tv|pluto\\.tv)$/i.test(location.hostname||'');const dur=Number.isFinite(rawDur)?rawDur:0;const paused=nf&&nf.isPaused?Boolean(nf.isPaused()):Boolean(v?.paused);const muted=nf&&nf.isMuted?Boolean(nf.isMuted()):Boolean(v?.muted);return{hasVideo:true,isLive,paused,currentTime:cur,duration:dur,playbackRate:Number(v?.playbackRate||1),muted,title:t,poster,url:location.href};};" +
+        "window.__wlControlVideo=(a,val)=>{if(isYouTubeAd())return{ok:false};const v=findV(),nf=getNf();if(!v&&!nf)return{ok:false};__wlSuppressUntil=Date.now()+900;const isNf=/(^|\\.)netflix\\.com$/i.test(location.hostname||'');if(nf){try{if(a==='play')nf.play?.();else if(a==='pause')nf.pause?.();else if(a==='toggle'){if(nf.isPaused?.())nf.play?.();else nf.pause?.();}else if(a==='seek'&&typeof val==='number')nf.seek?.(Math.max(0,Math.round(val*1000)));else if(a==='skip'&&typeof val==='number'){const cm=Number(nf.getCurrentTime?.()||((v?.currentTime||0)*1000));nf.seek?.(Math.max(0,Math.round(cm+val*1000)));}else if(a==='mute'){const nx=!Boolean((nf.isMuted?.())||(v?v.muted:false));try{nf.setMuted?.(nx);}catch(_){}if(v)v.muted=nx;}else if(a==='volume'&&typeof val==='number'){const lv=Math.max(0,Math.min(1,val));try{nf.setVolume?.(lv);}catch(_){}if(v)v.volume=lv;}}catch(_){}return{ok:true};}if(isNf){if(a==='mute'&&v)v.muted=!v.muted;return{ok:true};}if(a==='play')v.play().catch(()=>{});else if(a==='pause')v.pause();else if(a==='toggle'){if(v.paused)v.play().catch(()=>{});else v.pause();}else if(a==='seek'&&typeof val==='number')v.currentTime=Math.max(0,val);else if(a==='skip'&&typeof val==='number')v.currentTime=Math.max(0,(v.currentTime||0)+val);else if(a==='mute')v.muted=!v.muted;else if(a==='volume'&&typeof val==='number')v.volume=Math.max(0,Math.min(1,val));return{ok:true};};" +
+        "if(/(^|\\.)netflix\\.com$/i.test(location.hostname||'')){" +
+        "const __wlExtractNfMeta=(id,el)=>{let t='',mt='',s=0,e=0,y='',p='';try{const vids=window.netflix?.falcorCache?.videos;const fc=vids?.[id];if(fc){const ancId=fc?.ancestor?.value?.[1]||fc?.summary?.value?.ancestorId||'';const anc=(ancId&&vids?.[ancId])?vids[ancId]:null;t=(anc?.title?.value||anc?.summary?.value?.title||fc?.title?.value||fc?.summary?.value?.title||'');const typ=(fc?.summary?.value?.type||anc?.summary?.value?.type||'').toLowerCase();if(typ==='show'||typ==='episode'||anc)mt='tv';else if(typ==='movie')mt='movie';s=Number(fc?.episodeInfo?.season?.value||fc?.seasonNumber?.value||fc?.summary?.value?.season||0)||0;e=Number(fc?.episodeInfo?.episode?.value||fc?.episodeNumber?.value||fc?.summary?.value?.episode||0)||0;y=String(anc?.releaseYear?.value||fc?.releaseYear?.value||'');p=anc?.storyArt?.value?.url||fc?.storyArt?.value?.url||anc?.boxarts?.['_342x192']?.jpg?.value?.url||fc?.boxarts?.['_342x192']?.jpg?.value?.url||fc?.interestingMoment?.['_342x192']?.jpg?.value?.url||'';}}catch(_){}if(el){const card=el.closest('[data-uia*=\"title\"],.title-card,.previewModal--container,.episodeSelector-container');const modalTitle=document.querySelector('.previewModal--player-titleTreatment-logo,.previewModal--section-header,.titleModal-title');const mtTxt=modalTitle?.getAttribute('alt')||modalTitle?.textContent?.trim()||'';if(!t&&mtTxt)t=mtTxt;if(!t){const h=card?.querySelector('img[alt],[aria-label],.titleCard-title_text,h3,h4');t=h?.getAttribute('alt')||h?.getAttribute('aria-label')||h?.textContent?.trim()||'';}if(!e){const idxEl=card?.querySelector('.titleCard-title_index');if(idxEl){const epN=parseInt((idxEl.textContent||'').trim(),10);if(epN>0){e=epN;mt='tv';}}}if(!s){const sEl=document.querySelector('.episodeSelector-dropdown button,.season-label');const sm=(sEl?.textContent||'').match(/(\\d+)/);if(sm)s=parseInt(sm[1],10)||0;}if(!p){const im=card?.querySelector('img[src*=\"nflxso.net\"]');if(im)p=im.src;}}if(!t){const m=document.querySelector('.previewModal--player-titleTreatment-logo,.titleCard-title_text');t=m?.getAttribute('alt')||m?.textContent?.trim()||'';}if(p)p=p.replace(/^https?:\\/\\/occ-[^/]+\\.nflxso\\.net/i,'https://occ.a.nflxso.net');return{t:String(t||'').trim(),mt,s,e,y,p:String(p||'').trim()};};" +
+        "document.addEventListener('click',(ev)=>{try{const a=ev.target&&ev.target.closest?ev.target.closest('a[href*=\"/watch/\"]'):null;if(!a)return;const href=a.href||a.getAttribute('href')||'';const m=href.match(/\\/watch\\/(\\d+)/);if(!m)return;ev.preventDefault();ev.stopImmediatePropagation();const meta=__wlExtractNfMeta(m[1],a);window.WatchlivoPlatform&&window.WatchlivoPlatform.onCatalogWatch(__wlNonce,'netflix',m[1],'https://www.netflix.com/watch/'+m[1],meta.t,meta.mt,meta.s,meta.e,meta.y,meta.p);}catch(_){}},true);" +
+        "const __wlWrapHist=(fn)=>function(s,ti,u){try{if(u){const m=String(u).match(/\\/watch\\/(\\d+)/);if(m){const meta=__wlExtractNfMeta(m[1],null);window.WatchlivoPlatform&&window.WatchlivoPlatform.onCatalogWatch(__wlNonce,'netflix',m[1],'https://www.netflix.com/watch/'+m[1],meta.t,meta.mt,meta.s,meta.e,meta.y,meta.p);return;}}}catch(_){}return fn.apply(this,arguments);};" +
+        "try{history.pushState=__wlWrapHist(history.pushState);history.replaceState=__wlWrapHist(history.replaceState);}catch(_){}" +
+        "const __wlSyncNfCtx=()=>{try{const rc=window.netflix?.reactContext?.models;let esn=rc?.esnAccessor?.data?.esn||rc?.inapp?.data?.esn||rc?.esnGeneratorModel?.data?.esn||rc?.memberContext?.data?.esn||'';if(!esn){for(const sc of document.scripts){const m=(sc.textContent||'').match(/\"esn\"\\s*:\\s*\"(NF[A-Z0-9-]{12,80})\"/);if(m){esn=m[1];break;}}}const bId=rc?.serverDefs?.data?.BUILD_IDENTIFIER||rc?.abContext?.data?.headers?.['X-Netflix.uiVersion']||'';const uiV=rc?.serverDefs?.data?.uiVersion||rc?.serverDefs?.data?.SHAKTI_VERSION||(bId?'shakti-'+bId:'');const clV=rc?.playerModel?.data?.config?.core?.assets?.version||'';const brV=rc?.browserInfo?.data?.version||'';if(esn||uiV||clV){window.WatchlivoPlatform&&window.WatchlivoPlatform.onNetflixContext(__wlNonce,String(esn),String(uiV),String(bId),String(clV),String(brV));}const pGuid=rc?.userInfo?.data?.guid||rc?.memberContext?.data?.userInfo?.guid||'';if(pGuid){window.WatchlivoPlatform&&window.WatchlivoPlatform.onNetflixProfile(__wlNonce,String(pGuid));}}catch(_){}};" +
+        "__wlSyncNfCtx();setTimeout(__wlSyncNfCtx,1500);" +
+        "}" +
+        "else if(/(^|\\.)(disneyplus\\.com|primevideo\\.com|amazon\\.com|amazon\\.com\\.tr|max\\.com|hbomax\\.com|crunchyroll\\.com)$/i.test(location.hostname||'')){" +
+        "const __wlDetectCatProv=()=>{const h=(location.hostname||'').toLowerCase();if(h.includes('disneyplus.'))return 'disney';if(h.includes('primevideo.')||h.includes('amazon.'))return 'prime';if(h.includes('max.'))return 'max';if(h.includes('crunchyroll.'))return 'crunchyroll';return 'web';};" +
+        "const __wlIsCatWatch=(u)=>/disneyplus\\.com\\/(?:[a-z-]+\\/)?(?:video|play)\\/|primevideo\\.com\\/(?:.*\\/)?watch|amazon\\.[^/]+\\/(?:gp\\/video\\/)?watch|(?:play\\.)?(?:hbo)?max\\.com\\/video\\/watch\\/|crunchyroll\\.com\\/(?:[a-z-]+\\/)?watch\\//i.test(String(u||''));" +
+        "const __wlExtractCatMeta=(el)=>{let t='';const card=el&&el.closest?el.closest('[data-testid],article,section,.dv-dp-node-playback,.playback-header'):null;const h=card?.querySelector('h1,h2,[data-testid*=\"title\"]')||document.querySelector('h1,[data-testid*=\"hero-title\"],meta[property=\"og:title\"]');t=h?.getAttribute? (h.getAttribute('content')||h.textContent||''):(h?.textContent||'');if(!t)t=document.title||'';const p=document.querySelector('meta[property=\"og:image\"]')?.getAttribute('content')||'';return{t:String(t||'').trim(),mt:'',s:0,e:0,y:'',p:String(p||'').trim()};};" +
+        "document.addEventListener('click',(ev)=>{try{const a=ev.target&&ev.target.closest?ev.target.closest('a[href]'):null;if(!a)return;const href=a.href||'';if(!__wlIsCatWatch(href))return;ev.preventDefault();ev.stopImmediatePropagation();const meta=__wlExtractCatMeta(a);window.WatchlivoPlatform&&window.WatchlivoPlatform.onCatalogWatch(__wlNonce,__wlDetectCatProv(),'',href,meta.t,meta.mt,meta.s,meta.e,meta.y,meta.p);}catch(_){}},true);" +
+        "const __wlWrapCatHist=(fn)=>function(s,ti,u){try{if(u){const abs=new URL(String(u),location.href).href;if(__wlIsCatWatch(abs)){const meta=__wlExtractCatMeta(null);window.WatchlivoPlatform&&window.WatchlivoPlatform.onCatalogWatch(__wlNonce,__wlDetectCatProv(),'',abs,meta.t,meta.mt,meta.s,meta.e,meta.y,meta.p);return;}}}catch(_){}return fn.apply(this,arguments);};" +
+        "try{history.pushState=__wlWrapCatHist(history.pushState);history.replaceState=__wlWrapCatHist(history.replaceState);}catch(_){}" +
+        "}" +
+        "})(" + quotedNonce + ");";
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (Build.VERSION.SDK_INT >= 21) {
+            getWindow().setStatusBarColor(Color.BLACK);
+            getWindow().setNavigationBarColor(Color.BLACK);
+        }
+
+        wlAuthToken = getSecurePrefs().getString("auth_token", "");
+
+        pendingDeepLinkRoom = extractRoomCode(getIntent());
+        requestRuntimePermissionsIfNeeded();
+
+        outerFrame = new FrameLayout(this);
+        outerFrame.setBackgroundColor(Color.BLACK);
+
+        rootLayout = new LinearLayout(this);
+        rootLayout.setOrientation(LinearLayout.VERTICAL);
+        rootLayout.setBackgroundColor(Color.BLACK);
+        applySystemBarInsets(rootLayout);
+
+        uiWebView = new WebView(this);
+        platformWebView = new WebView(this);
+        chatWebView = new WebView(this);
+        nativeNetflixPlayer = new NativeNetflixPlayerView(this, netPool);
+        nativeNetflixPlayer.setApiAuthProvider(new WatchlivoCatalogResolver.ApiAuthProvider() {
+            @Override
+            public String getEdgeToken(boolean forceRefresh) {
+                return ensureEdgeToken(forceRefresh);
+            }
+            @Override
+            public String getBearerToken() {
+                return wlAuthToken != null ? wlAuthToken : "";
+            }
+        });
+        nativeNetflixPlayer.setSyncListener(new NativeNetflixPlayerView.SyncListener() {
+            @Override
+            public void onPlaybackEvent(String action, double currentTimeSec, boolean paused) {
+                emitHostVideoEvent(action, currentTimeSec, paused);
+            }
+            @Override
+            public void onTitleResolved(String title, String watchUrl) {
+                if (!roomId.isEmpty() && !canControlPlayback()) return;
+                if (lastResolvedCatalogMedia == null) {
+                    postToUi(makeObj("type", "platform_nav", "provider", activePlatform, "url", watchUrl, "title", title));
+                    if (!watchUrl.equals(lastAutoRoomUrl)) {
+                        lastAutoRoomUrl = watchUrl;
+                        triggerAutoWatch(watchUrl, title, lastSyncedPoster);
+                    }
+                }
+            }
+            @Override
+            public void onCatalogResolved(WatchlivoCatalogResolver.CatalogResolution res, String activeStreamUrl) {
+                activePlatform = res.provider;
+                lastResolvedCatalogMedia = res.toMediaJson(activeStreamUrl);
+                if (res.poster != null && !res.poster.isEmpty()) lastSyncedPoster = res.poster;
+                postToUi(makeObj("type", "platform_nav", "provider", res.provider, "url", activeStreamUrl, "title", res.title));
+                if ((roomId.isEmpty() || canControlPlayback()) && !activeStreamUrl.equals(lastAutoRoomUrl)) {
+                    lastAutoRoomUrl = activeStreamUrl;
+                    triggerAutoWatch(activeStreamUrl, res.title, res.poster);
+                }
+            }
+            @Override
+            public void onPlayerReadyForInitialSync() {
+                if (!roomId.isEmpty() && !roomIsHost && lastRoomMedia != null) {
+                    applyRemoteDrift(lastRoomMedia, true);
+                }
+            }
+            @Override
+            public void onControlLockedAttempt() {
+                postToUi(makeObj("type", "toast", "text", "Yalnızca oda kurucusu oynatmayı kontrol edebilir"));
+            }
+            @Override
+            public void onCameraToggleRequested() {
+                mainHandler.post(MainActivity.this::toggleNativeCamera);
+            }
+            @Override
+            public void onSpeedChanged(double rate) {
+                if (!roomId.isEmpty() && canControlPlayback()) {
+                    netPool.execute(() -> {
+                        try {
+                            sendRoomSyncAction(new JSONObject().put("type", "rate").put("rate", rate));
+                        } catch (Exception ignored) {}
+                    });
+                }
+            }
+            @Override
+            public void onRoomToolsRequested() {
+                mainHandler.post(MainActivity.this::showRoomToolsDialog);
+            }
+            @Override
+            public void onNativePlayerActiveChanged(boolean activeNow) {
+                postToUi(makeObj("type", "native_player_state", "active", activeNow));
+                mainHandler.post(() -> {
+                    if (platformWebView != null) {
+                        if (activeNow) {
+                            platformWebView.onPause();
+                            platformWebView.setVisibility(View.GONE);
+                        } else {
+                            platformWebView.setVisibility(View.VISIBLE);
+                            platformWebView.onResume();
+                        }
+                    }
+                });
+            }
+            @Override
+            public void onCloseRequested() {
+                String[] spec = PLATFORM_HOME_LOGIN.get(activePlatform);
+                String fallbackBrowse = (spec != null && spec.length > 0) ? spec[0] : "https://www.netflix.com/browse";
+                String backTarget = (!lastPlatformBrowseUrl.isEmpty() && !isCatalogWatchUrl(lastPlatformBrowseUrl))
+                    ? lastPlatformBrowseUrl : fallbackBrowse;
+                if (platformWebView != null) {
+                    String cur = platformWebView.getUrl();
+                    if (cur == null || cur.isEmpty() || "about:blank".equals(cur) || isCatalogWatchUrl(cur)) {
+                        loadPlatformUrl(backTarget, activePlatform);
+                    }
+                }
+            }
+            @Override
+            public void onReloginRequested() {
+                clearNetflixCookiesAndSession();
+                loadPlatformUrl("https://www.netflix.com/login", "netflix");
+            }
+            @Override
+            public void onFallbackWebRequested(String watchUrl) {
+                skipNativeNetflixUntilMs = System.currentTimeMillis() + 15000;
+                if (watchUrl != null && !watchUrl.isEmpty()) {
+                    mainHandler.post(() -> loadPlatformUrl(watchUrl, activePlatform));
+                }
+            }
+        });
+
+        camOverlay = new WatchlivoCamOverlay(this, netPool);
+        camOverlay.setRelayCallback(new WatchlivoCamOverlay.FrameRelayCallback() {
+            @Override
+            public void onFrameReady(String b64Jpeg) {
+                if (isPostingCamFrame) return;
+                final String rid = roomId, cid = roomClientId, ctok = roomClientToken;
+                if (rid == null || rid.isEmpty() || cid == null || cid.isEmpty()) return;
+                isPostingCamFrame = true;
+                final int seq = ++camRelaySeq;
+                try {
+                    JSONObject body = new JSONObject()
+                        .put("clientId", cid)
+                        .put("clientToken", ctok)
+                        .put("seq", seq)
+                        .put("mime", "image/jpeg")
+                        .put("b64", b64Jpeg);
+                    callWatchlivoApi("POST", "/api/rave/voice-relay/" + urlEnc(rid), body.toString());
+                } catch (Exception ignored) {
+                } finally {
+                    isPostingCamFrame = false;
+                }
+            }
+            @Override
+            public void onCameraStateChanged(boolean activeNow) {
+                if (nativeNetflixPlayer != null) nativeNetflixPlayer.setCamActive(activeNow);
+                postToUi(makeObj("type", "cam_state", "active", activeNow));
+                if (!roomId.isEmpty()) {
+                    netPool.execute(() -> {
+                        try {
+                            JSONObject vs = new JSONObject().put("type", "voice_state").put("cam", activeNow);
+                            if (activeNow) vs.put("inCall", true);
+                            sendRoomSyncAction(vs);
+                        } catch (Exception ignored) {}
+                    });
+                }
+            }
+            @Override
+            public void onCameraError(String message) {
+                postToUi(makeObj("type", "toast", "text", message));
+            }
+        });
+
+        platformHostFrame = new FrameLayout(this);
+        platformHostFrame.setBackgroundColor(Color.BLACK);
+        platformHostFrame.addView(platformWebView, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        platformHostFrame.addView(nativeNetflixPlayer, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        platformHostFrame.addView(camOverlay, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        stageContainer = new LinearLayout(this);
+        stageContainer.setBackgroundColor(Color.BLACK);
+        stageContainer.addView(platformHostFrame);
+        stageContainer.addView(chatWebView);
+
+        rootLayout.addView(uiWebView);
+        rootLayout.addView(stageContainer);
+        outerFrame.addView(rootLayout, new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(outerFrame);
+
+        configureShellWebView(uiWebView, "ui");
+        configureShellWebView(chatWebView, "chat");
+        configurePlatformWebView(platformWebView);
+
+        updateLayoutState();
+
+        uiWebView.loadUrl(UI_ORIGIN + "index.html");
+        chatWebView.loadUrl(UI_ORIGIN + "chat.html");
+
+        startPollers();
+    }
+
+    private void applySystemBarInsets(View target) {
+        if (Build.VERSION.SDK_INT >= 23) {
+            target.setOnApplyWindowInsetsListener((v, insets) -> {
+                int top = 0, bottom = 0, left = 0, right = 0;
+                if (Build.VERSION.SDK_INT >= 30) {
+                    Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    top = bars.top;
+                    bottom = bars.bottom;
+                    left = bars.left;
+                    right = bars.right;
+                } else {
+                    top = insets.getSystemWindowInsetTop();
+                    bottom = insets.getSystemWindowInsetBottom();
+                    left = insets.getSystemWindowInsetLeft();
+                    right = insets.getSystemWindowInsetRight();
+                }
+                v.setPadding(left, top, right, bottom);
+                return insets;
+            });
+            target.requestApplyInsets();
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String code = extractRoomCode(intent);
+        if (!code.isEmpty()) {
+            if (uiReady) {
+                postToUi(makeObj("type", "deep_link_join", "roomId", code));
+            } else {
+                pendingDeepLinkRoom = code;
+            }
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        updateLayoutState();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (customFullscreenView != null && customViewCallback != null) {
+            try { customViewCallback.onCustomViewHidden(); } catch (Exception ignored) {}
+            return;
+        }
+        if (modalOverlayActive) {
+            uiWebView.evaluateJavascript("window.closeModal && window.closeModal()", null);
+            return;
+        }
+        if (theaterMode) {
+            theaterMode = false;
+            updateLayoutState();
+            postToUi(makeObj("type", "theater_state", "theater", false));
+            return;
+        }
+        if (nativeNetflixPlayer != null && nativeNetflixPlayer.isActive()) {
+            nativeNetflixPlayer.stopAndHide();
+            return;
+        }
+        if (stageVisible) {
+            if (platformWebView != null && platformWebView.canGoBack()) {
+                platformWebView.goBack();
+                return;
+            }
+            uiWebView.evaluateJavascript("window.goHome && window.goHome('home')", null);
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (camOverlay != null) camOverlay.onHostPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (camOverlay != null) camOverlay.onHostResume();
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        try {
+            if (Build.VERSION.SDK_INT >= 26 && !isInPictureInPictureMode()) {
+                boolean activePlayback = (stageVisible && !modalOverlayActive)
+                    || (nativeNetflixPlayer != null && nativeNetflixPlayer.isActive());
+                if (activePlayback) {
+                    enterPictureInPictureMode(new PictureInPictureParams.Builder()
+                        .setAspectRatio(new Rational(16, 9))
+                        .build());
+                }
+            }
+        } catch (Throwable t) {
+            Log.w("Watchlivo", "PiP enter skipped: " + t.getMessage());
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        destroyed = true;
+        mainHandler.removeCallbacksAndMessages(null);
+        leaveRoomAsync();
+        stopRoomWebSocket();
+        WatchlivoMediaService.stop(this);
+        for (HttpURLConnection conn : activeConnections) {
+            try { conn.disconnect(); } catch (Throwable ignored) {}
+        }
+        activeConnections.clear();
+        try { wsClient.dispatcher().executorService().shutdownNow(); } catch (Throwable ignored) {}
+        try { wsClient.connectionPool().evictAll(); } catch (Throwable ignored) {}
+        if (filePathCallback != null) {
+            try { filePathCallback.onReceiveValue(null); } catch (Exception ignored) {}
+            filePathCallback = null;
+        }
+        if (camOverlay != null) camOverlay.clearAll();
+        if (nativeNetflixPlayer != null) nativeNetflixPlayer.destroy();
+        destroyWebViewSafe(uiWebView);
+        destroyWebViewSafe(chatWebView);
+        destroyWebViewSafe(platformWebView);
+        netPool.shutdownNow();
+        super.onDestroy();
+    }
+
+    private void destroyWebViewSafe(WebView wv) {
+        if (wv == null) return;
+        try {
+            ViewGroup parent = (ViewGroup) wv.getParent();
+            if (parent != null) parent.removeView(wv);
+            wv.stopLoading();
+            wv.loadUrl("about:blank");
+            wv.clearHistory();
+            wv.removeAllViews();
+            wv.destroy();
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    protected void onActivityResult(int reqCode, int resCode, Intent data) {
+        super.onActivityResult(reqCode, resCode, data);
+        if (reqCode == FILE_CHOOSER_REQ && filePathCallback != null) {
+            Uri[] results = WebChromeClient.FileChooserParams.parseResult(resCode, data);
+            if (results == null && resCode == RESULT_OK && data != null && data.getData() != null) {
+                results = new Uri[]{data.getData()};
+            }
+            filePathCallback.onReceiveValue(results);
+            filePathCallback = null;
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        boolean granted = grantResults != null && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        if (requestCode == MIC_PERM_REQ && pendingAudioPermissionRequest != null) {
+            PermissionRequest req = pendingAudioPermissionRequest;
+            pendingAudioPermissionRequest = null;
+            try {
+                if (granted) req.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                else req.deny();
+            } catch (Exception ignored) {}
+        } else if (requestCode == CAM_PERM_REQ) {
+            if (pendingCamStart) {
+                pendingCamStart = false;
+                if (granted && camOverlay != null) {
+                    camOverlay.startSelfCamera(wlUserName);
+                } else {
+                    postToUi(makeObj("type", "toast", "text", "Kamera izni verilmedi"));
+                }
+            }
+        }
+    }
+
+    private void toggleNativeCamera() {
+        if (camOverlay == null) return;
+        if (camOverlay.isSelfCamOn()) {
+            camOverlay.stopSelfCamera();
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            pendingCamStart = true;
+            requestPermissions(new String[]{Manifest.permission.CAMERA}, CAM_PERM_REQ);
+            return;
+        }
+        camOverlay.startSelfCamera(wlUserName);
+    }
+
+    private void requestRuntimePermissionsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 23) {
+            List<String> perms = new ArrayList<>();
+            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                perms.add(Manifest.permission.RECORD_AUDIO);
+            }
+            if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                perms.add(Manifest.permission.POST_NOTIFICATIONS);
+            }
+            if (!perms.isEmpty()) {
+                requestPermissions(perms.toArray(new String[0]), MIC_PERM_REQ);
+            }
+        }
+    }
+
+    private static String extractRoomCode(Intent intent) {
+        if (intent == null) return "";
+        Uri data = intent.getData();
+        if (data == null) return "";
+        String s = data.toString();
+        Matcher m = Pattern.compile("(?:watchlivo://room/|watchlivo\\.online/(?:room/|\\?room=)|[?&]room=)([a-zA-Z0-9_-]{4,48})", Pattern.CASE_INSENSITIVE).matcher(s);
+        return m.find() ? m.group(1) : "";
+    }
+
+    private int dp(int v) {
+        return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    private void updateLayoutState() {
+        if (destroyed) return;
+        mainHandler.post(() -> {
+            if (destroyed || uiWebView == null || stageContainer == null) return;
+            boolean isLand = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+            if (stageVisible && !modalOverlayActive) {
+                int topH = dp(urlBarExpanded ? 92 : 56);
+                uiWebView.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, topH));
+                stageContainer.setVisibility(View.VISIBLE);
+                stageContainer.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+                stageContainer.setOrientation(isLand ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+
+                if (chatVisible) {
+                    if (isLand) {
+                        platformHostFrame.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.64f));
+                        chatWebView.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.36f));
+                    } else {
+                        platformHostFrame.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.40f));
+                        chatWebView.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.60f));
+                    }
+                    chatWebView.setVisibility(View.VISIBLE);
+                } else {
+                    platformHostFrame.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                    chatWebView.setVisibility(View.GONE);
+                }
+            } else {
+                uiWebView.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                stageContainer.setVisibility(View.GONE);
+            }
+        });
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void configureShellWebView(WebView wv, final String role) {
+        wv.setBackgroundColor(Color.BLACK);
+        WebSettings ws = wv.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setDatabaseEnabled(true);
+        ws.setMediaPlaybackRequiresUserGesture(false);
+        ws.setAllowFileAccess(false);
+
+        wv.addJavascriptInterface(new ShellBridge(role), "WatchlivoAndroid");
+        wv.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                mainHandler.post(() -> {
+                    try {
+                        Uri origin = request.getOrigin();
+                        if (origin == null || !UI_HOST.equalsIgnoreCase(origin.getHost())) {
+                            request.deny();
+                            return;
+                        }
+                        boolean wantsAudio = false;
+                        for (String r : request.getResources()) {
+                            if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(r)) {
+                                wantsAudio = true;
+                                break;
+                            }
+                        }
+                        if (!wantsAudio) {
+                            request.deny();
+                            return;
+                        }
+                        if (Build.VERSION.SDK_INT >= 23 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                            pendingAudioPermissionRequest = request;
+                            requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MIC_PERM_REQ);
+                        } else {
+                            request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                        }
+                    } catch (Exception ignored) {
+                        try { request.deny(); } catch (Exception ignored2) {}
+                    }
+                });
+            }
+
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                if (filePathCallback != null) filePathCallback.onReceiveValue(null);
+                filePathCallback = cb;
+                try {
+                    Intent i = params.createIntent();
+                    startActivityForResult(i, FILE_CHOOSER_REQ);
+                    return true;
+                } catch (Exception e) {
+                    filePathCallback = null;
+                    return false;
+                }
+            }
+        });
+
+        wv.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri u = request != null ? request.getUrl() : null;
+                return u == null || !UI_HOST.equalsIgnoreCase(u.getHost());
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
+                Uri u = req.getUrl();
+                if (u != null && UI_HOST.equalsIgnoreCase(u.getHost())) {
+                    String path = u.getPath();
+                    if (path == null || path.equals("/") || path.isEmpty()) path = "/index.html";
+                    if (path.contains("..")) return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
+                    String assetPath = "app_ui" + path;
+                    try {
+                        InputStream is = getAssets().open(assetPath);
+                        String mime = guessMime(assetPath);
+                        String enc = (mime.startsWith("text/") || mime.contains("javascript") || mime.contains("json") || mime.contains("svg")) ? "UTF-8" : null;
+                        return new WebResourceResponse(mime, enc, is);
+                    } catch (Exception e) {
+                        return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", null, new ByteArrayInputStream(new byte[0]));
+                    }
+                }
+                return super.shouldInterceptRequest(view, req);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                if ("ui".equals(role)) {
+                    postToUi(makeObj("type", "host_state_sync", "hasAuthToken", !wlAuthToken.isEmpty(), "stageOpen", stageVisible, "chatOpen", chatVisible, "provider", activePlatform));
+                } else if ("chat".equals(role)) {
+                    postToChat(makeObj("type", "user_sync", "user", makeObj("name", wlUserName, "uid", wlUserUid)));
+                    if (lastSyncedPrefs != null) {
+                        postToChat(makeObj("type", "prefs_sync", "prefs", lastSyncedPrefs));
+                    }
+                }
+            }
+        });
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private void configurePlatformWebView(WebView wv) {
+        wv.setBackgroundColor(Color.BLACK);
+        WebSettings ws = wv.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setDatabaseEnabled(true);
+        ws.setMediaPlaybackRequiresUserGesture(false);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        ws.setUseWideViewPort(true);
+        ws.setLoadWithOverviewMode(true);
+        ws.setSupportZoom(true);
+        ws.setBuiltInZoomControls(true);
+        ws.setDisplayZoomControls(false);
+        ws.setAllowFileAccess(false);
+        // Strip "; wv" token so Google Sign-In / OAuth flows are not rejected as embedded WebView
+        String ua = ws.getUserAgentString();
+        if (ua != null) {
+            Matcher cm = Pattern.compile("Chrome/(\\d+)\\.(\\d+\\.\\d+\\.\\d+)").matcher(ua);
+            if (cm.find()) {
+                chromeMajorVer = cm.group(1);
+                chromeFullVer = cm.group(1) + "." + cm.group(2);
+            }
+            desktopChromeUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/" + chromeFullVer + " Safari/537.36";
+            if (nativeNetflixPlayer != null) nativeNetflixPlayer.setDesktopUserAgent(desktopChromeUa);
+            ua = ua.replace("; wv)", ")").replace("Version/4.0 ", "");
+            mobileChromeUa = ua;
+            ws.setUserAgentString(ua);
+        }
+        // Build native Chromium Client Hints metadata (Sec-CH-UA*, navigator.userAgentData) matching real Chromium version
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+                defaultUaMetadata = WebSettingsCompat.getUserAgentMetadata(ws);
+                desktopUaMetadata = new UserAgentMetadata.Builder()
+                    .setBrandVersionList(Arrays.asList(
+                        new UserAgentMetadata.BrandVersion.Builder()
+                            .setBrand("Chromium").setMajorVersion(chromeMajorVer).setFullVersion(chromeFullVer).build(),
+                        new UserAgentMetadata.BrandVersion.Builder()
+                            .setBrand("Not:A-Brand").setMajorVersion("24").setFullVersion("24.0.0.0").build(),
+                        new UserAgentMetadata.BrandVersion.Builder()
+                            .setBrand("Google Chrome").setMajorVersion(chromeMajorVer).setFullVersion(chromeFullVer).build()
+                    ))
+                    .setFullVersion(chromeFullVer)
+                    .setPlatform("Windows")
+                    .setPlatformVersion("15.0.0")
+                    .setArchitecture("x86")
+                    .setBitness(64)
+                    .setMobile(false)
+                    .setModel("")
+                    .setWow64(false)
+                    .build();
+            }
+        } catch (Throwable ignored) {}
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true);
+
+        wv.addJavascriptInterface(new PlatformEventBridge(), "WatchlivoPlatform");
+
+        wv.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                mainHandler.post(() -> {
+                    try {
+                        // Grant Widevine DRM (RESOURCE_PROTECTED_MEDIA_ID) for Netflix, Disney+, Prime, Max, Crunchyroll
+                        for (String r : request.getResources()) {
+                            if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(r)) {
+                                request.grant(new String[]{PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID});
+                                return;
+                            }
+                        }
+                        request.deny();
+                    } catch (Exception ignored) {}
+                });
+            }
+
+            @Override
+            public void onShowCustomView(View view, CustomViewCallback callback) {
+                mainHandler.post(() -> {
+                    if (customFullscreenView != null) {
+                        try { callback.onCustomViewHidden(); } catch (Exception ignored) {}
+                        return;
+                    }
+                    customFullscreenView = view;
+                    customViewCallback = callback;
+                    rootLayout.setVisibility(View.GONE);
+                    outerFrame.addView(view, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                });
+            }
+
+            @Override
+            public void onHideCustomView() {
+                mainHandler.post(() -> {
+                    if (customFullscreenView != null) {
+                        outerFrame.removeView(customFullscreenView);
+                        customFullscreenView = null;
+                    }
+                    if (customViewCallback != null) {
+                        try { customViewCallback.onCustomViewHidden(); } catch (Exception ignored) {}
+                        customViewCallback = null;
+                    }
+                    rootLayout.setVisibility(View.VISIBLE);
+                });
+            }
+        });
+
+        wv.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri u = request != null ? request.getUrl() : null;
+                if (u == null) return true;
+                String s = u.toString();
+                if (UI_HOST.equalsIgnoreCase(u.getHost())) return false;
+                if (!(s.startsWith("http://") || s.startsWith("https://"))) return true;
+                // Block Google Play Store app-install redirects triggered by streaming sites
+                String host = u.getHost() != null ? u.getHost().toLowerCase(Locale.ROOT) : "";
+                if ("play.google.com".equals(host) && s.contains("/store/apps")) return true;
+                if (s.startsWith("http://") && !"localhost".equals(host) && !"127.0.0.1".equals(host)) {
+                    view.loadUrl("https://" + s.substring(7));
+                    return true;
+                }
+                // Route Netflix/Disney+/Prime/Max/Crunchyroll watch URLs through Watchlivo 40K Catalog -> Media3 ExoPlayer!
+                long nfId = extractNetflixWatchId(s);
+                if (nfId > 0 && System.currentTimeMillis() > skipNativeNetflixUntilMs) {
+                    if (!roomId.isEmpty() && !canControlPlayback()) {
+                        postToUi(makeObj("type", "toast", "text", "Yalnızca oda kurucusu veya yetkili kişiler içerik değiştirebilir"));
+                        return true;
+                    }
+                    launchCatalogPlayer("netflix", nfId, s, view.getTitle(), "", 0, 0, "", "", false);
+                    return true;
+                }
+                if (isCatalogWatchUrl(s) && System.currentTimeMillis() > skipNativeNetflixUntilMs) {
+                    if (!roomId.isEmpty() && !canControlPlayback()) {
+                        postToUi(makeObj("type", "toast", "text", "Yalnızca oda kurucusu veya yetkili kişiler içerik değiştirebilir"));
+                        return true;
+                    }
+                    String catProv = detectProviderFromUrl(s, activePlatform);
+                    launchCatalogPlayer(catProv, 0L, s, view.getTitle(), "", 0, 0, "", "", false);
+                    return true;
+                }
+                return false;
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                long nfId = extractNetflixWatchId(url);
+                if (nfId > 0 && System.currentTimeMillis() > skipNativeNetflixUntilMs) {
+                    view.stopLoading();
+                    if (!roomId.isEmpty() && !canControlPlayback()) {
+                        postToUi(makeObj("type", "toast", "text", "Yalnızca oda kurucusu veya yetkili kişiler içerik değiştirebilir"));
+                        return;
+                    }
+                    launchCatalogPlayer("netflix", nfId, url, view.getTitle(), "", 0, 0, "", "", false);
+                    return;
+                }
+                if (isCatalogWatchUrl(url) && System.currentTimeMillis() > skipNativeNetflixUntilMs) {
+                    view.stopLoading();
+                    if (!roomId.isEmpty() && !canControlPlayback()) {
+                        postToUi(makeObj("type", "toast", "text", "Yalnızca oda kurucusu veya yetkili kişiler içerik değiştirebilir"));
+                        return;
+                    }
+                    String catProv = detectProviderFromUrl(url, activePlatform);
+                    launchCatalogPlayer(catProv, 0L, url, view.getTitle(), "", 0, 0, "", "", false);
+                }
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
+                Uri u = req.getUrl();
+                if (u != null && UI_HOST.equalsIgnoreCase(u.getHost())) {
+                    String path = u.getPath();
+                    if (path == null || path.equals("/") || path.isEmpty()) path = "/player/local_player.html";
+                    if (path.contains("..")) return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
+                    String assetPath = "app_ui" + path;
+                    try {
+                        InputStream is = getAssets().open(assetPath);
+                        String mime = guessMime(assetPath);
+                        String enc = (mime.startsWith("text/") || mime.contains("javascript") || mime.contains("json") || mime.contains("svg")) ? "UTF-8" : null;
+                        return new WebResourceResponse(mime, enc, is);
+                    } catch (Exception e) {
+                        return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found", null, new ByteArrayInputStream(new byte[0]));
+                    }
+                }
+                // Netflix ISP poster & profile avatar CDN rescue (occ-*.nflxso.net -> occ.a.nflxso.net)
+                String h = (u != null && u.getHost() != null) ? u.getHost().toLowerCase(Locale.ROOT) : "";
+                if (h.startsWith("occ-") && h.endsWith(".nflxso.net")) {
+                    try {
+                        Map<String, String> cors = new HashMap<>();
+                        cors.put("Access-Control-Allow-Origin", "*");
+                        cors.put("Cache-Control", "public, max-age=86400");
+                        if ("OPTIONS".equalsIgnoreCase(req.getMethod())) {
+                            cors.put("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
+                            return new WebResourceResponse("text/plain", "UTF-8", 204, "No Content", cors, new ByteArrayInputStream(new byte[0]));
+                        }
+                        String pq = u.getEncodedPath() + (u.getEncodedQuery() != null ? "?" + u.getEncodedQuery() : "");
+                        HttpURLConnection c = (HttpURLConnection) new URL("https://occ.a.nflxso.net" + pq).openConnection();
+                        c.setConnectTimeout(6000);
+                        c.setReadTimeout(8000);
+                        c.setRequestProperty("User-Agent", desktopChromeUa);
+                        c.setRequestProperty("Referer", "https://www.netflix.com/");
+                        int code = c.getResponseCode();
+                        if (code >= 200 && code < 300) {
+                            String ct = c.getContentType();
+                            String mime = (ct != null && !ct.isEmpty()) ? ct.split(";")[0].trim() : "image/jpeg";
+                            byte[] bytes;
+                            try (InputStream is = c.getInputStream()) {
+                                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                                byte[] buf = new byte[8192];
+                                int n;
+                                while ((n = is.read(buf)) > 0) baos.write(buf, 0, n);
+                                bytes = baos.toByteArray();
+                            } finally {
+                                c.disconnect();
+                            }
+                            return new WebResourceResponse(mime, null, code, "OK", cors, new ByteArrayInputStream(bytes));
+                        }
+                        c.disconnect();
+                    } catch (Exception ignored) {}
+                }
+                return super.shouldInterceptRequest(view, req);
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                CookieManager.getInstance().flush();
+                view.evaluateJavascript(buildPlatformHookJs(bridgeNonce), null);
+                if (stageVisible && url != null && url.startsWith("http")) {
+                    boolean isLocalPlayer = url.startsWith(UI_ORIGIN);
+                    if (!isLocalPlayer) {
+                        activePlatform = detectProviderFromUrl(url, activePlatform);
+                        if (!isCatalogWatchUrl(url) && !isWatchUrl(url)) {
+                            lastPlatformBrowseUrl = url;
+                        }
+                    }
+                    String title = view.getTitle() != null ? view.getTitle() : "";
+                    postToUi(makeObj("type", "platform_nav", "provider", activePlatform, "url", isLocalPlayer ? "" : url, "title", title));
+                    if (!isLocalPlayer && isWatchUrl(url) && !url.equals(lastAutoRoomUrl)) {
+                        lastAutoRoomUrl = url;
+                        triggerAutoWatch(url, title, "");
+                    }
+                }
+            }
+        });
+    }
+
+    private void emitHostVideoEvent(String action, double currentTime, boolean paused) {
+        if (destroyed || roomId.isEmpty() || !canControlPlayback()) return;
+        long now = System.currentTimeMillis();
+        if (now - lastRemoteApplyMs < 1100 || now - lastNativeEventSyncMs < 350) return;
+        lastNativeEventSyncMs = now;
+        final String srvAction = "seek".equals(action) ? "seek" : (paused ? "pause" : "play");
+        final float rate = (nativeNetflixPlayer != null && nativeNetflixPlayer.isActive()) ? nativeNetflixPlayer.getPlaybackSpeed() : 1.0f;
+        netPool.execute(() -> {
+            try {
+                sendRoomSyncAction(new JSONObject().put("type", srvAction).put("currentTime", Math.max(0.0, currentTime)).put("rate", rate));
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private static long extractNetflixWatchId(String url) {
+        if (url == null || url.isEmpty()) return 0L;
+        Matcher m = Pattern.compile("netflix\\.com/watch/(\\d+)", Pattern.CASE_INSENSITIVE).matcher(url);
+        if (m.find()) {
+            try { return Long.parseLong(m.group(1)); } catch (Exception ignored) {}
+        }
+        return 0L;
+    }
+
+    private void launchNativeNetflix(final long movieId, final String watchUrl, final String rawTitle, final String poster) {
+        launchCatalogPlayer("netflix", movieId, watchUrl, rawTitle, "", 0, 0, "", poster, false);
+    }
+
+    private void launchCatalogPlayer(
+        final String provider, final long netflixMovieId, final String watchUrl,
+        final String rawTitle, final String mediaTypeHint, final int seasonHint,
+        final int episodeHint, final String yearHint, final String poster, final boolean fromRoomSync
+    ) {
+        if (destroyed || nativeNetflixPlayer == null) return;
+        if (!fromRoomSync && !roomId.isEmpty() && !canControlPlayback()) {
+            postToUi(makeObj("type", "toast", "text", "Yalnızca oda kurucusu veya yetkili kişiler içerik değiştirebilir"));
+            return;
+        }
+        final String prov = (provider != null && !provider.isEmpty()) ? provider : detectProviderFromUrl(watchUrl, activePlatform);
+        String clean = WatchlivoCatalogResolver.cleanPlatformTitle(rawTitle);
+        if (poster != null && !poster.isEmpty()) lastSyncedPoster = poster;
+        final String fTitle = clean;
+        final String fUrl = (watchUrl != null && !watchUrl.isEmpty())
+            ? watchUrl
+            : (netflixMovieId > 0 ? ("https://www.netflix.com/watch/" + netflixMovieId) : "");
+
+        mainHandler.post(() -> {
+            if (destroyed || nativeNetflixPlayer == null) return;
+            activePlatform = prov;
+            lastResolvedCatalogMedia = null;
+            if (platformWebView != null) {
+                try {
+                    String curWvUrl = platformWebView.getUrl();
+                    if (curWvUrl != null && curWvUrl.startsWith("http") && !curWvUrl.startsWith(UI_ORIGIN) && !isCatalogWatchUrl(curWvUrl)) {
+                        lastPlatformBrowseUrl = curWvUrl;
+                    }
+                    platformWebView.stopLoading();
+                    platformWebView.evaluateJavascript("document.querySelectorAll('video,audio').forEach(e=>{try{e.pause();e.muted=true;e.removeAttribute('src');e.load();}catch(_){}})", null);
+                    if (curWvUrl != null && isCatalogWatchUrl(curWvUrl)) {
+                        String[] spec = PLATFORM_HOME_LOGIN.get(prov);
+                        String browseBack = !lastPlatformBrowseUrl.isEmpty() ? lastPlatformBrowseUrl
+                            : ((spec != null && spec.length > 0) ? spec[0] : "https://www.netflix.com/browse");
+                        platformWebView.loadUrl(browseBack);
+                    }
+                } catch (Throwable ignored) {}
+            }
+
+            WatchlivoCatalogResolver.CatalogRequest req = new WatchlivoCatalogResolver.CatalogRequest();
+            req.provider = prov;
+            req.netflixMovieId = netflixMovieId;
+            req.watchUrl = fUrl;
+            req.titleHint = fTitle;
+            req.mediaTypeHint = mediaTypeHint != null ? mediaTypeHint : "";
+            req.seasonHint = seasonHint;
+            req.episodeHint = episodeHint;
+            req.yearHint = yearHint != null ? yearHint : "";
+            req.posterHint = poster != null ? poster : "";
+            req.desktopUa = desktopChromeUa;
+            req.netflixBuildId = nfBuildId;
+            req.platformCookies = "";
+            req.fromRoomSync = fromRoomSync;
+            nativeNetflixPlayer.loadCatalogTitle(req);
+        });
+    }
+
+    private class PlatformEventBridge {
+        @JavascriptInterface
+        public void onVideoEvent(String nonce, String action, double currentTime, boolean paused) {
+            if (!bridgeNonce.equals(nonce)) return;
+            emitHostVideoEvent(action, currentTime, paused);
+        }
+
+        @JavascriptInterface
+        public void onCatalogWatch(
+            String nonce, String provider, String contentId, String watchUrl,
+            String title, String mediaType, int season, int episode,
+            String year, String poster
+        ) {
+            if (!bridgeNonce.equals(nonce)) return;
+            long mid = 0L;
+            try {
+                if (contentId != null && !contentId.trim().isEmpty()) {
+                    mid = Long.parseLong(contentId.trim());
+                }
+            } catch (Exception ignored) {}
+            if (mid <= 0) mid = extractNetflixWatchId(watchUrl);
+            launchCatalogPlayer(provider, mid, watchUrl, title, mediaType, season, episode, year, poster, false);
+        }
+
+        @JavascriptInterface
+        public void onNetflixWatch(String nonce, String movieIdStr, String watchUrl, String title, String poster) {
+            onCatalogWatch(nonce, "netflix", movieIdStr, watchUrl, title, "", 0, 0, "", poster);
+        }
+
+        @JavascriptInterface
+        public void onNetflixContext(String nonce, String esn, String uiVer, String buildId, String clientVer, String browserVer) {
+            if (!bridgeNonce.equals(nonce)) return;
+            if (buildId != null && !buildId.trim().isEmpty()) {
+                nfBuildId = buildId.trim();
+            }
+            if (nativeNetflixPlayer != null) {
+                nativeNetflixPlayer.setWebContext(esn, uiVer, buildId, clientVer, browserVer);
+            }
+        }
+
+        @JavascriptInterface
+        public void onNetflixProfile(String nonce, String guid) {
+            if (!bridgeNonce.equals(nonce)) return;
+            if (nativeNetflixPlayer != null) {
+                nativeNetflixPlayer.setProfileGuid(guid);
+            }
+        }
+    }
+
+    private static boolean isGenericTitle(String t) {
+        String s = t == null ? "" : t.trim().toLowerCase(Locale.ROOT);
+        return s.isEmpty() || s.equals("netflix") || s.equals("youtube") || s.equals("disney+") || s.equals("prime video")
+            || s.equals("crunchyroll") || s.equals("max") || s.equals("hbo") || s.equals("twitch") || s.equals("home") || s.equals("ana sayfa");
+    }
+
+    private void triggerAutoWatch(String url, String rawTitle, String poster) {
+        String clean = rawTitle != null && !rawTitle.isEmpty() ? rawTitle.replaceAll("\\s*[-|–]\\s*(Netflix|YouTube|Disney\\+|Prime Video|Crunchyroll).*$", "").trim() : activePlatform;
+        if (!chatVisible) {
+            chatVisible = true;
+            updateLayoutState();
+            postToUi(makeObj("type", "chat_state", "open", true));
+        }
+        postToUi(makeObj("type", "movie_detected", "provider", activePlatform, "url", url, "title", clean, "poster", poster != null ? poster : ""));
+        postToChat(makeObj("type", "movie_detected", "provider", activePlatform, "url", url, "title", clean, "poster", poster != null ? poster : ""));
+        if (!roomId.isEmpty() && canControlPlayback()) {
+            lastSyncedTitle = clean;
+            lastSyncedPoster = poster != null ? poster : "";
+            netPool.execute(() -> {
+                try {
+                    JSONObject media;
+                    JSONObject cached = lastResolvedCatalogMedia;
+                    if (cached != null && url.equals(cached.optString("url", ""))) {
+                        media = new JSONObject(cached.toString());
+                    } else {
+                        media = new JSONObject().put("url", url).put("title", clean).put("provider", activePlatform);
+                        if (poster != null && !poster.isEmpty()) { media.put("poster", poster); media.put("thumbnail", poster); }
+                    }
+                    sendRoomSyncAction(new JSONObject().put("type", "change_media").put("media", media));
+                    if (!isGenericTitle(clean)) {
+                        sendRoomSyncAction(new JSONObject().put("type", "host_action").put("subAction", "set_privacy").put("action", "set_privacy").put("name", clean));
+                    }
+                } catch (Exception ignored) {}
+            });
+        }
+    }
+
+    private void startPollers() {
+        final Runnable videoTick = new Runnable() {
+            @Override
+            public void run() {
+                if (destroyed) return;
+                if (stageVisible && !modalOverlayActive && nativeNetflixPlayer != null && nativeNetflixPlayer.isActive()) {
+                    if (!roomId.isEmpty() && canControlPlayback() && System.currentTimeMillis() - lastHeartbeatMs > 2500) {
+                        final double cur = nativeNetflixPlayer.getCurrentTimeSec();
+                        final double dur = nativeNetflixPlayer.getDurationSec();
+                        final float rate = nativeNetflixPlayer.getPlaybackSpeed();
+                        final boolean playing = !nativeNetflixPlayer.isPaused();
+                        if (dur > 1) {
+                            lastHeartbeatMs = System.currentTimeMillis();
+                            netPool.execute(() -> {
+                                try {
+                                    sendRoomSyncAction(new JSONObject().put("type", "heartbeat").put("currentTime", cur).put("playing", playing).put("rate", rate).put("duration", dur));
+                                } catch (Exception ignored) {}
+                            });
+                        }
+                    } else if (!roomId.isEmpty() && !roomIsHost && lastRoomMedia != null) {
+                        applyRemoteDrift(lastRoomMedia, false);
+                    }
+                } else if (stageVisible && !modalOverlayActive && platformWebView != null) {
+                    platformWebView.evaluateJavascript("window.__wlGetVideoState && window.__wlGetVideoState()", raw -> {
+                        if (destroyed || raw == null || raw.equals("null") || !raw.startsWith("{")) return;
+                        try {
+                            JSONObject v = new JSONObject(raw);
+                            boolean hasVideo = v.optBoolean("hasVideo", false);
+                            boolean isLive = v.optBoolean("isLive", false);
+                            boolean paused = v.optBoolean("paused", true);
+                            double cur = v.optDouble("currentTime", 0);
+                            double dur = v.optDouble("duration", 0);
+                            String title = v.optString("title", "");
+                            String poster = v.optString("poster", "");
+                            String url = v.optString("url", "");
+                            boolean isInternalPlayer = url.startsWith(UI_ORIGIN);
+                            String cleanT = title.replaceAll("\\s*[-|–]\\s*(Netflix|YouTube|Disney\\+|Prime Video|Crunchyroll).*$", "").trim();
+                            if (!cleanT.isEmpty() && !isGenericTitle(cleanT)) {
+                                postToUi(makeObj("type", "room_title_update", "title", cleanT));
+                                postToChat(makeObj("type", "room_title_update", "title", cleanT));
+                                // Sync real show/movie title + poster to Watchlivo server room so Public Rooms card displays rich artwork & real title!
+                                if (!roomId.isEmpty() && roomIsHost && !isInternalPlayer && isSafeExternalHttpUrl(url) && isWatchUrl(url)
+                                    && (!cleanT.equals(lastSyncedTitle) || (!poster.isEmpty() && !poster.equals(lastSyncedPoster)))) {
+                                    lastSyncedTitle = cleanT;
+                                    if (!poster.isEmpty()) lastSyncedPoster = poster;
+                                    final String fUrl = url, fTitle = cleanT, fPoster = lastSyncedPoster, fProv = activePlatform;
+                                    netPool.execute(() -> {
+                                        try {
+                                            JSONObject media = new JSONObject().put("url", fUrl).put("title", fTitle).put("provider", fProv);
+                                            if (!fPoster.isEmpty()) { media.put("poster", fPoster); media.put("thumbnail", fPoster); }
+                                            sendRoomSyncAction(new JSONObject().put("type", "change_media").put("media", media));
+                                            sendRoomSyncAction(new JSONObject().put("type", "host_action").put("subAction", "set_privacy").put("action", "set_privacy").put("name", fTitle));
+                                        } catch (Exception ignored) {}
+                                    });
+                                }
+                            }
+                            if (hasVideo && !paused && !isInternalPlayer && (dur > 12 || isLive) && !url.isEmpty() && !url.equals(lastAutoRoomUrl)) {
+                                lastAutoRoomUrl = url;
+                                triggerAutoWatch(url, title, poster);
+                            }
+                            if (hasVideo && !isLive && !roomId.isEmpty() && canControlPlayback() && !isInternalPlayer && isWatchUrl(url) && System.currentTimeMillis() - lastHeartbeatMs > 3500) {
+                                lastHeartbeatMs = System.currentTimeMillis();
+                                netPool.execute(() -> {
+                                    try {
+                                        sendRoomSyncAction(new JSONObject().put("type", "heartbeat").put("currentTime", cur).put("playing", !paused).put("rate", 1));
+                                    } catch (Exception ignored) {}
+                                });
+                            }
+                        } catch (Exception ignored) {}
+                    });
+                }
+                mainHandler.postDelayed(this, 1000);
+            }
+        };
+        mainHandler.postDelayed(videoTick, 1200);
+
+        final Runnable roomTick = new Runnable() {
+            @Override
+            public void run() {
+                if (destroyed) return;
+                if (!roomId.isEmpty() && !isSyncingRoom) {
+                    netPool.execute(() -> pollActiveRoomSync());
+                }
+                mainHandler.postDelayed(this, !roomId.isEmpty() ? (roomWsConnected ? 8000 : 1200) : 2000);
+            }
+        };
+        mainHandler.postDelayed(roomTick, 2000);
+
+        final Runnable camRelayTick = new Runnable() {
+            @Override
+            public void run() {
+                if (destroyed) return;
+                if (!roomId.isEmpty() && hasRemoteCamPeers && !isPollingCamRelay) {
+                    netPool.execute(() -> pollCameraRelayFrames());
+                }
+                mainHandler.postDelayed(this, 180);
+            }
+        };
+        mainHandler.postDelayed(camRelayTick, 2200);
+    }
+
+    private void postToUi(JSONObject obj) {
+        if (destroyed || uiWebView == null) return;
+        final String js = "window.__wlNativeDispatch && window.__wlNativeDispatch(" + obj.toString() + ")";
+        mainHandler.post(() -> {
+            if (!destroyed && uiWebView != null) uiWebView.evaluateJavascript(js, null);
+        });
+    }
+
+    private void postToChat(JSONObject obj) {
+        if (destroyed || chatWebView == null) return;
+        final String js = "window.__wlNativeDispatch && window.__wlNativeDispatch(" + obj.toString() + ")";
+        mainHandler.post(() -> {
+            if (!destroyed && chatWebView != null) chatWebView.evaluateJavascript(js, null);
+        });
+    }
+
+    private class ShellBridge {
+        private final String role;
+        ShellBridge(String role) { this.role = role; }
+
+        @JavascriptInterface
+        public void postMessage(String jsonStr) {
+            if (destroyed) return;
+            try {
+                JSONObject root = new JSONObject(jsonStr);
+                String cmd = root.optString("cmd", "");
+                String reqId = root.optString("reqId", "");
+                if ("chat".equals(role)) handleChatCmd(cmd, reqId, root);
+                else handleUiCmd(cmd, reqId, root);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void handleChatCmd(String cmd, String reqId, JSONObject root) {
+        switch (cmd) {
+            case "copy_text": {
+                String txt = root.optString("text", "");
+                if (!txt.isEmpty()) {
+                    mainHandler.post(() -> {
+                        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("Watchlivo", txt));
+                    });
+                    postToUi(makeObj("type", "toast", "text", "Kopyalandı: " + txt));
+                }
+                break;
+            }
+            case "video_control": {
+                String act = root.optString("action", "");
+                boolean hasVal = root.has("value") && !root.isNull("value");
+                double numVal = hasVal ? root.optDouble("value", 0.0) : 0.0;
+                if (!roomId.isEmpty() && !canControlPlayback() && !"mute".equals(act) && !"volume".equals(act)) {
+                    postToUi(makeObj("type", "toast", "text", "Yalnızca oda kurucusu oynatmayı kontrol edebilir"));
+                    break;
+                }
+                if (nativeNetflixPlayer != null && nativeNetflixPlayer.isActive()) {
+                    nativeNetflixPlayer.controlVideo(act, numVal, hasVal);
+                    if (!roomId.isEmpty() && ("play".equals(act) || "pause".equals(act) || "toggle".equals(act) || "seek".equals(act) || "skip".equals(act))) {
+                        mainHandler.postDelayed(() -> {
+                            if (nativeNetflixPlayer == null || !nativeNetflixPlayer.isActive()) return;
+                            final double cur = nativeNetflixPlayer.getCurrentTimeSec();
+                            final boolean p = nativeNetflixPlayer.isPaused();
+                            final String srv = ("seek".equals(act) || "skip".equals(act)) ? "seek" : (p ? "pause" : "play");
+                            netPool.execute(() -> {
+                                try { sendRoomSyncAction(new JSONObject().put("type", srv).put("currentTime", cur)); } catch (Exception ignored) {}
+                            });
+                        }, 180);
+                    }
+                    break;
+                }
+                Object val = root.opt("value");
+                String valJs = (val == null || val == JSONObject.NULL) ? "null" : (val instanceof String ? JSONObject.quote((String) val) : val.toString());
+                mainHandler.post(() -> platformWebView.evaluateJavascript("window.__wlControlVideo && window.__wlControlVideo(" + JSONObject.quote(act) + "," + valJs + ")", null));
+                if (!roomId.isEmpty() && ("play".equals(act) || "pause".equals(act) || "toggle".equals(act) || "seek".equals(act) || "skip".equals(act))) {
+                    mainHandler.postDelayed(() -> platformWebView.evaluateJavascript("window.__wlGetVideoState && window.__wlGetVideoState()", raw -> {
+                        if (raw != null && raw.startsWith("{")) {
+                            netPool.execute(() -> {
+                                try {
+                                    JSONObject v = new JSONObject(raw);
+                                    String srv = ("seek".equals(act) || "skip".equals(act)) ? "seek" : (v.optBoolean("paused") ? "pause" : "play");
+                                    sendRoomSyncAction(new JSONObject().put("type", srv).put("currentTime", v.optDouble("currentTime", 0)));
+                                } catch (Exception ignored) {}
+                            });
+                        }
+                    }), 150);
+                }
+                break;
+            }
+            case "room_sync_action": {
+                JSONObject pl = root.optJSONObject("payload");
+                if (pl != null) netPool.execute(() -> {
+                    JSONObject res = sendRoomSyncAction(pl);
+                    if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", res));
+                });
+                break;
+            }
+            case "request_create_room":
+                postToUi(makeObj("type", "open_create_room_modal"));
+                break;
+            case "chat_join_room": {
+                String code = root.optString("roomId", "").trim();
+                if (!code.isEmpty()) {
+                    postToUi(makeObj("type", "deep_link_join", "roomId", code));
+                }
+                break;
+            }
+            case "float_reaction": {
+                String em = root.optString("emoji", "🔥");
+                triggerVideoReaction(em, wlUserName);
+                if (!roomId.isEmpty()) netPool.execute(() -> {
+                    try { sendRoomSyncAction(new JSONObject().put("type", "reaction").put("emoji", em)); } catch (Exception ignored) {}
+                });
+                break;
+            }
+            case "room_update_settings": {
+                if (roomId.isEmpty()) {
+                    if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", false, "error", "Aktif oda yok.")));
+                    break;
+                }
+                netPool.execute(() -> {
+                    try {
+                        JSONObject p = new JSONObject().put("type", "host_action").put("subAction", "set_privacy").put("action", "set_privacy");
+                        if (root.has("privacy")) p.put("privacy", root.optString("privacy"));
+                        if (root.has("locked")) p.put("locked", root.optBoolean("locked"));
+                        if (root.has("playMode")) p.put("playMode", root.optString("playMode"));
+                        JSONObject res = sendRoomSyncAction(p);
+                        if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", res));
+                    } catch (Exception e) {
+                        if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", false, "error", e.getMessage())));
+                    }
+                });
+                break;
+            }
+            case "chat_invite_search": {
+                String q = root.optString("q", "").trim();
+                netPool.execute(() -> {
+                    String path = q.isEmpty() ? "/api/rave/social/state" : ("/api/rave/social/search?q=" + urlEnc(q));
+                    JSONObject r = callWatchlivoApi("GET", path, null);
+                    if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", r));
+                });
+                break;
+            }
+            case "chat_invite_send": {
+                String peer = root.optString("peerId", "");
+                String txt = root.optString("text", "");
+                String rid = root.optString("roomId", roomId);
+                String rtitle = root.optString("roomTitle", roomTitle);
+                if (peer.isEmpty()) {
+                    if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", false, "error", "Kullanıcı seçilmedi.")));
+                    break;
+                }
+                netPool.execute(() -> {
+                    try {
+                        JSONObject r = null;
+                        boolean delivered = false;
+                        if (!rid.isEmpty()) {
+                            JSONArray uids = new JSONArray().put(peer);
+                            r = callWatchlivoApi("POST", "/api/rave/social/invite", new JSONObject()
+                                .put("targetUid", peer)
+                                .put("targetUids", uids)
+                                .put("roomId", rid)
+                                .put("roomName", rtitle.isEmpty() ? "Watchlivo Odası" : rtitle)
+                                .put("clientId", roomClientId)
+                                .put("clientToken", roomClientToken)
+                                .put("syncToken", roomSyncToken)
+                                .put("text", txt)
+                                .put("name", wlUserName).toString());
+                            JSONObject rd = r != null ? r.optJSONObject("data") : null;
+                            delivered = r != null && r.optBoolean("ok") && (rd == null || !rd.has("sentCount") || rd.optInt("sentCount", 0) > 0);
+                        }
+                        if (!delivered && !txt.isEmpty()) {
+                            r = callWatchlivoApi("POST", "/api/rave/social/dm", new JSONObject()
+                                .put("peerId", peer).put("text", txt).put("name", wlUserName).toString());
+                            delivered = r != null && r.optBoolean("ok");
+                        }
+                        JSONObject rd = r != null ? r.optJSONObject("data") : null;
+                        String errMsg = rd != null ? rd.optString("error", "") : (r != null ? r.optString("error", "") : "");
+                        if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", delivered, "error", errMsg)));
+                        postToUi(makeObj("type", "toast", "text", delivered ? "Oda daveti gönderildi" : (!errMsg.isEmpty() ? errMsg : "Davet gönderilemedi")));
+                    } catch (Exception e) {
+                        if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", false, "error", e.getMessage())));
+                    }
+                });
+                break;
+            }
+            case "voice_relay_send": {
+                final String rid = roomId, cid = roomClientId, ctok = roomClientToken;
+                if (rid.isEmpty() || cid.isEmpty()) {
+                    if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", false, "error", "Oda bağlı değil")));
+                    break;
+                }
+                netPool.execute(() -> {
+                    try {
+                        JSONObject body = new JSONObject()
+                            .put("clientId", cid)
+                            .put("clientToken", ctok)
+                            .put("b64", root.optString("b64", ""))
+                            .put("mime", root.optString("mime", "audio/webm"))
+                            .put("seq", root.optInt("seq", 0));
+                        JSONObject r = callWatchlivoApi("POST", "/api/rave/voice-relay/" + urlEnc(rid), body.toString());
+                        if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", r));
+                    } catch (Exception e) {
+                        if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", false, "error", e.getMessage())));
+                    }
+                });
+                break;
+            }
+            case "voice_relay_poll": {
+                final String rid = roomId, cid = roomClientId, ctok = roomClientToken;
+                if (rid.isEmpty() || cid.isEmpty()) {
+                    if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", false)));
+                    break;
+                }
+                Object sinceObj = root.opt("sinceTs");
+                final String sinceStr = (sinceObj == null || sinceObj == JSONObject.NULL) ? "0" : String.valueOf(sinceObj);
+                netPool.execute(() -> {
+                    String p = "/api/rave/voice-relay/" + urlEnc(rid) + "?clientId=" + urlEnc(cid) + "&clientToken=" + urlEnc(ctok) + "&sinceTs=" + urlEnc(sinceStr);
+                    JSONObject r = callWatchlivoApi("GET", p, null);
+                    if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", r));
+                });
+                break;
+            }
+            case "gif_search": {
+                String gq = root.optString("q", "").trim();
+                String gMode = root.optString("mode", "gif").trim().toLowerCase(Locale.ROOT);
+                netPool.execute(() -> {
+                    JSONArray items = searchGifs(gq, gMode);
+                    if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", true, "items", items)));
+                });
+                break;
+            }
+            case "people_popover_state": {
+                postToUi(makeObj("type", "people_popover_state", "open", root.optBoolean("open", false)));
+                break;
+            }
+            case "chat_add_friend": {
+                netPool.execute(() -> {
+                    try {
+                        JSONObject r = callWatchlivoApi("POST", "/api/rave/social/friends", new JSONObject().put("action", "request").put("targetUid", root.optString("targetUid", "")).put("targetHandle", root.optString("targetHandle", "")).put("name", wlUserName).toString());
+                        JSONObject rd = r != null ? r.optJSONObject("data") : null;
+                        boolean ok = r != null && r.optBoolean("ok") && (rd == null || rd.optBoolean("ok", true));
+                        String err = rd != null ? rd.optString("error", "") : (r != null ? r.optString("error", "") : "");
+                        if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", ok, "error", err)));
+                        if (ok) postToUi(makeObj("type", "toast", "text", "Arkadaşlık isteği gönderildi"));
+                    } catch (Exception e) {
+                        if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", false, "error", e.getMessage())));
+                    }
+                });
+                break;
+            }
+        }
+    }
+
+    private void handleUiCmd(String cmd, String reqId, JSONObject root) {
+        switch (cmd) {
+            case "ui_ready": {
+                uiReady = true;
+                postToUi(makeObj("type", "host_state_sync", "hasAuthToken", !wlAuthToken.isEmpty(), "stageOpen", stageVisible, "chatOpen", chatVisible, "provider", activePlatform));
+                if (!pendingDeepLinkRoom.isEmpty()) {
+                    final String code = pendingDeepLinkRoom;
+                    pendingDeepLinkRoom = "";
+                    mainHandler.postDelayed(() -> postToUi(makeObj("type", "deep_link_join", "roomId", code)), 250);
+                }
+                break;
+            }
+            case "window_control":
+                if ("close".equals(root.optString("action"))) mainHandler.post(this::finish);
+                break;
+            case "set_auth_session":
+                wlUserName = root.optString("name", "İzleyici");
+                wlUserUid = root.optString("uid", "");
+                if (root.optBoolean("updateToken", false)) {
+                    wlAuthToken = root.optString("token", "");
+                    getSecurePrefs().putString("auth_token", wlAuthToken);
+                }
+                postToChat(makeObj("type", "user_sync", "user", makeObj("name", wlUserName, "uid", wlUserUid)));
+                break;
+            case "logout_session":
+                // Leave room BEFORE clearing wlAuthToken so authenticated leave request succeeds
+                leaveRoomAsync();
+                wlAuthToken = ""; wlUserName = "İzleyici"; wlUserUid = "";
+                getSecurePrefs().remove("auth_token");
+                postToChat(makeObj("type", "user_reset"));
+                break;
+            case "open_platform": {
+                activePlatform = root.optString("provider", "netflix");
+                String url = root.optString("url", "");
+                final boolean openChat = root.optBoolean("openChat", false);
+                if (url.isEmpty()) {
+                    String[] spec = PLATFORM_HOME_LOGIN.getOrDefault(activePlatform, PLATFORM_HOME_LOGIN.get("web"));
+                    url = spec != null ? spec[0] : "https://www.google.com/";
+                }
+                if (!isSafeExternalHttpUrl(url)) {
+                    postToUi(makeObj("type", "toast", "text", "Yerel/özel ağ adreslerine erişim engellendi"));
+                    break;
+                }
+                final boolean isJoinWatchLaunch = openChat && (isCatalogWatchUrl(url) || isWatchlivoCatalogUrl(url));
+                if (!roomId.isEmpty() && !canControlPlayback() && !isJoinWatchLaunch) {
+                    postToUi(makeObj("type", "toast", "text", "Yalnızca oda kurucusu veya yetkili kişiler içerik değiştirebilir"));
+                    break;
+                }
+                final String targetUrl = url;
+                stageVisible = true; modalOverlayActive = false; theaterMode = false; urlBarExpanded = false; chatVisible = openChat;
+                updateLayoutState();
+                postToUi(makeObj("type", "urlbar_state", "open", false));
+                postToUi(makeObj("type", "chat_state", "open", openChat));
+                postToUi(makeObj("type", "theater_state", "theater", false));
+                mainHandler.post(() -> {
+                    String cur = platformWebView.getUrl();
+                    if (!targetUrl.equalsIgnoreCase(cur)) {
+                        lastAutoRoomUrl = "";
+                        loadPlatformUrl(targetUrl, activePlatform, isJoinWatchLaunch);
+                    }
+                });
+                postToChat(makeObj("type", "movie_detected", "provider", activePlatform, "title", activePlatform, "url", targetUrl));
+                break;
+            }
+            case "open_local_media": {
+                String streamUrl = normalizeWatchlivoUrl(root.optString("streamUrl", root.optString("url", "")));
+                String title = root.optString("title", "Medya Akışı");
+                String prov = root.optString("provider", "");
+                boolean forceHls = root.optBoolean("forceHls", false);
+                boolean fromRoomSync = root.optBoolean("fromRoomSync", false);
+                JSONObject mediaObj = root.optJSONObject("media");
+                String poster = mediaObj != null ? normalizeWatchlivoUrl(mediaObj.optString("poster", mediaObj.optString("thumbnail", ""))) : "";
+                String sType = mediaObj != null ? mediaObj.optString("streamType", forceHls ? "hls" : "") : (forceHls ? "hls" : "");
+                if (!fromRoomSync && !roomId.isEmpty() && !canControlPlayback()) {
+                    postToUi(makeObj("type", "toast", "text", "Yalnızca oda kurucusu veya yetkili kişiler içerik değiştirebilir"));
+                    break;
+                }
+                if (!streamUrl.isEmpty() && isWatchlivoCatalogUrl(streamUrl)) {
+                    activePlatform = !prov.isEmpty() ? prov : "watchlivo";
+                    stageVisible = true; modalOverlayActive = false; theaterMode = false; urlBarExpanded = false; chatVisible = true;
+                    updateLayoutState();
+                    postToUi(makeObj("type", "chat_state", "open", true));
+                    postToUi(makeObj("type", "local_opened", "url", streamUrl, "title", title, "isLocalFile", false));
+                    lastSyncedRoomMediaUrl = streamUrl;
+                    mainHandler.post(() -> {
+                        if (nativeNetflixPlayer != null) {
+                            nativeNetflixPlayer.loadDirectCatalogStream(streamUrl, title, activePlatform, poster, sType, mediaObj, fromRoomSync);
+                        }
+                    });
+                    postToChat(makeObj("type", "movie_detected", "provider", activePlatform, "title", title, "url", streamUrl));
+                    break;
+                }
+                if (!streamUrl.isEmpty() && isSafeExternalHttpUrl(streamUrl)) {
+                    activePlatform = "local";
+                    stageVisible = true; modalOverlayActive = false; theaterMode = false; urlBarExpanded = false; chatVisible = true;
+                    updateLayoutState();
+                    postToUi(makeObj("type", "chat_state", "open", true));
+                    postToUi(makeObj("type", "local_opened", "url", streamUrl, "title", title, "isLocalFile", false));
+                    final String playerUrl = UI_ORIGIN + "player/local_player.html?src=" + urlEnc(streamUrl) + "&name=" + urlEnc(title) + (forceHls ? "&hls=1" : "");
+                    mainHandler.post(() -> platformWebView.loadUrl(playerUrl));
+                    postToChat(makeObj("type", "movie_detected", "provider", "local", "title", title, "url", streamUrl));
+                    if (!fromRoomSync && !roomId.isEmpty() && canControlPlayback()) {
+                        netPool.execute(() -> {
+                            try {
+                                JSONObject media = new JSONObject().put("url", streamUrl).put("title", title).put("provider", "local");
+                                sendRoomSyncAction(new JSONObject().put("type", "change_media").put("media", media));
+                            } catch (Exception ignored) {}
+                        });
+                    }
+                } else {
+                    postToUi(makeObj("type", "toast", "text", "Android'de M3U/MP4/HLS akış URL'si kullanın"));
+                }
+                break;
+            }
+            case "close_stage":
+                stageVisible = false; chatVisible = false; theaterMode = false; urlBarExpanded = false; modalOverlayActive = false;
+                leaveRoomAsync();
+                updateLayoutState();
+                postToUi(makeObj("type", "urlbar_state", "open", false));
+                postToUi(makeObj("type", "chat_state", "open", false));
+                postToUi(makeObj("type", "theater_state", "theater", false));
+                postToChat(makeObj("type", "close_people_popover"));
+                mainHandler.post(() -> {
+                    if (nativeNetflixPlayer != null) nativeNetflixPlayer.stopAndHide();
+                    platformWebView.loadUrl("about:blank");
+                });
+                break;
+            case "set_modal_overlay":
+                modalOverlayActive = root.optBoolean("active", false);
+                updateLayoutState();
+                break;
+            case "toggle_chat":
+                chatVisible = root.has("open") ? root.optBoolean("open") : !chatVisible;
+                updateLayoutState();
+                if (!chatVisible) postToChat(makeObj("type", "close_people_popover"));
+                postToUi(makeObj("type", "chat_state", "open", chatVisible));
+                break;
+            case "toggle_theater":
+                theaterMode = root.has("theater") ? root.optBoolean("theater") : !theaterMode;
+                if (theaterMode) {
+                    chatVisible = false;
+                    urlBarExpanded = false;
+                    postToChat(makeObj("type", "close_people_popover"));
+                }
+                updateLayoutState();
+                postToUi(makeObj("type", "urlbar_state", "open", urlBarExpanded));
+                postToUi(makeObj("type", "chat_state", "open", chatVisible));
+                postToUi(makeObj("type", "theater_state", "theater", theaterMode));
+                break;
+            case "toggle_urlbar":
+                urlBarExpanded = !urlBarExpanded;
+                updateLayoutState();
+                postToUi(makeObj("type", "urlbar_state", "open", urlBarExpanded));
+                break;
+            case "wv_nav": {
+                String dir = root.optString("dir", "");
+                mainHandler.post(() -> {
+                    if ("back".equals(dir) && platformWebView.canGoBack()) platformWebView.goBack();
+                    else if ("forward".equals(dir) && platformWebView.canGoForward()) platformWebView.goForward();
+                    else if ("reload".equals(dir)) platformWebView.reload();
+                });
+                break;
+            }
+            case "wv_go": {
+                String u = root.optString("url", "").trim();
+                if (!u.startsWith("http://") && !u.startsWith("https://")) u = "https://" + u;
+                final String fu = u;
+                if (!isSafeExternalHttpUrl(fu)) {
+                    postToUi(makeObj("type", "toast", "text", "Yerel/özel ağ adreslerine erişim engellendi"));
+                    break;
+                }
+                mainHandler.post(() -> loadPlatformUrl(fu, detectProviderFromUrl(fu, activePlatform)));
+                break;
+            }
+            case "open_chat_tab": {
+                String tb = root.optString("tab", "chat");
+                boolean wasClosed = !chatVisible;
+                if (wasClosed) { chatVisible = true; updateLayoutState(); postToUi(makeObj("type", "chat_state", "open", true)); }
+                if ("people".equals(tb)) postToChat(makeObj("type", "toggle_people_popover", "forceOpen", wasClosed));
+                else if ("invite".equals(tb)) postToChat(makeObj("type", "focus_invite"));
+                else postToChat(makeObj("type", "switch_tab", "tab", tb));
+                break;
+            }
+            case "resync_room":
+                if (roomId.isEmpty()) {
+                    postToUi(makeObj("type", "open_create_room_modal"));
+                } else {
+                    lastRemoteApplyMs = 0;
+                    WatchlivoMediaService.start(this, roomTitle, false);
+                    startRoomWebSocket(roomId, roomEpoch.get(), 1500);
+                    netPool.execute(this::pollActiveRoomSync);
+                }
+                break;
+            case "sync_preferences":
+                preciseSync = root.optBoolean("preciseSync", true);
+                lastSyncedPrefs = root;
+                if (root.has("mediaVolume")) {
+                    double mv = Math.max(0.0, Math.min(1.0, root.optDouble("mediaVolume", 1.0)));
+                    if (nativeNetflixPlayer != null && nativeNetflixPlayer.isActive()) {
+                        nativeNetflixPlayer.controlVideo("volume", mv, true);
+                    }
+                    mainHandler.post(() -> platformWebView.evaluateJavascript("window.__wlControlVideo && window.__wlControlVideo('volume'," + mv + ")", null));
+                }
+                postToChat(makeObj("type", "prefs_sync", "prefs", root));
+                break;
+            case "get_accounts_status":
+                postToUi(makeObj("type", "rpc_reply", "reqId", reqId, "data", buildAccountsStatus()));
+                break;
+            case "get_cookies": {
+                String prov = root.optString("provider", "").trim();
+                String[] spec = !prov.isEmpty() ? PLATFORM_HOME_LOGIN.get(prov) : null;
+                String domain = (spec != null && !spec[2].isEmpty()) ? spec[2] : root.optString("domain", "").trim();
+                Set<String> authKeys = new HashSet<>();
+                if (spec != null && !spec[3].isEmpty()) {
+                    for (String k : spec[3].split(",")) if (!k.trim().isEmpty()) authKeys.add(k.trim());
+                }
+                JSONArray arr = new JSONArray();
+                if (!domain.isEmpty()) {
+                    String ck = CookieManager.getInstance().getCookie("https://" + domain + "/");
+                    if (ck != null && !ck.isEmpty()) {
+                        for (String part : ck.split(";")) {
+                            String trimmed = part.trim();
+                            int eq = trimmed.indexOf('=');
+                            String name = eq > 0 ? trimmed.substring(0, eq).trim() : trimmed;
+                            if (!name.isEmpty()) {
+                                arr.put(makeObj("name", name, "domain", domain, "path", "/", "secure", true, "httpOnly", false, "isAuth", authKeys.contains(name)));
+                            }
+                        }
+                    }
+                }
+                postToUi(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", true, "provider", prov, "count", arr.length(), "cookies", arr)));
+                break;
+            }
+            case "remove_cookies": {
+                String prov = root.optString("provider", "").trim();
+                String[] spec = !prov.isEmpty() ? PLATFORM_HOME_LOGIN.get(prov) : null;
+                String domain = (spec != null && !spec[2].isEmpty()) ? spec[2] : root.optString("domain", "").trim();
+                int removed = 0;
+                if (!domain.isEmpty()) {
+                    CookieManager cm = CookieManager.getInstance();
+                    String ck = cm.getCookie("https://" + domain + "/");
+                    if (ck != null && !ck.isEmpty()) {
+                        for (String part : ck.split(";")) {
+                            String trimmed = part.trim();
+                            int eq = trimmed.indexOf('=');
+                            String name = eq > 0 ? trimmed.substring(0, eq).trim() : trimmed;
+                            if (!name.isEmpty()) {
+                                cm.setCookie("https://" + domain + "/", name + "=; Max-Age=0; path=/");
+                                cm.setCookie("https://" + domain + "/", name + "=; Domain=." + domain + "; Max-Age=0; path=/");
+                                cm.setCookie("https://www." + domain + "/", name + "=; Max-Age=0; path=/");
+                                cm.setCookie("https://www." + domain + "/", name + "=; Domain=." + domain + "; Max-Age=0; path=/");
+                                removed++;
+                            }
+                        }
+                        cm.flush();
+                    }
+                    if ("netflix".equalsIgnoreCase(prov) || "netflix.com".equalsIgnoreCase(domain)) {
+                        nfSessionEmail = "";
+                        if (nativeNetflixPlayer != null) nativeNetflixPlayer.clearPersistedSessionAsync();
+                    }
+                }
+                postToUi(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", true, "provider", prov, "removed", removed)));
+                postToUi(makeObj("type", "accounts_updated", "data", buildAccountsStatus()));
+                break;
+            }
+            case "fetch_m3u": {
+                String m3uUrl = root.optString("url", "").trim();
+                netPool.execute(() -> {
+                    if (!isSafeExternalHttpUrl(m3uUrl)) {
+                        postToUi(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", false, "error", "Geçersiz veya yerel M3U adresi")));
+                        return;
+                    }
+                    HttpURLConnection c = null;
+                    try {
+                        c = (HttpURLConnection) new URL(m3uUrl).openConnection();
+                        c.setConnectTimeout(10000); c.setReadTimeout(12000);
+                        c.setRequestProperty("User-Agent", "Watchlivo/" + APP_VERSION);
+                        int code = c.getResponseCode();
+                        if (code >= 200 && code < 300) {
+                            try (InputStream is = c.getInputStream()) {
+                                String body = readLimited(is, 2 * 1024 * 1024);
+                                postToUi(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", true, "text", body)));
+                            }
+                        } else {
+                            postToUi(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", false, "error", "HTTP " + code)));
+                        }
+                    } catch (Exception e) {
+                        postToUi(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", false, "error", e.getMessage())));
+                    } finally {
+                        if (c != null) c.disconnect();
+                    }
+                });
+                break;
+            }
+            case "check_updates": {
+                postToUi(makeObj("type", "update_status", "version", APP_VERSION, "message", "Watchlivo v" + APP_VERSION + " güncel.", "hotReloaded", false));
+                if (!reqId.isEmpty()) {
+                    postToUi(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj(
+                        "ok", true, "hasUpdate", false, "currentVersion", APP_VERSION, "latestVersion", APP_VERSION)));
+                }
+                break;
+            }
+            case "wl_api": {
+                String path = root.optString("path", "/");
+                String method = root.optString("method", "GET");
+                Object bObj = root.opt("body");
+                String bodyStr = (bObj == null || bObj == JSONObject.NULL) ? null : bObj.toString();
+                netPool.execute(() -> {
+                    JSONObject res = callWatchlivoApi(method, path, bodyStr);
+                    postToUi(makeObj("type", "rpc_reply", "reqId", reqId, "data", res));
+                });
+                break;
+            }
+            case "toggle_camera":
+                if (roomId.isEmpty()) {
+                    postToUi(makeObj("type", "toast", "text", "Kamera açmak için önce bir odaya katılın"));
+                } else {
+                    mainHandler.post(this::toggleNativeCamera);
+                }
+                break;
+            case "open_room_tools":
+                if (roomId.isEmpty()) {
+                    postToUi(makeObj("type", "open_create_room_modal"));
+                } else {
+                    mainHandler.post(this::showRoomToolsDialog);
+                }
+                break;
+            case "room_sync_action": {
+                JSONObject pl = root.optJSONObject("payload");
+                if (pl == null) {
+                    if (!reqId.isEmpty()) postToUi(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", false, "error", "Geçersiz istek")));
+                    break;
+                }
+                String actType = pl.optString("type", "");
+                if (("play".equals(actType) || "pause".equals(actType) || "seek".equals(actType) || "rate".equals(actType) || "change_media".equals(actType)) && !canControlPlayback()) {
+                    postToUi(makeObj("type", "toast", "text", "Yalnızca oda kurucusu oynatmayı kontrol edebilir"));
+                    if (!reqId.isEmpty()) postToUi(makeObj("type", "rpc_reply", "reqId", reqId, "data", makeObj("ok", false, "error", "İzin yok")));
+                    break;
+                }
+                netPool.execute(() -> {
+                    JSONObject sResp = sendRoomSyncAction(pl);
+                    if (!reqId.isEmpty()) postToUi(makeObj("type", "rpc_reply", "reqId", reqId, "data", sResp));
+                });
+                break;
+            }
+            case "float_reaction": {
+                final String em = root.optString("emoji", "🔥");
+                triggerVideoReaction(em, wlUserName);
+                postToChat(makeObj("type", "remote_reaction", "emoji", em, "sender", wlUserName));
+                if (!roomId.isEmpty()) {
+                    netPool.execute(() -> {
+                        try { sendRoomSyncAction(new JSONObject().put("type", "reaction").put("emoji", em)); } catch (Exception ignored) {}
+                    });
+                }
+                break;
+            }
+            case "room_enter": {
+                String nextRid = root.optString("roomId", "");
+                if (!roomId.isEmpty() && !roomId.equals(nextRid)) {
+                    leaveRoomAsync();
+                }
+                roomEpoch.incrementAndGet();
+                roomId = nextRid;
+                roomTitle = root.optString("title", "Watchlivo Odası");
+                roomClientId = root.optString("clientId", "");
+                roomClientToken = root.optString("clientToken", "");
+                roomSyncToken = root.optString("syncToken", "");
+                roomIsHost = root.optBoolean("isHost", false);
+                roomIsCoHost = false;
+                roomPlayMode = "leader";
+                roomVoipMode = "all";
+                roomHostId = "";
+                lastRoomSnapshot = null;
+                lastRoomMedia = null;
+                clockSamples = 0;
+                clockOffsetSec = 0.0;
+                bestClockRttSec = Double.POSITIVE_INFINITY;
+                lastHardSeekMs = 0;
+                camRelaySinceTs = 0.0;
+                hasRemoteCamPeers = false;
+                if (camOverlay != null) camOverlay.clearAll();
+                roomRev = 0;
+                String enterMediaUrl = normalizeWatchlivoUrl(root.optString("mediaUrl", ""));
+                boolean alreadyPlayingEnterUrl = nativeNetflixPlayer != null && nativeNetflixPlayer.isActive()
+                    && !enterMediaUrl.isEmpty() && enterMediaUrl.equalsIgnoreCase(nativeNetflixPlayer.getActiveWatchUrl());
+                lastSyncedRoomMediaUrl = alreadyPlayingEnterUrl ? enterMediaUrl : "";
+                seenReactionIds.clear();
+                refreshPlayerPermissionState();
+                if (!roomId.isEmpty()) {
+                    postToChat(makeObj("type", "room_sync_meta", "roomId", roomId, "title", roomTitle, "isHost", roomIsHost, "connected", true));
+                    if (roomIsHost && nativeNetflixPlayer != null && nativeNetflixPlayer.isActive() && lastResolvedCatalogMedia != null) {
+                        final JSONObject cachedMedia = lastResolvedCatalogMedia;
+                        netPool.execute(() -> {
+                            try {
+                                JSONObject mediaCopy = new JSONObject(cachedMedia.toString());
+                                sendRoomSyncAction(new JSONObject().put("type", "change_media").put("media", mediaCopy));
+                                String ct = mediaCopy.optString("title", "");
+                                if (!ct.isEmpty() && !isGenericTitle(ct)) {
+                                    sendRoomSyncAction(new JSONObject().put("type", "host_action").put("subAction", "set_privacy").put("action", "set_privacy").put("name", ct));
+                                }
+                            } catch (Exception ignored) {}
+                        });
+                    }
+                    WatchlivoMediaService.start(this, roomTitle, false);
+                    startRoomWebSocket(roomId, roomEpoch.get(), 1500);
+                    netPool.execute(this::pollActiveRoomSync);
+                }
+                break;
+            }
+        }
+    }
+
+    private boolean canControlPlayback() {
+        if (roomId == null || roomId.isEmpty()) return true;
+        return roomIsHost || roomIsCoHost || "cohost".equalsIgnoreCase(roomPlayMode);
+    }
+
+    private void refreshPlayerPermissionState() {
+        if (nativeNetflixPlayer != null) {
+            nativeNetflixPlayer.setRoomControlState(roomId != null && !roomId.isEmpty(), canControlPlayback());
+        }
+    }
+
+    private double clockNow() {
+        return System.currentTimeMillis() / 1000.0 + clockOffsetSec;
+    }
+
+    private void updateClockOffset(double t0, double serverTime, double t1) {
+        if (serverTime <= 0 || t0 <= 0 || t1 < t0) return;
+        double rtt = Math.max(0.0, t1 - t0);
+        double est = serverTime + rtt / 2.0 - t1;
+        if (clockSamples > 6 && Double.isFinite(bestClockRttSec)) {
+            bestClockRttSec = Math.min(2.0, bestClockRttSec * 1.03);
+        }
+        double maxRtt = clockSamples < 4 ? Double.POSITIVE_INFINITY : Math.max(0.28, bestClockRttSec * 1.5);
+        if (clockSamples == 0 || rtt <= maxRtt) {
+            if (clockSamples == 0) {
+                clockOffsetSec = est;
+            } else if (clockSamples < 4) {
+                double alpha = clockSamples == 1 ? 0.5 : (clockSamples == 2 ? 0.35 : 0.25);
+                clockOffsetSec = clockOffsetSec * (1.0 - alpha) + est * alpha;
+            } else {
+                double diff = est - clockOffsetSec;
+                if (Math.abs(diff) > 0.55) {
+                    clockOffsetSec = clockOffsetSec * 0.65 + est * 0.35;
+                } else {
+                    double clamped = Math.max(-0.18, Math.min(0.18, diff));
+                    clockOffsetSec += clamped * 0.15;
+                }
+            }
+            bestClockRttSec = Math.min(bestClockRttSec, Math.max(0.015, rtt));
+        }
+        clockSamples += 1;
+    }
+
+    private double computeExpectedTime(JSONObject media) {
+        if (media == null) return -1;
+        boolean playing = media.optBoolean("playing", false)
+            || "PLAYING".equalsIgnoreCase(media.optString("meshStateStatus", ""));
+        double pos = media.has("meshStatePosition")
+            ? media.optDouble("meshStatePosition", -1)
+            : (media.has("currentTime") ? media.optDouble("currentTime", -1) : media.optDouble("liveTime", -1));
+        if (pos < 0) return -1;
+        if (!playing) return Math.max(0.0, pos);
+        double rawT0 = media.has("meshStateTime")
+            ? media.optDouble("meshStateTime", 0)
+            : media.optDouble("updatedAt", 0);
+        if (rawT0 <= 0) {
+            return media.has("liveTime") ? Math.max(0.0, media.optDouble("liveTime", pos)) : Math.max(0.0, pos);
+        }
+        double t0 = rawT0 > 1e11 ? rawT0 / 1000.0 : rawT0;
+        double speed = media.has("meshStatePlaybackSpeed")
+            ? media.optDouble("meshStatePlaybackSpeed", 1.0)
+            : media.optDouble("rate", 1.0);
+        if (speed <= 0 || speed > 4.0) speed = 1.0;
+        return Math.max(0.0, pos + Math.max(0.0, clockNow() - t0) * speed);
+    }
+
+    private void startRoomWebSocket(final String targetRoomId, final long expectedEpoch, final int reconnectDelayMs) {
+        if (destroyed || targetRoomId == null || targetRoomId.isEmpty() || roomClientId.isEmpty() || expectedEpoch != roomEpoch.get()) return;
+        stopRoomWebSocket();
+        try {
+            StringBuilder urlB = new StringBuilder("wss://watchlivo.online/ws/")
+                .append(urlEnc(targetRoomId))
+                .append("?clientId=").append(urlEnc(roomClientId))
+                .append("&device=Android");
+            if (!roomClientToken.isEmpty()) urlB.append("&clientToken=").append(urlEnc(roomClientToken));
+            if (!roomSyncToken.isEmpty()) urlB.append("&syncToken=").append(urlEnc(roomSyncToken));
+            if (!wlUserName.isEmpty()) urlB.append("&username=").append(urlEnc(wlUserName));
+            if (!wlUserUid.isEmpty()) urlB.append("&uid=").append(urlEnc(wlUserUid));
+
+            Request.Builder rb = new Request.Builder().url(urlB.toString());
+            if (!wlAuthToken.isEmpty()) rb.header("Authorization", "Bearer " + wlAuthToken);
+            String et = ensureEdgeToken(false);
+            if (!et.isEmpty()) rb.header("X-Watchlivo-Token", et);
+
+            roomWs = wsClient.newWebSocket(rb.build(), new WebSocketListener() {
+                @Override
+                public void onOpen(WebSocket ws, Response resp) {
+                    if (expectedEpoch == roomEpoch.get() && ws == roomWs) {
+                        roomWsConnected = true;
+                    }
+                }
+
+                @Override
+                public void onMessage(WebSocket ws, String text) {
+                    if (destroyed || expectedEpoch != roomEpoch.get() || ws != roomWs) return;
+                    try {
+                        double t = System.currentTimeMillis() / 1000.0;
+                        JSONObject obj = new JSONObject(text);
+                        String tp = obj.optString("type", "");
+                        if ("room_closed".equals(tp) || obj.optBoolean("roomClosed", false) || obj.optBoolean("roomNotFound", false) || obj.optBoolean("kicked", false)) {
+                            applyRoomSyncResponse(makeObj("ok", false, "status", 410, "data", obj), expectedEpoch, t, t);
+                            return;
+                        }
+                        String nextCtok = obj.optString("clientToken", "");
+                        if (!nextCtok.isEmpty() && roomClientToken.isEmpty()) roomClientToken = nextCtok;
+                        if (obj.has("room")) {
+                            applyRoomSyncResponse(makeObj("ok", true, "status", 200, "data", obj), expectedEpoch, t, t);
+                        }
+                    } catch (Throwable e) {
+                        Log.w("Watchlivo", "WS parse error: " + e.getMessage());
+                    }
+                }
+
+                @Override
+                public void onClosing(WebSocket ws, int code, String reason) {
+                    if (ws == roomWs) roomWsConnected = false;
+                    try { ws.close(1000, null); } catch (Throwable ignored) {}
+                }
+
+                @Override
+                public void onClosed(WebSocket ws, int code, String reason) {
+                    if (ws == roomWs) {
+                        roomWsConnected = false;
+                        roomWs = null;
+                        scheduleWsReconnect(targetRoomId, expectedEpoch, Math.min(12000, Math.max(1500, reconnectDelayMs * 2)));
+                    }
+                }
+
+                @Override
+                public void onFailure(WebSocket ws, Throwable t, Response response) {
+                    if (ws == roomWs) {
+                        roomWsConnected = false;
+                        roomWs = null;
+                        Log.w("Watchlivo", "WS failure: " + (t != null ? t.getMessage() : "unknown"));
+                        scheduleWsReconnect(targetRoomId, expectedEpoch, Math.min(12000, Math.max(1500, reconnectDelayMs * 2)));
+                    }
+                }
+            });
+        } catch (Throwable e) {
+            Log.w("Watchlivo", "WS connect error: " + e.getMessage());
+        }
+    }
+
+    private void scheduleWsReconnect(final String targetRoomId, final long expectedEpoch, final int delayMs) {
+        if (destroyed || expectedEpoch != roomEpoch.get() || !targetRoomId.equals(roomId)) return;
+        mainHandler.postDelayed(() -> {
+            if (!destroyed && expectedEpoch == roomEpoch.get() && targetRoomId.equals(roomId) && roomWs == null) {
+                netPool.execute(() -> startRoomWebSocket(targetRoomId, expectedEpoch, delayMs));
+            }
+        }, delayMs);
+    }
+
+    private void stopRoomWebSocket() {
+        roomWsConnected = false;
+        WebSocket ws = roomWs;
+        roomWs = null;
+        if (ws != null) {
+            try { ws.close(1000, "leave"); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void leaveRoomAsync() {
+        final String rid = roomId;
+        if (rid == null || rid.isEmpty()) return;
+        final String cid = roomClientId, ctok = roomClientToken, uname = wlUserName;
+        roomEpoch.incrementAndGet();
+        stopRoomWebSocket();
+        WatchlivoMediaService.stop(this);
+        roomId = ""; roomTitle = ""; roomClientId = ""; roomClientToken = ""; roomSyncToken = ""; roomRev = 0;
+        roomIsHost = false; roomIsCoHost = false; roomPlayMode = "leader"; roomVoipMode = "all"; roomHostId = "";
+        lastRoomSnapshot = null; lastRoomMedia = null;
+        clockSamples = 0; clockOffsetSec = 0.0; bestClockRttSec = Double.POSITIVE_INFINITY; lastHardSeekMs = 0;
+        camRelaySinceTs = 0.0; hasRemoteCamPeers = false;
+        if (camOverlay != null) camOverlay.clearAll();
+        seenReactionIds.clear();
+        refreshPlayerPermissionState();
+        postToChat(makeObj("type", "room_reset"));
+        try {
+            netPool.execute(() -> {
+                try {
+                    callWatchlivoApi("POST", "/api/rooms/" + urlEnc(rid) + "/sync", new JSONObject().put("type", "leave").put("clientId", cid).put("clientToken", ctok).put("username", uname).toString());
+                } catch (Exception ignored) {}
+            });
+        } catch (Exception ignored) {}
+    }
+
+    private JSONObject sendRoomSyncAction(JSONObject payload) {
+        final String rid = roomId;
+        final long epoch = roomEpoch.get();
+        if (rid.isEmpty()) return makeObj("ok", false);
+        try {
+            payload.put("clientId", roomClientId);
+            payload.put("clientToken", roomClientToken);
+            if (!roomSyncToken.isEmpty()) payload.put("syncToken", roomSyncToken);
+            payload.put("username", wlUserName);
+            if (!wlUserUid.isEmpty()) payload.put("uid", wlUserUid);
+            double t0 = System.currentTimeMillis() / 1000.0;
+            JSONObject res = callWatchlivoApi("POST", "/api/rooms/" + urlEnc(rid) + "/sync", payload.toString());
+            double t1 = System.currentTimeMillis() / 1000.0;
+            applyRoomSyncResponse(res, epoch, t0, t1);
+            return res;
+        } catch (Exception e) {
+            return makeObj("ok", false, "error", e.getMessage());
+        }
+    }
+
+    private void pollActiveRoomSync() {
+        final String rid = roomId;
+        if (isSyncingRoom || rid.isEmpty()) return;
+        final long epoch = roomEpoch.get();
+        isSyncingRoom = true;
+        try {
+            JSONObject body = new JSONObject()
+                .put("type", "poll").put("clientId", roomClientId).put("clientToken", roomClientToken)
+                .put("syncToken", roomSyncToken).put("username", wlUserName).put("uid", wlUserUid).put("sinceRev", roomRev);
+            double t0 = System.currentTimeMillis() / 1000.0;
+            JSONObject res = callWatchlivoApi("POST", "/api/rooms/" + urlEnc(rid) + "/sync", body.toString());
+            double t1 = System.currentTimeMillis() / 1000.0;
+            applyRoomSyncResponse(res, epoch, t0, t1);
+        } catch (Exception e) {
+            Log.w("Watchlivo", "pollActiveRoomSync error: " + e.getMessage());
+        } finally { isSyncingRoom = false; }
+    }
+
+    private void applyRoomSyncResponse(JSONObject res, long expectedEpoch, double reqT0, double reqT1) {
+        if (res == null || expectedEpoch != roomEpoch.get()) return;
+        JSONObject d = res.optJSONObject("data");
+        int status = res.optInt("status", 0);
+        // Check roomClosed / roomNotFound / kicked BEFORE ok gate (410 / 404 / 403 have ok=false)
+        if ((d != null && (d.optBoolean("roomClosed", false) || d.optBoolean("roomNotFound", false) || d.optBoolean("kicked", false)))
+            || status == 410 || status == 404) {
+            boolean wasClosed = d != null && d.optBoolean("roomClosed", false) || status == 410;
+            boolean wasKicked = d != null && d.optBoolean("kicked", false);
+            roomEpoch.incrementAndGet();
+            roomId = ""; roomClientId = ""; roomClientToken = ""; roomSyncToken = ""; roomRev = 0;
+            roomIsHost = false; roomIsCoHost = false; roomPlayMode = "leader"; roomVoipMode = "all"; roomHostId = "";
+            lastRoomSnapshot = null; lastRoomMedia = null;
+            camRelaySinceTs = 0.0; hasRemoteCamPeers = false;
+            if (camOverlay != null) camOverlay.clearAll();
+            refreshPlayerPermissionState();
+            String msg = wasKicked ? "Odadan çıkarıldın." : (wasClosed ? "Oda lider tarafından kapatıldı." : "Oda bulunamadı veya kapandı.");
+            postToUi(makeObj("type", "room_closed"));
+            postToUi(makeObj("type", "toast", "text", msg));
+            postToChat(makeObj("type", "room_reset"));
+            return;
+        }
+        if (!res.optBoolean("ok", false) || d == null) return;
+
+        int prevRev = roomRev;
+        JSONObject roomObj = d.optJSONObject("room") != null ? d.optJSONObject("room") : d;
+        double serverNow = roomObj.optDouble("serverNow", d.optDouble("serverNow", 0.0));
+        if (serverNow > 1e12) serverNow /= 1000.0;
+        if (serverNow > 0 && reqT0 > 0) {
+            updateClockOffset(reqT0, serverNow, reqT1);
+        }
+
+        if (!d.optString("clientId", "").isEmpty()) roomClientId = d.optString("clientId");
+        if (!d.optString("clientToken", "").isEmpty()) roomClientToken = d.optString("clientToken");
+        if (!roomObj.optString("syncToken", "").isEmpty()) roomSyncToken = roomObj.optString("syncToken");
+        if (roomObj.has("rev")) roomRev = roomObj.optInt("rev", roomRev);
+
+        if (roomObj.has("playMode")) roomPlayMode = roomObj.optString("playMode", roomPlayMode);
+        if (roomObj.has("voipMode")) roomVoipMode = roomObj.optString("voipMode", roomVoipMode);
+        if (roomObj.has("host_id")) roomHostId = roomObj.optString("host_id", roomHostId);
+        if (roomObj.has("isHost")) roomIsHost = roomObj.optBoolean("isHost", false);
+        else if (!roomHostId.isEmpty() && !roomClientId.isEmpty()) roomIsHost = roomClientId.equals(roomHostId);
+        else roomIsHost = false;
+
+        boolean isCo = "cohost".equalsIgnoreCase(roomPlayMode);
+        JSONArray coHosts = roomObj.optJSONArray("co_hosts");
+        if (coHosts != null && !roomClientId.isEmpty()) {
+            for (int i = 0; i < coHosts.length(); i++) {
+                if (roomClientId.equals(coHosts.optString(i, ""))) {
+                    isCo = true;
+                    break;
+                }
+            }
+        }
+        roomIsCoHost = isCo;
+        lastRoomSnapshot = roomObj;
+        refreshPlayerPermissionState();
+
+        boolean unchanged = d.optBoolean("unchanged", false);
+        if (!unchanged || prevRev == 0 || roomRev != prevRev) {
+            postToUi(makeObj("type", "room_state_sync", "roomId", roomId, "clientId", roomClientId, "isHost", roomIsHost, "isCoHost", roomIsCoHost, "playMode", roomPlayMode, "voipMode", roomVoipMode, "canControl", canControlPlayback(), "data", roomObj));
+            postToChat(makeObj("type", "room_state_sync", "roomId", roomId, "clientId", roomClientId, "isHost", roomIsHost, "data", roomObj));
+        }
+
+        JSONArray parts = roomObj.optJSONArray("participants");
+        if (parts != null) {
+            postToUi(makeObj("type", "room_participants_count", "count", parts.length(), "roomId", roomId, "participants", parts));
+            Map<String, String> activeCams = new HashMap<>();
+            for (int i = 0; i < parts.length(); i++) {
+                JSONObject p = parts.optJSONObject(i);
+                if (p == null) continue;
+                String pid = p.optString("id", "");
+                if (!pid.isEmpty() && !pid.equals(roomClientId) && p.optBoolean("cam", false)) {
+                    activeCams.put(pid, p.optString("name", "Katılımcı"));
+                }
+            }
+            boolean prevHasRemoteCam = hasRemoteCamPeers;
+            hasRemoteCamPeers = !activeCams.isEmpty();
+            if (camOverlay != null) camOverlay.syncActiveCamPeers(activeCams);
+            if (hasRemoteCamPeers && !prevHasRemoteCam && !isPollingCamRelay) {
+                netPool.execute(this::pollCameraRelayFrames);
+            }
+        }
+
+        JSONArray evs = roomObj.optJSONArray("events");
+        if (evs != null) {
+            if (seenReactionIds.size() > 400) seenReactionIds.clear();
+            for (int i = 0; i < evs.length(); i++) {
+                JSONObject ev = evs.optJSONObject(i);
+                if (ev != null && "reaction".equals(ev.optString("type"))) {
+                    String evId = ev.optString("id", "");
+                    String evCid = ev.optString("cid", "");
+                    if (!evId.isEmpty() && seenReactionIds.add(evId) && !evCid.equals(roomClientId)) {
+                        String em = ev.optString("emoji", "🔥");
+                        String sender = ev.optString("user", ev.optString("username", ev.optString("by", "")));
+                        triggerVideoReaction(em, sender);
+                        postToChat(makeObj("type", "remote_reaction", "emoji", em, "sender", sender));
+                    }
+                }
+            }
+        }
+
+        JSONObject media = roomObj.optJSONObject("media");
+        if (media != null) {
+            lastRoomMedia = media;
+            String rUrl = normalizeWatchlivoUrl(media.optString("url", ""));
+            boolean onRoomMediaNow = !rUrl.isEmpty() && rUrl.equalsIgnoreCase(lastSyncedRoomMediaUrl);
+            if (!canControlPlayback() || (prevRev == 0 && !onRoomMediaNow)) {
+                if (!rUrl.isEmpty() && isSafeExternalHttpUrl(rUrl) && !rUrl.equalsIgnoreCase(lastSyncedRoomMediaUrl)) {
+                    lastSyncedRoomMediaUrl = rUrl;
+                    String prov = media.optString("provider", "");
+                    String rTitle = media.optString("title", "Medya Akışı");
+                    String rPoster = normalizeWatchlivoUrl(media.optString("poster", media.optString("thumbnail", "")));
+                    String rStreamType = media.optString("streamType", "");
+                    String rLower = rUrl.toLowerCase(Locale.ROOT);
+                    boolean isWlCatalog = isWatchlivoCatalogUrl(rUrl) || !media.optString("tmdbId", "").isEmpty();
+                    boolean isDirectStream = "local".equalsIgnoreCase(prov) || "m3u".equalsIgnoreCase(prov) || rLower.contains(".m3u8") || rLower.endsWith(".mp4") || rLower.endsWith(".webm");
+                    if (isWlCatalog && nativeNetflixPlayer != null) {
+                        activePlatform = !prov.isEmpty() ? prov : "watchlivo";
+                        final String fp = activePlatform;
+                        mainHandler.post(() -> nativeNetflixPlayer.loadDirectCatalogStream(rUrl, rTitle, fp, rPoster, rStreamType, media, true));
+                    } else if (isDirectStream) {
+                        activePlatform = "local";
+                        String hlsParam = !(rLower.endsWith(".mp4") || rLower.endsWith(".webm") || rLower.endsWith(".mp3") || rLower.endsWith(".wav") || rLower.endsWith(".ogg")) ? "&hls=1" : "";
+                        final String pUrl = UI_ORIGIN + "player/local_player.html?src=" + urlEnc(rUrl) + "&name=" + urlEnc(rTitle) + hlsParam;
+                        mainHandler.post(() -> platformWebView.loadUrl(pUrl));
+                    } else {
+                        activePlatform = detectProviderFromUrl(rUrl, activePlatform);
+                        final String fp = activePlatform;
+                        mainHandler.post(() -> loadPlatformUrl(rUrl, fp, true));
+                    }
+                }
+                applyRemoteDrift(media, false);
+            }
+        }
+    }
+
+    private void applyRemoteDrift(JSONObject media, final boolean forceImmediateSeek) {
+        if (!stageVisible || media == null) return;
+        long now = System.currentTimeMillis();
+        if (!forceImmediateSeek && now - lastRemoteApplyMs < 850) return;
+
+        final boolean rPlaying = media.optBoolean("playing", false)
+            || "PLAYING".equalsIgnoreCase(media.optString("meshStateStatus", ""));
+        final double rTime = computeExpectedTime(media);
+        if (rTime < 0) return;
+        double rawRate = media.has("meshStatePlaybackSpeed")
+            ? media.optDouble("meshStatePlaybackSpeed", 1.0)
+            : media.optDouble("rate", 1.0);
+        final float targetRate = (float) Math.max(0.5, Math.min(2.0, (rawRate > 0 && rawRate <= 4.0) ? rawRate : 1.0));
+
+        mainHandler.post(() -> {
+            if (destroyed) return;
+            if (nativeNetflixPlayer != null && nativeNetflixPlayer.isActive()) {
+                if (!nativeNetflixPlayer.isReady() || nativeNetflixPlayer.getDurationSec() <= 1) return;
+                boolean lPaused = nativeNetflixPlayer.isPaused();
+                double lTime = nativeNetflixPlayer.getCurrentTimeSec();
+                if (rPlaying && lPaused) {
+                    lastRemoteApplyMs = System.currentTimeMillis();
+                    nativeNetflixPlayer.controlVideo("play", 0, false);
+                } else if (!rPlaying && !lPaused) {
+                    lastRemoteApplyMs = System.currentTimeMillis();
+                    nativeNetflixPlayer.controlVideo("pause", 0, false);
+                }
+                double drift = rTime - lTime;
+                double absDrift = Math.abs(drift);
+                long curMs = System.currentTimeMillis();
+
+                if (forceImmediateSeek || (!rPlaying && absDrift > 0.6) || (absDrift > 2.2 && curMs - lastHardSeekMs > 1200)) {
+                    lastRemoteApplyMs = curMs;
+                    lastHardSeekMs = curMs;
+                    nativeNetflixPlayer.controlVideo("seek", rTime, true);
+                    nativeNetflixPlayer.applyRemotePlaybackSpeed(targetRate);
+                } else if (rPlaying && absDrift > 0.35) {
+                    float nudge = drift > 0 ? Math.min(2.0f, targetRate * 1.05f) : Math.max(0.5f, targetRate * 0.95f);
+                    nativeNetflixPlayer.applyRemotePlaybackSpeed(nudge);
+                } else {
+                    nativeNetflixPlayer.applyRemotePlaybackSpeed(targetRate);
+                }
+                return;
+            }
+            if (platformWebView == null) return;
+            final double threshold = preciseSync ? 1.8 : 3.2;
+            platformWebView.evaluateJavascript("window.__wlGetVideoState && window.__wlGetVideoState()", raw -> {
+                if (raw == null || !raw.startsWith("{")) return;
+                try {
+                    JSONObject lv = new JSONObject(raw);
+                    if (!lv.optBoolean("hasVideo", false) || lv.optBoolean("isLive", false)) return;
+                    boolean lPaused = lv.optBoolean("paused", true);
+                    double lTime = lv.optDouble("currentTime", 0);
+                    if (rPlaying && lPaused) { lastRemoteApplyMs = System.currentTimeMillis(); platformWebView.evaluateJavascript("window.__wlControlVideo('play',null)", null); }
+                    else if (!rPlaying && !lPaused) { lastRemoteApplyMs = System.currentTimeMillis(); platformWebView.evaluateJavascript("window.__wlControlVideo('pause',null)", null); }
+                    if (forceImmediateSeek || Math.abs(rTime - lTime) > threshold) { lastRemoteApplyMs = System.currentTimeMillis(); platformWebView.evaluateJavascript("window.__wlControlVideo('seek'," + rTime + ")", null); }
+                } catch (Exception ignored) {}
+            });
+        });
+    }
+
+    private void triggerVideoReaction(String emoji, String sender) {
+        mainHandler.post(() -> {
+            if (destroyed) return;
+            if (nativeNetflixPlayer != null && nativeNetflixPlayer.isActive()) {
+                nativeNetflixPlayer.showFloatingReaction(emoji, sender);
+            }
+            if (platformWebView != null) {
+                platformWebView.evaluateJavascript("window.__wlFloatReaction && window.__wlFloatReaction(" + JSONObject.quote(emoji) + "," + JSONObject.quote(sender) + ")", null);
+            }
+        });
+    }
+
+    private void pollCameraRelayFrames() {
+        final String rid = roomId, cid = roomClientId, ctok = roomClientToken;
+        if (isPollingCamRelay || rid == null || rid.isEmpty() || cid == null || cid.isEmpty()) return;
+        isPollingCamRelay = true;
+        try {
+            String path = "/api/rave/voice-relay/" + urlEnc(rid)
+                + "?clientId=" + urlEnc(cid)
+                + "&sinceTs=" + camRelaySinceTs
+                + (!ctok.isEmpty() ? ("&clientToken=" + urlEnc(ctok)) : "");
+            JSONObject res = callWatchlivoApi("GET", path, null);
+            JSONObject data = res != null ? res.optJSONObject("data") : null;
+            if (data != null && data.optBoolean("ok", false)) {
+                double srvT = data.optDouble("serverTime", 0);
+                if (camRelaySinceTs <= 0 && srvT > 0) camRelaySinceTs = Math.max(0.0, srvT - 1.2);
+                JSONArray pkts = data.optJSONArray("packets");
+                if (pkts != null) {
+                    Map<String, String> idToName = new HashMap<>();
+                    JSONArray parts = lastRoomSnapshot != null ? lastRoomSnapshot.optJSONArray("participants") : null;
+                    if (parts != null) {
+                        for (int i = 0; i < parts.length(); i++) {
+                            JSONObject p = parts.optJSONObject(i);
+                            if (p != null) idToName.put(p.optString("id", ""), p.optString("name", "Katılımcı"));
+                        }
+                    }
+                    for (int i = 0; i < pkts.length(); i++) {
+                        JSONObject pkt = pkts.optJSONObject(i);
+                        if (pkt == null) continue;
+                        double ts = pkt.optDouble("ts", 0);
+                        if (ts > camRelaySinceTs) camRelaySinceTs = ts;
+                        String fromId = pkt.optString("fromId", "");
+                        if (fromId.isEmpty() || fromId.equals(cid)) continue;
+                        String kind = pkt.optString("kind", "");
+                        String mime = pkt.optString("mime", "");
+                        if ("cam".equals(kind) || mime.startsWith("image/")) {
+                            String b64 = pkt.optString("b64", "");
+                            if (!b64.isEmpty() && camOverlay != null) {
+                                byte[] jpeg = Base64.decode(b64, Base64.DEFAULT);
+                                camOverlay.updateRemoteFrame(fromId, idToName.get(fromId), jpeg);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            isPollingCamRelay = false;
+        }
+    }
+
+    private void showRoomToolsDialog() {
+        if (destroyed || roomId == null || roomId.isEmpty()) {
+            postToUi(makeObj("type", "toast", "text", "Aktif oda yok"));
+            return;
+        }
+        JSONObject snap = lastRoomSnapshot != null ? lastRoomSnapshot : new JSONObject();
+        JSONArray parts = snap.optJSONArray("participants");
+        int partCount = parts != null ? parts.length() : 0;
+        JSONArray skipVotes = snap.optJSONArray("skip_votes");
+        int skipCnt = skipVotes != null ? skipVotes.length() : 0;
+        int skipNeed = snap.optInt("skipNeeded", 1);
+        JSONArray polls = snap.optJSONArray("polls");
+        int pollCount = polls != null ? polls.length() : 0;
+
+        // Inline quick-reaction strip at the top of the Watchlivo Room sheet
+        LinearLayout reactStrip = new LinearLayout(this);
+        reactStrip.setOrientation(LinearLayout.HORIZONTAL);
+        reactStrip.setGravity(Gravity.CENTER);
+        reactStrip.setPadding(WatchlivoSheets.dp(this, 14), WatchlivoSheets.dp(this, 4), WatchlivoSheets.dp(this, 14), WatchlivoSheets.dp(this, 12));
+        final String[] emojis = new String[]{"🔥", "😂", "❤️", "😱", "👏", "😭", "🤯", "🎉"};
+        for (int i = 0; i < emojis.length; i++) {
+            final String em = emojis[i];
+            TextView tv = new TextView(this);
+            tv.setText(em);
+            tv.setGravity(Gravity.CENTER);
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+            tv.setPadding(0, WatchlivoSheets.dp(this, 7), 0, WatchlivoSheets.dp(this, 7));
+            GradientDrawable ebg = new GradientDrawable();
+            ebg.setColor(Color.parseColor("#141926"));
+            ebg.setCornerRadius(WatchlivoSheets.dp(this, 10));
+            ebg.setStroke(WatchlivoSheets.dp(this, 1), Color.parseColor("#1EFFFFFF"));
+            tv.setBackground(ebg);
+            tv.setOnClickListener(v -> {
+                triggerVideoReaction(em, wlUserName);
+                netPool.execute(() -> {
+                    try { sendRoomSyncAction(new JSONObject().put("type", "reaction").put("emoji", em)); } catch (Exception ignored) {}
+                });
+            });
+            LinearLayout.LayoutParams elp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i + 1 < emojis.length) elp.setMarginEnd(WatchlivoSheets.dp(this, 5));
+            reactStrip.addView(tv, elp);
+        }
+
+        List<WatchlivoSheets.SheetItem> items = new ArrayList<>();
+        boolean camOn = camOverlay != null && camOverlay.isSelfCamOn();
+        items.add(new WatchlivoSheets.SheetItem(
+            camOn ? R.drawable.ic_wl_cam_on : R.drawable.ic_wl_cam_off,
+            camOn ? "Kamerayı Kapat" : "Kamerayı Aç",
+            camOn ? "Açık" : "Kapalı",
+            camOn ? Color.parseColor("#00F5D4") : Color.WHITE,
+            this::toggleNativeCamera
+        ));
+
+        items.add(new WatchlivoSheets.SheetItem(
+            R.drawable.ic_wl_coffee, "Mola İste", "", Color.WHITE,
+            () -> netPool.execute(() -> {
+                try {
+                    sendRoomSyncAction(new JSONObject().put("type", "break_request"));
+                    postToUi(makeObj("type", "toast", "text", "Mola isteği odaya iletildi"));
+                } catch (Exception ignored) {}
+            })
+        ));
+
+        boolean myHandRaisedTmp = false;
+        JSONArray partsForHand = lastRoomSnapshot != null ? lastRoomSnapshot.optJSONArray("participants") : null;
+        if (partsForHand != null && !roomClientId.isEmpty()) {
+            for (int i = 0; i < partsForHand.length(); i++) {
+                JSONObject p = partsForHand.optJSONObject(i);
+                if (p != null && roomClientId.equals(p.optString("id", ""))) {
+                    myHandRaisedTmp = p.optBoolean("handRaised", false);
+                    break;
+                }
+            }
+        }
+        final boolean myHandRaised = myHandRaisedTmp;
+        items.add(new WatchlivoSheets.SheetItem(
+            R.drawable.ic_wl_hand, myHandRaised ? "Eli İndir" : "Söz İste", myHandRaised ? "Açık" : "", myHandRaised ? Color.parseColor("#00F5D4") : Color.WHITE,
+            () -> netPool.execute(() -> {
+                try {
+                    boolean nextRaised = !myHandRaised;
+                    sendRoomSyncAction(new JSONObject().put("type", "hand_raise").put("raised", nextRaised));
+                    postToUi(makeObj("type", "toast", "text", nextRaised ? "Söz isteği gönderildi" : "El indirildi"));
+                } catch (Exception ignored) {}
+            })
+        ));
+
+        items.add(new WatchlivoSheets.SheetItem(
+            R.drawable.ic_wl_skip, "Geçme Oyu Ver", skipCnt + "/" + skipNeed, Color.WHITE,
+            () -> netPool.execute(() -> {
+                try {
+                    sendRoomSyncAction(new JSONObject().put("type", "vote_skip"));
+                    postToUi(makeObj("type", "toast", "text", "Geçme oyu kaydedildi"));
+                } catch (Exception ignored) {}
+            })
+        ));
+
+        items.add(new WatchlivoSheets.SheetItem(
+            R.drawable.ic_wl_poll, "Anketler", pollCount > 0 ? String.valueOf(pollCount) : "", Color.WHITE,
+            this::showRoomPollsDialog
+        ));
+
+        items.add(new WatchlivoSheets.SheetItem(
+            R.drawable.ic_wl_users, "Katılımcılar & Yetkiler", String.valueOf(partCount), Color.WHITE,
+            this::showParticipantsDialog
+        ));
+
+        if (roomIsHost) {
+            final boolean everyone = "cohost".equalsIgnoreCase(roomPlayMode);
+            items.add(new WatchlivoSheets.SheetItem(
+                R.drawable.ic_wl_crown, "Kontrol İzni", everyone ? "Herkes" : "Sadece Kurucu",
+                Color.parseColor("#00F5D4"),
+                () -> {
+                    String nextMode = everyone ? "leader" : "cohost";
+                    netPool.execute(() -> {
+                        try {
+                            sendRoomSyncAction(new JSONObject().put("type", "host_action").put("action", "set_privacy").put("playMode", nextMode));
+                            postToUi(makeObj("type", "toast", "text", "cohost".equals(nextMode) ? "Herkese oynatma izni verildi" : "Oynatma yalnızca kurucuya kilitlendi"));
+                        } catch (Exception ignored) {}
+                    });
+                }
+            ));
+
+            final boolean stageOn = "stage".equalsIgnoreCase(roomVoipMode);
+            items.add(new WatchlivoSheets.SheetItem(
+                R.drawable.ic_wl_mic_stage, "Sahne Modu", stageOn ? "Açık" : "Kapalı",
+                stageOn ? Color.parseColor("#00F5D4") : Color.WHITE,
+                () -> netPool.execute(() -> {
+                    try {
+                        sendRoomSyncAction(new JSONObject().put("type", "host_action").put("action", "toggle_stage_mode"));
+                        postToUi(makeObj("type", "toast", "text", stageOn ? "Serbest ses modu açıldı" : "Sahne modu açıldı"));
+                    } catch (Exception ignored) {}
+                })
+            ));
+
+            items.add(new WatchlivoSheets.SheetItem(
+                R.drawable.ic_wl_lock, "Oda Şifresi", "", Color.WHITE,
+                this::showRoomPasswordDialog
+            ));
+
+            items.add(new WatchlivoSheets.SheetItem(
+                R.drawable.ic_wl_close_room, "Odayı Kapat", "", Color.parseColor("#F43F5E"),
+                () -> WatchlivoSheets.showDarkConfirmDialog(
+                    this, "Odayı Kapat", "Odayı herkes için kalıcı olarak kapatmak istiyor musun?", "Kapat",
+                    () -> netPool.execute(() -> {
+                        try { sendRoomSyncAction(new JSONObject().put("type", "close_room")); } catch (Exception ignored) {}
+                    })
+                )
+            ));
+        }
+
+        WatchlivoSheets.showActionSheet(
+            this,
+            roomTitle.isEmpty() ? "Oda Kontrolleri" : roomTitle,
+            partCount + " kişi izliyor",
+            items,
+            reactStrip
+        );
+    }
+
+    private void showRoomPollsDialog() {
+        JSONObject snap = lastRoomSnapshot != null ? lastRoomSnapshot : new JSONObject();
+        JSONArray polls = snap.optJSONArray("polls");
+        List<WatchlivoSheets.SheetItem> items = new ArrayList<>();
+        if (polls != null) {
+            for (int i = polls.length() - 1; i >= 0; i--) {
+                final JSONObject poll = polls.optJSONObject(i);
+                if (poll == null) continue;
+                int totalVotes = 0;
+                JSONArray opts = poll.optJSONArray("options");
+                if (opts != null) {
+                    for (int j = 0; j < opts.length(); j++) {
+                        JSONObject o = opts.optJSONObject(j);
+                        if (o != null && o.optJSONArray("votes") != null) totalVotes += o.optJSONArray("votes").length();
+                    }
+                }
+                items.add(new WatchlivoSheets.SheetItem(
+                    R.drawable.ic_wl_poll,
+                    poll.optString("question", "Anket"),
+                    totalVotes + " oy",
+                    Color.WHITE,
+                    () -> showPollVoteSheet(poll)
+                ));
+            }
+        }
+        items.add(new WatchlivoSheets.SheetItem(
+            R.drawable.ic_wl_poll, "Yeni Anket Oluştur", "", Color.parseColor("#00F5D4"),
+            this::showCreatePollDialog
+        ));
+        WatchlivoSheets.showActionSheet(this, "Oda Anketleri", null, items, null);
+    }
+
+    private void showPollVoteSheet(JSONObject poll) {
+        JSONArray opts = poll.optJSONArray("options");
+        if (opts == null || opts.length() == 0) return;
+        final String pid = poll.optString("id", "");
+        List<WatchlivoSheets.SheetItem> items = new ArrayList<>();
+        for (int j = 0; j < opts.length(); j++) {
+            final int optIdx = j;
+            JSONObject o = opts.optJSONObject(j);
+            int vc = (o != null && o.optJSONArray("votes") != null) ? o.optJSONArray("votes").length() : 0;
+            items.add(new WatchlivoSheets.SheetItem(
+                R.drawable.ic_wl_check,
+                o != null ? o.optString("text", "") : "",
+                vc + " oy",
+                Color.parseColor("#00F5D4"),
+                () -> netPool.execute(() -> {
+                    try {
+                        sendRoomSyncAction(new JSONObject().put("type", "poll_vote").put("pollId", pid).put("optionIndex", optIdx));
+                        postToUi(makeObj("type", "toast", "text", "Oyun kaydedildi"));
+                    } catch (Exception ignored) {}
+                })
+            ));
+        }
+        WatchlivoSheets.showActionSheet(this, poll.optString("question", "Anket"), "Seçeneğe dokunarak oy ver", items, null);
+    }
+
+    private void showCreatePollDialog() {
+        WatchlivoSheets.showCreatePollSheet(this, (q, o1, o2) -> {
+            if (q.isEmpty() || o1.isEmpty() || o2.isEmpty()) {
+                postToUi(makeObj("type", "toast", "text", "Soru ve en az 2 seçenek girin"));
+                return;
+            }
+            netPool.execute(() -> {
+                try {
+                    JSONArray opts = new JSONArray().put(o1).put(o2);
+                    sendRoomSyncAction(new JSONObject().put("type", "poll_create").put("question", q).put("options", opts));
+                    postToUi(makeObj("type", "toast", "text", "Anket başlatıldı"));
+                } catch (Exception ignored) {}
+            });
+        });
+    }
+
+    private void showParticipantsDialog() {
+        JSONObject snap = lastRoomSnapshot != null ? lastRoomSnapshot : new JSONObject();
+        JSONArray parts = snap.optJSONArray("participants");
+        if (parts == null || parts.length() == 0) {
+            postToUi(makeObj("type", "toast", "text", "Katılımcı bilgisi henüz alınamadı"));
+            return;
+        }
+        List<WatchlivoSheets.SheetItem> items = new ArrayList<>();
+        for (int i = 0; i < parts.length(); i++) {
+            final JSONObject p = parts.optJSONObject(i);
+            if (p == null) continue;
+            final String tid = p.optString("id", "");
+            boolean isH = p.optBoolean("isHost", false) || tid.equals(roomHostId);
+            boolean isCo = p.optBoolean("isCoHost", false);
+            boolean isSp = p.optBoolean("isStageSpeaker", false);
+            int iconRes = isH ? R.drawable.ic_wl_crown : (isCo ? R.drawable.ic_wl_users : (isSp ? R.drawable.ic_wl_mic_stage : R.drawable.ic_wl_users));
+            int accent = isH ? Color.parseColor("#FBBF24") : (isCo ? Color.parseColor("#00F5D4") : Color.WHITE);
+            String name = p.optString("name", "İzleyici") + (tid.equals(roomClientId) ? " (Sen)" : "");
+            String tag = isH ? "Kurucu" : (isCo ? "Yetkili" : (p.optBoolean("handRaised", false) ? "Söz İstiyor" : (p.optBoolean("cam", false) ? "Kamera Açık" : "")));
+            items.add(new WatchlivoSheets.SheetItem(iconRes, name, tag, accent, () -> {
+                if (roomIsHost && !tid.isEmpty() && !tid.equals(roomClientId)) {
+                    showParticipantModerationDialog(p);
+                }
+            }));
+        }
+        WatchlivoSheets.showActionSheet(
+            this, "Odadaki Kişiler",
+            roomIsHost ? "Yetki veya moderasyon için kişiye dokunun" : (items.size() + " katılımcı"),
+            items, null
+        );
+    }
+
+    private void showParticipantModerationDialog(JSONObject target) {
+        final String tid = target.optString("id", "");
+        final String tname = target.optString("name", "Katılımcı");
+        final boolean isCo = target.optBoolean("isCoHost", false);
+        final boolean isSp = target.optBoolean("isStageSpeaker", false);
+
+        List<WatchlivoSheets.SheetItem> items = new ArrayList<>();
+        items.add(new WatchlivoSheets.SheetItem(
+            R.drawable.ic_wl_crown,
+            isCo ? "Oynatma Yetkisini Al" : "Oynatma Yetkisi Ver",
+            "Ortak Lider",
+            Color.parseColor("#00F5D4"),
+            () -> netPool.execute(() -> {
+                try { sendRoomSyncAction(new JSONObject().put("type", "host_action").put("action", "toggle_cohost").put("targetId", tid)); } catch (Exception ignored) {}
+            })
+        ));
+        items.add(new WatchlivoSheets.SheetItem(
+            R.drawable.ic_wl_mic_stage,
+            isSp ? "Sahneden İndir" : "Sahneye Al",
+            "Konuşmacı",
+            Color.WHITE,
+            () -> netPool.execute(() -> {
+                try { sendRoomSyncAction(new JSONObject().put("type", "host_action").put("action", "toggle_stage_speaker").put("targetId", tid)); } catch (Exception ignored) {}
+            })
+        ));
+        items.add(new WatchlivoSheets.SheetItem(
+            R.drawable.ic_wl_crown, "Liderliği Devret", "", Color.parseColor("#FBBF24"),
+            () -> netPool.execute(() -> {
+                try { sendRoomSyncAction(new JSONObject().put("type", "host_action").put("action", "transfer_host").put("targetId", tid)); } catch (Exception ignored) {}
+            })
+        ));
+        items.add(new WatchlivoSheets.SheetItem(
+            R.drawable.ic_wl_close_room, "Odadan Çıkar", "", Color.parseColor("#F43F5E"),
+            () -> netPool.execute(() -> {
+                try { sendRoomSyncAction(new JSONObject().put("type", "host_action").put("action", "kick").put("targetId", tid)); } catch (Exception ignored) {}
+            })
+        ));
+        WatchlivoSheets.showActionSheet(this, tname, "Katılımcı Yönetimi", items, null);
+    }
+
+    private void showRoomPasswordDialog() {
+        WatchlivoSheets.showDarkInputDialog(
+            this, "Oda Şifresi", "Yeni şifre (kaldırmak için boş bırak)", true, "Kaydet",
+            pw -> netPool.execute(() -> {
+                try {
+                    sendRoomSyncAction(new JSONObject().put("type", "host_action").put("action", "set_privacy").put("password", pw));
+                    postToUi(makeObj("type", "toast", "text", pw.isEmpty() ? "Oda şifresi kaldırıldı" : "Oda şifresi güncellendi"));
+                } catch (Exception ignored) {}
+            })
+        );
+    }
+
+    private String ensureEdgeToken(boolean force) {
+        if (!force && !wlEdgeToken.isEmpty() && System.currentTimeMillis() - wlTokenFetchedMs < 1500000) return wlEdgeToken;
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(WATCHLIVO_ORIGIN + "/").openConnection();
+            c.setConnectTimeout(8000); c.setReadTimeout(8000);
+            try (InputStream is = c.getInputStream()) {
+                String html = readAll(is);
+                Matcher m = Pattern.compile("name=\"wl-edge-token\"\\s+content=\"([^\"]+)\"").matcher(html);
+                if (m.find()) { wlEdgeToken = m.group(1); wlTokenFetchedMs = System.currentTimeMillis(); }
+            }
+        } catch (Exception e) {
+            Log.w("Watchlivo", "ensureEdgeToken failed: " + e.getMessage());
+        } finally {
+            if (c != null) c.disconnect();
+        }
+        return wlEdgeToken;
+    }
+
+    private JSONObject callWatchlivoApi(String method, String path, String jsonBody) {
+        try {
+            if (!path.startsWith("/")) path = "/" + path;
+            for (int attempt = 0; attempt < 2; attempt++) {
+                String tok = ensureEdgeToken(attempt == 1);
+                HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection) new URL(WATCHLIVO_ORIGIN + path).openConnection();
+                    activeConnections.add(c);
+                    c.setRequestMethod(method.toUpperCase(Locale.ROOT));
+                    c.setConnectTimeout(10000); c.setReadTimeout(12000);
+                    c.setRequestProperty("Referer", WATCHLIVO_ORIGIN + "/");
+                    c.setRequestProperty("X-Watchlivo-Transport", "http-poll");
+                    if (!tok.isEmpty()) c.setRequestProperty("X-Watchlivo-Token", tok);
+                    if (!wlAuthToken.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + wlAuthToken);
+                    if (jsonBody != null && ("POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method))) {
+                        c.setDoOutput(true);
+                        c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                        try (OutputStream os = c.getOutputStream()) { os.write(jsonBody.getBytes(StandardCharsets.UTF_8)); }
+                    }
+                    int code = c.getResponseCode();
+                    String raw = "{}";
+                    try (InputStream is = code >= 400 ? c.getErrorStream() : c.getInputStream()) {
+                        if (is != null) raw = readAll(is);
+                    }
+                    if (code == 403 && attempt == 0) continue;
+                    Object parsed;
+                    try { parsed = new JSONObject(raw); } catch (Exception e) { parsed = makeObj("raw", raw); }
+                    return makeObj("ok", code >= 200 && code < 300, "status", code, "data", parsed);
+                } finally {
+                    if (c != null) {
+                        activeConnections.remove(c);
+                        c.disconnect();
+                    }
+                }
+            }
+            return makeObj("ok", false, "status", 403, "error", "Oturum anahtarı yenilenemedi");
+        } catch (Exception e) {
+            return makeObj("ok", false, "status", 0, "error", e.getMessage());
+        }
+    }
+
+    private String ensureTenorKey() {
+        if (!tenorApiKey.isEmpty() && System.currentTimeMillis() - tenorKeyFetchedMs < 1800000) return tenorApiKey;
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL("https://tenor.com/").openConnection();
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/134.0.0.0 Mobile Safari/537.36");
+            c.setConnectTimeout(6000); c.setReadTimeout(6000);
+            try (InputStream is = c.getInputStream()) {
+                String html = readAll(is);
+                Matcher m = Pattern.compile("<script id=\"data\"[^>]*>([^<]+)</script>").matcher(html);
+                if (m.find()) {
+                    byte[] decoded = android.util.Base64.decode(m.group(1).trim(), android.util.Base64.DEFAULT);
+                    JSONObject obj = new JSONObject(new String(decoded, StandardCharsets.UTF_8));
+                    String k = obj.optString("API_KEY", "");
+                    if (!k.isEmpty()) { tenorApiKey = k; tenorKeyFetchedMs = System.currentTimeMillis(); }
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.disconnect();
+        }
+        return tenorApiKey;
+    }
+
+    private JSONArray searchGifs(String q, String mode) {
+        JSONArray out = new JSONArray();
+        Set<String> seen = new HashSet<>();
+        boolean isImg = "img".equals(mode);
+        try {
+            JSONObject apiRes = callWatchlivoApi("GET", "/api/rave/gifs?q=" + urlEnc(q != null ? q : "") + "&mode=" + urlEnc(isImg ? "img" : "gif"), null);
+            JSONObject d = apiRes != null ? apiRes.optJSONObject("data") : null;
+            JSONArray items = d != null ? d.optJSONArray("items") : null;
+            if (items != null) {
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject it = items.optJSONObject(i);
+                    String u = it != null ? it.optString("url", "") : "";
+                    String th = it != null ? it.optString("thumb", u) : u;
+                    if (u.startsWith("https://") && seen.add(u)) {
+                        out.put(makeObj("url", u, "thumb", th.startsWith("https://") ? th : u, "title", it.optString("title", "GIF"), "isImg", isImg));
+                    }
+                }
+            }
+        } catch (Exception e) {
+            Log.w("Watchlivo", "Watchlivo GIF proxy failed: " + e.getMessage());
+        }
+        if (out.length() > 0) return out;
+        HttpURLConnection c = null;
+        try {
+            String key = ensureTenorKey();
+            if (!key.isEmpty()) {
+                String u = q.isEmpty()
+                    ? "https://g.tenor.com/v1/trending?key=" + urlEnc(key) + "&limit=18&locale=tr_TR&media_filter=minimal"
+                    : "https://g.tenor.com/v1/search?q=" + urlEnc(q) + "&key=" + urlEnc(key) + "&limit=18&locale=tr_TR&media_filter=minimal";
+                c = (HttpURLConnection) new URL(u).openConnection();
+                c.setConnectTimeout(6000); c.setReadTimeout(6000);
+                try (InputStream is = c.getInputStream()) {
+                    JSONObject root = new JSONObject(readAll(is));
+                    JSONArray res = root.optJSONArray("results");
+                    if (res != null) {
+                        for (int i = 0; i < res.length(); i++) {
+                            JSONObject it = res.optJSONObject(i);
+                            JSONArray m = it != null ? it.optJSONArray("media") : null;
+                            if (m != null && m.length() > 0) {
+                                JSONObject m0 = m.optJSONObject(0);
+                                JSONObject tg = m0 != null ? m0.optJSONObject("tinygif") : null;
+                                String gu = tg != null ? tg.optString("url", "") : "";
+                                String pv = tg != null ? tg.optString("preview", "") : "";
+                                String chosen = (isImg && pv.startsWith("https://")) ? pv : gu;
+                                String thumb = isImg ? (pv.startsWith("https://") ? pv : chosen) : chosen;
+                                if (chosen.startsWith("https://") && seen.add(chosen)) {
+                                    out.put(makeObj("url", chosen, "thumb", thumb, "title", it.optString("content_description", "GIF"), "isImg", isImg));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.disconnect();
+        }
+        if (out.length() == 0) {
+            HttpURLConnection c2 = null;
+            try {
+                String wu = q.isEmpty() ? "https://tenor.com/tr" : ("https://tenor.com/tr/search/" + urlEnc(q) + "-gifs");
+                c2 = (HttpURLConnection) new URL(wu).openConnection();
+                c2.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/134.0.0.0 Mobile Safari/537.36");
+                c2.setConnectTimeout(6000); c2.setReadTimeout(6000);
+                try (InputStream is = c2.getInputStream()) {
+                    String html = readAll(is);
+                    Matcher m = Pattern.compile("https://media\\.tenor\\.com/[A-Za-z0-9_-]+/[^\"'\\s<>\\\\]+\\.gif").matcher(html);
+                    while (m.find() && out.length() < 18) {
+                        String u = m.group();
+                        if (seen.add(u)) out.put(makeObj("url", u, "thumb", u, "title", q.isEmpty() ? "Trend GIF" : q, "isImg", isImg));
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (c2 != null) c2.disconnect();
+            }
+        }
+        return out;
+    }
+
+    private JSONObject buildAccountsStatus() {
+        JSONObject accs = new JSONObject();
+        CookieManager cm = CookieManager.getInstance();
+        for (Map.Entry<String, String[]> en : PLATFORM_HOME_LOGIN.entrySet()) {
+            String pid = en.getKey();
+            String[] spec = en.getValue();
+            boolean connected = false;
+            int cnt = 0;
+            if (!spec[2].isEmpty()) {
+                String ck = cm.getCookie("https://" + spec[2] + "/");
+                if (ck != null && !ck.isEmpty()) {
+                    String[] parts = ck.split(";");
+                    Set<String> names = new HashSet<>();
+                    for (String p : parts) {
+                        String tr = p.trim();
+                        int eq = tr.indexOf('=');
+                        if (eq > 0) {
+                            String nm = tr.substring(0, eq).trim();
+                            String val = tr.substring(eq + 1).trim();
+                            if (!nm.isEmpty() && !val.isEmpty()) names.add(nm);
+                        }
+                    }
+                    cnt = names.size();
+                    for (String k : spec[3].split(",")) {
+                        if (!k.isEmpty() && names.contains(k.trim())) { connected = true; break; }
+                    }
+                }
+            }
+            try { accs.put(pid, makeObj("provider", pid, "connected", connected, "cookieCount", cnt)); } catch (Exception ignored) {}
+        }
+        return makeObj("ok", true, "version", APP_VERSION, "accounts", accs);
+    }
+
+    private static boolean isSafeExternalHttpUrl(String raw) {
+        if (raw == null || raw.isEmpty()) return false;
+        try {
+            Uri u = Uri.parse(raw);
+            String scheme = u.getScheme();
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) return false;
+            String host = u.getHost();
+            if (host == null || host.isEmpty()) return false;
+            String hl = host.toLowerCase(Locale.ROOT);
+            if ("localhost".equals(hl) || hl.endsWith(".local") || hl.endsWith(".localhost") || hl.endsWith(".internal")) return false;
+            // Numeric IP check without blocking UI thread on DNS
+            if (hl.matches("^[0-9.:\\[\\]a-f]+$")) {
+                InetAddress addr = InetAddress.getByName(hl);
+                if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isLinkLocalAddress() || addr.isSiteLocalAddress() || addr.isMulticastAddress()) return false;
+                if (addr instanceof Inet4Address) {
+                    byte[] b = addr.getAddress();
+                    int b0 = b[0] & 0xFF, b1 = b[1] & 0xFF;
+                    if (b0 == 0 || b0 == 10 || b0 == 127 || (b0 == 100 && b1 >= 64 && b1 <= 127) || (b0 == 169 && b1 == 254) || (b0 == 172 && b1 >= 16 && b1 <= 31) || (b0 == 192 && b1 == 168)) return false;
+                } else if (addr instanceof Inet6Address) {
+                    byte[] b = addr.getAddress();
+                    int b0 = b[0] & 0xFF;
+                    if ((b0 & 0xFE) == 0xFC) return false; // fc00::/7 ULA
+                    // NAT64 64:ff9b::/96
+                    if (b[0] == 0x00 && b[1] == 0x64 && b[2] == (byte) 0xff && b[3] == (byte) 0x9b) return false;
+                }
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static boolean shouldUseDesktopMode(String provider, String url) {
+        String p = provider != null ? provider.toLowerCase(Locale.ROOT) : "";
+        if ("netflix".equals(p) || "disney".equals(p) || "prime".equals(p) || "max".equals(p) || "hbo".equals(p)
+            || "crunchyroll".equals(p) || "pluto".equals(p) || "tubi".equals(p) || "vimeo".equals(p) || "vk".equals(p) || "rutube".equals(p)) {
+            return true;
+        }
+        String u = url != null ? url.toLowerCase(Locale.ROOT) : "";
+        return u.contains("netflix.com") || u.contains("disneyplus.com") || u.contains("primevideo.com")
+            || u.contains("play.max.com") || u.contains("hbomax.com") || u.contains("crunchyroll.com");
+    }
+
+    private void clearNetflixCookiesAndSession() {
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            Set<String> cookieNames = new HashSet<>(Arrays.asList(
+                "NetflixId", "SecureNetflixId", "memclid", "flwssn", "nfvdid",
+                "profilesNewSession", "gsid", "clSharedContext", "OptanonConsent"
+            ));
+            for (String origin : new String[]{"https://www.netflix.com/", "https://netflix.com/"}) {
+                String raw = cm.getCookie(origin);
+                if (raw != null && !raw.isEmpty()) {
+                    for (String part : raw.split(";")) {
+                        String trimmed = part.trim();
+                        int eq = trimmed.indexOf('=');
+                        String nm = eq > 0 ? trimmed.substring(0, eq).trim() : trimmed;
+                        if (!nm.isEmpty()) cookieNames.add(nm);
+                    }
+                }
+            }
+            for (String nm : cookieNames) {
+                for (String origin : new String[]{"https://netflix.com/", "https://www.netflix.com/"}) {
+                    cm.setCookie(origin, nm + "=; Max-Age=0; path=/");
+                    cm.setCookie(origin, nm + "=; Domain=.netflix.com; Max-Age=0; path=/");
+                }
+            }
+            cm.flush();
+        } catch (Throwable ignored) {}
+        try {
+            WebStorage.getInstance().deleteOrigin("https://www.netflix.com");
+            WebStorage.getInstance().deleteOrigin("https://netflix.com");
+        } catch (Throwable ignored) {}
+        try {
+            if (platformWebView != null) platformWebView.clearCache(true);
+        } catch (Throwable ignored) {}
+        nfSessionEmail = "";
+        if (nativeNetflixPlayer != null) nativeNetflixPlayer.clearPersistedSessionAsync();
+        android.util.Log.i("WatchlivoMSL", "Cleared Netflix cookies, WebStorage, and persisted MSL session for clean Edge login");
+    }
+
+    private static String normalizeWatchlivoUrl(String raw) {
+        return WatchlivoCatalogResolver.normalizeWatchlivoUrl(raw);
+    }
+
+    private static boolean isWatchlivoCatalogUrl(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String u = normalizeWatchlivoUrl(url).toLowerCase(Locale.ROOT);
+        return u.startsWith("https://watchlivo.online/api/rave/stream")
+            || u.startsWith("https://watchlivo.online/api/rave/hls-proxy")
+            || u.startsWith("https://watchlivo.online/api/rave/resolve-catalog")
+            || u.startsWith("https://watchlivo.online/api/rave/resolve-stream");
+    }
+
+    private static boolean isCatalogWatchUrl(String url) {
+        if (url == null || url.isEmpty()) return false;
+        if (extractNetflixWatchId(url) > 0) return true;
+        String u = url.toLowerCase(Locale.ROOT);
+        return u.matches("^https?://(?:www\\.)?disneyplus\\.com/(?:[a-z-]+/)?(?:video|play)/.*")
+            || u.matches("^https?://(?:www\\.)?primevideo\\.com/(?:.*/)?watch(?:[/?#].*)?$")
+            || u.matches("^https?://(?:www\\.)?amazon\\.[^/]+/(?:gp/video/)?watch(?:[/?#].*)?$")
+            || u.matches("^https?://(?:play\\.)?(?:hbo)?max\\.com/video/watch/.*")
+            || u.matches("^https?://(?:www\\.)?crunchyroll\\.com/(?:[a-z-]+/)?watch/.*");
+    }
+
+    private void loadPlatformUrl(String rawUrl, String provider) {
+        loadPlatformUrl(rawUrl, provider, false);
+    }
+
+    private void loadPlatformUrl(String rawUrl, String provider, boolean fromRoomSync) {
+        if (destroyed || platformWebView == null || rawUrl == null) return;
+        String url = normalizeWatchlivoUrl(rawUrl);
+        if (isWatchlivoCatalogUrl(url) && nativeNetflixPlayer != null) {
+            lastSyncedRoomMediaUrl = url;
+            String prov = (provider != null && !provider.isEmpty()) ? provider : "netflix";
+            nativeNetflixPlayer.loadDirectCatalogStream(url, roomTitle, prov, lastSyncedPoster, "", null);
+            return;
+        }
+        long nfId = extractNetflixWatchId(url);
+        if (nfId > 0 && System.currentTimeMillis() > skipNativeNetflixUntilMs) {
+            if (fromRoomSync) lastSyncedRoomMediaUrl = url;
+            launchCatalogPlayer("netflix", nfId, url, "", "", 0, 0, "", "", fromRoomSync);
+            return;
+        }
+        if (isCatalogWatchUrl(url) && System.currentTimeMillis() > skipNativeNetflixUntilMs) {
+            if (fromRoomSync) lastSyncedRoomMediaUrl = url;
+            String catProv = detectProviderFromUrl(url, provider);
+            launchCatalogPlayer(catProv, 0L, url, roomTitle, "", 0, 0, "", "", fromRoomSync);
+            return;
+        }
+        if (nativeNetflixPlayer != null && nativeNetflixPlayer.isActive()) {
+            nativeNetflixPlayer.stopAndHide();
+        }
+        if (url.startsWith("http") && !url.startsWith(UI_ORIGIN) && !isCatalogWatchUrl(url) && !isWatchUrl(url)) {
+            lastPlatformBrowseUrl = url;
+        }
+        boolean desktop = shouldUseDesktopMode(provider, url);
+        WebSettings ws = platformWebView.getSettings();
+        String desiredUa = desktop ? desktopChromeUa : (!mobileChromeUa.isEmpty() ? mobileChromeUa : ws.getUserAgentString());
+        if (desiredUa != null && !desiredUa.equals(ws.getUserAgentString())) {
+            ws.setUserAgentString(desiredUa);
+        }
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+                UserAgentMetadata targetMeta = desktop ? desktopUaMetadata : defaultUaMetadata;
+                if (targetMeta != null) {
+                    WebSettingsCompat.setUserAgentMetadata(ws, targetMeta);
+                }
+            }
+        } catch (Throwable ignored) {}
+        boolean isNetflixTarget = "netflix".equalsIgnoreCase(provider) || url.toLowerCase(Locale.ROOT).contains("netflix.com");
+        if (isNetflixTarget) {
+            try {
+                CookieManager cm = CookieManager.getInstance();
+                cm.setCookie(".netflix.com", "forceWebsite=true; path=/");
+                cm.setCookie(".netflix.com", "hasSeenCookieDisclosure=true; path=/");
+                cm.flush();
+            } catch (Throwable ignored) {}
+            platformWebView.loadUrl(url);
+            return;
+        }
+        platformWebView.loadUrl(url);
+    }
+
+    private static boolean hostMatches(String host, String suffix) {
+        return host.equals(suffix) || host.endsWith("." + suffix);
+    }
+
+    private static String detectProviderFromUrl(String url, String fallback) {
+        try {
+            Uri u = Uri.parse(url);
+            String h = u.getHost();
+            if (h == null) return fallback;
+            h = h.toLowerCase(Locale.ROOT);
+            if (hostMatches(h, "netflix.com")) return "netflix";
+            if (hostMatches(h, "disneyplus.com")) return "disney";
+            if (hostMatches(h, "primevideo.com") || hostMatches(h, "amazon.com") || hostMatches(h, "amazon.com.tr")) return "prime";
+            if (hostMatches(h, "max.com") || hostMatches(h, "hbomax.com")) return "max";
+            if (hostMatches(h, "crunchyroll.com")) return "crunchyroll";
+            if (hostMatches(h, "youtube.com") || hostMatches(h, "youtu.be")) return "youtube";
+            if (hostMatches(h, "twitch.tv")) return "twitch";
+            if (hostMatches(h, "drive.google.com")) return "drive";
+            if (hostMatches(h, "photos.google.com")) return "gphotos";
+            if (hostMatches(h, "pluto.tv")) return "pluto";
+            if (hostMatches(h, "tubitv.com")) return "tubi";
+            if (hostMatches(h, "soundcloud.com")) return "soundcloud";
+            if (hostMatches(h, "vimeo.com")) return "vimeo";
+            if (hostMatches(h, "vk.com") || hostMatches(h, "vkvideo.ru")) return "vk";
+            if (hostMatches(h, "rutube.ru")) return "rutube";
+            if (hostMatches(h, "x.com") || hostMatches(h, "twitter.com")) return "x";
+        } catch (Exception ignored) {}
+        return fallback;
+    }
+
+    private static boolean rx(String u, String pat) {
+        return java.util.regex.Pattern.compile(pat).matcher(u).find();
+    }
+
+    private static boolean isWatchUrl(String url) {
+        if (url == null) return false;
+        String u = url.toLowerCase(Locale.ROOT);
+        if (!u.startsWith("http")) return false;
+        return rx(u, "netflix\\.com/watch/")
+            || rx(u, "disneyplus\\.com/([a-z-]+/)?(play|video)/")
+            || rx(u, "(primevideo\\.com|amazon\\.[^/]+/gp/video)/(.*/)?(watch|detail/)")
+            || rx(u, "play\\.(hbo)?max\\.com/(video/watch|player)/")
+            || rx(u, "crunchyroll\\.com/([a-z-]+/)?watch/")
+            || rx(u, "(youtube\\.com/(watch\\?([^#]*&)?v=|shorts/|live/)|youtu\\.be/[a-z0-9_-]{6,})")
+            || rx(u, "drive\\.google\\.com/(u/\\d+/)?file/d/")
+            || rx(u, "photos\\.google\\.com/(u/\\d+/)?photo/")
+            || rx(u, "tubitv\\.com/(movies|tv-shows|live)/")
+            || rx(u, "pluto\\.tv/([a-z-]+/)?(live-tv/[^/]+|on-demand/(movies|series)/[^/]+)")
+            || rx(u, "(vimeo\\.com/(channels/[^/]+/|showcase/\\d+/video/)?\\d+|player\\.vimeo\\.com/video/\\d+)")
+            || rx(u, "rutube\\.ru/video/")
+            || rx(u, "(vk\\.com|vkvideo\\.ru)/(video-?\\d+_\\d+|video\\?z=video-?\\d+_\\d+)")
+            || rx(u, "(x\\.com|twitter\\.com)/([^/]+/status/\\d+|i/broadcasts/)")
+            || rx(u, "soundcloud\\.com/[^/?#]+/[^/?#]+")
+            || rx(u, "kick\\.com/[^/?#]+")
+            || rx(u, "(twitch\\.tv/videos/\\d+|clips\\.twitch\\.tv/|twitch\\.tv/[a-z0-9_]+/clip/)")
+            || (rx(u, "twitch\\.tv/[a-z0-9_]+/?(\\?.*)?$") && !rx(u, "/(directory|login|signup|settings|downloads|turbo|prime|search|subscriptions|inventory)\\b"))
+            || isWatchlivoCatalogUrl(u);
+    }
+
+    private static String guessMime(String path) {
+        if (path.endsWith(".html")) return "text/html";
+        if (path.endsWith(".js")) return "application/javascript";
+        if (path.endsWith(".css")) return "text/css";
+        if (path.endsWith(".png")) return "image/png";
+        if (path.endsWith(".svg")) return "image/svg+xml";
+        if (path.endsWith(".json")) return "application/json";
+        return "application/octet-stream";
+    }
+
+    private static String urlEnc(String s) {
+        try { return URLEncoder.encode(s, "UTF-8"); } catch (Exception e) { return s; }
+    }
+
+    private static String readAll(InputStream is) throws Exception {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = is.read(buf)) > 0) baos.write(buf, 0, n);
+        return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static String readLimited(InputStream is, int maxBytes) throws Exception {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n, total = 0;
+        while ((n = is.read(buf)) > 0) {
+            total += n;
+            if (total > maxBytes) throw new IllegalStateException("Dosya boyutu limiti aşıldı");
+            baos.write(buf, 0, n);
+        }
+        return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static JSONObject makeObj(Object... kv) {
+        JSONObject o = new JSONObject();
+        for (int i = 0; i + 1 < kv.length; i += 2) {
+            try { o.put(String.valueOf(kv[i]), kv[i + 1]); } catch (Exception ignored) {}
+        }
+        return o;
+    }
+}

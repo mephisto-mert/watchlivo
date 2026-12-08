@@ -29,7 +29,7 @@ if not os.environ.get("SYNC_SECRET"):
     raise RuntimeError("SYNC_SECRET ortam değişkeni zorunludur!")
 
 VALID_PRIVACY = ("public", "nearby", "friends", "private")
-VALID_PLAY_MODES = ("leader", "cohost", "autoplay", "quickplay", "vote")
+VALID_PLAY_MODES = ("leader", "cohost", "autoplay", "vote")
 VALID_VOIP = ("off", "leader", "stage", "all")
 HTTP_PARTICIPANT_TTL = 300.0
 EMPTY_ROOM_TTL = 14400.0
@@ -119,25 +119,43 @@ def _encrypt_pw_hash(pw_hash: str, room_id: str) -> str:
         return ""
     nonce = secrets.token_bytes(12)
     pt = pw_hash.encode("utf-8")
-    ks = b""
-    blk = 0
-    while len(ks) < len(pt):
-        ks += hashlib.sha256(SYNC_SECRET + b"|pw|" + room_id.encode("utf-8") + nonce + blk.to_bytes(2, "big")).digest()
-        blk += 1
-    ct = bytes(a ^ b for a, b in zip(pt, ks[:len(pt)]))
-    mac = hmac.new(SYNC_SECRET, b"pwmac|" + room_id.encode("utf-8") + nonce + ct, hashlib.sha256).digest()[:12]
-    return base64.urlsafe_b64encode(nonce + mac + ct).decode("ascii").rstrip("=")
+    aad = f"wl_room_pw:{room_id}".encode("utf-8")
+    try:
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        key = hashlib.sha256(SYNC_SECRET + b"|aes256gcm|" + room_id.encode("utf-8")).digest()
+        ct_and_tag = AESGCM(key).encrypt(nonce, pt, aad)
+        return "v2:" + base64.urlsafe_b64encode(nonce + ct_and_tag).decode("ascii").rstrip("=")
+    except ImportError:
+        ks = b""
+        blk = 0
+        while len(ks) < len(pt):
+            ks += hashlib.sha256(SYNC_SECRET + b"|pw|" + room_id.encode("utf-8") + nonce + blk.to_bytes(2, "big")).digest()
+            blk += 1
+        ct = bytes(a ^ b for a, b in zip(pt, ks[:len(pt)]))
+        mac = hmac.new(SYNC_SECRET, b"pwmac|" + room_id.encode("utf-8") + nonce + ct, hashlib.sha256).digest()[:16]
+        return "v1h:" + base64.urlsafe_b64encode(nonce + mac + ct).decode("ascii").rstrip("=")
 
 
 def _decrypt_pw_hash(enc: str, room_id: str) -> str:
     if not enc or not isinstance(enc, str):
         return ""
     try:
-        raw = base64.urlsafe_b64decode(enc + "=" * (-len(enc) % 4))
-        if len(raw) <= 24:
+        if enc.startswith("v2:"):
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+            raw = base64.urlsafe_b64decode(enc[3:] + "=" * (-len(enc[3:]) % 4))
+            if len(raw) <= 28:
+                return ""
+            nonce, ct_and_tag = raw[:12], raw[12:]
+            aad = f"wl_room_pw:{room_id}".encode("utf-8")
+            key = hashlib.sha256(SYNC_SECRET + b"|aes256gcm|" + room_id.encode("utf-8")).digest()
+            return AESGCM(key).decrypt(nonce, ct_and_tag, aad).decode("utf-8")
+        mac_len = 16 if enc.startswith("v1h:") else 12
+        payload = enc[4:] if enc.startswith("v1h:") else enc
+        raw = base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
+        if len(raw) <= 12 + mac_len:
             return ""
-        nonce, mac, ct = raw[:12], raw[12:24], raw[24:]
-        exp_mac = hmac.new(SYNC_SECRET, b"pwmac|" + room_id.encode("utf-8") + nonce + ct, hashlib.sha256).digest()[:12]
+        nonce, mac, ct = raw[:12], raw[12:12 + mac_len], raw[12 + mac_len:]
+        exp_mac = hmac.new(SYNC_SECRET, b"pwmac|" + room_id.encode("utf-8") + nonce + ct, hashlib.sha256).digest()[:mac_len]
         if not hmac.compare_digest(mac, exp_mac):
             return ""
         ks = b""
@@ -684,6 +702,8 @@ def empty_media() -> Dict[str, Any]:
 
 def new_room(room_id: str, name: str = "", privacy: str = "public", play_mode: str = "leader",
              creator: str = "", creator_id: str = "", password: str = "", is_mature: bool = False) -> Dict[str, Any]:
+    if play_mode in ("free", "open"):
+        play_mode = "cohost"
     return {
         "id": room_id,
         "name": clean_str(name, 45) or "Watchlivo Odası",
@@ -2293,7 +2313,7 @@ def handle_action(room: Dict[str, Any], cid: str, data: Dict[str, Any]) -> Dict[
         me_rl["queue_add"] = now()
         item = clean_media(data.get("item") or {})
         item.update({"id": f"q_{uuid.uuid4().hex[:8]}", "votes": [cid], "addedBy": name})
-        if (mode == "quickplay" and can_control) or (can_control and not room["media"].get("url") and not room["media"].get("videoId")):
+        if can_control and not room["media"].get("url") and not room["media"].get("videoId"):
             set_media(room, item, name)
             room["rev"] = int(room.get("rev") or 1) + 1
             _LOBBY_CACHE["ts"] = 0.0
@@ -2358,7 +2378,7 @@ def handle_action(room: Dict[str, Any], cid: str, data: Dict[str, Any]) -> Dict[
         if room.get("curated"):
             deny("7/24 canlı yayın odalarında sıra yönetilemez.")
             return out
-        if not (can_control or mode in ("cohost", "quickplay", "vote")):
+        if not (can_control or mode in ("cohost", "vote")):
             deny("Sırayı yalnızca oda lideri yeniden sıralayabilir.")
             return out
         try:
@@ -2667,7 +2687,17 @@ def _handle_social(room, cid, data, out, name, is_host):
                 msg["videoTime"] = round(vid_t, 1)
             room.pop("_explicit_chat_clear", None)
             existing_chat = [m for m in (room.get("chat") or []) if isinstance(m, dict) and m.get("id") != msg_id]
-            room["chat"] = (existing_chat + [msg])[-MAX_CHAT:]
+            next_chat = (existing_chat + [msg])[-MAX_CHAT:]
+            kept_snaps = 0
+            for cm in reversed(next_chat):
+                sv = str(cm.get("snapshot") or "")
+                if sv.startswith("data:"):
+                    if kept_snaps < 8:
+                        kept_snaps += 1
+                    else:
+                        cm.pop("snapshot", None)
+                        cm["snapshotExpired"] = True
+            room["chat"] = next_chat
             ev = {"id": uuid.uuid4().hex[:10], "ts": t_now, "type": "chat", "message": msg, "cid": cid}
             room["events"] = (room.get("events") or [])[-34:] + [ev]
             room["rev"] = int(room.get("rev") or 1) + 1
@@ -3827,7 +3857,7 @@ async def http_sync(request: Request):
             incoming_clean = clean_media(active_m)
             cur_unresolved = str(room["media"].get("url") or "").startswith("/api/rave/resolve-catalog")
             inc_resolved = bool(incoming_clean.get("url") and not str(incoming_clean.get("url")).startswith("/api/rave/resolve-catalog"))
-            should_sync_active = (room_empty_media and (caller_is_leader or room.get("playMode") in ("cohost", "quickplay"))) or (cur_unresolved and inc_resolved and media_key(room["media"]) == media_key(incoming_clean))
+            should_sync_active = (room_empty_media and (caller_is_leader or room.get("playMode") == "cohost")) or (cur_unresolved and inc_resolved and media_key(room["media"]) == media_key(incoming_clean))
             if should_sync_active:
                 if cur_unresolved and inc_resolved and not room_empty_media and media_key(room["media"]) == media_key(incoming_clean):
                     t_sync_now = now()
@@ -4203,6 +4233,29 @@ async def list_rooms(request: Request):
         _LOBBY_CACHE["raw_rooms"] = candidates[:70]
         _LOBBY_CACHE["data"] = None
     return _render_lobby_for_caller(request, _LOBBY_CACHE.get("raw_rooms") or [])
+
+
+async def room_info_or_delete(request: Request):
+    if request.method == "DELETE":
+        room_id = (request.path_params.get("room_id") or "").lower()
+        room = await STORE.get(room_id) if valid_room_id(room_id) else None
+        if not room:
+            return JSONResponse({"ok": False, "error": "Oda bulunamadı"}, status_code=404)
+        cid = request.headers.get("X-Watchlivo-Client-Id") or ""
+        tok = request.headers.get("X-Watchlivo-Client-Token") or ""
+        signed_cid = verify_client_token(room_id, tok)
+        caller_uid = str(request.scope.get("wl_uid") or "").strip()
+        is_host = bool(
+            (signed_cid and (signed_cid == room.get("host_id") or signed_cid == room.get("creatorCid")))
+            or (caller_uid and caller_uid == str(room.get("creatorId") or ""))
+        )
+        if not is_host:
+            return JSONResponse({"ok": False, "error": "Yalnızca oda kurucusu odayı kapatabilir"}, status_code=403)
+        await STORE.delete(room_id, mark_closed=True)
+        await broadcast(room_id, {"type": "room_closed", "roomId": room_id})
+        _LOBBY_CACHE["ts"] = 0.0
+        return JSONResponse({"ok": True, "roomClosed": True})
+    return await room_info(request)
 
 
 async def room_info(request: Request):

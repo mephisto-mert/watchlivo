@@ -1,11 +1,11 @@
 // Rave Selection parity: provider grid + SuperSearch → provider selection view → onPick(media).
-import { h, icons, popup, toast, fill, proxyPosterUrl, healPosterError } from '../ui.js?v=20261208_v348';
-import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsable } from '../providers.js?v=20261208_v348';
-import { api, qs, humanApiError } from '../api.js?v=20261208_v348';
-import { renderSearchKind, renderLinkKind, renderUploadKind, renderDesktopKind, renderCatalogKind, resolveCatalogItem, renderMusicKind, resolveMusicItem, renderDriveKind, renderRaveDjKind, openVizyonModal, openTvSeriesModal as openCatalogTvSeriesModal } from './selection-kinds.js?v=20261208_v348';
-import { fetchAccounts, getAccount, openProviderLoginModal, openNetflixLoginModal, renderSeriesPicker } from '../accounts.js?v=20261208_v348';
-import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261208_v348';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261208_v348';
+import { h, icons, popup, toast, fill, proxyPosterUrl, healPosterError } from '../ui.js?v=20261208_v349';
+import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsable } from '../providers.js?v=20261208_v349';
+import { api, qs, humanApiError } from '../api.js?v=20261208_v349';
+import { renderSearchKind, renderLinkKind, renderUploadKind, renderDesktopKind, renderCatalogKind, resolveCatalogItem, renderMusicKind, resolveMusicItem, renderDriveKind, renderRaveDjKind, openVizyonModal, openTvSeriesModal as openCatalogTvSeriesModal } from './selection-kinds.js?v=20261208_v349';
+import { fetchAccounts, getAccount, openProviderLoginModal, openNetflixLoginModal, renderSeriesPicker } from '../accounts.js?v=20261208_v349';
+import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261208_v349';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261208_v349';
 import {
   state, subscribe, isCloudAuthenticated, syncCloudUserMedia, pushCloudUserPrefs,
   getWatchHistory, getContinueWatching, clearWatchHistory, removeWatchProgress, saveWatchProgress,
@@ -13,7 +13,7 @@ import {
   getMusicHistory, clearMusicHistory, getAccountStorageScope,
   getYtPrefs, isYtChannelFollowed, toggleYtChannelFollow, isYtVideoLiked, toggleYtVideoLike,
   dismissYtVideo, undoDismissYtVideo, blockYtChannel, fetchPersonalizedYtFeed, invalidateYtFeedCache,
-} from '../store.js?v=20261208_v348';
+} from '../store.js?v=20261208_v349';
 
 function checkProviderAuthGate(itemOrProv, defaultProv) {
   return true;
@@ -1055,12 +1055,14 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
               spinning = true;
               playBtn.classList.add('hidden');
               let ticks = 0;
-              const iv = setInterval(() => {
+              let wheelIv = null;
+              wheelIv = setInterval(() => {
+                if (!resEl.isConnected) { clearInterval(wheelIv); spinning = false; return; }
                 const cand = pool[Math.floor(Math.random() * pool.length)];
                 resEl.textContent = `🎲 ${cand.title || 'Yapım'}`;
                 ticks += 1;
                 if (ticks >= 16) {
-                  clearInterval(iv);
+                  clearInterval(wheelIv);
                   spinning = false;
                   chosenItem = cand;
                   resEl.textContent = `🎉 Seçilen: ${cand.title || 'Yapım'}${cand.year ? ` (${cand.year})` : ''}`;

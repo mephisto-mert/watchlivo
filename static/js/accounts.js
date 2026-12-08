@@ -1,7 +1,7 @@
 // Rave Account Login, In-App WebSelection Auth & TV Season/Episode Selector.
-import { h, toast, popup, proxyPosterUrl, healPosterError } from './ui.js?v=20261208_v348';
-import { api, qs } from './api.js?v=20261208_v348';
-import { state, set, setView, findSavedProgress } from './store.js?v=20261208_v348';
+import { h, toast, popup, proxyPosterUrl, healPosterError } from './ui.js?v=20261208_v349';
+import { api, qs } from './api.js?v=20261208_v349';
+import { state, set, setView, findSavedProgress } from './store.js?v=20261208_v349';
 
 const LS_KEY = 'vortex_accounts_v7';
 
@@ -202,11 +202,16 @@ export function openNetflixLoginModal(p, onReload, onOpenBrowser, onPickContent)
     s.setAttribute('height', String(size));
     s.setAttribute('viewBox', '0 0 100 100');
     s.setAttribute('fill', 'none');
-    s.innerHTML = `
-      <circle cx="32" cy="38" r="7" fill="#ffffff" />
-      <circle cx="68" cy="38" r="7" fill="#ffffff" />
-      <path d="M26 62 C 38 78, 62 78, 74 62" stroke="#ffffff" stroke-width="8" stroke-linecap="round" fill="none" />
-    `;
+    const svgEl = (t, attrs) => {
+      const n = document.createElementNS('http://www.w3.org/2000/svg', t);
+      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+      return n;
+    };
+    s.append(
+      svgEl('circle', { cx: '32', cy: '38', r: '7', fill: '#ffffff' }),
+      svgEl('circle', { cx: '68', cy: '38', r: '7', fill: '#ffffff' }),
+      svgEl('path', { d: 'M26 62 C 38 78, 62 78, 74 62', stroke: '#ffffff', 'stroke-width': '8', 'stroke-linecap': 'round', fill: 'none' })
+    );
     return s;
   };
 
@@ -1155,7 +1160,8 @@ export function openMaxLoginModal(p, onReload, onOpenBrowser) {
         body: {
           provider: 'max',
           accountEmail: cleanEmail,
-          sessionToken: 'max_passwordless_token',
+          profileName: cleanProfile,
+          sessionToken: acct.sessionToken || '',
         },
       });
     } catch (_) {}
@@ -1349,7 +1355,26 @@ export function openProviderLoginModal(p, onReload, onOpenBrowser) {
           class: 'btn sm primary',
           onclick: () => {
             officialOpenedAt = Date.now();
-            window.open(acct.loginUrl, 'wl_provider_login', 'width=520,height=680,noopener,noreferrer');
+            const pop = window.open(acct.loginUrl, 'wl_provider_login', 'width=520,height=680,noopener,noreferrer');
+            if (!pop) {
+              statusBox.style.borderColor = '#f59e0b';
+              statusBox.style.color = '#fde68a';
+              if (onOpenBrowser) {
+                onOpenBrowser(acct.loginUrl || acct.browseUrl);
+              } else {
+                const a = document.createElement('a');
+                a.href = acct.loginUrl;
+                a.target = '_blank';
+                a.rel = 'noopener noreferrer';
+                a.textContent = `${p.name} giriş sayfasını yeni sekmede aç ↗`;
+                a.style.cssText = 'color:#93c5fd;text-decoration:underline;margin-left:6px;font-weight:700;';
+                statusBox.replaceChildren(
+                  document.createTextNode('Açılır pencere engellendi — '),
+                  a
+                );
+              }
+              return;
+            }
             statusBox.style.borderColor = '#6366f1';
             statusBox.style.color = '#a5b4fc';
             statusBox.textContent = `⏳ ${p.name} resmi giriş penceresi açıldı. E-posta ve şifrenizi girdikten sonra "2. Adım: Şifreyi Doğrula & Bağla" butonuna tıklayın.`;

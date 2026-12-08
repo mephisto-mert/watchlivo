@@ -1,6 +1,6 @@
-// Watchlivo Service Worker v20261208_v348
+// Watchlivo Service Worker v20261208_v349
 // Watchlivo Rave-Parity Service Worker (Versioned Static Cache + Network-Only HTML/API + Offline Fallback + Push)
-const STATIC_CACHE = 'watchlivo-static-20261208_v348';
+const STATIC_CACHE = 'watchlivo-static-20261208_v349';
 const OFFLINE_HTML = `<!doctype html>
 <html lang="tr">
 <head>
@@ -25,7 +25,17 @@ const OFFLINE_HTML = `<!doctype html>
 </html>`;
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(self.skipWaiting());
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true })
+      .then((list) => (!list || list.length === 0) ? self.skipWaiting() : undefined)
+      .catch(() => {})
+  );
+});
+
+self.addEventListener('message', (event) => {
+  if (event?.data?.type === 'SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -51,18 +61,31 @@ self.addEventListener('fetch', (event) => {
   }
   try {
     const u = new URL(req.url);
-    if (u.origin === self.location.origin && u.pathname.startsWith('/static/') && u.searchParams.has('v')) {
-      event.respondWith(
-        caches.open(STATIC_CACHE).then(async (cache) => {
-          const hit = await cache.match(req);
-          if (hit) return hit;
-          const resp = await fetch(req);
-          if (resp && resp.ok && resp.status === 200) {
-            cache.put(req, resp.clone()).catch(() => {});
-          }
-          return resp;
-        })
-      );
+    if (u.origin === self.location.origin && u.pathname.startsWith('/static/')) {
+      if (u.searchParams.has('v')) {
+        event.respondWith(
+          caches.open(STATIC_CACHE).then(async (cache) => {
+            const hit = await cache.match(req);
+            if (hit) return hit;
+            const resp = await fetch(req);
+            if (resp && resp.ok && resp.status === 200) {
+              cache.put(req, resp.clone()).catch(() => {});
+            }
+            return resp;
+          })
+        );
+      } else if (/\.(?:png|svg|webp|jpg|jpeg|woff2)$/i.test(u.pathname)) {
+        event.respondWith(
+          caches.open(STATIC_CACHE).then(async (cache) => {
+            const hit = await cache.match(req);
+            const netPromise = fetch(req).then((resp) => {
+              if (resp && resp.ok && resp.status === 200) cache.put(req, resp.clone()).catch(() => {});
+              return resp;
+            }).catch(() => hit);
+            return hit || netPromise;
+          })
+        );
+      }
     }
   } catch (_) {}
 });
