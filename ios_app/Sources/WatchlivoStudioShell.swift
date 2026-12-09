@@ -5,6 +5,7 @@ import UIKit
 import WebKit
 
 private let wlOrigin = "https://watchlivo.online"
+private let wlNetflixDesktopUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15 WatchlivoIOS/4.5.5"
 
 final class AppUiSchemeHandler: NSObject, WKURLSchemeHandler {
     private static let mimeMap: [String: String] = [
@@ -509,7 +510,10 @@ struct WatchlivoStudioShell: UIViewRepresentable {
             case "wv_go":
                 var raw = ((root["url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 if !raw.hasPrefix("http://") && !raw.hasPrefix("https://") { raw = "https://" + raw }
-                if let u = URL(string: raw) { container?.platformWebView.load(URLRequest(url: u)) }
+                if let u = URL(string: raw) {
+                    applyPlatformUserAgent(url: u)
+                    container?.platformWebView.load(URLRequest(url: u))
+                }
 
             case "enter_room":
                 roomId = (root["roomId"] as? String) ?? ""
@@ -623,9 +627,18 @@ struct WatchlivoStudioShell: UIViewRepresentable {
             container?.chatVisible = openChat
             container?.modalOverlayActive = false
             container?.setNeedsLayout()
-            if let u = URL(string: normalizeWatchlivoUrl(urlStr)) {
+            let normalized = normalizeWatchlivoUrl(urlStr)
+            if let u = URL(string: normalized) {
+                applyPlatformUserAgent(url: u)
                 container?.platformWebView.load(URLRequest(url: u))
             }
+        }
+
+        private func applyPlatformUserAgent(url: URL) {
+            let host = (url.host ?? "").lowercased()
+            let isNetflix = host == "netflix.com"
+                || host.hasSuffix(".netflix.com")
+            container?.platformWebView.customUserAgent = isNetflix ? wlNetflixDesktopUserAgent : nil
         }
 
         private func startCatalogPlayback(streamUrl: String, title: String, provider: String, mediaObj: [String: Any]?, fromSync: Bool) {
