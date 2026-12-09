@@ -2,9 +2,8 @@
 const _TRUSTED_EMBED_DOMAINS = [
   'youtube.com', 'youtube-nocookie.com', 'youtu.be', 'vimeo.com', 'dailymotion.com', 'dai.ly',
   'twitch.tv', 'kick.com', 'tiktok.com', 'drive.google.com', 'docs.google.com', 'archive.org', 'ok.ru', 'vk.com', 'vkvideo.ru',
-  'rutube.ru', 'sibnet.ru', 'streamtape.com', 'voe.sx', 'vidlink.pro', 'flixer.su', 'cinejoy.pk', 'vidy.st', 'molystream.org',
+  'rutube.ru', 'sibnet.ru',
 ];
-const _TRUSTED_EMBED_PREFIX_RE = /(?:^|\.)(?:vidsrc|2embed|multiembed|autoembed|smashystream|vidmoly|fastplay|tau-video|dood|filemoon|pilavyer|hdfilmcehennemi|fullhdfilmizlesene|rapidvid)\.[a-z0-9-]+$/i;
 
 export function isTrustedEmbedUrl(rawUrl) {
   try {
@@ -12,7 +11,7 @@ export function isTrustedEmbedUrl(rawUrl) {
     if (u.protocol !== 'https:') return false;
     const h = u.hostname.toLowerCase().replace(/\.$/, '');
     if (_TRUSTED_EMBED_DOMAINS.some((d) => h === d || h.endsWith('.' + d))) return true;
-    return _TRUSTED_EMBED_PREFIX_RE.test(h);
+    return false;
   } catch (_) {
     return false;
   }

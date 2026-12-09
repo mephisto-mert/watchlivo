@@ -1752,8 +1752,6 @@ def _is_creator_of_room(room: Dict[str, Any], cid: str, p: Optional[Dict[str, An
         return False
     p = p or {}
     data = data or {}
-    if data.get("_internalCreator"):
-        return False # Changed from True for security
     t_now = now()
     rid_str = str(room.get("id") or "")
     live_ws = SOCKETS.get(rid_str, {})
@@ -1773,7 +1771,10 @@ def _is_creator_of_room(room: Dict[str, Any], cid: str, p: Optional[Dict[str, An
             return False
     creator_id = str(room.get("creatorId") or "").strip()
     uid = str(p.get("uid") or data.get("uid") or data.get("userId") or "").strip()
-    # Removed uid comparison for password bypass
+    if cid and creator_id and cid == creator_id:
+        return True
+    if uid and creator_id and uid == creator_id:
+        return True
     if uid and creator_id and uid != creator_id and (creator_id.startswith(("u_", "uid_")) or uid.startswith(("u_", "uid_"))):
         return False
     cur_host_id = str(room.get("host_id") or "").strip()

@@ -732,7 +732,7 @@ function nativeRpc(cmd, extra = {}) {
     const reqId = 'r_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
     pendingRpc.set(reqId, resolve);
     nativeSend({ cmd, reqId, ...extra });
-    setTimeout(() => { if (pendingRpc.has(reqId)) { pendingRpc.delete(reqId); resolve(null); } }, 16000);
+    setTimeout(() => { if (pendingRpc.has(reqId)) { pendingRpc.delete(reqId); resolve(null); } }, 35000);
   });
 }
 async function wlApi(path, { method = 'GET', body = null } = {}) {
@@ -2145,7 +2145,10 @@ function parseM3uPlaylist(text) {
 async function loadUserM3u() {
   const raw = (document.getElementById('m3u-url-inp')?.value || '').trim();
   const stEl = document.getElementById('m3u-status');
-  if (!raw) return;
+  if (!raw) {
+    if (stEl) stEl.textContent = 'Lütfen bir http:// veya https:// adresi girin.';
+    return;
+  }
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(raw) && !/^https?:\/\//i.test(raw)) { stEl.textContent = 'Yalnızca http:// veya https:// adresleri desteklenir.'; return; }
   const u = /^https?:\/\//i.test(raw) ? raw : ('https://' + raw);
   if (/\.(mp4|webm|mkv|mov|m4v)(\?.*)?$/i.test(u)) { nativeSend({ cmd: 'open_local_media', streamUrl: u, title: 'Canlı Akış' }); return; }
@@ -3316,7 +3319,7 @@ const WL_SVG = {
 async function roomSyncRpc(payload) {
   return await new Promise((resolve) => {
     const reqId = 'rm-' + Math.random().toString(36).slice(2, 10);
-    const t = setTimeout(() => { pendingRpc.delete(reqId); resolve(null); }, 10000);
+    const t = setTimeout(() => { pendingRpc.delete(reqId); resolve(null); }, 25000);
     pendingRpc.set(reqId, (d) => { clearTimeout(t); resolve(d); });
     nativeSend({ cmd: 'room_sync_action', reqId, payload });
   });

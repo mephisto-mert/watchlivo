@@ -145,6 +145,8 @@ def test_t1_f7_05_dock_navigation_and_oda_olustur_ux(page_session: Page, base_ur
     )
 
     page_session.locator("#btn-create-room").click()
+    page_session.locator("#popup-root .popup[role='dialog']").wait_for(state="visible", timeout=5000)
+    page_session.locator("#popup-root .popup-options button.btn.primary").click()
     page_session.wait_for_url("**#/mesh/wl-*", timeout=12000)
     page_session.locator("#mesh-root .mesh-layout").wait_for(state="visible", timeout=10000)
     assert not page_session.hygiene.page_errors

@@ -59,6 +59,7 @@ public partial class MainWindow
                     while (ws.State == WebSocketState.Open && !token.IsCancellationRequested && epoch == _roomEpoch)
                     {
                         using var ms = new MemoryStream();
+                        double t0 = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
                         ValueWebSocketReceiveResult result;
                         do
                         {
@@ -70,9 +71,15 @@ public partial class MainWindow
 
                         if (result.MessageType == WebSocketMessageType.Close)
                         {
-                            if (ws.CloseStatus == (WebSocketCloseStatus)4010 || ws.CloseStatus == (WebSocketCloseStatus)4008)
+                            if (ws.CloseStatus == (WebSocketCloseStatus)4010
+                                || ws.CloseStatus == (WebSocketCloseStatus)4008
+                                || ws.CloseStatus == (WebSocketCloseStatus)4003)
                             {
-                                string cMsg = ws.CloseStatus == (WebSocketCloseStatus)4008 ? "Odadan çıkarıldınız." : "Oda lider tarafından kapatıldı.";
+                                string cMsg = ws.CloseStatus == (WebSocketCloseStatus)4008
+                                    ? "Odadan çıkarıldınız."
+                                    : ws.CloseStatus == (WebSocketCloseStatus)4003
+                                        ? "Oda şifresi doğrulanamadı. Lütfen tekrar katılın."
+                                        : "Oda lider tarafından kapatıldı.";
                                 await Dispatcher.InvokeAsync(() =>
                                 {
                                     if (epoch == _roomEpoch && !string.IsNullOrEmpty(_roomId))
@@ -95,6 +102,17 @@ public partial class MainWindow
                             || (root.TryGetProperty("roomNotFound", out var rnfEl) && rnfEl.ValueKind == JsonValueKind.True);
                         bool kicked = (root.TryGetProperty("kicked", out var kkEl) && kkEl.ValueKind == JsonValueKind.True)
                             || (root.TryGetProperty("banned", out var bnEl) && bnEl.ValueKind == JsonValueKind.True);
+                        bool passwordRequired = string.Equals(mType, "password_required", StringComparison.OrdinalIgnoreCase);
+
+                        if (passwordRequired)
+                        {
+                            await Dispatcher.InvokeAsync(() =>
+                            {
+                                if (epoch == _roomEpoch && !string.IsNullOrEmpty(_roomId))
+                                    ClearRoomStateOnTermination("Oda şifresi doğrulanamadı. Lütfen tekrar katılın.");
+                            });
+                            break;
+                        }
 
                         if (closed || kicked)
                         {
@@ -120,7 +138,7 @@ public partial class MainWindow
                             await Dispatcher.InvokeAsync(() =>
                             {
                                 if (epoch == _roomEpoch && !string.IsNullOrEmpty(_roomId))
-                                    ApplyRoomSyncResponse(new ApiCallResult(true, 200, cloned), epoch, t1, t1);
+                                    ApplyRoomSyncResponse(new ApiCallResult(true, 200, cloned), epoch, t0, t1);
                             });
                         }
                         else if (root.TryGetProperty("type", out var wsTypeEl) && wsTypeEl.ValueKind == JsonValueKind.String)

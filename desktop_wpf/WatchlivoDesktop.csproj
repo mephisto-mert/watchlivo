@@ -17,6 +17,7 @@
     <Company>Watchlivo</Company>
     <Description>Watchlivo Desktop — PlayReady + Widevine DRM Watch Party Studio</Description>
     <Copyright>Copyright (c) 2026 Watchlivo</Copyright>
+    <WatchlivoPythonExe Condition="'$(WatchlivoPythonExe)' == ''">C:\Users\pc\AppData\Local\Programs\Python\Python312\python.exe</WatchlivoPythonExe>
   </PropertyGroup>
 
   <ItemGroup>
@@ -28,5 +29,9 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
   </ItemGroup>
+
+  <Target Name="PrepareWatchlivoUi" BeforeTargets="Build" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="&quot;$(WatchlivoPythonExe)&quot; &quot;$(MSBuildProjectDirectory)\build_and_publish.py&quot; --ui-only &quot;$(TargetDir)app_ui&quot;" />
+  </Target>
 
 </Project>

@@ -76,6 +76,7 @@ function createFakeWsPairClass() {
         closeCode: null,
         closeReason: "",
         sent: [],
+        pending: [],
         listeners: new Map(),
         peer: null,
         accept() {
@@ -86,14 +87,24 @@ function createFakeWsPairClass() {
           this.listeners.get(type).push(fn);
         },
         _emit(type, payload) {
+          const pending = [];
           for (const fn of this.listeners.get(type) || []) {
-            fn(payload);
+            const result = fn(payload);
+            if (result && typeof result.then === "function") pending.push(result);
+          }
+          return Promise.all(pending);
+        },
+        async drain() {
+          while (this.pending.length) {
+            const pending = this.pending.splice(0);
+            await Promise.all(pending);
           }
         },
         send(data) {
           this.sent.push(String(data));
           if (this.peer && !this.peer.closed) {
-            this.peer._emit("message", { data: String(data) });
+            const delivery = this.peer._emit("message", { data: String(data) });
+            if (delivery && typeof delivery.then === "function") this.pending.push(delivery);
           }
         },
         close(code = 1000, reason = "") {
@@ -373,7 +384,10 @@ test("edge_rooms: WatchlivoRoomDO handles >40 WS events, chat echo, password, ma
     for (let i = 1; i <= 45; i++) {
       ownerSock.send(JSON.stringify({ type: "chat", clientMsgId: `cm_${i}`, text: `msg ${i}` }));
       await new Promise((r) => setTimeout(r, 0));
+      await ownerSock.drain();
+      if (doInst.room?._rl?.[ownerCid]?.chat) doInst.room._rl[ownerCid].chat = [];
     }
+    await viewerSock.drain();
     const ownerEchoes = ownerInbox.filter((m) => m.type === "chat");
     const viewerChats = viewerInbox.filter((m) => m.type === "chat");
     assert.equal(ownerEchoes.length, 45, "Expected all 45 self chat echoes without 40-event cutoff");
@@ -801,8 +815,10 @@ test("anti_popup_betting_hardening: blocks 1xbet/vidlink embeds, strips allow-po
     assert.equal((await resMiss.text()).includes("vidlink.pro"), false);
 
     // Vidmoly HTML embed inside HLS manifest endpoint unwraps cleanly to rewritten M3U8
+    const vmTarget = "https://vidmoly.biz/embed-abc123.html";
+    const vmSig = await signProxySig(vmTarget, "", env);
     const resVm = await handleEdgeHlsManifest(
-      new URL("https://watchlivo.online/api/rave/stream?url=https%3A%2F%2Fvidmoly.biz%2Fembed-abc123.html"),
+      new URL(`https://watchlivo.online/api/rave/stream?url=${encodeURIComponent(vmTarget)}&sig=${vmSig}`),
       env
     );
     assert.equal(resVm.status, 200);
@@ -850,6 +866,12 @@ test("regression: Animecix null-tmdb_id cannot hijack Son Masa (316702), Sheila 
         return new Response(`<iframe src="https://dbx.molystream.org/embed/sheilakey1"></iframe>`, { status: 200 });
       }
       if (u === "https://prx-1350-ant-d.vmpx.online/hls2/01/master.m3u8" || u === "https://box-1093-w.vmbox.space/hls/master.m3u8") {
+        return new Response("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nseg.m3u8\n", { status: 200 });
+      }
+      if (u === "https://s34.static8024.shop/m1/master.m3u8") {
+        return new Response("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nseg.m3u8\n", { status: 200 });
+      }
+      if (u.includes("hls08.cdnvideo11.shop")) {
         return new Response("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000000\nseg.m3u8\n", { status: 200 });
       }
       return new Response("Not Found", { status: 404 });
@@ -917,6 +939,45 @@ test("regression: Animecix null-tmdb_id cannot hijack Son Masa (316702), Sheila 
       ASSETS: {
         async fetch(req) {
           const u = new URL(typeof req === "string" ? req : req.url);
+          if (u.pathname.startsWith("/_edge/streams/")) {
+            return new Response(JSON.stringify({
+              "id:fhd-ataturk-1881-1919": {
+                streams: [["https://s34.static8024.shop/m1/master.m3u8", "hls_fhd"]],
+                subs: [],
+                mediaType: "movie",
+              },
+              "tmdb:tv:316702:s1e1": {
+                streams: [["https://hls08.cdnvideo11.shop/hls08/13790/Ep1/master.m3u8", "hls_tv"]],
+                subs: [{ url: "https://subs.example.com/final-table-1.vtt", lang: "tr" }],
+                mediaType: "tv",
+              },
+              "tmdb:tv:316702:1:1": {
+                streams: [["https://hls08.cdnvideo11.shop/hls08/13790/Ep1/master.m3u8", "hls_tv"]],
+                subs: [{ url: "https://subs.example.com/final-table-1.vtt", lang: "tr" }],
+                mediaType: "tv",
+              },
+              "tv:316702:s1e1": {
+                streams: [["https://hls08.cdnvideo11.shop/hls08/13790/Ep1/master.m3u8", "hls_tv"]],
+                subs: [{ url: "https://subs.example.com/final-table-1.vtt", lang: "tr" }],
+                mediaType: "tv",
+              },
+              "tmdb:tv:316702:s1e2": {
+                streams: [["https://hls08.cdnvideo11.shop/hls08/13790/Ep2/master.m3u8", "hls_tv"]],
+                subs: [{ url: "https://subs.example.com/final-table-2.vtt", lang: "tr" }],
+                mediaType: "tv",
+              },
+              "tmdb:tv:316702:1:2": {
+                streams: [["https://hls08.cdnvideo11.shop/hls08/13790/Ep2/master.m3u8", "hls_tv"]],
+                subs: [{ url: "https://subs.example.com/final-table-2.vtt", lang: "tr" }],
+                mediaType: "tv",
+              },
+              "tv:316702:s1e2": {
+                streams: [["https://hls08.cdnvideo11.shop/hls08/13790/Ep2/master.m3u8", "hls_tv"]],
+                subs: [{ url: "https://subs.example.com/final-table-2.vtt", lang: "tr" }],
+                mediaType: "tv",
+              },
+            }), { status: 200, headers: { "Content-Type": "application/json" } });
+          }
           try {
             const p = new URL(`../workers/ha-gateway/public${u.pathname}`, import.meta.url);
             const txt = fs.readFileSync(p, "utf8");

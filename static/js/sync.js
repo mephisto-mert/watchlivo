@@ -155,11 +155,12 @@ export class SyncEngine {
   // Rave buffer-starvation guard: never slow down or speed up playback rate; only jump when buffered or far behind.
   decideBehindAction(ad, curr, expected, delta) {
     if (delta <= 0) return 'jump';
+    if (ad.useNativeHls && delta <= STARVE_CEILING) return 'defer';
     const bufEnd = Number(ad.getBuffered?.() || 0);
     if (!Number.isFinite(bufEnd) || bufEnd <= 0) {
       return delta > STARVE_CEILING ? 'jump' : 'defer';
     }
-    if (expected <= bufEnd) {
+    if (!ad.useNativeHls && expected <= bufEnd) {
       return (ad.isBuffered ? ad.isBuffered(expected) : true) ? 'jump' : 'defer';
     }
     if (delta > STARVE_CEILING) return 'jump';

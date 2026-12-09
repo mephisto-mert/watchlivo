@@ -20,6 +20,7 @@ function checkProviderAuthGate(itemOrProv, defaultProv) {
 }
 
 let _activeHomePick = null;
+const showYtHome = false;
 const isBadTmdbHash = (u) => /4Mt7WHox67uJ1yErwTBFcV8KWgG|od5S7r2v306B2eR0E5t6vP8K2wG/i.test(String(u || ''));
 const _parseSeasonNum = (val, fallback = 1) => {
   if (val === undefined || val === null || val === '' || typeof val === 'boolean') return fallback;

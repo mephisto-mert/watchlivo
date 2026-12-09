@@ -1182,6 +1182,7 @@ export class Html5Adapter {
     this._enforceInitialSeekFn = enforceInitialSeek;
     this._bindInitSeekIfNeeded = bindInitSeekIfNeeded;
     this._clearInitSeekListeners = clearInitSeekListeners;
+    this.clearPrimaryInitSeek = clearInitSeekListeners;
 
     const loadCandidateUrl = (nextUrl, doneCb, overrideResumePos = null) => {
       if (!nextUrl || this._destroyed || this.video !== v) return;

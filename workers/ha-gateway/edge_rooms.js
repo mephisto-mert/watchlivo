@@ -2258,6 +2258,7 @@ export class WatchlivoRoomDO {
     this.env = env;
     this.room = null;
     this.sockets = new Map();
+    this.wsMessageQueues = new Map();
     this.voiceRelay = [];
     this.memKv = new Map();
   }
@@ -2317,6 +2318,16 @@ export class WatchlivoRoomDO {
 
   _dropSocket(ws) {
     this.sockets.delete(ws);
+    this.wsMessageQueues.delete(ws);
+  }
+
+  _enqueueWsMessage(ws, rawData, meta) {
+    const previous = this.wsMessageQueues.get(ws) || Promise.resolve();
+    const next = previous
+      .catch(() => {})
+      .then(() => this._handleWsMessage(ws, rawData, meta));
+    this.wsMessageQueues.set(ws, next);
+    return next;
   }
 
   async _save() {
@@ -2682,7 +2693,7 @@ export class WatchlivoRoomDO {
         server.accept();
         this.sockets.set(server, wsMeta);
         server.addEventListener("message", async (ev) => {
-          await this._handleWsMessage(server, ev.data, wsMeta);
+          await this._enqueueWsMessage(server, ev.data, wsMeta);
         });
         server.addEventListener("close", async () => {
           await this._handleWsClose(server, wsMeta);
@@ -2879,7 +2890,7 @@ export class WatchlivoRoomDO {
     try {
       if (typeof ws?.deserializeAttachment === "function") meta = ws.deserializeAttachment();
     } catch {}
-    await this._handleWsMessage(ws, message, meta || this.sockets.get(ws) || {});
+    await this._enqueueWsMessage(ws, message, meta || this.sockets.get(ws) || {});
   }
 
   async webSocketClose(ws) {

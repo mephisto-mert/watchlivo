@@ -14,6 +14,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Insets;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -575,9 +576,16 @@ public class MainActivity extends Activity {
                 boolean activePlayback = (stageVisible && !modalOverlayActive)
                     || (nativeNetflixPlayer != null && nativeNetflixPlayer.isActive());
                 if (activePlayback) {
-                    enterPictureInPictureMode(new PictureInPictureParams.Builder()
-                        .setAspectRatio(new Rational(16, 9))
-                        .build());
+                    PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder()
+                        .setAspectRatio(new Rational(16, 9));
+                    if (stageContainer != null) {
+                        Rect sourceRect = new Rect();
+                        if (stageContainer.getGlobalVisibleRect(sourceRect)
+                            && sourceRect.width() >= 80 && sourceRect.height() >= 45) {
+                            builder.setSourceRectHint(sourceRect);
+                        }
+                    }
+                    enterPictureInPictureMode(builder.build());
                 }
             }
         } catch (Throwable t) {

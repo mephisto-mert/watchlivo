@@ -1170,7 +1170,8 @@ async function extractDiziboxEpisode({ title, displayTitle, originalTitle, sourc
     }
     if (streams.length > 1) {
       const sheilaIdx = streams.findIndex((st) => /dbx\.molystream\.org/i.test(String(st?.url || "")));
-      if (sheilaIdx > 0) {
+      const hasVmbox = streams.some((st) => /vmbox\./i.test(String(st?.url || "")));
+      if (!hasVmbox && sheilaIdx > 0 && streams.slice(0, sheilaIdx).every((st) => /(?:vmpx\.|vidmoly\.|vmnow\.|vmget\.)/i.test(String(st?.url || "")))) {
         const [sheila] = streams.splice(sheilaIdx, 1);
         streams.unshift(sheila);
       }
@@ -1182,11 +1183,15 @@ async function extractDiziboxEpisode({ title, displayTitle, originalTitle, sourc
   };
 
   const results = await Promise.allSettled(
-    slugs.slice(0, 3).map((sl) => extractFromEpUrl(`https://www.dizibox.live/${sl}-${s}-sezon-${e}-bolum-izle/`, false))
+    slugs.slice(0, sourceUrl && /dizibox\./i.test(sourceUrl) ? 2 : 3).map((sl) => extractFromEpUrl(`https://www.dizibox.live/${sl}-${s}-sezon-${e}-bolum-izle/`, false))
   );
   for (const r of results) {
     if (r.status === "fulfilled" && r.value?.url) return r.value;
   }
+
+  // A caller-provided DiziBOX URL already identifies the series.
+  // Skip the broad search fallback to avoid duplicate requests and wrong-title matches.
+  if (sourceUrl && /dizibox\./i.test(sourceUrl)) return null;
 
   // Search fallback via dizibox.live/?s=... (parse ONLY <article>...</article> blocks)
   const searchQueries = [];
@@ -1917,7 +1922,8 @@ export function mergeResolvedResults(resultList) {
     const hasFullSourceDual = Boolean(st.source && fastDualSources.has(st.source));
     const dualBonus = (!isVm && (isStreamDualAudio(st) || hasFullSourceDual || (isCizgiSprintTr && hasAnyCleanOrig))) ? 0 : 10;
     let hostRank = 4;
-    if (isTopFastHost(u)) hostRank = 0;
+    if (/vmbox\./.test(u)) hostRank = 0;
+    else if (isTopFastHost(u)) hostRank = 0;
     else if (isCizgiSprintTr) hostRank = 0.1;
     else if (/vod\.mntplayer\.com/.test(u)) hostRank = (Array.isArray(st.audioLangs) && st.audioLangs.includes("tr")) ? 0.2 : 3.2;
     else if (st.source === "cizgimax" && Array.isArray(st.audioLangs) && st.audioLangs.includes("tr")) hostRank = 0.25;
@@ -4457,6 +4463,7 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
 
       const wave1Tasks = [
         isDirectSc ? Promise.resolve(scDirect) : extractSinemaccMovie({ ...tInfo, sourceUrl: src, year }, fetchPublicFn),
+        extractWebteizleMovie({ ...tInfo, year }, fetchPublicFn),
         extractDizilife({ ...tInfo, sourceUrl: src, year, mtype: "movie", s, e }, fetchPublicFn),
         extractDizipalRest({ ...tInfo, year, mtype: "movie", s, e }, fetchPublicFn),
         extractCizgiMax({ ...tInfo, year, mtype: "movie", s, e }, fetchPublicFn),
@@ -4485,8 +4492,9 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
       const isTrNative =
         String(origLang || "").trim().toLowerCase() === "tr" ||
         /poyraz\s*karayel/i.test(`${tInfo.displayTitle || ""} ${tInfo.title || ""}`);
-      const [kdVal, dlVal, dnVal, dylVal, dpVal, cmVal, vzVal] = await settleWithFastClean([
+      const [kdVal, dbxVal, dlVal, dnVal, dylVal, dpVal, cmVal, vzVal] = await settleWithFastClean([
         isTrNative ? extractKanalD({ ...tInfo, s, e, seasonCounts }, fetchPublicFn) : Promise.resolve(null),
+        extractDiziboxEpisode({ ...tInfo, sourceUrl: src, year, s, e }, fetchPublicFn),
         extractDizilife({ ...tInfo, sourceUrl: src, year, mtype: "tv", s, e }, fetchPublicFn),
         extractDiziyouNet({ ...tInfo, year, s, e }, fetchPublicFn),
         extractDiziyouLove({ ...tInfo, year, s, e }, fetchPublicFn),
@@ -4494,7 +4502,7 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
         extractCizgiMax({ ...tInfo, year, mtype: "tv", s, e }, fetchPublicFn),
         extractVidzee({ tmdbId, mtype: "tv", s, e }, fetchPublicFn),
       ], 600, 2000);
-      const firstMerged = mergeResolvedResults([kdVal, dlVal, dnVal, dylVal, dpVal, cmVal, vzVal]);
+      const firstMerged = mergeResolvedResults([kdVal, dbxVal, dlVal, dnVal, dylVal, dpVal, cmVal, vzVal]);
       const hasCleanTv = Boolean(firstMerged?.streams?.some((st) => !isVmpxOrVidmolyUrl(st?.url)));
       const hasNonVidzeeTv = Boolean(firstMerged?.streams?.some((st) => st?.source && st.source !== "vidzee" && !isVmpxOrVidmolyUrl(st?.url)));
       const wave1TvCov = getStreamAudioCoverage(firstMerged?.streams || []);

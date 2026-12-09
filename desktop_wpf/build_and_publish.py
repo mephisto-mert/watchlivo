@@ -91,6 +91,11 @@ def build_ui(ui_dst: Path):
 
 
 def main():
+    if len(sys.argv) >= 3 and sys.argv[1] == '--ui-only':
+        build_ui(Path(sys.argv[2]).resolve())
+        print(f'UI_BUILD_OK={Path(sys.argv[2]).resolve()}')
+        return
+
     if WL_ICO_SRC.exists():
         shutil.copy2(WL_ICO_SRC, SRC_DIR / 'watchlivo.ico')
 

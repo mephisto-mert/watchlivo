@@ -11,6 +11,8 @@ targets:
     sources:
       - path: Sources
       - path: Assets.xcassets
+      - path: app_ui
+        type: folder
     settings:
       base:
         INFOPLIST_FILE: Info.plist

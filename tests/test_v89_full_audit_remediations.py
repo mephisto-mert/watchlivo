@@ -93,8 +93,8 @@ class V89FullAuditRemediationTests(unittest.TestCase):
 
     def test_03_auth_local_password_never_overwritten_and_search_wildcard_safe(self):
         u1, h1 = self._register("koruma@watchlivo.online", "koruma_vip", "Koruma VIP", "GercekSifre#2026!")
-            bad = self.client.post("/api/auth/login", json={"identifier": "koruma@watchlivo.online", "password": "SahteSifre#999"})
-            self.assertEqual(bad.status_code, 401)
+        bad = self.client.post("/api/auth/login", json={"identifier": "koruma@watchlivo.online", "password": "SahteSifre#999"})
+        self.assertEqual(bad.status_code, 401)
         good = self.client.post("/api/auth/login", json={"identifier": "koruma@watchlivo.online", "password": "GercekSifre#2026!"})
         self.assertEqual(good.status_code, 200)
 

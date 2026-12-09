@@ -392,6 +392,12 @@ let catalogRes = null;
 let currentServerIdx = 0;
 let currentAudioIdx = 0;
 let currentSubIdx = -1;
+let userPickedSub = false;
+let hlsAudioTracks = [];
+let hlsSubTracks = [];
+let currentHlsAudioIdx = -1;
+let currentHlsSubIdx = -1;
+let audioSubModalOpen = false;
 let inRoom = false;
 let canControlPlayback = !isCatalogMode;
 let camActive = false;
@@ -462,7 +468,7 @@ function updateStudioButtons() {
   document.getElementById('nf-btn-episodes').classList.toggle('hidden', !(isTv && canControlPlayback));
   document.getElementById('nf-btn-next-ep').classList.toggle('hidden', !(isTv && canControlPlayback));
   document.getElementById('nf-btn-speed').classList.toggle('hidden', !canControlPlayback);
-  document.getElementById('nf-btn-audio-sub').classList.toggle('hidden', !catalogRes);
+  document.getElementById('nf-btn-audio-sub').classList.toggle('hidden', !(catalogRes || hlsAudioTracks.length || hlsSubTracks.length));
 
   document.getElementById('nf-progress-wrap').classList.toggle('locked', !canControlPlayback);
   document.getElementById('nf-btn-play').classList.toggle('locked', !canControlPlayback);
@@ -569,6 +575,10 @@ function loadCatalogStream(url, streamType, seq, resumeSec = 0, allowFallback = 
     return;
   }
   if (activeHls) { try { activeHls.destroy(); } catch (_) {} activeHls = null; }
+  hlsAudioTracks = [];
+  hlsSubTracks = [];
+  currentHlsAudioIdx = -1;
+  currentHlsSubIdx = -1;
   activeMediaUrl = url;
   qualSel.classList.add('hidden');
   qualSel.innerHTML = '';
@@ -601,10 +611,48 @@ function loadCatalogStream(url, streamType, seq, resumeSec = 0, allowFallback = 
         qualSel.innerHTML = '<option value="-1">Oto</option>' + levels.map((lv, i) => `<option value="${i}">${lv.height ? lv.height + 'p' : 'Seviye ' + (i + 1)}</option>`).join('');
         qualSel.classList.remove('hidden');
       }
+      hlsAudioTracks = Array.isArray(hls.audioTracks) ? hls.audioTracks : [];
+      currentHlsAudioIdx = typeof hls.audioTrack === 'number' ? hls.audioTrack : -1;
+      hlsSubTracks = Array.isArray(hls.subtitleTracks) ? hls.subtitleTracks : [];
+      currentHlsSubIdx = typeof hls.subtitleTrack === 'number' ? hls.subtitleTrack : -1;
+      updateStudioButtons();
+      if (audioSubModalOpen) openAudioSubModal();
       hideStatus();
       showStudioHud(true);
       safeAutoPlay();
     });
+    if (window.Hls.Events.AUDIO_TRACKS_UPDATED) {
+      hls.on(window.Hls.Events.AUDIO_TRACKS_UPDATED, () => {
+        if (seq !== loadSeq) return;
+        hlsAudioTracks = Array.isArray(hls.audioTracks) ? hls.audioTracks : [];
+        currentHlsAudioIdx = typeof hls.audioTrack === 'number' ? hls.audioTrack : -1;
+        updateStudioButtons();
+        if (audioSubModalOpen) openAudioSubModal();
+      });
+    }
+    if (window.Hls.Events.AUDIO_TRACK_SWITCHED) {
+      hls.on(window.Hls.Events.AUDIO_TRACK_SWITCHED, (_, d) => {
+        if (seq !== loadSeq) return;
+        currentHlsAudioIdx = typeof d?.id === 'number' ? d.id : hls.audioTrack;
+        if (audioSubModalOpen) openAudioSubModal();
+      });
+    }
+    if (window.Hls.Events.SUBTITLE_TRACKS_UPDATED) {
+      hls.on(window.Hls.Events.SUBTITLE_TRACKS_UPDATED, () => {
+        if (seq !== loadSeq) return;
+        hlsSubTracks = Array.isArray(hls.subtitleTracks) ? hls.subtitleTracks : [];
+        currentHlsSubIdx = typeof hls.subtitleTrack === 'number' ? hls.subtitleTrack : -1;
+        updateStudioButtons();
+        if (audioSubModalOpen) openAudioSubModal();
+      });
+    }
+    if (window.Hls.Events.SUBTITLE_TRACK_SWITCH) {
+      hls.on(window.Hls.Events.SUBTITLE_TRACK_SWITCH, (_, d) => {
+        if (seq !== loadSeq) return;
+        currentHlsSubIdx = typeof d?.id === 'number' ? d.id : hls.subtitleTrack;
+        if (audioSubModalOpen) openAudioSubModal();
+      });
+    }
     hls.on(window.Hls.Events.ERROR, (_, data) => {
       if (seq !== loadSeq || !data?.fatal) return;
       if (allowFallback && (data.details === 'manifestParsingError' || data.details === 'manifestIncompatibleCodecsError' || data.details === 'manifestLoadError')) {
@@ -882,32 +930,78 @@ function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 }
 function closeModal() {
+  audioSubModalOpen = false;
   nfModalRoot.innerHTML = '';
   showStudioHud(true);
 }
 const CHECK_SVG = '<svg class="nf-chk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>';
 
+function formatHlsLangLabel(tr, idx, isAudio = true) {
+  const code = String(tr?.lang || '').toLowerCase().split(/[-_]/)[0];
+  const map = { tr: 'Türkçe', en: 'İngilizce', de: 'Almanca', fr: 'Fransızca', es: 'İspanyolca', it: 'İtalyanca', pt: 'Portekizce', ru: 'Rusça', ja: 'Japonca', ko: 'Korece', ar: 'Arapça', zh: 'Çince', nl: 'Felemenkçe', pl: 'Lehçe' };
+  const rawName = String(tr?.name || '').trim();
+  const base = map[code] || rawName || `${isAudio ? 'Ses' : 'Altyazı'} ${idx + 1}`;
+  if (isAudio) return code === 'tr' ? `${base} (Dublaj)` : (code === 'en' ? `${base} (Orijinal)` : base);
+  return `${base} (Gömülü)`;
+}
+
 function openAudioSubModal() {
-  if (!catalogRes) return;
-  const auds = Array.isArray(catalogRes.audioTracks) ? catalogRes.audioTracks : [];
-  const subs = Array.isArray(catalogRes.subtitleTracks) ? catalogRes.subtitleTracks : [];
-  const audHtml = auds.length
-    ? auds.map((a, i) => `<div class="nf-track-row ${i === currentAudioIdx ? 'active' : ''}" data-aud="${i}">${CHECK_SVG}<span>${esc(a.label || 'Orijinal')}</span></div>`).join('')
-    : `<div class="nf-track-row active">${CHECK_SVG}<span>Orijinal</span></div>`;
-  const subHtml = `<div class="nf-track-row ${currentSubIdx < 0 ? 'active' : ''}" data-sub="-1">${CHECK_SVG}<span>Kapalı</span></div>`
-    + subs.map((s, i) => `<div class="nf-track-row ${i === currentSubIdx ? 'active' : ''}" data-sub="${i}">${CHECK_SVG}<span>${esc(s.label || 'Altyazı')}</span></div>`).join('');
+  if (!catalogRes && !hlsAudioTracks.length && !hlsSubTracks.length) return;
+  audioSubModalOpen = true;
+  const auds = Array.isArray(catalogRes?.audioTracks) ? catalogRes.audioTracks : [];
+  const subs = Array.isArray(catalogRes?.subtitleTracks) ? catalogRes.subtitleTracks : [];
+
+  const hlsAudRows = hlsAudioTracks.map((t, i) =>
+    `<div class="nf-track-row ${i === currentHlsAudioIdx ? 'active' : ''}" data-hls-aud="${i}">${CHECK_SVG}<span>${esc(formatHlsLangLabel(t, i, true))}</span></div>`
+  ).join('');
+  const hlsLangs = new Set(hlsAudioTracks.map(t => String(t?.lang || '').toLowerCase().split(/[-_]/)[0]).filter(Boolean));
+  const streamAudRows = auds
+    .map((a, i) => ({ a, i, lc: String(a?.lang || '').toLowerCase().split(/[-_]/)[0] }))
+    .filter(({ lc }) => !(hlsAudioTracks.length > 1 && lc && hlsLangs.has(lc)))
+    .map(({ a, i }) => {
+      const isActive = hlsAudioTracks.length <= 1 && i === currentAudioIdx;
+      return `<div class="nf-track-row ${isActive ? 'active' : ''}" data-aud="${i}">${CHECK_SVG}<span>${esc(a.label || 'Orijinal')}</span></div>`;
+    }).join('');
+  const audHtml = (hlsAudRows + streamAudRows) || `<div class="nf-track-row active">${CHECK_SVG}<span>Orijinal</span></div>`;
+
+  const extSubRows = subs.map((s, i) => `<div class="nf-track-row ${i === currentSubIdx && currentHlsSubIdx < 0 ? 'active' : ''}" data-sub="${i}">${CHECK_SVG}<span>${esc(s.label || 'Altyazı')}</span></div>`).join('');
+  const hlsSubRows = hlsSubTracks.map((t, i) => `<div class="nf-track-row ${currentSubIdx < 0 && i === currentHlsSubIdx ? 'active' : ''}" data-hls-sub="${i}">${CHECK_SVG}<span>${esc(formatHlsLangLabel(t, i, false))}</span></div>`).join('');
+  const offActive = currentSubIdx < 0 && currentHlsSubIdx < 0;
+  const subHtml = `<div class="nf-track-row ${offActive ? 'active' : ''}" data-sub="-1">${CHECK_SVG}<span>Kapalı</span></div>` + extSubRows + hlsSubRows;
 
   nfModalRoot.innerHTML = `<div class="nf-modal-bg" id="nf-modal-bg"><div class="nf-modal-card">
     <div class="nf-modal-head"><div><div class="nf-modal-title">Ses ve Altyazılar</div></div><button type="button" class="nf-modal-close" id="nf-modal-x">✕</button></div>
     <div class="nf-modal-body"><div class="nf-two-col">
-      <div><div class="nf-col-hdr">Ses</div><div class="nf-track-list">${audHtml}</div></div>
+      <div><div class="nf-col-hdr">Ses (Dublaj & Orijinal)</div><div class="nf-track-list">${audHtml}</div></div>
       <div class="nf-vdiv"></div>
       <div><div class="nf-col-hdr">Altyazılar</div><div class="nf-track-list">${subHtml}</div></div>
+    </div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,.1);font-size:12px;">
+      <span style="color:#a1a1aa;">Zamanlama: <strong id="nf-sub-off" style="color:#fff;">${subOffsetSec ? (subOffsetSec > 0 ? '+' : '') + subOffsetSec + 's' : '0.0s'}</strong></span>
+      <div style="display:flex;gap:6px;">
+        <button type="button" class="pill-btn sm" id="nf-sub-dec" style="padding:5px 10px;">-0.5s</button>
+        <button type="button" class="pill-btn sm" id="nf-sub-inc" style="padding:5px 10px;">+0.5s</button>
+        <button type="button" class="pill-btn sm" id="nf-sub-file" style="padding:5px 10px;">SRT/VTT Yükle</button>
+      </div>
     </div></div>
   </div></div>`;
 
   document.getElementById('nf-modal-bg').addEventListener('click', (e) => { if (e.target.id === 'nf-modal-bg') closeModal(); });
   document.getElementById('nf-modal-x').addEventListener('click', closeModal);
+  document.getElementById('nf-sub-dec')?.addEventListener('click', () => { shiftSubtitles(-0.5); const el = document.getElementById('nf-sub-off'); if (el) el.textContent = subOffsetSec ? `${subOffsetSec > 0 ? '+' : ''}${subOffsetSec}s` : '0.0s'; });
+  document.getElementById('nf-sub-inc')?.addEventListener('click', () => { shiftSubtitles(0.5); const el = document.getElementById('nf-sub-off'); if (el) el.textContent = subOffsetSec ? `${subOffsetSec > 0 ? '+' : ''}${subOffsetSec}s` : '0.0s'; });
+  document.getElementById('nf-sub-file')?.addEventListener('click', () => { closeModal(); document.getElementById('sub-inp')?.click(); });
+
+  nfModalRoot.querySelectorAll('[data-hls-aud]').forEach(el => {
+    el.addEventListener('click', () => {
+      const idx = Number(el.dataset.hlsAud);
+      if (activeHls && idx >= 0 && idx < hlsAudioTracks.length) {
+        activeHls.audioTrack = idx;
+        currentHlsAudioIdx = idx;
+      }
+      closeModal();
+    });
+  });
   nfModalRoot.querySelectorAll('[data-aud]').forEach(el => {
     el.addEventListener('click', () => {
       const idx = Number(el.dataset.aud);
@@ -924,7 +1018,26 @@ function openAudioSubModal() {
   nfModalRoot.querySelectorAll('[data-sub]').forEach(el => {
     el.addEventListener('click', () => {
       const idx = Number(el.dataset.sub);
+      userPickedSub = true;
+      if (activeHls && currentHlsSubIdx >= 0) {
+        try { activeHls.subtitleTrack = -1; } catch (_) {}
+        currentHlsSubIdx = -1;
+      }
       applyCatalogSubtitle(idx);
+      closeModal();
+    });
+  });
+  nfModalRoot.querySelectorAll('[data-hls-sub]').forEach(el => {
+    el.addEventListener('click', () => {
+      const idx = Number(el.dataset.hlsSub);
+      userPickedSub = true;
+      clearSubtitles();
+      currentSubIdx = -1;
+      if (activeHls && idx >= 0 && idx < hlsSubTracks.length) {
+        activeHls.subtitleTrack = idx;
+        activeHls.subtitleDisplay = true;
+        currentHlsSubIdx = idx;
+      }
       closeModal();
     });
   });
@@ -1167,6 +1280,7 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
     currentServerIdx = 0;
     currentAudioIdx = 0;
     currentSubIdx = -1;
+    userPickedSub = false;
     clearSubtitles();
     if (typeof m.inRoom === 'boolean') inRoom = m.inRoom;
     if (typeof m.canControl === 'boolean') canControlPlayback = m.canControl;
@@ -1186,6 +1300,20 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
     hlsRetries = 0;
     showStatus('Akış bağlanıyor...', false);
     loadCatalogStream(urlToPlay, stType, ++loadSeq, Number(m.resumeSec || 0), true);
+    return;
+  }
+  if (m.type === 'catalog_tracks_updated') {
+    if (!catalogRes) catalogRes = { title: document.title || 'Watchlivo', audioTracks: [], subtitleTracks: [], servers: [] };
+    if (Array.isArray(m.audioTracks) && m.audioTracks.length) catalogRes.audioTracks = m.audioTracks;
+    if (Array.isArray(m.subtitleTracks) && m.subtitleTracks.length) catalogRes.subtitleTracks = m.subtitleTracks;
+    if (Array.isArray(m.servers) && m.servers.length) catalogRes.servers = m.servers;
+    const subs = Array.isArray(catalogRes.subtitleTracks) ? catalogRes.subtitleTracks : [];
+    if (currentSubIdx < 0 && !userPickedSub && subs.length) {
+      const trIdx = subs.findIndex(s => String(s.lang || '').startsWith('tr'));
+      if (trIdx >= 0) applyCatalogSubtitle(trIdx);
+    }
+    updateStudioButtons();
+    if (audioSubModalOpen) openAudioSubModal();
     return;
   }
   if (m.type === 'room_control_state') {

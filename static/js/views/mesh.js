@@ -792,6 +792,7 @@ function onMessage(data) {
       }
       break;
     case 'sync': {
+      const isPassiveSync = data.action === 'heartbeat' || data.action === 'poll_sync';
       if (data.cid && data.cid === state.clientId) break;
       if (room && room.playMode !== 'cohost' && data.cid && data.cid !== 'kinox_bot') {
         const senderP = (room.participants || []).find((p) => p && p.id === data.cid);
@@ -819,11 +820,11 @@ function onMessage(data) {
         data.media.lastActionBy !== state.self.name &&
         Number(data.media.updatedAt || 0) > (Number(ctx?.lastLeaderActionAt || 0) / 1000)
       );
-      if (isTimeKeeper() && !isCohostOverride && (data.action === 'poll_sync' || data.action === 'heartbeat') && ((ctx?.userPaused && room?.playMode !== 'cohost') || (ctx?.lastLeaderActionAt && Date.now() - ctx.lastLeaderActionAt < 4500))) break;
+      if (isTimeKeeper() && !isCohostOverride && isPassiveSync && ((ctx?.userPaused && room?.playMode !== 'cohost') || (ctx?.lastLeaderActionAt && Date.now() - ctx.lastLeaderActionAt < 4500))) break;
       if (room && data.media) {
         const incTime = Number(data.media.meshStateTime || data.media.updatedAt || 0);
         const curTime = Number(room.media?.meshStateTime || room.media?.updatedAt || 0);
-        if ((data.action === 'heartbeat' || data.action === 'poll_sync') && incTime > 0 && curTime > 0 && incTime < curTime - 0.05) {
+        if (isPassiveSync && incTime > 0 && curTime > 0 && incTime < curTime - 0.05) {
           break;
         }
         const prevKey = mediaKey(room.media);

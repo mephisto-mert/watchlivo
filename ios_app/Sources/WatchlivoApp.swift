@@ -29,7 +29,7 @@ private struct WatchlivoRootView: View {
             Color(red: 0.035, green: 0.047, blue: 0.082)
                 .ignoresSafeArea(.all)
 
-            WatchlivoWebView(bridge: bridge)
+            WatchlivoStudioShell(bridge: bridge)
                 .ignoresSafeArea(.all)
 
             if !bridge.isInitialLoadComplete && bridge.loadErrorMessage == nil {

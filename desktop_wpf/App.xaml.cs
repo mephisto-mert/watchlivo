@@ -10,9 +10,11 @@ namespace WatchlivoDesktop;
 public partial class App : Application
 {
     public const string DeepLinkPipeName = "WatchlivoDesktop_DeepLink_IPC_v4";
+    private const string SingleInstanceMutexName = "WatchlivoDesktop_SingleInstance_v4";
     public static string InitialDeepLinkRoom { get; private set; } = "";
     private static readonly object _logLock = new();
     private static DateTime _lastLogPruneDate = DateTime.MinValue;
+    private static Mutex? _singleInstanceMutex;
 
     public static string DataDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -106,7 +108,7 @@ public partial class App : Application
         DispatcherUnhandledException += (_, args) =>
         {
             LogError("DispatcherUnhandledException", args.Exception);
-            args.Handled = true;
+            args.Handled = false;
         };
 
         RegisterDeepLinkProtocol();
@@ -124,6 +126,13 @@ public partial class App : Application
                 InitialDeepLinkRoom = code;
                 break;
             }
+        }
+
+        _singleInstanceMutex = new Mutex(true, SingleInstanceMutexName, out var createdNew);
+        if (!createdNew)
+        {
+            Shutdown(0);
+            return;
         }
 
         base.OnStartup(e);
