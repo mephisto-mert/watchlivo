@@ -9,6 +9,8 @@ on:
 jobs:
   worker-and-client-tests:
     runs-on: ubuntu-latest
+    env:
+      AUTH_SECRET: watchlivo-ci-test-secret-2026
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
