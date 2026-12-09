@@ -288,6 +288,71 @@ struct WatchlivoStudioShell: UIViewRepresentable {
             return WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false)
         }
 
+        private func makeNetflixRouteScript() -> WKUserScript {
+            let js = """
+            (() => {
+              if (window.__wlNetflixRouteReady) return;
+              window.__wlNetflixRouteReady = true;
+              const isNf = () => /(^|\\.)netflix\\.com$/i.test(location.hostname || '');
+              const watch = (raw) => {
+                if (!isNf()) return false;
+                const u = String(raw || '');
+                const m = u.match(/netflix\\.com\\/(?:[^/]+\\/)?watch\\/(\\d+)/i);
+                if (!m) return false;
+                const source = /^https?:\\/\\//i.test(u) ? u : new URL(u, location.href).href;
+                const endpoint = 'https://watchlivo.online/api/rave/resolve-catalog?provider=netflix&sourceUrl=' + encodeURIComponent(source) + '&authSatisfied=1';
+                try {
+                  window.webkit?.messageHandlers?.watchlivoPlayerBridge?.postMessage(JSON.stringify({cmd:'open_local_media',streamUrl:endpoint,title:document.title || ('Netflix #' + m[1]),provider:'netflix'}));
+                  return true;
+                } catch (_) { return false; }
+              };
+              document.addEventListener('click', (ev) => {
+                try {
+                  const a = ev.target?.closest?.('a[href*="/watch/"]');
+                  if (a && watch(a.href || a.getAttribute('href'))) { ev.preventDefault(); ev.stopImmediatePropagation(); }
+                } catch (_) {}
+              }, true);
+              const wrap = (fn) => function(state, title, url) {
+                if (url && watch(url)) return;
+                return fn.apply(this, arguments);
+              };
+              try {
+                history.pushState = wrap(history.pushState);
+                history.replaceState = wrap(history.replaceState);
+              } catch (_) {}
+            })();
+            """
+            return WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        }
+
+        private func netflixWatchId(from url: URL) -> String? {
+            guard let host = url.host?.lowercased(),
+                  host == "netflix.com" || host.hasSuffix(".netflix.com") else { return nil }
+            let parts = url.path.split(separator: "/")
+            guard parts.count >= 2, parts[0].lowercased() == "watch",
+                  parts[1].allSatisfy({ $0.isNumber }) else { return nil }
+            return String(parts[1])
+        }
+
+        private func routeNetflixWatch(_ url: URL, webView: WKWebView) {
+            guard let movieId = netflixWatchId(from: url) else { return }
+            var components = URLComponents(string: "\(wlOrigin)/api/rave/resolve-catalog")
+            components?.queryItems = [
+                URLQueryItem(name: "provider", value: "netflix"),
+                URLQueryItem(name: "sourceUrl", value: url.absoluteString),
+                URLQueryItem(name: "authSatisfied", value: "1"),
+            ]
+            guard let resolveUrl = components?.url else { return }
+            let title = webView.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+            startCatalogPlayback(
+                streamUrl: resolveUrl.absoluteString,
+                title: (title?.isEmpty == false) ? title! : "Netflix #\(movieId)",
+                provider: "netflix",
+                mediaObj: nil,
+                fromSync: false
+            )
+        }
+
         func setup(in container: StudioContainerView) {
             self.container = container
 
@@ -302,6 +367,7 @@ struct WatchlivoStudioShell: UIViewRepresentable {
             container.chatWebView.uiDelegate = self
 
             container.platformWebView.configuration.userContentController.addUserScript(makeBridgeScript(handlerName: "watchlivoPlayerBridge"))
+            container.platformWebView.configuration.userContentController.addUserScript(makeNetflixRouteScript())
             container.platformWebView.configuration.userContentController.add(self, name: "watchlivoPlayerBridge")
             container.platformWebView.navigationDelegate = self
             container.platformWebView.uiDelegate = self
@@ -313,6 +379,18 @@ struct WatchlivoStudioShell: UIViewRepresentable {
                 self.bridge.isInitialLoadComplete = true
                 self.bridge.isLoading = false
             }
+        }
+
+        func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+            guard webView === container?.platformWebView,
+                  let url = navigationAction.request.url,
+                  netflixWatchId(from: url) != nil else {
+                decisionHandler(.allow)
+                return
+            }
+            decisionHandler(.cancel)
+            routeNetflixWatch(url, webView: webView)
         }
 
         func reloadUi() {
