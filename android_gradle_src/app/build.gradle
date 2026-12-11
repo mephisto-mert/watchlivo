@@ -91,3 +91,24 @@ dependencies {
     implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
     implementation 'androidx.media3:media3-ui:1.5.1'
 }
+
+// minSdk 24 olduğu için apksigner, v1 (JAR) imzasını varsayılan olarak atlıyor; bazı
+// özelleştirilmiş Android ROM'ları (MIUI, ColorOS vb., özellikle Android 8-10) v1
+// imzası olmayan APK'ları "paket ayrıştırma hatası" ile reddediyor. Paketlemeden
+// sonra APK'yı v1 dahil (v1+v2+v3) yeniden imzalayarak bu cihazlarla uyumluluğu sağla.
+task resignDebugApkWithV1(type: Exec) {
+    dependsOn "packageDebug"
+    def apk = file("$buildDir/outputs/apk/debug/app-debug.apk")
+    def buildTools = new File(android.sdkDirectory, "build-tools").listFiles().sort().last()
+    def apksignerJar = new File(buildTools, "lib/apksigner.jar")
+    def ks = new File(System.getProperty("user.home"), ".android/debug.keystore")
+    commandLine "java", "-jar", apksignerJar.absolutePath, "sign",
+        "--ks", ks.absolutePath, "--ks-pass", "pass:android",
+        "--key-pass", "pass:android", "--ks-key-alias", "androiddebugkey",
+        "--min-sdk-version", "21",
+        "--v1-signing-enabled", "true", "--v2-signing-enabled", "true", "--v3-signing-enabled", "true",
+        apk.absolutePath
+}
+afterEvaluate {
+    tasks.named("assembleDebug") { finalizedBy resignDebugApkWithV1 }
+}
