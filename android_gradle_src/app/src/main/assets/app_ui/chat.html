@@ -3,6 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script>
+(function(){
+  const listeners = [];
+  window.__wlNativeDispatch = (data) => {
+    const ev = { data };
+    for (const fn of listeners) { try { fn(ev); } catch (_) {} }
+  };
+  window.chrome = window.chrome || {};
+  window.chrome.webview = {
+    postMessage(obj) {
+      try { window.WatchlivoAndroid && window.WatchlivoAndroid.postMessage(JSON.stringify(obj)); } catch (_) {}
+    },
+    addEventListener(type, fn) {
+      if (type === 'message' && typeof fn === 'function') listeners.push(fn);
+    }
+  };
+})();
+</script>
 <title>Watchlivo Room Dock</title>
 <style>
 :root {

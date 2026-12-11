@@ -2,6 +2,8 @@
 const params = new URLSearchParams(location.search);
 const authMode = (params.get('mode') || '').trim().toLowerCase();
 const isIosMode = authMode === 'ios';
+const isAndroidMode = authMode === 'android';
+const useHandoffFlow = isIosMode || isAndroidMode;
 const rawPort = Number(params.get('port') || '49223');
 const port = (Number.isInteger(rawPort) && rawPort >= 1024 && rawPort <= 65535) ? String(rawPort) : '';
 const state = (params.get('state') || '').trim();
@@ -9,10 +11,10 @@ const loginHint = (params.get('login_hint') || '').trim().toLowerCase();
 const statusEl = document.getElementById('status');
 const btn = document.getElementById('google-btn');
 
-if (isIosMode) {
-  document.title = 'Watchlivo — iOS Uygulama Girişi';
+if (isIosMode || isAndroidMode) {
+  document.title = isAndroidMode ? 'Watchlivo — Android Uygulama Girişi' : 'Watchlivo — iOS Uygulama Girişi';
   const h1 = document.querySelector('h1');
-  if (h1) h1.textContent = 'Watchlivo iOS Uygulamasına Giriş';
+  if (h1) h1.textContent = isAndroidMode ? 'Watchlivo Android Uygulamasına Giriş' : 'Watchlivo iOS Uygulamasına Giriş';
   const desc = document.querySelector('p.desc');
   if (desc) desc.textContent = 'Google veya e-posta hesabınla giriş yap; Watchlivo uygulamasına güvenli şekilde otomatik dönülecek.';
 }
@@ -36,12 +38,12 @@ const FIREBASE_CONFIG = {
 };
 
 async function sendToDesktop(user, authToken) {
-  if (isIosMode) {
+  if (useHandoffFlow) {
     if (!state || !authToken) {
       setStatus('Geçersiz iOS oturum parametresi. Lütfen uygulamadan tekrar başlatın.', 'err');
       return;
     }
-    setStatus('✓ Giriş Başarılı! Watchlivo iOS uygulamasına dönülüyor...', 'ok');
+    setStatus(isAndroidMode ? '✓ Giriş Başarılı! Watchlivo Android uygulamasına dönülüyor...' : '✓ Giriş Başarılı! Watchlivo iOS uygulamasına dönülüyor...', 'ok');
     if (btn) btn.style.display = 'none';
     try {
       const hRes = await fetch('/api/auth/handoff-code', {
@@ -51,7 +53,7 @@ async function sendToDesktop(user, authToken) {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${authToken}`,
         },
-        body: JSON.stringify({ state, platform: 'ios' }),
+        body: JSON.stringify({ state, platform: isAndroidMode ? 'android' : 'ios' }),
       });
       const hJson = await hRes.json().catch(() => null);
       if (hRes.ok && hJson?.ok && hJson?.code) {

@@ -206,6 +206,7 @@ public class MainActivity extends Activity {
     private final Set<String> seenReactionIds = ConcurrentHashMap.newKeySet();
 
     private volatile String pendingDeepLinkRoom = "";
+    private volatile String pendingGoogleAuthState = "";
     private volatile JSONObject lastSyncedPrefs = null;
     private ValueCallback<Uri[]> filePathCallback;
 
@@ -506,6 +507,11 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        Uri data = intent.getData();
+        if (data != null && "watchlivo".equalsIgnoreCase(data.getScheme()) && "auth".equalsIgnoreCase(data.getHost())) {
+            handleGoogleAuthCallback(data);
+            return;
+        }
         String code = extractRoomCode(intent);
         if (!code.isEmpty()) {
             if (uiReady) {
@@ -514,6 +520,50 @@ public class MainActivity extends Activity {
                 pendingDeepLinkRoom = code;
             }
         }
+    }
+
+    /** watchlivo://auth?state=...&code=... (ya da &token=...) geri dönüşünü işler. Bkz. static/js/desktop-auth.js */
+    private void handleGoogleAuthCallback(Uri data) {
+        final String expected = pendingGoogleAuthState;
+        pendingGoogleAuthState = "";
+        String returnedState = data.getQueryParameter("state");
+        String authCode = data.getQueryParameter("code");
+        String directToken = data.getQueryParameter("token");
+        if (expected.isEmpty() || returnedState == null || !returnedState.equals(expected)
+                || ((authCode == null || authCode.isEmpty()) && (directToken == null || directToken.isEmpty()))) {
+            postToUi(makeObj("type", "google_auth_result", "ok", false, "error", "Güvenlik doğrulaması eşleşmedi. Lütfen tekrar deneyin."));
+            return;
+        }
+        if (directToken != null && !directToken.isEmpty()) {
+            finishGoogleAuth(directToken, null);
+            return;
+        }
+        final String code = authCode;
+        netPool.execute(() -> {
+            try {
+                JSONObject body = new JSONObject().put("code", code);
+                JSONObject res = callWatchlivoApi("POST", "/api/auth/handoff-exchange", body.toString());
+                JSONObject data2 = res != null ? res.optJSONObject("data") : null;
+                boolean ok = res != null && res.optBoolean("ok", false) && data2 != null && data2.optBoolean("ok", false);
+                String tok = ok ? data2.optString("authToken", data2.optString("token", "")) : "";
+                if (ok && !tok.isEmpty()) {
+                    finishGoogleAuth(tok, data2.optJSONObject("user"));
+                } else {
+                    String err = data2 != null ? data2.optString("error", "Oturum kodu doğrulanamadı.") : "Oturum kodu doğrulanamadı.";
+                    postToUi(makeObj("type", "google_auth_result", "ok", false, "error", err));
+                }
+            } catch (Exception e) {
+                postToUi(makeObj("type", "google_auth_result", "ok", false, "error", "Bağlantı hatası. Lütfen tekrar deneyin."));
+            }
+        });
+    }
+
+    private void finishGoogleAuth(String authToken, JSONObject user) {
+        String name = user != null ? user.optString("name", "Üye") : "Üye";
+        String uid = user != null ? user.optString("uid", user.optString("id", "")) : "";
+        wlUserName = name; wlUserUid = uid; wlAuthToken = authToken;
+        getSecurePrefs().putString("auth_token", authToken);
+        postToUi(makeObj("type", "google_auth_result", "ok", true, "token", authToken, "user", user));
     }
 
     @Override
@@ -1959,6 +2009,18 @@ public class MainActivity extends Activity {
                     JSONObject res = callWatchlivoApi(method, path, bodyStr);
                     postToUi(makeObj("type", "rpc_reply", "reqId", reqId, "data", res));
                 });
+                break;
+            }
+            case "google_signin_start": {
+                String st = java.util.UUID.randomUUID().toString().replace("-", "");
+                pendingGoogleAuthState = st;
+                String authUrl = WATCHLIVO_ORIGIN + "/desktop-auth.html?mode=android&state=" + st;
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)));
+                } catch (Exception e) {
+                    pendingGoogleAuthState = "";
+                    postToUi(makeObj("type", "google_auth_result", "ok", false, "error", "Tarayıcı açılamadı."));
+                }
                 break;
             }
             case "toggle_camera":

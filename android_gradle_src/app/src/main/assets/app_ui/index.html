@@ -3,6 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<script>
+(function(){
+  const listeners = [];
+  window.__wlNativeDispatch = (data) => {
+    const ev = { data };
+    for (const fn of listeners) { try { fn(ev); } catch (_) {} }
+  };
+  window.chrome = window.chrome || {};
+  window.chrome.webview = {
+    postMessage(obj) {
+      try { window.WatchlivoAndroid && window.WatchlivoAndroid.postMessage(JSON.stringify(obj)); } catch (_) {}
+    },
+    addEventListener(type, fn) {
+      if (type === 'message' && typeof fn === 'function') listeners.push(fn);
+    }
+  };
+})();
+</script>
 <title>Watchlivo Desktop</title>
 <style>
 :root {
@@ -520,6 +538,7 @@ body.native-player-active .hide-in-native-player { display: none !important; }
         <input id="wl-login-id" class="inp" placeholder="E-posta veya @kullanıcıadı">
         <div class="pw-wrap"><input id="wl-login-pw" class="inp" type="password" placeholder="Şifre"><button type="button" class="pw-eye" data-toggle-pw="wl-login-pw"><img class="ic sm" src="icons/eye.png" alt=""></button></div>
         <button type="button" class="pill-btn white" id="btn-wl-login">Giriş Yap</button>
+        <button type="button" class="pill-btn" id="btn-google-signin" style="display:none;background:#fff;color:#1f1f1f;">Google ile Giriş Yap</button>
       </div>
       <div id="lf-register" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
         <input id="wl-reg-name" class="inp" placeholder="Görünen adın">
@@ -1081,19 +1100,12 @@ async function enterGuestApp() {
     const name = (document.getElementById('login-name-inp').value || 'İzleyici').trim().slice(0, 24) || 'İzleyici';
     setLoginError('Hazırlanıyor…');
     let u = { uid: 'guest_' + Date.now(), name, handle: normHandle('', name), bio: '', avatarData: '', isGuest: true, medal: 'İzleyici', watchMinutes: 0 };
-    let tok = '';
-    try {
-      const res = await wlApi('/api/rave/social/guest', { method: 'POST', body: { name } });
-      const d = res?.data || {};
-      if (res?.ok && d.ok) {
-        u.uid = d.uid || u.uid; u.name = d.name || u.name;
-        u.handle = normHandle(d.handle, u.name);
-        tok = d.guestToken || d.authToken || '';
-      }
-    } catch (_) {}
-    state.user = u; state.hasHostToken = Boolean(tok);
-    nativeSend({ cmd: 'set_auth_session', updateToken: true, token: tok, name: u.name, uid: u.uid });
+    // Sunucuyu beklemeden hemen devam et: yerel misafir kimliğiyle ana ekranı aç,
+    // sunucu belirtecini arka planda al (yavaş/zayıf ağda bekleme olmasın).
+    state.user = u; state.hasHostToken = false;
+    nativeSend({ cmd: 'set_auth_session', updateToken: false, name: u.name, uid: u.uid });
     saveState(); showMainApp();
+    ensureGuestTokenIfMissing().catch(() => {});
   } finally { state._authBusy = false; }
 }
 
@@ -3033,6 +3045,16 @@ document.addEventListener('input', (e) => {
 document.getElementById('btn-wl-login').addEventListener('click', submitWatchlivoLogin);
 document.getElementById('btn-wl-reg').addEventListener('click', submitWatchlivoRegister);
 document.getElementById('btn-login-enter').addEventListener('click', enterGuestApp);
+if (window.WatchlivoAndroid) {
+  const gBtn = document.getElementById('btn-google-signin');
+  gBtn.style.display = 'block';
+  gBtn.addEventListener('click', () => {
+    if (state._authBusy) return;
+    state._authBusy = true;
+    setLoginError('Google ile giriş için tarayıcı açılıyor…');
+    nativeSend({ cmd: 'google_signin_start' });
+  });
+}
 document.getElementById('btn-open-profile').addEventListener('click', openProfileModal);
 document.getElementById('btn-tb-menu').addEventListener('click', () => { if (state.activeView !== 'home') switchView('home'); else openCommandPalette(); });
 document.getElementById('btn-brand-home').addEventListener('click', () => goHome('home'));
@@ -3131,6 +3153,21 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
   if (!m || typeof m !== 'object') return;
   if (m.type === 'rpc_reply' && m.reqId && pendingRpc.has(m.reqId)) { const fn = pendingRpc.get(m.reqId); pendingRpc.delete(m.reqId); fn(m.data); return; }
   if (m.type === 'accounts_updated') { applyAccountsData(m.data); return; }
+  if (m.type === 'google_auth_result') {
+    state._authBusy = false;
+    if (!m.ok) { setLoginError(m.error || 'Google ile giriş yapılamadı.'); return; }
+    const u = m.user || {};
+    state.user = {
+      uid: u.uid || u.id || '', name: u.name || 'Üye',
+      handle: normHandle(u.handle, u.name || 'uye'),
+      email: u.email || '', bio: u.bio || '',
+      avatarData: safeAvatarSrc(u.avatarUrl || ''),
+      isGuest: false, medal: u.medal || 'Üye', watchMinutes: u.watchMinutes || 0
+    };
+    state.hasHostToken = true;
+    saveState(); showMainApp();
+    return;
+  }
   if (m.type === 'open_cmdk') { if (state.user) openCommandPalette(); return; }
   if (m.type === 'open_create_room_modal') { if (state.user) openCreateRoomModal(); return; }
   if (m.type === 'room_closed') {
