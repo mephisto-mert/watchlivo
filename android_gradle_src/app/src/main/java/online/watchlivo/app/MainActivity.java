@@ -49,6 +49,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.browser.customtabs.CustomTabsIntent;
 import androidx.webkit.UserAgentMetadata;
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewFeature;
@@ -2016,7 +2017,10 @@ public class MainActivity extends Activity {
                 pendingGoogleAuthState = st;
                 String authUrl = WATCHLIVO_ORIGIN + "/desktop-auth.html?mode=android&state=" + st;
                 try {
-                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(authUrl)));
+                    new CustomTabsIntent.Builder()
+                        .setShowTitle(true)
+                        .build()
+                        .launchUrl(this, Uri.parse(authUrl));
                 } catch (Exception e) {
                     pendingGoogleAuthState = "";
                     postToUi(makeObj("type", "google_auth_result", "ok", false, "error", "Tarayıcı açılamadı."));
