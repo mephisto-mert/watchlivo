@@ -3051,7 +3051,7 @@ if (window.WatchlivoAndroid) {
   gBtn.addEventListener('click', () => {
     if (state._authBusy) return;
     state._authBusy = true;
-    setLoginError('Google ile giriş için tarayıcı açılıyor…');
+    setLoginError('Google hesabı seçiliyor…');
     nativeSend({ cmd: 'google_signin_start' });
   });
 }

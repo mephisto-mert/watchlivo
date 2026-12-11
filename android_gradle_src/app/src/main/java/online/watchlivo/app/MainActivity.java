@@ -49,10 +49,18 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import androidx.browser.customtabs.CustomTabsIntent;
+import androidx.credentials.Credential;
+import androidx.credentials.CredentialManager;
+import androidx.credentials.CredentialManagerCallback;
+import androidx.credentials.CustomCredential;
+import androidx.credentials.GetCredentialRequest;
+import androidx.credentials.GetCredentialResponse;
+import androidx.credentials.exceptions.GetCredentialException;
 import androidx.webkit.UserAgentMetadata;
 import androidx.webkit.WebSettingsCompat;
 import androidx.webkit.WebViewFeature;
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -97,6 +105,7 @@ public class MainActivity extends Activity {
     private static final String UI_HOST = "app.watchlivo.local";
     private static final String UI_ORIGIN = "https://" + UI_HOST + "/";
     private static final String WATCHLIVO_ORIGIN = "https://watchlivo.online";
+    private static final String GOOGLE_WEB_CLIENT_ID = "1034129375158-aid45lontlcpf4nslusjbc8cvguhu1de.apps.googleusercontent.com";
     private static final String APP_VERSION = "4.5.5";
     // Dynamic Desktop Chrome UA + native Chromium UserAgentMetadata (exact installed WebView Chrome major version)
     private volatile String desktopChromeUa = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
@@ -207,7 +216,6 @@ public class MainActivity extends Activity {
     private final Set<String> seenReactionIds = ConcurrentHashMap.newKeySet();
 
     private volatile String pendingDeepLinkRoom = "";
-    private volatile String pendingGoogleAuthState = "";
     private volatile JSONObject lastSyncedPrefs = null;
     private ValueCallback<Uri[]> filePathCallback;
 
@@ -509,10 +517,6 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         Uri data = intent.getData();
-        if (data != null && "watchlivo".equalsIgnoreCase(data.getScheme()) && "auth".equalsIgnoreCase(data.getHost())) {
-            handleGoogleAuthCallback(data);
-            return;
-        }
         String code = extractRoomCode(intent);
         if (!code.isEmpty()) {
             if (uiReady) {
@@ -523,34 +527,55 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** watchlivo://auth?state=...&code=... (ya da &token=...) geri dönüşünü işler. Bkz. static/js/desktop-auth.js */
-    private void handleGoogleAuthCallback(Uri data) {
-        final String expected = pendingGoogleAuthState;
-        pendingGoogleAuthState = "";
-        String returnedState = data.getQueryParameter("state");
-        String authCode = data.getQueryParameter("code");
-        String directToken = data.getQueryParameter("token");
-        if (expected.isEmpty() || returnedState == null || !returnedState.equals(expected)
-                || ((authCode == null || authCode.isEmpty()) && (directToken == null || directToken.isEmpty()))) {
-            postToUi(makeObj("type", "google_auth_result", "ok", false, "error", "Güvenlik doğrulaması eşleşmedi. Lütfen tekrar deneyin."));
+    /** Android Credential Manager ile native "Google ile Giriş Yap" akışını başlatır (hesap seçici, tarayıcı yok). */
+    private void startGoogleCredentialSignIn() {
+        GetSignInWithGoogleOption option = new GetSignInWithGoogleOption.Builder(GOOGLE_WEB_CLIENT_ID).build();
+        GetCredentialRequest request = new GetCredentialRequest.Builder()
+                .addCredentialOption(option)
+                .build();
+        CredentialManager credentialManager = CredentialManager.create(this);
+        credentialManager.getCredentialAsync(
+                this,
+                request,
+                new android.os.CancellationSignal(),
+                getMainExecutor(),
+                new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
+                    @Override
+                    public void onResult(GetCredentialResponse result) {
+                        handleGoogleCredentialResult(result.getCredential());
+                    }
+
+                    @Override
+                    public void onError(GetCredentialException e) {
+                        postToUi(makeObj("type", "google_auth_result", "ok", false, "error", "Google girişi iptal edildi ya da tamamlanamadı."));
+                    }
+                });
+    }
+
+    private void handleGoogleCredentialResult(Credential credential) {
+        if (!(credential instanceof CustomCredential)
+                || !GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL.equals(credential.getType())) {
+            postToUi(makeObj("type", "google_auth_result", "ok", false, "error", "Desteklenmeyen kimlik bilgisi türü."));
             return;
         }
-        if (directToken != null && !directToken.isEmpty()) {
-            finishGoogleAuth(directToken, null);
+        final String idToken;
+        try {
+            idToken = GoogleIdTokenCredential.createFrom(((CustomCredential) credential).getData()).getIdToken();
+        } catch (RuntimeException e) {
+            postToUi(makeObj("type", "google_auth_result", "ok", false, "error", "Google kimliği okunamadı."));
             return;
         }
-        final String code = authCode;
         netPool.execute(() -> {
             try {
-                JSONObject body = new JSONObject().put("code", code);
-                JSONObject res = callWatchlivoApi("POST", "/api/auth/handoff-exchange", body.toString());
+                JSONObject body = new JSONObject().put("provider", "google").put("idToken", idToken);
+                JSONObject res = callWatchlivoApi("POST", "/api/auth/oauth", body.toString());
                 JSONObject data2 = res != null ? res.optJSONObject("data") : null;
                 boolean ok = res != null && res.optBoolean("ok", false) && data2 != null && data2.optBoolean("ok", false);
                 String tok = ok ? data2.optString("authToken", data2.optString("token", "")) : "";
                 if (ok && !tok.isEmpty()) {
                     finishGoogleAuth(tok, data2.optJSONObject("user"));
                 } else {
-                    String err = data2 != null ? data2.optString("error", "Oturum kodu doğrulanamadı.") : "Oturum kodu doğrulanamadı.";
+                    String err = data2 != null ? data2.optString("error", "Google girişi doğrulanamadı.") : "Google girişi doğrulanamadı.";
                     postToUi(makeObj("type", "google_auth_result", "ok", false, "error", err));
                 }
             } catch (Exception e) {
@@ -2013,18 +2038,7 @@ public class MainActivity extends Activity {
                 break;
             }
             case "google_signin_start": {
-                String st = java.util.UUID.randomUUID().toString().replace("-", "");
-                pendingGoogleAuthState = st;
-                String authUrl = WATCHLIVO_ORIGIN + "/desktop-auth.html?mode=android&state=" + st;
-                try {
-                    new CustomTabsIntent.Builder()
-                        .setShowTitle(true)
-                        .build()
-                        .launchUrl(this, Uri.parse(authUrl));
-                } catch (Exception e) {
-                    pendingGoogleAuthState = "";
-                    postToUi(makeObj("type", "google_auth_result", "ok", false, "error", "Tarayıcı açılamadı."));
-                }
+                mainHandler.post(this::startGoogleCredentialSignIn);
                 break;
             }
             case "toggle_camera":

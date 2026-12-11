@@ -44,14 +44,6 @@
                 <data android:scheme="watchlivo" android:host="room" />
             </intent-filter>
 
-            <!-- OAuth Geri Dönüşü: watchlivo://auth?state=...&code=... (Google ile giriş) -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="watchlivo" android:host="auth" />
-            </intent-filter>
-
             <!-- Web Invite Link: https://watchlivo.online/?room=wl-xxxx or /room/wl-xxxx -->
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />

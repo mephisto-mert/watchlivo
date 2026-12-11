@@ -1,0 +1,39 @@
+{
+  "project_info": {
+    "project_number": "1034129375158",
+    "project_id": "watchlivo-38ab6",
+    "storage_bucket": "watchlivo-38ab6.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1034129375158:android:b3dfb750778f7d42090b17",
+        "android_client_info": {
+          "package_name": "online.watchlivo.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "1034129375158-aid45lontlcpf4nslusjbc8cvguhu1de.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAZX5DmTLgdTT34aGUna8v7wQBBDivlfJY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "1034129375158-aid45lontlcpf4nslusjbc8cvguhu1de.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
