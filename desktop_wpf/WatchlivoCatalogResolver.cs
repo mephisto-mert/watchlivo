@@ -50,8 +50,23 @@ public sealed class SubtitleOption
     [JsonPropertyName("url")] public string Url { get; set; } = "";
 }
 
+public sealed class DrmSystemConfig
+{
+    [JsonPropertyName("keySystem")] public string KeySystem { get; set; } = "";
+    [JsonPropertyName("licenseUrl")] public string LicenseUrl { get; set; } = "";
+    [JsonPropertyName("certificateUrl")] public string CertificateUrl { get; set; } = "";
+    [JsonPropertyName("headers")] public Dictionary<string, string>? Headers { get; set; }
+}
+
+public sealed class CatalogDrmConfig
+{
+    [JsonPropertyName("systems")] public List<DrmSystemConfig> Systems { get; set; } = [];
+    [JsonPropertyName("clearKeys")] public List<Dictionary<string, string>>? ClearKeys { get; set; }
+}
+
 public sealed class CatalogResolution
 {
+    [JsonPropertyName("drm")] public CatalogDrmConfig? Drm { get; set; }
     [JsonPropertyName("provider")] public string Provider { get; set; } = "netflix";
     [JsonPropertyName("title")] public string Title { get; set; } = "";
     [JsonPropertyName("seriesTitle")] public string SeriesTitle { get; set; } = "";
@@ -90,6 +105,10 @@ public sealed class CatalogResolution
             ["audioTracks"] = AudioTracks,
             ["subtitleTracks"] = SubtitleTracks
         };
+        if (Drm != null && Drm.Systems.Count > 0)
+        {
+            dict["drm"] = Drm;
+        }
         if (!string.IsNullOrWhiteSpace(Poster))
         {
             dict["poster"] = Poster;
@@ -399,6 +418,54 @@ public static class WatchlivoCatalogResolver
 
         res.PrimaryUrl = NormalizeWatchlivoUrl(GetStr(json, "url"));
         res.StreamType = DetectStreamType(GetStr(json, "streamType"), res.PrimaryUrl);
+
+        if (json.TryGetProperty("drm", out var drmEl) && drmEl.ValueKind == JsonValueKind.Object)
+        {
+            try
+            {
+                var drmCfg = new CatalogDrmConfig();
+                if (drmEl.TryGetProperty("systems", out var sysArr) && sysArr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var s in sysArr.EnumerateArray())
+                    {
+                        if (s.ValueKind != JsonValueKind.Object) continue;
+                        var ks = GetStr(s, "keySystem");
+                        var lu = NormalizeWatchlivoUrl(GetStr(s, "licenseUrl"));
+                        if (string.IsNullOrWhiteSpace(ks)) continue;
+                        var sysCfg = new DrmSystemConfig { KeySystem = ks, LicenseUrl = lu };
+                        var cu = NormalizeWatchlivoUrl(GetStr(s, "certificateUrl"));
+                        if (!string.IsNullOrEmpty(cu)) sysCfg.CertificateUrl = cu;
+                        if (s.TryGetProperty("headers", out var hdrEl) && hdrEl.ValueKind == JsonValueKind.Object)
+                        {
+                            var hdrs = new Dictionary<string, string>(StringComparer.Ordinal);
+                            foreach (var hp in hdrEl.EnumerateObject())
+                            {
+                                if (hp.Value.ValueKind == JsonValueKind.String) hdrs[hp.Name] = hp.Value.GetString() ?? "";
+                            }
+                            if (hdrs.Count > 0) sysCfg.Headers = hdrs;
+                        }
+                        drmCfg.Systems.Add(sysCfg);
+                    }
+                }
+                if (drmEl.TryGetProperty("clearKeys", out var ckArr) && ckArr.ValueKind == JsonValueKind.Array)
+                {
+                    var keys = new List<Dictionary<string, string>>();
+                    foreach (var k in ckArr.EnumerateArray())
+                    {
+                        if (k.ValueKind != JsonValueKind.Object) continue;
+                        var entry = new Dictionary<string, string>(StringComparer.Ordinal);
+                        foreach (var kp in k.EnumerateObject())
+                        {
+                            if (kp.Value.ValueKind == JsonValueKind.String) entry[kp.Name] = kp.Value.GetString() ?? "";
+                        }
+                        if (entry.Count > 0) keys.Add(entry);
+                    }
+                    if (keys.Count > 0) drmCfg.ClearKeys = keys;
+                }
+                if (drmCfg.Systems.Count > 0 || (drmCfg.ClearKeys?.Count ?? 0) > 0) res.Drm = drmCfg;
+            }
+            catch { }
+        }
 
         if (json.TryGetProperty("servers", out var srvArr) && srvArr.ValueKind == JsonValueKind.Array)
         {

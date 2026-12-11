@@ -567,6 +567,163 @@ function normalizeWatchlivoUrl(u) {
   return s;
 }
 
+// ===== WATCHLIVO EME ENGINE — yazılım tabanlı ClearKey/PlayReady/Widevine CDM köprüsü (Rave parity) =====
+const EME_SYSTEMS = {
+  clearkey: 'org.w3.clearkey',
+  playready: 'com.microsoft.playready',
+  widevine: 'com.widevine.alpha'
+};
+let emeBoundVideo = null;
+let emeDrmConfig = null;
+
+function b64ToB64url(s) { return String(s || '').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, ''); }
+function hexToB64url(hex) {
+  const h = String(hex || '').replace(/[^0-9a-fA-F]/g, '');
+  if (h.length % 2) return '';
+  let bin = '';
+  for (let i = 0; i < h.length; i += 2) bin += String.fromCharCode(parseInt(h.substr(i, 2), 16));
+  try { return b64ToB64url(btoa(bin)); } catch (_) { return ''; }
+}
+function normalizeClearKeyEntries(entries) {
+  const out = [];
+  const list = Array.isArray(entries) ? entries : [];
+  for (const e of list) {
+    if (!e || typeof e !== 'object') continue;
+    const kidRaw = e.kid || e.keyId || e.KID || '';
+    const keyRaw = e.key || e.k || e.KEY || '';
+    if (!kidRaw || !keyRaw) continue;
+    const isHex = /^[0-9a-fA-F]{32}$/.test(String(kidRaw).replace(/-/g, ''));
+    const kidB64 = isHex ? hexToB64url(String(kidRaw).replace(/-/g, '')) : b64ToB64url(kidRaw);
+    const keyIsHex = /^[0-9a-fA-F]{32}$/.test(String(keyRaw).replace(/-/g, ''));
+    const keyB64 = keyIsHex ? hexToB64url(String(keyRaw).replace(/-/g, '')) : b64ToB64url(keyRaw);
+    if (kidB64 && keyB64) out.push({ kid: kidB64, key: keyB64 });
+  }
+  return out;
+}
+function extractKidsFromInitData(initData) {
+  const kids = [];
+  try {
+    const dv = new DataView(initData.buffer || initData, initData.byteOffset || 0, initData.byteLength);
+    const total = dv.byteLength;
+    let off = 0;
+    while (off + 8 <= total) {
+      const size = dv.getUint32(off);
+      const type = String.fromCharCode(dv.getUint8(off + 4), dv.getUint8(off + 5), dv.getUint8(off + 6), dv.getUint8(off + 7));
+      if (size < 8 || off + size > total) break;
+      if (type === 'pssh') {
+        const ver = dv.getUint8(off + 6);
+        let p = off + 12;
+        p += 16;
+        if (ver === 1) {
+          p += 4;
+          const kidCount = dv.getUint32(p); p += 4;
+          for (let i = 0; i < kidCount && p + 16 <= off + size; i++) {
+            const hex = [];
+            for (let b = 0; b < 16; b++) hex.push(dv.getUint8(p + b).toString(16).padStart(2, '0'));
+            kids.push(hex.join(''));
+            p += 16;
+          }
+        } else {
+          const dsLen = dv.getUint32(off + size - 4);
+          void dsLen;
+        }
+      }
+      off += size;
+    }
+  } catch (_) {}
+  return kids;
+}
+function buildClearKeyLicense(clearKeys, requestedKids) {
+  const known = normalizeClearKeyEntries(clearKeys);
+  const byKid = new Map(known.map(k => [k.kid, k.key]));
+  const kids = (requestedKids && requestedKids.length) ? requestedKids : known.map(k => k.kid);
+  const keys = [];
+  for (const kid of kids) {
+    const key = byKid.get(b64ToB64url(kid)) || byKid.get(kid);
+    if (key) keys.push({ kty: 'oct', alg: 'A128KW', kid: b64ToB64url(kid), k: key });
+  }
+  if (!keys.length) keys.push(...known);
+  return JSON.stringify({ keys, type: 'temporary' });
+}
+function buildHlsDrmConfig(drm) {
+  if (!drm || !Array.isArray(drm.systems) || !drm.systems.length) return null;
+  const byName = {};
+  for (const s of drm.systems) if (s && s.keySystem) byName[s.keySystem] = s;
+  const hasClearKeys = Array.isArray(drm.clearKeys) && drm.clearKeys.length > 0;
+  const cfg = { drmSystems: {}, drmSystemOptions: { robustnessLevel: '' } };
+  const add = (name, entry) => {
+    const o = {};
+    if (entry.licenseUrl) o.licenseUrl = entry.licenseUrl;
+    if (entry.certificateUrl) o.serverCertificateUrl = entry.certificateUrl;
+    if (name === EME_SYSTEMS.clearkey && hasClearKeys) o.clearKeys = normalizeClearKeyEntries(drm.clearKeys);
+    if (entry.headers && Object.keys(entry.headers).length) o.licenseHeaders = entry.headers;
+    cfg.drmSystems[name] = o;
+  };
+  if (hasClearKeys && byName[EME_SYSTEMS.clearkey]) add(EME_SYSTEMS.clearkey, byName[EME_SYSTEMS.clearkey] || {});
+  else if (hasClearKeys) add(EME_SYSTEMS.clearkey, {});
+  if (byName[EME_SYSTEMS.playready]) add(EME_SYSTEMS.playready, byName[EME_SYSTEMS.playready]);
+  if (byName[EME_SYSTEMS.widevine]) add(EME_SYSTEMS.widevine, byName[EME_SYSTEMS.widevine]);
+  return Object.keys(cfg.drmSystems).length ? cfg : null;
+}
+function bindNativeEme(vid, drm) {
+  if (!vid || !drm || vid !== emeBoundVideo) {
+    if (emeBoundVideo) {
+      try { emeBoundVideo.removeEventListener('encrypted', emeOnEncrypted); } catch (_) {}
+    }
+    emeBoundVideo = null;
+    emeDrmConfig = null;
+    if (!vid || !drm) return;
+  }
+  emeBoundVideo = vid;
+  emeDrmConfig = drm;
+  vid.addEventListener('encrypted', emeOnEncrypted);
+}
+async function emeOnEncrypted(ev) {
+  const vid = emeBoundVideo;
+  const drm = emeDrmConfig;
+  if (!vid || !drm || !ev || !ev.initData) return;
+  const byName = {};
+  for (const s of (drm.systems || [])) if (s && s.keySystem) byName[s.keySystem] = s;
+  const hasClearKeys = Array.isArray(drm.clearKeys) && drm.clearKeys.length > 0;
+  const order = [];
+  if (hasClearKeys) order.push(EME_SYSTEMS.clearkey);
+  if (byName[EME_SYSTEMS.playready]) order.push(EME_SYSTEMS.playready);
+  if (byName[EME_SYSTEMS.widevine]) order.push(EME_SYSTEMS.widevine);
+  for (const system of order) {
+    try {
+      const access = await navigator.requestMediaKeySystemAccess(system, [{
+        initDataTypes: ['cenc', 'keyids', 'webm'],
+        videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.64001f"' }],
+        audioCapabilities: [{ contentType: 'audio/mp4; codecs="mp4a.40.2"' }]
+      }]);
+      const keys = await access.createMediaKeys();
+      await vid.setMediaKeys(keys);
+      const session = keys.createSession('temporary');
+      session.addEventListener('message', async (m) => {
+        try {
+          const entry = byName[system] || {};
+          let body;
+          if (system === EME_SYSTEMS.clearkey) {
+            let reqKids = [];
+            try { reqKids = (JSON.parse(new TextDecoder().decode(m.message.data)) || {}).kids || []; } catch (_) {}
+            const initDataKids = extractKidsFromInitData(ev.initData).map(hexToB64url);
+            body = buildClearKeyLicense(drm.clearKeys, reqKids.length ? reqKids : initDataKids);
+          } else {
+            body = m.message;
+          }
+          const headers = Object.assign({ 'Content-Type': 'application/octet-stream' }, entry.headers || {});
+          const resp = await fetch(entry.licenseUrl || '', { method: 'POST', headers, body });
+          const buf = system === EME_SYSTEMS.clearkey ? new TextEncoder().encode(await resp.text()) : await resp.arrayBuffer();
+          await session.update(buf);
+        } catch (_) {}
+      });
+      session.addEventListener('keystatuseschange', () => {});
+      await session.generateRequest(ev.initDataType || 'cenc', ev.initData);
+      return;
+    } catch (_) { continue; }
+  }
+}
+
 function loadCatalogStream(url, streamType, seq, resumeSec = 0, allowFallback = true) {
   if (seq !== loadSeq) return;
   url = normalizeWatchlivoUrl(url);
@@ -575,6 +732,7 @@ function loadCatalogStream(url, streamType, seq, resumeSec = 0, allowFallback = 
     return;
   }
   if (activeHls) { try { activeHls.destroy(); } catch (_) {} activeHls = null; }
+  bindNativeEme(vid, null);
   hlsAudioTracks = [];
   hlsSubTracks = [];
   currentHlsAudioIdx = -1;
@@ -602,7 +760,11 @@ function loadCatalogStream(url, streamType, seq, resumeSec = 0, allowFallback = 
 
   if (tryHls) {
     let manifestFailed = false;
-    const hls = new window.Hls({ enableWorker: true, maxBufferLength: 45, fragLoadingMaxRetry: 6, manifestLoadingMaxRetry: 4, levelLoadingMaxRetry: 4 });
+    const drm = catalogRes && catalogRes.drm;
+    const drmCfg = buildHlsDrmConfig(drm);
+    const hlsOpts = { enableWorker: true, maxBufferLength: 45, fragLoadingMaxRetry: 6, manifestLoadingMaxRetry: 4, levelLoadingMaxRetry: 4 };
+    if (drmCfg) Object.assign(hlsOpts, drmCfg);
+    const hls = new window.Hls(hlsOpts);
     activeHls = hls;
     hls.on(window.Hls.Events.MANIFEST_PARSED, (_, data) => {
       if (seq !== loadSeq) return;
@@ -673,6 +835,8 @@ function loadCatalogStream(url, streamType, seq, resumeSec = 0, allowFallback = 
     hls.loadSource(url);
     hls.attachMedia(vid);
   } else {
+    const drm = catalogRes && catalogRes.drm;
+    if (drm && (drm.clearKeys || (Array.isArray(drm.systems) && drm.systems.length))) bindNativeEme(vid, drm);
     vid.src = url;
     safeAutoPlay();
   }
