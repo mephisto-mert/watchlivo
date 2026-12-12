@@ -222,48 +222,6 @@ function applyRoom(room, { reload = false, viaPoll = false, fromInit = false } =
       ctx.lastLeaderActionAt = 0;
     }
   }
-  if (nextKey && nextKey === prevKey && curRoom?.media?.url && !String(curRoom.media.url).startsWith('/api/rave/resolve-catalog') && String(room.media?.url || '').startsWith('/api/rave/resolve-catalog')) {
-    const useLocalClock = Boolean(!fromInit && isTimeKeeper() && ctx?.host?.adapter && !ctx.host.loading);
-    const livePos = useLocalClock
-      ? (ctx.host.adapter.getTime?.() ?? expectedPosition(curRoom.media))
-      : Number(room.media.meshStatePosition ?? room.media.currentTime ?? 0);
-    const keepPaused = useLocalClock
-      ? Boolean(ctx?.userPaused || curRoom.media.meshStateStatus === 'PAUSED' || curRoom.media.playing === false)
-      : !isRoomMediaPlaying(room.media);
-    room = {
-      ...room,
-      media: {
-        ...room.media,
-        provider: curRoom.media.provider || room.media.provider,
-        streamType: curRoom.media.streamType || room.media.streamType,
-        url: curRoom.media.url,
-        altUrls: curRoom.media.altUrls || room.media.altUrls,
-        servers: (curRoom.media.servers && curRoom.media.servers.length) ? curRoom.media.servers : room.media.servers,
-        audioTracks: (curRoom.media.audioTracks && curRoom.media.audioTracks.length) ? curRoom.media.audioTracks : room.media.audioTracks,
-        subtitleTracks: (curRoom.media.subtitleTracks && curRoom.media.subtitleTracks.length) ? curRoom.media.subtitleTracks : room.media.subtitleTracks,
-        intro: curRoom.media.intro || room.media.intro,
-        duration: curRoom.media.duration || room.media.duration,
-        ...(useLocalClock ? {
-          playing: !keepPaused,
-          currentTime: livePos,
-          meshStateStatus: keepPaused ? 'PAUSED' : 'PLAYING',
-          meshStatePosition: livePos,
-          meshStateTime: clock.now(),
-          _localTimeStamp: true,
-        } : {}),
-      },
-    };
-    if (ctx && isTimeKeeper() && (!ctx.lastResolvePushAt || Date.now() - ctx.lastResolvePushAt > 4000)) {
-      ctx.lastResolvePushAt = Date.now();
-      const localCtx = ctx;
-      const pushMedia = room.media;
-      const pushPos = useLocalClock ? livePos : expectedPosition(room.media);
-      setTimeout(() => {
-        if (!localCtx || ctx !== localCtx) return;
-        localCtx.conn?.send('resolve_media', { ...pushMedia, currentTime: pushPos });
-      }, 60);
-    }
-  }
   if (nextKey && nextKey === prevKey && curRoom?.media?.similar?.length && !(room.media?.similar?.length)) {
     room = { ...room, media: { ...room.media, similar: curRoom.media.similar } };
   }
@@ -405,7 +363,7 @@ function applyRoom(room, { reload = false, viaPoll = false, fromInit = false } =
   if (curRoom?.media && room?.media && mediaKey(curRoom.media) === mediaKey(room.media)) {
     const prevMUrl = String(curRoom.media.url || '');
     const nextMUrl = String(room.media.url || '');
-    if ((!nextMUrl || nextMUrl.startsWith('/api/rave/resolve-catalog')) && prevMUrl && !prevMUrl.startsWith('/api/rave/resolve-catalog')) {
+    if (!nextMUrl && prevMUrl) {
       room = {
         ...room,
         media: {
@@ -419,50 +377,6 @@ function applyRoom(room, { reload = false, viaPoll = false, fromInit = false } =
         },
       };
     }
-  }
-  if (!room?.media?.url && !room?.media?.videoId && (state.route?.params?.tmdbId || state.route?.params?.t)) {
-    const rp = state.route.params;
-    const isTvParam = rp.mt === 'tv' || Number(rp.s || 0) > 0 || Number(rp.e || 0) > 0;
-    const sNum = Math.max(1, Number(rp.s || 1));
-    const eNum = Math.max(1, Number(rp.e || 1));
-    const cleanTid = String(rp.tmdbId || '').trim().match(/^(?:tmdb-(?:tv|movie)-)?(\d+)$/i)?.[1] || String(rp.tmdbId || '').trim();
-    const qStr = new URLSearchParams({
-      provider: rp.p || 'cinema',
-      title: rp.ot || rp.t || '',
-      originalTitle: rp.ot || '',
-      displayTitle: rp.t || '',
-      year: rp.y || rp.year || '',
-      tmdbId: cleanTid,
-      imdbId: rp.imdbId || '',
-      origLang: rp.ol || rp.origLang || '',
-      mediaType: isTvParam ? 'tv' : 'movie',
-      season: isTvParam ? String(sNum) : '',
-      episode: isTvParam ? String(eNum) : '',
-    }).toString();
-    room = {
-      ...room,
-      media: {
-        provider: 'hls',
-        catalogProvider: rp.p || 'cinema',
-        streamType: 'hls',
-        url: `/api/rave/resolve-catalog?${qStr}`,
-        title: rp.t || room.name || 'Sinema Odası',
-        originalTitle: rp.ot || '',
-        year: rp.y || rp.year || '',
-        tmdbId: cleanTid,
-        imdbId: rp.imdbId || '',
-        origLang: rp.ol || rp.origLang || '',
-        mediaType: isTvParam ? 'tv' : 'movie',
-        season: isTvParam ? sNum : 0,
-        episode: isTvParam ? eNum : 0,
-        playing: true,
-        currentTime: 0,
-        meshStateStatus: 'PLAYING',
-        meshStatePosition: 0,
-        meshStateTime: clock.now(),
-        _localTimeStamp: true,
-      },
-    };
   }
   set({ mesh: room });
   try {
@@ -484,21 +398,8 @@ function applyRoom(room, { reload = false, viaPoll = false, fromInit = false } =
   const key = mediaKey(room.media);
   const prevUrl = String(curRoom?.media?.url || '');
   const nextUrl = String(room.media?.url || '');
-  const stripSrvNoise = (u) => String(u || '')
-    .replace(/([?&])(aud|proxy_segs|max_h|abr_low|sig|exp|start|ts|_t|nc)=[^&]*/g, '$1')
-    .replace(/[?&]+$/, '')
-    .replace(/\?&/, '?');
-  const urlResolved = Boolean(nextUrl && !nextUrl.startsWith('/api/rave/resolve-catalog') && (!prevUrl || prevUrl.startsWith('/api/rave/resolve-catalog') || !ctx?.host?.adapter));
-  const leaderSwitchedServer = Boolean(
-    !isTimeKeeper()
-    && nextUrl && prevUrl
-    && !nextUrl.startsWith('/api/rave/resolve-catalog')
-    && !prevUrl.startsWith('/api/rave/resolve-catalog')
-    && stripSrvNoise(nextUrl) !== stripSrvNoise(prevUrl)
-    && ctx?.host?.adapter
-    && stripSrvNoise(ctx.host.loadedUrl || '') !== stripSrvNoise(nextUrl)
-  );
-  if (reload || key !== prevKey || urlResolved || leaderSwitchedServer) {
+  const urlResolved = Boolean(nextUrl && (!prevUrl || !ctx?.host?.adapter));
+  if (reload || key !== prevKey || urlResolved) {
     loadMedia(room.media);
   } else {
     if (!isTimeKeeper() && ctx?.host?.adapter && room.media) {
@@ -558,11 +459,8 @@ async function loadMedia(media) {
   const stripAudParam = (u) => String(u || '').replace(/&proxy_segs=1/g, '');
   const alreadyLoadedResolved = Boolean(
     mKey && ctx.host?.key === mKey && ctx.host?.adapter
-    && ctx.host?.loadedUrl && !String(ctx.host.loadedUrl).startsWith('/api/rave/resolve-catalog')
-    && (
-      (String(media.url || '').startsWith('/api/rave/resolve-catalog') && !/[?&]aud=/i.test(String(media.url || '')))
-      || stripAudParam(ctx.host.loadedUrl) === stripAudParam(media.url)
-    )
+    && ctx.host?.loadedUrl
+    && stripAudParam(ctx.host.loadedUrl) === stripAudParam(media.url)
   );
   if (alreadyLoadedResolved) {
     ctx.loadingSig = sig;
@@ -599,93 +497,7 @@ async function loadMedia(media) {
     : ((wasNewCreatorRoom && initialPos < 3.0 && exp < 3.0) ? 0 : Math.max(initialPos, exp >= 0.8 ? exp : 0));
   ctx.isNew = false;
   const playing = isRoomMediaPlaying(media);
-  if (!media.url && !media.videoId && media.tmdbId && /^\d+$/.test(String(media.tmdbId))) {
-    const q = new URLSearchParams({
-      id: String(media.tmdbId),
-      tmdbId: String(media.tmdbId),
-      type: media.mediaType === 'tv' ? 'tv' : 'movie',
-      s: String(media.season || 1),
-      e: String(media.episode || 1),
-      title: String(media.seriesTitle || media.title || ''),
-    });
-    media = { ...media, url: `/api/rave/resolve-catalog?${q.toString()}` };
-  }
-  if (String(media.url || '').startsWith('/api/rave/resolve-catalog')) {
-    ctx.layout?.playerEvent?.('loading');
-    if (!isTimeKeeper()) {
-      for (let w = 0; w < 6; w += 1) {
-        await new Promise((r) => setTimeout(r, 200));
-        if (!ctx || ctx.loadSeq !== mySeq) return;
-        const latest = state.mesh?.media;
-        if (latest?.url && !String(latest.url).startsWith('/api/rave/resolve-catalog') && mediaKey(latest) === mKey) {
-          media = latest;
-          break;
-        }
-      }
-    }
-    if (String(media.url || '').startsWith('/api/rave/resolve-catalog')) {
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        try {
-          const res = await api(media.url, { timeout: 12000 });
-          if (!ctx || ctx.loadSeq !== mySeq) return;
-          if (res && res.url) {
-            const refMedia = state.mesh?.media || media;
-            const freshExp = expectedPosition(refMedia);
-            const resolvedStart = (wasNewCreatorRoom && initialPos < 3.0 && freshExp < 3.0)
-              ? 0
-              : Math.max(initialPos, freshExp >= 0.8 ? freshExp : 0);
-            const keepServerClockAnchor = !isTimeKeeper() && Number(refMedia?.meshStateTime || refMedia?.updatedAt || 0) > 1000000000;
-            media = {
-              ...media,
-              provider: res.provider || 'hls',
-              catalogProvider: res.catalogProvider || media.catalogProvider || 'cinema',
-              streamType: res.streamType || 'hls',
-              url: res.url,
-              videoId: res.videoId || media.videoId || '',
-              embedUrl: res.embedUrl || media.embedUrl || '',
-              title: res.title || media.title || '',
-              seriesTitle: res.seriesTitle || media.seriesTitle || '',
-              originalTitle: res.originalTitle || media.originalTitle || '',
-              year: res.year || media.year || '',
-              tmdbId: res.tmdbId || media.tmdbId || '',
-              imdbId: res.imdbId || media.imdbId || '',
-              origLang: res.origLang || media.origLang || '',
-              mediaType: res.mediaType || media.mediaType || 'movie',
-              season: res.season || media.season || 0,
-              episode: res.episode || media.episode || 0,
-              channel: res.channel || media.channel || '',
-              thumbnail: res.thumbnail || media.thumbnail || '',
-              altUrls: res.altUrls || [],
-              servers: (res.servers && res.servers.length) ? res.servers : (media.servers || []),
-              audioTracks: (res.audioTracks && res.audioTracks.length) ? res.audioTracks : media.audioTracks,
-              subtitleTracks: (res.subtitleTracks && res.subtitleTracks.length) ? res.subtitleTracks : (res.subtitles || media.subtitleTracks),
-              intro: res.intro || media.intro,
-              duration: res.duration || media.duration,
-              meshStatePosition: keepServerClockAnchor ? Number(refMedia.meshStatePosition ?? refMedia.currentTime ?? resolvedStart) : resolvedStart,
-              meshStateTime: keepServerClockAnchor ? Number(refMedia.meshStateTime ?? refMedia.updatedAt ?? clock.now()) : clock.now(),
-              _localTimeStamp: !keepServerClockAnchor,
-            };
-            if (state.mesh) {
-              const updatedMesh = { ...state.mesh, media };
-              set({ mesh: updatedMesh });
-              if (ctx?.conn) ctx.conn.lastRoom = updatedMesh;
-              rememberRoom(updatedMesh);
-            }
-            if (ctx) ctx.lastResolvePushAt = Date.now();
-            ctx.conn?.send('resolve_media', { ...media, currentTime: resolvedStart });
-            break;
-          }
-        } catch (e) { /* retry */ }
-      }
-    }
-  }
   if (!ctx || ctx.loadSeq !== mySeq) return;
-  if (String(media.url || '').startsWith('/api/rave/resolve-catalog')) {
-    ctx.host.loading = false;
-    ctx.loadingSig = '';
-    ctx.layout?.playerEvent?.('error', 'Yayın kaynağı şu an çözümlenemedi, lütfen yenileyin.');
-    return;
-  }
   ctx.loadingSig = `${mediaKey(media)}|${media.url || ''}`;
   const finalExp = expectedPosition(state.mesh?.media || media);
   const finalStart = media?.live
@@ -846,7 +658,7 @@ function onMessage(data) {
         const prevUrl = String(room.media?.url || '');
         const nextUrl = String(safeIncomingMedia?.url || '');
         const sameMediaTarget = !incomingKey || prevKey === incomingKey;
-        if ((!nextUrl || nextUrl.startsWith('/api/rave/resolve-catalog')) && prevUrl && !prevUrl.startsWith('/api/rave/resolve-catalog') && sameMediaTarget) {
+        if (!nextUrl && prevUrl && sameMediaTarget) {
           mergedMedia.url = prevUrl;
           if (!mergedMedia.altUrls?.length && room.media?.altUrls?.length) mergedMedia.altUrls = room.media.altUrls;
           if (!mergedMedia.subtitleTracks?.length && room.media?.subtitleTracks?.length) mergedMedia.subtitleTracks = room.media.subtitleTracks;
@@ -863,7 +675,7 @@ function onMessage(data) {
           if (!mergedMedia.provider && room.media?.provider) mergedMedia.provider = room.media.provider;
         }
         const nextKey = mediaKey(mergedMedia);
-        const urlResolved = Boolean(nextUrl && !nextUrl.startsWith('/api/rave/resolve-catalog') && (!prevUrl || prevUrl.startsWith('/api/rave/resolve-catalog') || !ctx?.host?.adapter));
+        const urlResolved = Boolean(nextUrl && (!prevUrl || !ctx?.host?.adapter));
         const prevPlayingSync = isRoomMediaPlaying(room.media);
         const nextPlayingSync = isRoomMediaPlaying(mergedMedia);
         const isSilentHeartbeat = Boolean(
@@ -900,7 +712,13 @@ function onMessage(data) {
           break;
         }
         const isExplicitAction = ['play', 'pause', 'seek', 'rate'].includes(data.action);
-        if (!isRoomMediaPlaying(mergedMedia)) {
+        // Anti-stutter: passive heartbeats/polls that do not change play/pause state must not
+        // force a sync cycle (which may hard-seek) unless the viewer has drifted far.
+        const prevPlaying = isRoomMediaPlaying(room.media);
+        const nextPlaying = isRoomMediaPlaying(mergedMedia);
+        const statusChanged = prevPlaying !== nextPlaying;
+        const isPassiveSync = data.action === 'heartbeat' || data.action === 'poll_sync';
+        if (!nextPlaying) {
           if (ctx) ctx.userPaused = true;
           ctx?.host?.adapter?.pause?.();
           const target = Number(mergedMedia.meshStatePosition || 0);
@@ -915,7 +733,7 @@ function onMessage(data) {
             }
             ctx?.host?.adapter?.seek?.(target);
           }
-        } else if (data.action === 'play' || (!isTimeKeeper() && (data.action === 'heartbeat' || data.action === 'poll_sync'))) {
+        } else if (data.action === 'play' || (!isTimeKeeper() && isPassiveSync)) {
           if (ctx) ctx.userPaused = false;
           if (ctx?.host?.adapter?.isPaused?.() && !ctx.host.adapter.autoplayHardBlocked) {
             ctx?.host?.adapter?.play?.();
@@ -938,9 +756,19 @@ function onMessage(data) {
           if (Number.isFinite(nextRate) && nextRate > 0) ctx?.host?.adapter?.setRate?.(nextRate);
         }
         if (ctx?.sync) {
-          ctx.sync.kick(isExplicitAction && data.action !== 'seek' && data.action !== 'pause');
+          if (isPassiveSync && !statusChanged) {
+            const curT = Number(ctx?.host?.adapter?.getTime?.() || 0);
+            const expT = expectedPosition(mergedMedia);
+            if (Math.abs(curT - expT) > 3.2) {
+              ctx.sync.kick(false);
+            }
+          } else {
+            ctx.sync.kick(isExplicitAction && data.action !== 'seek' && data.action !== 'pause');
+          }
         }
-        ctx?.layout?.update?.();
+        if (!isPassiveSync || statusChanged) {
+          ctx.layout.update();
+        }
       }
       break;
     }
@@ -1325,7 +1153,7 @@ const actions = {
     if (ctx.sync) ctx.sync.lastLeaderBroadcast = performance.now();
     localState({ meshStateStatus: playing ? 'PLAYING' : 'PAUSED', meshStatePosition: t });
     const curM = state.mesh?.media;
-    const resolvedActive = (curM?.url && !String(curM.url).startsWith('/api/rave/resolve-catalog'))
+    const resolvedActive = curM?.url
       ? {
           url: curM.url,
           provider: curM.provider || 'hls',

@@ -144,7 +144,9 @@ function plainLyricsToVtt(plain) {
   return `WEBVTT\n\n${body}\n`;
 }
 
-async function resolveYoutubeVideoId(q) {
+async function findYoutubeVideoId(query) {
+  const q = String(query || "").trim();
+  if (!q) return "";
   try {
     const r = await fetch(`https://www.youtube.com/results?${new URLSearchParams({ search_query: q })}`, {
       headers: { "User-Agent": MUSIC_UA, "Accept-Language": "tr-TR,tr;q=0.9" },
@@ -157,7 +159,65 @@ async function resolveYoutubeVideoId(q) {
   } catch { return ""; }
 }
 
+function collectYoutubeVideoRenderers(node, out, limit = 24) {
+  if (!node || typeof node !== "object" || out.length >= limit) return;
+  if (Array.isArray(node)) {
+    for (const item of node) collectYoutubeVideoRenderers(item, out, limit);
+    return;
+  }
+  if (node.videoRenderer && typeof node.videoRenderer === "object") {
+    const video = node.videoRenderer;
+    const videoId = String(video.videoId || "");
+    const title = (video.title?.runs || []).map((run) => run.text || "").join("").trim()
+      || video.title?.simpleText || "";
+    if (/^[\w-]{11}$/.test(videoId) && title) {
+      const ownerRuns = video.ownerText?.runs || video.longBylineText?.runs || [];
+      const channel = ownerRuns.map((run) => run.text || "").join("").trim() || "YouTube";
+      const channelId = ownerRuns[0]?.navigationEndpoint?.browseEndpoint?.browseId || "";
+      const thumbs = video.channelThumbnailSupportedRenderers?.channelThumbnailWithLinkRenderer?.thumbnail?.thumbnails || [];
+      const live = (video.badges || []).some((badge) => /live|canl/i.test(JSON.stringify(badge)));
+      out.push({
+        videoId, title, channel, channelId,
+        channelAvatar: thumbs.at(-1)?.url || "",
+        views: video.shortViewCountText?.simpleText || video.viewCountText?.simpleText || "",
+        published: video.publishedTimeText?.simpleText || "",
+        duration: video.lengthText?.simpleText || "",
+        live,
+        thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+        url: `https://www.youtube.com/watch?v=${videoId}`,
+      });
+    }
+    if (out.length >= limit) return;
+  }
+  for (const value of Object.values(node)) collectYoutubeVideoRenderers(value, out, limit);
+}
+
+async function searchYoutubeVideos(query) {
+  const response = await fetch(`https://www.youtube.com/results?${new URLSearchParams({ search_query: query })}`, {
+    headers: { "User-Agent": MUSIC_UA, "Accept-Language": "tr-TR,tr;q=0.9" },
+    signal: AbortSignal.timeout(6500),
+  });
+  if (!response.ok) throw new Error(`youtube_http_${response.status}`);
+  const html = await response.text();
+  const match = html.match(/ytInitialData\s*=\s*(\{.*?\})\s*;\s*<\/script>/s);
+  if (!match) throw new Error("youtube_results_unavailable");
+  const data = JSON.parse(match[1]);
+  const items = [];
+  collectYoutubeVideoRenderers(data, items);
+  return items;
+}
+
 export async function handleEdgeMusicRoute(request, url, safePath) {
+  if (safePath === "/api/search/youtube" || safePath === "/api/rave/yt-search") {
+    const q = (url.searchParams.get("q") || "").trim().slice(0, 200);
+    if (!q) return musicJson({ items: [] }, 200, 30);
+    try {
+      return musicJson({ items: await searchYoutubeVideos(q) }, 200, 120);
+    } catch (error) {
+      return musicJson({ items: [], error: "YouTube araması şu anda kullanılamıyor." }, 502, 0);
+    }
+  }
+
   if (safePath === "/api/rave/music-catalog") {
     const category = (url.searchParams.get("category") || "all").trim().toLowerCase();
     const q = (url.searchParams.get("q") || "").trim().slice(0, 120);
@@ -231,7 +291,7 @@ export async function handleEdgeMusicRoute(request, url, safePath) {
     return new Response(vtt, { status: 200, headers: { "Content-Type": "text/vtt; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=3600, s-maxage=86400" } });
   }
 
-  if (safePath === "/api/rave/music-resolve" || safePath === "/api/rave/resolve-music") {
+  if (safePath === "/api/rave/music-resolve") {
     const artist = (url.searchParams.get("artist") || "").trim().slice(0, 80);
     const songTitle = (url.searchParams.get("title") || url.searchParams.get("songTitle") || url.searchParams.get("q") || "").trim().slice(0, 120);
     const vidParam = (url.searchParams.get("videoId") || "").trim();
@@ -239,79 +299,24 @@ export async function handleEdgeMusicRoute(request, url, safePath) {
     const mv = (url.searchParams.get("mvUrl") || "").trim();
     const rawUrl = (url.searchParams.get("url") || "").trim();
     const poster = (url.searchParams.get("poster") || "").trim() || "/static/watchlivo-poster.svg";
-    const mode = (url.searchParams.get("mode") || "video").trim().toLowerCase() === "audio" ? "audio" : "video";
+    const mode = (url.searchParams.get("mode") || "video").trim().toLowerCase();
     const cleanQ = `${artist} ${songTitle}`.trim();
     let vid = /^[\w-]{11}$/.test(vidParam) ? vidParam : "";
-    if (!vid && rawUrl) {
-      const ym = rawUrl.match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|embed\/|shorts\/|v\/|live\/)|youtu\.be\/)([\w-]{11})/i);
-      if (ym) vid = ym[1];
-    }
     if (!vid && cleanQ) {
-      vid = await resolveYoutubeVideoId(cleanQ);
+      vid = await findYoutubeVideoId(cleanQ);
     }
     const dispTitle = artist && songTitle ? `${artist} — ${songTitle}` : (songTitle || artist || "Müzik");
     const lyricsUrl = `/api/rave/music-lyrics.vtt?${new URLSearchParams({ artist, title: songTitle })}`;
-    const subtitleTracks = [{ lang: "tr", label: "🎵 Şarkı Sözleri (Senkron)", url: lyricsUrl }];
     if (vid) {
       return musicJson({
-        ok: true,
-        isMusic: true,
-        isPreview: false,
-        mediaType: "music",
-        musicMode: mode,
-        provider: "youtube",
-        streamType: "youtube",
-        catalogProvider: "music",
-        videoId: vid,
-        url: `https://www.youtube.com/watch?v=${vid}`,
-        title: `🎵 ${dispTitle}`,
-        artist,
-        songTitle,
-        poster,
-        thumbnail: poster,
-        duration: 210,
-        lyricsUrl,
-        subtitleTracks,
-        audioPreviewUrl: prev,
-        altUrls: prev ? [prev] : [],
+        isMusic: true, mediaType: "music", musicMode: mode, provider: "youtube", videoId: vid, url: `https://www.youtube.com/watch?v=${vid}`,
+        title: `🎵 ${dispTitle}`, artist, songTitle, poster, duration: 210, lyricsUrl, audioPreviewUrl: prev,
       }, 200, 60);
     }
-    const isDirectMedia = /\.(mp3|m4a|aac|ogg|wav|mp4|webm|m3u8)(\?|$)/i.test(rawUrl)
-      || /^https:\/\/(?:audio-ssl\.itunes\.apple\.com|p\.scdn\.co\/mp3-preview|[a-z0-9-]+\.dzcdn\.net|cdns-preview-[a-z0-9-]+\.dzcdn\.net)\//i.test(rawUrl);
-    const directUrl = mv || prev || (isDirectMedia ? rawUrl : "");
-    if (!directUrl) {
-      return musicJson({
-        ok: false,
-        isMusic: true,
-        mediaType: "music",
-        musicMode: mode,
-        title: `🎵 ${dispTitle}`,
-        artist,
-        songTitle,
-        poster,
-        lyricsUrl,
-        error: "Bu parça için oynatılabilir ses veya video akışı bulunamadı.",
-      }, 404, 15);
-    }
+    const directUrl = mv || prev || rawUrl;
     return musicJson({
-      ok: true,
-      isMusic: true,
-      isPreview: !mv,
-      mediaType: "music",
-      musicMode: mode,
-      provider: "direct",
-      streamType: /\.m3u8(\?|$)/i.test(directUrl) ? "hls" : "mp4",
-      catalogProvider: "music",
-      url: directUrl,
-      audioPreviewUrl: prev || directUrl,
-      title: `🎵 ${dispTitle}`,
-      artist,
-      songTitle,
-      poster,
-      thumbnail: poster,
-      duration: mv ? 210 : 30,
-      lyricsUrl,
-      subtitleTracks,
+      isMusic: true, isPreview: Boolean(directUrl), mediaType: "music", musicMode: mode, url: directUrl,
+      title: `🎵 ${dispTitle}`, artist, songTitle, poster, duration: directUrl ? 30 : 210, lyricsUrl,
     }, 200, 60);
   }
   return null;

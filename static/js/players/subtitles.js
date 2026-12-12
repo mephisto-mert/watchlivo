@@ -1183,7 +1183,7 @@ export class SubtitleDubController {
           addedNewTr = true;
           this.audioTracks.unshift({
             id: 'tr-dub', nativeIndex: idx, lang: 'tr', targetLang: 'tr', audioLang: 'tr',
-            label: '🇹🇷 Türkçe (Stüdyo Dublaj · 1080p)', mode: 'native',
+            label: '🇹🇷 Türkçe Ses', mode: 'native',
           });
         }
       } else {

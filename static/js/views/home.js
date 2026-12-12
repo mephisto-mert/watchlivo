@@ -4,7 +4,7 @@ import {
   state, set, subscribe, getFriends, getWatchHistory,
   THEME_SCHEMAS, setUiPref, transitionTheme,
   syncCloudUserMedia, syncSocialState,
-  getRecentRoomsKey,
+  getRecentRoomsKey, getRoomSnapshotsKey,
 } from '../store.js?v=20261211_v355';
 import { avatar, profileSetup, openDmModal } from '../profile.js?v=20261211_v355';
 import { api } from '../api.js?v=20261211_v355';
@@ -423,8 +423,29 @@ export function renderHome(app) {
       })),
     h('div', { class: 'nav-center navbar-center' }, logo()),
     h('div', { class: 'nav-right navbar-right' },
-      h('button', { type: 'button', class: 'btn-create-room btn primary', id: 'btn-create-room', onclick: () => {
-        openCreateRoomModal(null);
+      !isNativeWatchlivoApp() ? h('a', {
+        class: 'apk-badge wl-btn-apk',
+        id: 'nav-btn-apk',
+        href: '/download/Watchlivo-v2.0.apk',
+        download: 'Watchlivo-v2.0.apk',
+        title: 'Watchlivo Native Android APK İndir (v2.0.8 Otomatik Güncellemeli)',
+        onclick: () => toast('📱 Watchlivo Native APK v2.0.8 indiriliyor...', 4000),
+      },
+      h('span', { html: icons.android, style: { display: 'flex' } }),
+      h('span', { class: 'wl-btn-apk-text' }, 'APK İndir (v2.0.8)')) : null,
+      h('button', { class: 'btn-create-room btn primary', id: 'btn-create-room', onclick: async (ev) => {
+        const btnEl = ev?.currentTarget;
+        if (btnEl?.dataset?.busy === '1') return;
+        if (btnEl) { btnEl.dataset.busy = '1'; btnEl.disabled = true; }
+        try {
+          await createRoomWithMedia(null);
+        } catch (e) {
+          toast(e?.message || 'Oda oluşturulamadı, lütfen tekrar deneyin.');
+          document.getElementById('home-selection')?.scrollIntoView({ behavior: 'smooth' });
+          setTimeout(() => document.querySelector('#home-selection .home-search input')?.focus(), 80);
+        } finally {
+          if (btnEl) { delete btnEl.dataset.busy; btnEl.disabled = false; }
+        }
       } }, h('span', { html: icons.plus, style: { display: 'flex' } }), h('span', { class: 'create-room-lbl' }, 'Oda Oluştur')),
       navIcon('link', 'Kodla katıl', () => joinByCode())));
 
@@ -541,7 +562,7 @@ export function renderHome(app) {
     h('div', { class: 'wl-app-banner-icon' }, h('span', { html: icons.android, style: { display: 'flex' } })),
     h('div', { class: 'wl-app-banner-text' },
       h('div', { class: 'wl-app-banner-title' },
-        h('span', { class: 'wl-app-banner-badge' }, 'NATIVE v2.0'),
+        h('span', { class: 'wl-app-banner-badge' }, 'NATIVE v2.0.8'),
         h('b', { class: 'wl-app-banner-name' }, 'Watchlivo Android', h('span', { class: 'wl-app-banner-extra' }, ' Uygulaması (Otomatik Güncellemeli)'))),
       h('span', { class: 'wl-app-banner-sub' }, 'Gerçek donanım oynatıcı, otomatik PiP ve Rave.io tarzı otomatik güncellemeli yeni sürüm.')),
     h('div', { class: 'wl-app-banner-actions' },
@@ -549,7 +570,7 @@ export function renderHome(app) {
         class: 'btn primary sm wl-banner-apk-btn',
         href: '/download/Watchlivo-v2.0.apk',
         download: 'Watchlivo-v2.0.apk',
-        onclick: () => toast('📱 Watchlivo Native APK v2.0 indiriliyor...', 4000)
+        onclick: () => toast('📱 Watchlivo Native APK v2.0.8 indiriliyor...', 4000)
       }, h('span', { html: icons.download, style: { display: 'flex' } }), 'APK İndir'),
       h('button', {
         class: 'btn sm wl-banner-info-btn',
@@ -558,10 +579,10 @@ export function renderHome(app) {
 
   const makeDockLabel = (id) => ({
     home: 'Keşfet',
-    cinema: 'Sinema+',
-    rooms: 'Odalar',
+    platforms: 'Platformlar',
+    rooms: 'Canlı Odalar',
     history: 'Geçmiş',
-    tv: 'Canlı TV',
+    tv: '7/24 Canlı TV',
     profile: 'Profil',
   }[id] || id);
 
@@ -590,13 +611,9 @@ export function renderHome(app) {
       selection.setProvider(null);
       homeScroll.scrollTo({ top: 0, behavior: 'smooth' });
     }),
-    makeDockBtn('cinema', 'Sinema, Dizi & Anime Arşivi', '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z"/></svg>', false, () => {
-      selection.setProvider('cinema');
-      if (window.innerWidth <= 960) {
-        setTimeout(() => document.getElementById('home-selection')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40);
-      } else {
-        homeScroll.scrollTo({ top: 0, behavior: 'smooth' });
-      }
+    makeDockBtn('platforms', 'Platformlar · Kendi hesabınla', '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z"/></svg>', false, () => {
+      selection.setProvider(null);
+      setTimeout(() => document.querySelector('.rave-providers-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 40);
     }),
     makeDockBtn('rooms', 'Herkese Açık & Arkadaş Odaları', icons.rooms, false, () => {
       selection.setProvider(null);
@@ -626,26 +643,7 @@ export function renderHome(app) {
     h('div', { class: 'dock-studio-meta' },
       h('span', { class: 'dock-archive-pill' },
         h('span', { class: 'dock-pulse-dot' }),
-        'Sinema, Dizi & Anime · 4K TR Dublaj & Altyazı'),
-      h('button', {
-        type: 'button',
-        class: 'dock-quick-btn',
-        onclick: () => {
-          if (typeof selection.openTrending === 'function') selection.openTrending();
-          else {
-            selection.setProvider(null);
-            setTimeout(() => document.getElementById('btn-trending-toggle')?.click(), 30);
-          }
-        },
-      }, 'Trendler'),
-      h('button', {
-        type: 'button',
-        class: 'dock-quick-btn random',
-        onclick: (e) => {
-          if (typeof selection.pickRandom === 'function') selection.pickRandom(e.currentTarget);
-          else document.getElementById('btn-random-movie')?.click();
-        },
-      }, 'Rastgele Film'),
+        'Birlikte izle · Kendi hesabınla senkron'),
       h('button', {
         type: 'button',
         class: 'dock-quick-btn',
@@ -681,19 +679,15 @@ export function renderHome(app) {
     }, 'Tümü'));
 
   const friendsStripEl = renderHomeFriendsStrip(openRoom);
-  try { document.title = 'Watchlivo — Birlikte Sinema, Dizi & Müzik Odaları'; } catch (_) {}
+  try { document.title = 'Watchlivo — Arkadaşlarınla Senkron Birlikte İzle'; } catch (_) {}
 
   const siteFooterEl = renderSiteFooterSection({
     onSelectCategory: (cat) => {
-      selection.setProvider(cat === 'series' ? 'series' : (cat === 'anime' ? 'anime' : (cat === 'movie' ? 'movies' : 'cinema')));
+      selection.setProvider(['youtube', 'drive', 'music', 'upload'].includes(cat) ? cat : null);
       homeScroll.scrollTo({ top: 0, behavior: 'smooth' });
     },
     onScrollToTv: () => {
       openLiveTvView();
-    },
-    onRandomMovie: () => {
-      if (typeof selection.pickRandom === 'function') selection.pickRandom();
-      else document.getElementById('btn-random-movie')?.click();
     },
   });
 
@@ -910,7 +904,7 @@ export function renderHome(app) {
   const appLayoutEl = h('div', { class: 'app-layout' }, glassWindow);
   const homeScroll = h('div', { class: 'home-scroll glass-home-shell' }, appLayoutEl);
   homeScroll.addEventListener('scroll', () => { lastScrollAt = Date.now(); }, { passive: true });
-  const srTitle = h('h1', { class: 'sr-only' }, 'Watchlivo — Birlikte Sinema, Dizi, Anime ve Canlı TV İzleme Odaları');
+  const srTitle = h('h1', { class: 'sr-only' }, 'Watchlivo — Arkadaşlarınla Senkron Birlikte İzleme Odaları');
   const home = h('main', { class: 'home', id: 'home-main', tabindex: '-1' }, srTitle, homeScroll);
 
   const syncDockMount = () => {

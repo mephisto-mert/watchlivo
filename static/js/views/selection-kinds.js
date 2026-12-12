@@ -1,193 +1,118 @@
 // Provider selection views by kind (Rave YouTubeSelection / WebSelection / Catalog / upload).
-import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261211_v355';
-import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261211_v355';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261211_v355';
-import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261211_v355';
-import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261211_v355';
-import { profileSetup } from '../profile.js?v=20261211_v355';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261211_v355';
+import { h, fill, icons, toast, popup, openThemeModal, openAiConfigModal, getAiApiConfig } from '../ui.js?v=20261118_v216';
+import { api, qs } from '../api.js?v=20261118_v216';
+import { parseVideoUrl, getProvider, isDesktop, isNativeShell } from '../providers.js?v=20261118_v216';
+import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261118_v216';
+import { renderAccountBar } from '../accounts.js?v=20261118_v216';
+import { profileSetup } from '../profile.js?v=20261118_v216';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261118_v216';
 import {
   getFavorites, isFavoriteMedia, toggleFavoriteMedia, getMusicHistory, saveMusicHistory, clearMusicHistory,
   getWatchHistory, clearWatchHistory, saveWatchProgress, findSavedProgress,
   getYtPrefs, recordYtSearchQuery, fetchPersonalizedYtFeed, subscribe, state,
-} from '../store.js?v=20261211_v355';
-
-const _resolveMemCache = new Map();
-const _resolveInflight = new Map();
-
-function parseNonNegSeason(val, fallback = null) {
-  if (val === undefined || val === null || val === '' || typeof val === 'boolean') return fallback;
-  const n = Number(val);
-  return (Number.isFinite(n) && n >= 0) ? Math.floor(n) : fallback;
-}
-
-export async function resolveCatalogItem(it, prov, season = 1, episode = 1, epName = '', opts = {}) {
-  const provId = prov?.id || it?.provider || 'cinema';
-  const acct = getAccount(provId);
-  const mediaType = it.mediaType || (it.type === 'SHOW' ? 'tv' : 'movie');
-  const s = parseNonNegSeason(season, 1);
-  const e = Math.max(1, Number(episode) || 1);
-  const extractNumId = (v) => String(v || '').trim().match(/^(?:tmdb-(?:tv|movie)-)?(\d+)$/i)?.[1] || '';
-  const rawTid = extractNumId(it.tmdbId) || extractNumId(it.id);
-  let audPrefParam = '';
-  try {
-    const rawAudPref = String(localStorage.getItem('vortex_audio_lang') || localStorage.getItem('vortex_audio_proxy_pref') || '').trim().toLowerCase();
-    if (rawAudPref === 'orig' || rawAudPref.startsWith('orig-')) audPrefParam = 'orig';
-    else if (rawAudPref === 'tr' || rawAudPref === 'tr-dub' || rawAudPref.startsWith('tr-dub-')) audPrefParam = 'tr';
-  } catch (_) {}
-  const cacheKey = `${provId}:${mediaType}:${rawTid || it.title || ''}:${s}:${e}:${audPrefParam}`;
-  if (!opts?.forceRefresh && _resolveMemCache.has(cacheKey)) {
-    const cachedHit = _resolveMemCache.get(cacheKey);
-    if (cachedHit && (Date.now() - cachedHit.ts < 900000) && cachedHit.data) {
-      return { ...cachedHit.data };
-    }
-  }
-  const applySavedResume = (resolved) => {
-    if (!resolved) return null;
-    const out = { ...resolved };
-    if (opts?.applySavedResume !== false) {
-      const disp = it.title || out.title || prov?.name || '';
-      const savedProg = findSavedProgress(
-        { tmdbId: rawTid || out.tmdbId, title: disp, originalTitle: out.originalTitle, seriesTitle: out.seriesTitle, mediaType },
-        mediaType === 'tv' ? s : null,
-        mediaType === 'tv' ? e : null
-      );
-      const savedSec = Number(savedProg?.currentTime ?? savedProg?.position ?? 0);
-      const savedPct = Number(savedProg?.percent || 0);
-      if (Number.isFinite(savedSec) && savedSec > 3 && savedPct < 96) {
-        const secFloor = Math.floor(savedSec);
-        out.currentTime = secFloor;
-        out.meshStatePosition = secFloor;
-      }
-    }
-    return out;
-  };
-  if (!opts?.forceRefresh && _resolveInflight.has(cacheKey)) {
-    const shared = await _resolveInflight.get(cacheKey);
-    return applySavedResume(shared);
-  }
-  const runResolve = (async () => {
-    const query = qs({
-      id: it.id || '',
-      provider: provId,
-      title: it.originalTitle || it.title || prov?.name || provId,
-      originalTitle: it.originalTitle || '',
-      displayTitle: it.title || prov?.name || provId,
-      year: it.year || '',
-      tmdbId: rawTid,
-      imdbId: it.imdbId || '',
-      origLang: it.origLang || '',
-      aud: audPrefParam,
-      mediaType,
-      poster: it.backdrop || it.poster || '',
-      sourceUrl: it.officialUrl || it.sourceUrl || '',
-      streamUrl: it.streamUrl || '',
-      season: s,
-      episode: e,
-      accountEmail: acct?.accountEmail || '',
-      authSatisfied: acct?.loginSatisfied ? '1' : '0',
-      profileName: acct?.profileName || '',
-    });
-    let lastErrMsg = '';
-    let toastedErr = false;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        const qTry = attempt === 1 ? `${query}&refresh=1` : query;
-        const res = await api(`/api/rave/resolve-catalog?${qTry}`, { timeout: attempt === 0 ? 9500 : 7500 });
-        if (res?.authRequired || res?.status === 401) {
-          const targetProv = (provId === 'max' || it?.provider === 'max') ? (getProvider('max') || prov) : prov;
-          toast(res.error || (targetProv?.id === 'max' ? 'Max içeriklerini izlemek için önce Max hesabınızı bağlamalısınız.' : `${targetProv?.name || 'Sağlayıcı'} oturumu gerekli.`));
-          if (targetProv) openProviderLoginModal(targetProv);
-          return null;
-        }
-        if (res && (res.url || res.videoId)) {
-          const disp = it.title || res.title || prov.name;
-          if (mediaType === 'tv') {
-            res.title = epName ? `${disp} — S${s}:B${e} · ${epName}` : `${disp} — ${s}. Sezon ${e}. Bölüm`;
-            res.seriesTitle = it.seriesTitle || String(disp || '').split(' — ')[0].trim();
-          } else if (it.title) {
-            res.title = it.title;
-          }
-          res.poster = res.poster || it.poster || it.backdrop || '';
-          res.thumbnail = res.thumbnail || it.poster || it.backdrop || '';
-          res.backdrop = res.backdrop || it.backdrop || it.poster || '';
-          res.originalTitle = res.originalTitle || it.originalTitle || '';
-          res.tmdbId = res.tmdbId || rawTid || '';
-          res.imdbId = res.imdbId || it.imdbId || '';
-          res.origLang = res.origLang || it.origLang || '';
-          res.year = res.year || it.year || '';
-          res.mediaType = res.mediaType || mediaType;
-          if (mediaType === 'tv') {
-            const parsedResS = (res.season !== undefined && res.season !== null && res.season !== '' && typeof res.season !== 'boolean') ? Number(res.season) : NaN;
-            res.season = (Number.isFinite(parsedResS) && parsedResS >= 0) ? Math.floor(parsedResS) : s;
-            res.episode = res.episode || e;
-          }
-          res.catalogProvider = prov?.id || it.catalogProvider || it.provider || 'cinema';
-          if (it.streamUrl && !res.streamUrl) res.streamUrl = it.streamUrl;
-          _resolveMemCache.set(cacheKey, { ts: Date.now(), data: { ...res } });
-          if (opts?.prefetchWarmStream && res.url && /^\/api\/rave\/stream\?/i.test(String(res.url))) {
-            try { fetch(res.url, { credentials: 'same-origin' }).catch(() => {}); } catch (_) {}
-          }
-          return res;
-        }
-        if (res?.error) lastErrMsg = String(res.error);
-        if (res?.ok === false && res?.error) break;
-      } catch (err) {
-        if (err.status === 401 || err.data?.authRequired) {
-          const targetProv = (provId === 'max' || it?.provider === 'max') ? (getProvider('max') || prov) : prov;
-          toast(err.data?.error || (targetProv?.id === 'max' ? 'Max içeriklerini izlemek için önce Max hesabınızı bağlamalısınız.' : `${targetProv?.name || 'Sağlayıcı'} oturumu gerekli.`));
-          if (targetProv) openProviderLoginModal(targetProv);
-          return null;
-        }
-        if (err.status === 404 || attempt === 1) {
-          if (!it.streamUrl && !opts?.silentErrors) {
-            toast(humanApiError(err, 'Bu bölüm şu an açılamadı, lütfen tekrar dene.'));
-            toastedErr = true;
-          }
-          break;
-        }
-      }
-    }
-    if (it.streamUrl && /^https?:\/\//i.test(String(it.streamUrl))) {
-      const isHls = /\.m3u8(\?|$)/i.test(String(it.streamUrl));
-      const disp = it.title || prov?.name || 'Sinema';
-      return {
-        provider: isHls ? 'hls' : 'direct',
-        catalogProvider: provId,
-        streamType: isHls ? 'hls' : 'mp4',
-        url: it.streamUrl,
-        streamUrl: it.streamUrl,
-        title: mediaType === 'tv'
-          ? (epName ? `${disp} — S${s}:B${e} · ${epName}` : `${disp} — ${s}. Sezon ${e}. Bölüm`)
-          : disp,
-        seriesTitle: mediaType === 'tv' ? (it.seriesTitle || String(disp || '').split(' — ')[0].trim()) : '',
-        originalTitle: it.originalTitle || '',
-        tmdbId: rawTid,
-        imdbId: it.imdbId || '',
-        origLang: it.origLang || '',
-        year: it.year || '',
-        poster: it.poster || it.backdrop || '/static/watchlivo-poster.svg',
-        backdrop: it.backdrop || it.poster || '/static/watchlivo-poster.svg',
-        mediaType,
-        season: s,
-        episode: e,
-      };
-    }
-    if (!toastedErr && !opts?.silentErrors) {
-      toast(lastErrMsg || 'Bu içerik şu an çözümlenemedi, lütfen tekrar dene.');
-    }
-    return null;
-  })();
-  if (!opts?.forceRefresh) _resolveInflight.set(cacheKey, runResolve);
-  try {
-    const resolved = await runResolve;
-    return applySavedResume(resolved);
-  } finally {
-    if (_resolveInflight.get(cacheKey) === runResolve) _resolveInflight.delete(cacheKey);
-  }
-}
+} from '../store.js?v=20261118_v216';
 
 const spinner = () => h('div', { style: { display: 'flex', justifyContent: 'center', padding: '1.2em' } }, h('div', { class: 'spinner' }));
+
+export function renderTitleCatalogKind(body, presetQuery = '', pick) {
+  let kind = 'all';
+  let page = 1;
+  let query = String(presetQuery || '').trim();
+  let sequence = 0;
+  const search = h('input', { class: 'input', value: query, placeholder: 'Film veya dizi adı ara…', 'aria-label': 'Katalogda film veya dizi ara' });
+  const status = h('div', { class: 'dim', style: { margin: '10px 4px' } }, 'TMDB kataloğu yükleniyor…');
+  const grid = h('div', { class: 'card-grid' });
+  const more = h('button', { class: 'btn', type: 'button', style: { display: 'none', margin: '14px auto' } }, 'Daha fazla yükle');
+  const types = h('div', { class: 'yt-chip-bar', style: { margin: '10px 0' } });
+
+  const showDetails = async (item, box) => {
+    box.replaceChildren(h('div', { class: 'dim' }, 'Türkiye için resmi izleme seçenekleri aranıyor…'));
+    try {
+      const result = await api(`/api/rave/catalog/watch-options?${qs({ id: item.id, type: item.mediaType, region: 'TR' })}`, { timeout: 8000 });
+      const providers = result.providers || [];
+      box.replaceChildren(
+        item.overview ? h('div', { class: 'dim', style: { marginBottom: '8px' } }, item.overview) : null,
+        h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' } },
+          providers.length
+            ? h('span', { class: 'dim' }, `Türkiye’de sunulan seçenekler: ${providers.map((p) => p.name).join(', ')}`)
+            : h('span', { class: 'dim' }, 'Türkiye için resmi yayın seçeneği TMDB’de listelenmiyor.'),
+          result.link ? h('a', { class: 'btn', href: result.link, target: '_blank', rel: 'noopener noreferrer' }, 'Resmi izleme sayfası') : null,
+          item.metadataUrl ? h('a', { class: 'btn', href: item.metadataUrl, target: '_blank', rel: 'noopener noreferrer' }, 'TMDB bilgisi') : null),
+        h('div', { class: 'dim', style: { marginTop: '6px' } }, 'Tam film/dizi oynatma hakkı platform sağlayıcısına aittir. Fragmanlar YouTube üzerinden senkron açılır.'),
+        h('button', { class: 'btn primary', type: 'button', style: { marginTop: '8px' }, onclick: (event) => { event.stopPropagation(); trailer(item); } }, 'Fragmanı odada oynat')
+      );
+    } catch (_) {
+      box.replaceChildren(h('div', { class: 'dim' }, 'İzleme seçenekleri şu anda alınamadı. TMDB başlık bilgisi kullanılabilir.'));
+    }
+  };
+
+  const load = async (append = false) => {
+    const mine = ++sequence;
+    if (!append) { page = 1; grid.replaceChildren(spinner()); }
+    status.textContent = 'Katalog bilgisi yükleniyor…';
+    more.disabled = true;
+    try {
+      const result = await api(`/api/rave/catalog?${qs({ type: kind, q: query, page })}`, { timeout: 14000 });
+      if (mine !== sequence) return;
+      const items = result.items || [];
+      const cards = items.map((item) => {
+        const detail = h('div', { style: { gridColumn: '1 / -1' } });
+        const card = h('div', { class: 'poster catalog-card', tabindex: '0', role: 'button', 'aria-label': `${item.title} ayrıntıları`, onclick: () => showDetails(item, detail), onkeydown: (event) => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); showDetails(item, detail); } } },
+          h('div', { class: 'poster-thumb-wrap' },
+            h('img', { src: item.poster || '/static/watchlivo-poster.svg', alt: item.title, loading: 'lazy', onerror: (event) => { event.target.src = '/static/watchlivo-poster.svg'; } }),
+            h('span', { class: 'poster-rating-badge' }, item.rating ? `★ ${item.rating}` : item.mediaType === 'tv' ? 'Dizi' : 'Film')),
+          h('div', { class: 'poster-title' }, item.title),
+          h('div', { class: 'dim' }, `${item.year || 'Yıl bilgisi yok'} · ${item.mediaType === 'tv' ? 'Dizi' : 'Film'}`),
+          h('button', { class: 'btn', type: 'button', style: { marginTop: '8px' }, onclick: (event) => { event.stopPropagation(); showDetails(item, detail); } }, 'İzleme seçenekleri'),
+          detail);
+        return card;
+      });
+      grid.replaceChildren(...(append ? [...grid.children, ...cards] : cards));
+      const count = Number(result.totalAvailable || 0).toLocaleString('tr-TR');
+      status.textContent = `${count} eşleşen başlık · TMDB metadata kataloğu · Sayfa ${result.page}`;
+      more.style.display = result.hasMore ? 'block' : 'none';
+      more.disabled = false;
+      if (!cards.length && !append) grid.replaceChildren(h('div', { class: 'lobby-empty' }, 'Bu aramada başlık bulunamadı.'));
+    } catch (error) {
+      if (mine !== sequence) return;
+      const message = error?.message === 'catalog_not_configured'
+        ? 'TMDB anahtarı sunucuda tanımlı değil.'
+        : error?.message === 'catalog_upstream_unavailable'
+          ? 'TMDB geçici olarak yanıt vermiyor. Biraz sonra tekrar dene.'
+          : 'Katalog şu anda yanıt vermiyor.';
+      grid.replaceChildren(h('div', { class: 'lobby-empty' }, message));
+      status.textContent = message;
+      more.style.display = 'none';
+    }
+  };
+
+  const renderTypes = () => {
+    types.replaceChildren(...[
+      ['all', 'Tümü'], ['movie', 'Filmler'], ['tv', 'Diziler'],
+    ].map(([id, label]) => h('button', { class: `chip${kind === id ? ' active' : ''}`, type: 'button', onclick: () => { kind = id; renderTypes(); load(); } }, label)));
+  };
+  const searchNow = () => { query = search.value.trim(); load(); };
+  const trailer = async (item) => {
+    const terms = `${item.title} ${item.year || ''} official trailer`;
+    try {
+      const response = await api(`/api/search/youtube?${qs({ q: terms })}`, { timeout: 12000 });
+      const candidate = (response.items || []).find((video) => video.videoId);
+      if (!candidate) { toast('Bu başlık için YouTube fragmanı bulunamadı.'); return; }
+      await pick(ytToMedia(candidate));
+    } catch (_) { toast('Fragman araması şu anda başarısız.'); }
+  };
+  body.append(
+    h('div', { class: 'sel-search' }, search, h('button', { class: 'btn primary', type: 'button', onclick: searchNow }, 'Ara')),
+    types, status, grid,
+    h('div', { style: { display: 'flex', justifyContent: 'center' } }, more),
+    h('div', { class: 'section-head', style: { marginTop: '18px' } }, h('h3', {}, 'Resmi yayın bilgisi ve fragman')),
+    h('div', { class: 'dim', style: { marginBottom: '8px' } }, 'Bir başlıktaki seçeneklere dokun. Fragman düğmesi ilgili YouTube videosunu odada açar.')
+  );
+  search.addEventListener('keydown', (event) => { if (event.key === 'Enter') searchNow(); });
+  more.addEventListener('click', () => { page += 1; load(true); });
+  renderTypes();
+  load();
+}
 
 export function renderSearchKind(p, body, presetQuery, pick) {
   let activeTab = presetQuery ? 'search' : 'all';
@@ -223,7 +148,7 @@ export function renderSearchKind(p, body, presetQuery, pick) {
       ? `${prefs.googleChannelTitle || state.self.name || 'YouTube Hesabım'} (${prefs.googleEmail})`
       : signedIn
         ? `${state.self.name || 'Hesabım'} (@${state.self.handle || 'uye'}) — YouTube Hesabı Henüz Bağlı Değil`
-        : 'YouTube / Google Hesabını Bağla';
+        : 'YouTube / Google ile Giriş Yap (Şifre Doğrulamalı)';
     const subCount = prefs.subscriptions.length;
     const likeCount = prefs.likedVideos.length;
     fill(authHolder, 
@@ -250,13 +175,13 @@ export function renderSearchKind(p, body, presetQuery, pick) {
             h('div', { style: { fontSize: '.76rem', color: '#94a3b8' } },
               ytConnected
                 ? `${subCount} takip edilen kanal · ${likeCount} beğenilen video · İzleme ve arama geçmişine göre canlı öneriler`
-                : 'YouTube akışını kişiselleştirmek için Google hesabınla tek tıkla OAuth bağlantısı kurarak kanallarını ve beğenilerini eşitleyebilirsin.'))),
+                : 'YouTube akışını kişiselleştirmek için Google e-posta adresin ve şifrenle giriş yaparak hesabını eşitleyebilirsin.'))),
         h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
           h('button', {
             type: 'button',
             class: 'btn sm primary',
             onclick: () => openYtPersonalizeModal(() => { refreshAuthBar(); loadTab(activeTab, true); }),
-          }, ytConnected ? '🔗 Kanal & Google Eşitle' : '🔴 Google ile Bağlan & Eşitle'),
+          }, ytConnected ? '🔗 Kanal & Google Eşitle' : '🔑 YouTube / Google Şifreli Giriş'),
           !signedIn ? h('button', {
             type: 'button',
             class: 'btn sm ghost',
@@ -301,19 +226,12 @@ export function renderSearchKind(p, body, presetQuery, pick) {
     const rawQ = String(q || '').trim();
     if (/[?&]list=([A-Za-z0-9_-]{10,64})/.test(rawQ) || /^(PL|UU|FL|RD|OLAK)[A-Za-z0-9_-]{8,64}$/.test(rawQ)) {
       grid.replaceChildren(spinner());
-      let plRes = { items: [] };
-      let plErr = null;
-      try {
-        plRes = await api(`/api/rave/playlist?${qs({ url: rawQ })}`, { timeout: 14000 });
-      } catch (e) {
-        plErr = e;
-      }
+      const plRes = await api(`/api/rave/playlist?${qs({ url: rawQ })}`, { timeout: 14000 }).catch(() => ({ items: [] }));
       if (mine !== seq) return;
-      const plItems = (plRes?.items || []).map(ytToMedia);
-      const existingPlBar = activeTab === 'playlists' ? sectionHeader.querySelector('.yt-playlist-input-row') : null;
-      const summaryRow = h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', width: '100%' } },
+      const plItems = (plRes.items || []).map(ytToMedia);
+      sectionHeader.replaceChildren(
         h('div', { style: { fontSize: '.86rem', fontWeight: '800', color: '#f8fafc' } },
-          `📋 ${plRes?.title || 'YouTube Oynatma Listesi'} (${plItems.length} video)`),
+          `📋 ${plRes.title || 'YouTube Oynatma Listesi'} (${plItems.length} video)`),
         plItems.length ? h('button', {
           type: 'button',
           class: 'btn sm primary',
@@ -331,27 +249,12 @@ export function renderSearchKind(p, body, presetQuery, pick) {
           },
         }, `📋 Tüm Playlisti Odaya Ekle (${plItems.length})`) : null
       );
-      if (existingPlBar) {
-        sectionHeader.replaceChildren(existingPlBar, summaryRow);
-      } else {
-        sectionHeader.replaceChildren(summaryRow);
-      }
-      const plErrMsg = (plErr || (plRes?.ok === false && !plItems.length))
-        ? humanApiError(plErr || { status: 200, data: plRes }, 'Oynatma listesi yüklenemedi.', 'YouTube oynatma listesi içe aktarma şu an kullanılamıyor.')
-        : 'Oynatma listesi yüklenemedi.';
-      if ((plErr || (plRes?.ok === false && !plItems.length)) && !plItems.length) toast(plErrMsg);
-      grid.replaceChildren(...(plItems.length ? plItems.map((m) => videoCard(m, pickAndRecord, cardOpts)) : [h('div', { class: 'lobby-empty' }, plErrMsg)]));
+      grid.replaceChildren(...(plItems.length ? plItems.map((m) => videoCard(m, pickAndRecord, cardOpts)) : [h('div', { class: 'lobby-empty' }, 'Oynatma listesi yüklenemedi.')]));
       return;
     }
     const pasted = parseVideoUrl(rawQ);
     if (pasted && pasted.provider === 'youtube' && pasted.id) {
       grid.replaceChildren(spinner());
-      const extracted = await api(`/api/rave/extract-video?url=${encodeURIComponent(rawQ)}`).catch(() => null);
-      if (mine !== seq) return;
-      if (extracted && (extracted.videoId || extracted.url || extracted.title)) {
-        grid.replaceChildren(videoCard(ytToMedia({ ...extracted, videoId: extracted.videoId || pasted.id }), pickAndRecord, cardOpts));
-        return;
-      }
       const res = await api(`/api/search/youtube?${qs({ q: pasted.id })}`).catch(() => ({ items: [] }));
       if (mine !== seq) return;
       const hit = (res.items || []).find((x) => x.videoId === pasted.id);
@@ -361,25 +264,15 @@ export function renderSearchKind(p, body, presetQuery, pick) {
     if (recordSearch && rawQ) recordYtSearchQuery(rawQ);
     grid.replaceChildren(spinner());
     let res;
-    let searchErr = null;
-    try { res = await api(`/api/search/youtube?${qs({ q: rawQ || p.defaultQuery || 'türkiye popüler video 2026' })}`, { timeout: 12000 }); } catch (e) { searchErr = e; res = { items: [] }; }
+    try { res = await api(`/api/search/youtube?${qs({ q: rawQ || p.defaultQuery || 'türkiye popüler video 2026' })}`, { timeout: 12000 }); } catch (e) { res = { items: [] }; }
     if (mine !== seq) return;
-    const items = (res?.items || []).map(ytToMedia);
+    const items = (res.items || []).map(ytToMedia);
     if (customHeader) {
       sectionHeader.replaceChildren(h('div', { style: { fontSize: '.84rem', fontWeight: '700', color: '#cbd5e1' } }, customHeader));
     } else {
       sectionHeader.replaceChildren();
     }
-    let emptyText = 'Sonuç bulunamadı.';
-    if (!items.length && (searchErr || res?.ok === false)) {
-      emptyText = humanApiError(
-        searchErr || { status: 200, data: res },
-        'YouTube araması şu an yanıt vermiyor.',
-        'YouTube araması şu an kenar sunucuda kullanılamıyor. Doğrudan YouTube video bağlantısı (https://youtu.be/...) yapıştırarak izleyebilirsiniz.'
-      );
-      if (recordSearch || customHeader) toast(emptyText);
-    }
-    grid.replaceChildren(...(items.length ? items.map((m) => videoCard(m, pickAndRecord, cardOpts)) : [h('div', { class: 'lobby-empty' }, emptyText)]));
+    grid.replaceChildren(...(items.length ? items.map((m) => videoCard(m, pickAndRecord, cardOpts)) : [h('div', { class: 'lobby-empty' }, 'Sonuç bulunamadı.')]));
   };
 
   const loadTab = async (tabId, forceRefresh = false) => {
@@ -454,7 +347,7 @@ export function renderSearchKind(p, body, presetQuery, pick) {
         style: { flex: '1', minWidth: '220px' },
       });
       sectionHeader.replaceChildren(
-        h('div', { class: 'yt-playlist-input-row', style: { display: 'flex', flexWrap: 'wrap', gap: '8px', width: '100%', alignItems: 'center' } },
+        h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '8px', width: '100%', alignItems: 'center' } },
           plInp,
           h('button', { type: 'button', class: 'btn sm primary', onclick: () => {
             const v = plInp.value.trim();
@@ -483,29 +376,12 @@ export function renderSearchKind(p, body, presetQuery, pick) {
       }
       const items = (feed?.items || []).map(ytToMedia);
       if (!items.length && (tabId === 'all' || tabId === 'recommended' || tabId === 'for_you')) {
-        if (feed?.unavailable || (feed?.ok === false && isEdgeUnavailable(feed))) {
-          const msg = humanApiError(
-            { status: 503, data: feed },
-            'YouTube öneri akışı şu an kullanılamıyor.',
-            'YouTube öneri akışı şu an kenar sunucuda kullanılamıyor. Doğrudan YouTube video bağlantısı (https://youtu.be/...) yapıştırarak izleyebilirsiniz.'
-          );
-          toast(msg);
-          grid.replaceChildren(h('div', { class: 'lobby-empty' }, msg));
-          return;
-        }
         await runSearchQuery('Türkiye popüler video müzik sinema 2026', '🔥 Önerilen Videolar', false);
         return;
       }
-      grid.replaceChildren(...(items.length ? items.map((m) => videoCard(m, pickAndRecord, cardOpts)) : [h('div', { class: 'lobby-empty' }, feed?.error || 'Bu kategoride henüz video bulunamadı.')]));
+      grid.replaceChildren(...(items.length ? items.map((m) => videoCard(m, pickAndRecord, cardOpts)) : [h('div', { class: 'lobby-empty' }, 'Bu kategoride henüz video bulunamadı.')]));
     } catch (e) {
-      if (mine !== seq) return;
-      if (tabId === 'all' || tabId === 'recommended' || tabId === 'for_you') {
-        await runSearchQuery('Türkiye popüler video müzik sinema 2026', '🔥 Önerilen Videolar', false);
-      } else {
-        const msg = humanApiError(e, 'YouTube öneri akışı yüklenemedi.', 'YouTube öneri akışı şu an kenar sunucuda kullanılamıyor.');
-        toast(msg);
-        grid.replaceChildren(h('div', { class: 'lobby-empty' }, msg));
-      }
+      if (mine === seq) await runSearchQuery('Türkiye popüler video müzik sinema 2026', '🔥 Önerilen Videolar', false);
     }
   };
 
@@ -666,7 +542,7 @@ export function renderDesktopKind(p, body, pick) {
   const wv = document.createElement('webview');
   wv.setAttribute('partition', window.vortexDesktop?.partition || 'persist:vortex-drm');
   wv.style.cssText = 'width:100%;height:62vh;border:1px solid var(--border-soft);border-radius:12px;background:#000;';
-  wv.src = HOME_URLS[p.id] || 'https://www.netflix.com';
+  wv.src = HOME_URLS[p.id] || p.homeUrl || 'https://www.netflix.com';
   const btn = h('button', { class: 'btn primary', onclick: async () => {
     const url = wv.getURL ? wv.getURL() : wv.src;
     const title = wv.getTitle ? wv.getTitle() : p.name;
@@ -675,1047 +551,54 @@ export function renderDesktopKind(p, body, pick) {
   body.append(h('div', { class: 'sel-note' }, `${p.name} hesabınla giriş yap, izlemek istediğin içeriği aç ve "Bu Videoyu Odada Başlat" düğmesine tıkla.`), btn, wv);
 }
 
-const CATALOG_CATEGORIES = [
-  { id: 'all', label: 'Tüm Katalog' },
-  { id: 'vizyon', label: 'Vizyondakiler & Yeni' },
-  { id: 'tr', label: 'Yerli Dizi & Film' },
-  { id: 'series', label: 'Tüm Diziler' },
-  { id: 'movies', label: 'Tüm Filmler' },
-  { id: 'anime', label: 'Anime' },
-  { id: 'dublaj', label: 'Türkçe Dublaj' },
-  { id: 'trend', label: 'Trend & Top 20' },
-  { id: 'action', label: 'Aksiyon & Macera' },
-  { id: 'scifi', label: 'Bilim Kurgu & Fantastik' },
-  { id: 'drama', label: 'Dram & Suç' },
-  { id: 'comedy', label: 'Komedi & Romantik' },
-  { id: 'horror', label: 'Korku & Gerilim' },
-  { id: 'animation', label: 'Animasyon & Aile' },
-  { id: 'doc', label: 'Belgesel & Tarih' },
-  { id: 'favs', label: 'Favorilerim' },
+const APP_DOWNLOADS = [
+  { href: '/download/apk', label: 'Android uygulaması (APK)', icon: 'android' },
+  { href: '/download/windows', label: 'Windows uygulaması', icon: 'windows' },
+  { href: '/download/ios', label: 'iPhone / iPad', icon: 'download' },
 ];
 
-function fmtCount(n) {
-  const num = Number(n || 0);
-  if (num >= 1000) return `${(num / 1000).toFixed(1).replace('.', ',')}B+`;
-  return String(num);
+// Rave model explainer for subscription platforms on the plain web site: Watchlivo never plays
+// platform content itself; each participant opens the platform in the Watchlivo app's in-app
+// browser and signs in with their OWN account. Only play / pause / seek is synchronised.
+export function accountExplainerCard(p) {
+  const name = p?.name || 'Bu platform';
+  return h('div', { class: 'sel-desktop wl-account-explainer', 'data-account-provider': p?.id || '' },
+    p?.logo ? h('img', { src: p.logo, alt: name }) : h('h3', { style: { margin: 0 } }, name),
+    h('b', { class: 'wl-account-explainer-title' }, `${name} ile birlikte izlemek için Watchlivo uygulamasını indir ve kendi ${name} hesabınla giriş yap`),
+    h('div', { class: 'dim', style: { fontSize: '.86em', lineHeight: 1.55, maxWidth: '520px' } },
+      `Watchlivo ${name} içeriğini barındırmaz, kopyalamaz veya yeniden yayınlamaz. Uygulamadaki dahili tarayıcıda odadaki herkes kendi ${name} aboneliğiyle giriş yapar; Watchlivo yalnızca oynat, duraklat ve ileri/geri sar komutlarını eşitler.`),
+    h('div', { class: 'wl-account-dl-row', style: { display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' } },
+      ...APP_DOWNLOADS.map((d) => h('a', { class: 'btn primary wl-account-dl', href: d.href, style: { textDecoration: 'none' } },
+        icons[d.icon] ? h('span', { html: icons[d.icon], style: { display: 'flex' } }) : null, d.label))),
+    h('div', { class: 'dim', style: { fontSize: '.78em' } }, 'Tarayıcıda doğrudan izleyebileceklerin: YouTube, Google Drive dosyaların, kendi yüklediğin videolar, Vimeo / Twitch / Kick bağlantıları ve müzik.'));
 }
 
-function itemMatchesCat(it, catId) {
-  if (catId === 'all') return true;
-  if (catId === 'tr') {
-    const cats = Array.isArray(it.categories) ? it.categories : [];
-    const badge = String(it.sourceBadge || it.audioBadge || it.genreLabel || '');
-    return Boolean(cats.includes('tr') || it.origLang === 'tr' || it.country === 'TR' || /yerli/i.test(badge));
-  }
-  if (catId === 'vizyon') {
-    const cats = Array.isArray(it.categories) ? it.categories : [];
-    return Boolean(it.isVizyon || it.customRelease || cats.includes('vizyon') || Number(it.year || 0) >= 2025);
-  }
-  if (catId === 'dublaj') {
-    const cats = Array.isArray(it.categories) ? it.categories : [];
-    const badge = String(it.sourceBadge || it.audioBadge || '');
-    return Boolean(cats.includes('dublaj') || it.hasTrDub || it.origLang === 'tr' || /dublaj|türkçe|yerli/i.test(badge));
-  }
-  const isTv = it.mediaType === 'tv' || it.type === 'SHOW';
-  if (catId === 'series') return isTv;
-  if (catId === 'movies') return !isTv;
-  const cats = Array.isArray(it.categories) ? it.categories : [];
-  const gids = Array.isArray(it.genreIds) ? it.genreIds.map(Number) : [];
-  if (catId === 'anime') {
-    return (
-      cats.includes('anime') ||
-      String(it.id || '').startsWith('ac-') ||
-      (it.origLang === 'ja' && gids.includes(16)) ||
-      String(it.sourceBadge || '').includes('Animetrix') ||
-      /Naruto|One Piece|Bleach|Attack on Titan|Shingeki|Jujutsu|Kimetsu|İblis Keser|Solo Leveling|Death Note|Dragon Ball|Fullmetal|Hunter|Tokyo Ghoul|Demon Slayer|Doraemon|One Punch|Haikyuu|Chainsaw|Spy x Family|Boku no Hero|Fairy Tail|Gintama|Black Clover|Steins|Boruto|Frieren|Vinland|Code Geass|Evangelion|Ghibli|Spirited Away|Ruhların Kaçışı|Yürüyen Şato|Prenses Mononoke|Senin Adın|Your Name|Suzume/i.test(`${it.title || ''} ${it.originalTitle || ''}`)
-    );
-  }
-  if (cats.includes(catId)) return true;
-  if (catId === 'action' && (gids.includes(28) || gids.includes(12) || gids.includes(10759))) return true;
-  if (catId === 'scifi' && (gids.includes(878) || gids.includes(14) || gids.includes(10765))) return true;
-  if (catId === 'drama' && (gids.includes(18) || gids.includes(80))) return true;
-  if (catId === 'comedy' && (gids.includes(35) || gids.includes(10749))) return true;
-  if (catId === 'horror' && (gids.includes(27) || gids.includes(53) || gids.includes(9648))) return true;
-  if (catId === 'animation' && (gids.includes(16) || gids.includes(10751))) return true;
-  if (catId === 'doc' && (gids.includes(99) || gids.includes(36) || gids.includes(10752))) return true;
-  if (catId === 'trend') return Number(it.rating || 0) >= 7.5;
-  return false;
+export function openAccountPlatformModal(p) {
+  return popup({ title: `${p?.name || 'Platform'} · Kendi hesabınla birlikte izle`, content: accountExplainerCard(p), options: [{ label: 'Kapat' }] });
 }
 
-export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
-  if (window.vortexDesktop?.isElectron && !p.freeNoAuth && p.id !== 'cinema') { renderDesktopKind(p, body, pick); return; }
-  const authHolder = h('div', {});
-  const input = h('input', { id: 'hub-search-q', placeholder: p.placeholder || `${p.name} içinde binlerce dizi veya film ara...`, value: presetQuery || '', 'aria-label': `${p.name} içinde ara` });
-  const mainWrap = h('div', { class: 'catalog-main' });
-  const detailWrap = h('div', { class: 'catalog-detail hidden' });
-  const catBar = h('div', { class: 'cat-tabs-bar', id: 'catalog-cat-bar' });
-  let filterMinYear = 0;
-  let filterMinRating = 0;
-  const advFilterBar = h('div', { class: 'wl-cat-adv-filters', id: 'wl-cat-adv-filters', style: { display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center', margin: '4px 0 8px' } });
-  const renderAdvFilters = () => {
-    const yearOpts = [[0, '📅 Tüm Yıllar'], [2024, '2024+'], [2020, '2020+'], [2010, '2010+']];
-    const rateOpts = [[0, '⭐ Tüm Puanlar'], [7, 'IMDb 7+'], [8, 'IMDb 8+']];
-    advFilterBar.replaceChildren(
-      ...yearOpts.map(([y, lbl]) => h('button', {
-        type: 'button',
-        class: `btn sm ${filterMinYear === y ? 'primary' : 'ghost'}`,
-        style: { fontSize: '.72rem', padding: '3px 9px' },
-        onclick: () => { filterMinYear = y; renderAdvFilters(); renderCategoryView(); },
-      }, lbl)),
-      h('span', { class: 'wl-filter-sep', style: { opacity: '0.28' } }, '|'),
-      ...rateOpts.map(([r, lbl]) => h('button', {
-        type: 'button',
-        class: `btn sm ${filterMinRating === r ? 'primary' : 'ghost'}`,
-        style: { fontSize: '.72rem', padding: '3px 9px' },
-        onclick: () => { filterMinRating = r; renderAdvFilters(); renderCategoryView(); },
-      }, lbl))
-    );
+export function renderAccountKind(p, body, pick) {
+  if (isDesktop()) { renderDesktopKind(p, body, pick); return; }
+  if (!isNativeShell()) { body.append(accountExplainerCard(p)); return; }
+  const startWith = async (url, title) => {
+    await pick({ provider: p.id, url, title: title || p.name, channel: `${p.name} · Kendi hesabınla`, streamType: 'official', ownAccount: true });
   };
-  const passesAdvFilter = (it) => {
-    if (filterMinYear > 0) {
-      const y = Number(String(it?.year || '').slice(0, 4)) || 0;
-      if (y < filterMinYear) return false;
-    }
-    if (filterMinRating > 0) {
-      const r = parseFloat(String(it?.rating || it?.vote_average || '0')) || 0;
-      if (r < filterMinRating) return false;
-    }
-    return true;
+  const input = h('input', { placeholder: p.placeholder || `${p.name} içerik bağlantısını yapıştır...`, 'aria-label': `${p.name} bağlantısı` });
+  const go = async () => {
+    let v = input.value.trim();
+    if (!v) { input.focus(); return; }
+    if (!/^https?:\/\//i.test(v)) v = `https://${v}`;
+    const parsed = parseVideoUrl(v);
+    if (!parsed || parsed.provider !== p.id) { toast(`Geçerli bir ${p.name} bağlantısı değil`); return; }
+    await startWith(v, p.name);
   };
-  const contentArea = h('div', { class: 'catalog-sections-wrap' });
-  let seq = 0;
-  let catSeq = 0;
-  let catalogLoaded = false;
-  let activeCat = p._initialCat || 'all';
-  delete p._initialCat;
-  let currentItems = [];
-  let allCatalogItems = [];
-  let queryAllItems = [];
-  let currentQuery = '';
-  let currentPage = 1;
-  let hasMorePages = true;
-  let loadingMore = false;
-  let catalogTotals = { totalAvailable: 0, totalTv: 0, totalMovies: 0 };
-  let baseAllTotals = { totalAvailable: 0, totalTv: 0, totalMovies: 0 };
-  let queryAllTotals = { totalAvailable: 0, totalTv: 0, totalMovies: 0 };
-  let serverCategoryCounts = null;
-  let queryCategoryCounts = null;
-  let warmAllStarted = false;
-  let warmQueryAllKey = '';
-  let ioObserver = null;
-  const shelfExtraItems = new Map();
-  const shelfBackfillRequested = new Set();
-  let backfillSeq = 0;
-
-  const mergeUniqueItems = (existing, incoming, tagCat = '') => {
-    const map = new Map();
-    for (const it of (existing || [])) {
-      const k = `${it.mediaType}:${it.tmdbId || it.id}`;
-      map.set(k, it);
-    }
-    for (const it of (incoming || [])) {
-      if (tagCat && tagCat !== 'all' && tagCat !== 'favs') {
-        const cats = Array.isArray(it.categories) ? it.categories : [];
-        if (!cats.includes(tagCat)) it.categories = [...cats, tagCat];
-      }
-      const k = `${it.mediaType}:${it.tmdbId || it.id}`;
-      if (!map.has(k)) {
-        map.set(k, it);
-      } else if (tagCat && tagCat !== 'all' && tagCat !== 'favs') {
-        const prev = map.get(k);
-        const cats = Array.isArray(prev.categories) ? prev.categories : [];
-        if (!cats.includes(tagCat)) prev.categories = [...cats, tagCat];
-      }
-    }
-    return Array.from(map.values());
-  };
-
-  const refreshAuth = () => {
-    authHolder.replaceChildren(renderAccountBar(p, refreshAuth, pickFromUrl, (it) => openDetail(it)));
-    mainWrap.classList.remove('hidden');
-    if (!catalogLoaded) {
-      catalogLoaded = true;
-      run(input.value || presetQuery || '');
-    }
-    if (window.innerWidth > 960) setTimeout(() => input.focus(), 30);
-  };
-
-  const scrollDetailIntoView = () => {
-    try {
-      const scrollers = [
-        detailWrap.closest('.panel-body'),
-        detailWrap.closest('.home'),
-        detailWrap.closest('.home-scroll'),
-        document.scrollingElement,
-        document.documentElement,
-        document.body,
-      ].filter(Boolean);
-      for (const s of scrollers) {
-        s.scrollTop = 0;
-      }
-      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-    } catch (e) {
-      window.scrollTo(0, 0);
-    }
-  };
-
-  const openDetail = (it) => {
-    const scroller = detailWrap.closest('.panel-body') || detailWrap.closest('.home-scroll') || detailWrap.closest('.home') || document.scrollingElement;
-    const savedScroll = scroller ? scroller.scrollTop : window.scrollY;
-    mainWrap.classList.add('hidden');
-    detailWrap.classList.remove('hidden');
-    scrollDetailIntoView();
-    renderSeriesPicker(it, p, detailWrap, () => {
-      detailWrap.classList.add('hidden');
-      mainWrap.classList.remove('hidden');
-      requestAnimationFrame(() => {
-        if (scroller) scroller.scrollTop = savedScroll;
-        else window.scrollTo(0, savedScroll);
-      });
-    }, pick, resolveCatalogItem);
-  };
-
-  const makePoster = (it) => {
-    const isYt = it.provider === 'youtube' || Boolean(it.videoId && (!it.url || /youtu\.?be/i.test(String(it.url))));
-    const isTv = !isYt && (it.mediaType === 'tv' || it.type === 'SHOW');
-    const pickYtItem = () => pick({
-      provider: 'youtube',
-      videoId: it.videoId || it.id,
-      url: it.url || ('https://www.youtube.com/watch?v=' + (it.videoId || it.id)),
-      title: it.title,
-      thumbnail: it.poster || it.thumbnail,
-    });
-    const favBtn = h('button', {
-      type: 'button',
-      class: 'poster-fav-btn',
-      title: 'Favorilere Ekle / Çıkar',
-      style: { position: 'absolute', top: '6px', right: '6px', zIndex: '4', width: '28px', height: '28px', borderRadius: '50%', background: 'rgba(6,8,14,.78)', border: '1px solid rgba(255,255,255,.18)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '.85em', cursor: 'pointer' },
-      onclick: (e) => {
-        e.stopPropagation();
-        const nowFav = toggleFavoriteMedia({ ...it, provider: it.provider || p.id });
-        favBtn.textContent = nowFav ? '❤️' : '🤍';
-        const favBadge = catBar.querySelector('.cat-tab-pill[data-cat="favs"] .cat-cnt');
-        if (favBadge) favBadge.textContent = String(getFavorites().length);
-        if (activeCat === 'favs') renderCategoryView();
-        toast(nowFav ? `"${it.title}" favorilerine eklendi` : `"${it.title}" favorilerden çıkarıldı`);
-      },
-    }, isFavoriteMedia(it) ? '❤️' : '🤍');
-
-    const activateCard = async () => {
-      if (isYt) { await pickYtItem(); return; }
-      if (isTv) { openDetail(it); return; }
-      if (card.querySelector('.loading')) return;
-      const l = h('div', { class: 'loading' }, h('div', { class: 'spinner' }));
-      card.append(l);
-      try {
-        const media = await resolveCatalogItem(it, p, 1, 1);
-        if (media) await pick(media);
-      } finally { l.remove(); }
-    };
-
-    const quickBtn = h('button', {
-      type: 'button',
-      class: 'btn primary poster-cta',
-      onclick: async (e) => {
-        e.stopPropagation();
-        await activateCard();
-      },
-    }, isYt ? '▶️ YouTube\'da İzle' : (isTv ? '📺 Bölümleri Seç' : '▶ Tam Filmi İzle'));
-
-    const card = h('div', {
-      class: 'poster catalog-card',
-      role: 'button',
-      tabindex: '0',
-      onclick: () => activateCard(),
-      onkeydown: (e) => {
-        if (e.target === card && (e.key === 'Enter' || e.key === ' ')) {
-          e.preventDefault();
-          activateCard();
-        }
-      },
-    },
-      h('div', { class: 'poster-thumb-wrap' },
-        h('img', {
-          src: isYt
-            ? (it.poster || it.thumbnail || '/static/watchlivo-poster.svg')
-            : proxyPosterUrl(it.poster || it.thumbnail || '', { ...it, mediaType: isTv ? 'tv' : 'movie' }),
-          alt: it.title || '',
-          loading: 'lazy',
-          decoding: 'async',
-          onerror: (e) => {
-            const el = e.currentTarget || e.target;
-            if (isYt) {
-              el.onerror = null;
-              el.src = '/static/watchlivo-poster.svg';
-            } else {
-              healPosterError(el, { ...it, mediaType: isTv ? 'tv' : 'movie' });
-            }
-          },
-        }),
-        it.sourceBadge
-          ? h('span', { class: 'poster-source-pill' }, it.sourceBadge)
-          : (p?.logo ? h('span', { class: 'poster-prov-badge' }, h('img', { src: p.logo, alt: p.name, loading: 'lazy', decoding: 'async' })) : null),
-        favBtn),
-      h('div', { class: 'pt' }, `${it.title}${it.year ? ` (${it.year})` : ''}`),
-      h('div', { class: 'offers' },
-        h('span', {}, isYt ? '▶️ YOUTUBE' : (isTv ? '📺 DİZİ' : '🎬 FİLM')),
-        it.rating ? h('span', {}, `⭐ ${it.rating}`) : null,
-        it.genreLabel ? h('span', { class: 'poster-genre-tag' }, it.genreLabel) : h('span', {}, isYt ? 'YouTube' : p.name)),
-      quickBtn);
-    return card;
-  };
-
-  const getCategoryBadgeText = (catId, favLen) => {
-    const badgePool = currentQuery
-      ? (queryAllItems.length ? queryAllItems : currentItems)
-      : (allCatalogItems.length ? allCatalogItems : currentItems);
-    const matchCount = (cid) => badgePool.filter((it) => itemMatchesCat(it, cid)).length;
-    const totals = currentQuery
-      ? (queryAllTotals.totalAvailable ? queryAllTotals : catalogTotals)
-      : (baseAllTotals.totalAvailable ? baseAllTotals : catalogTotals);
-    if (catId === 'favs') return String(favLen);
-    if (catId === 'all') return fmtCount(Math.max(totals.totalAvailable || 0, badgePool.length));
-    if (catId === 'series') return fmtCount(Math.max(totals.totalTv || 0, matchCount('series')));
-    if (catId === 'movies') return fmtCount(Math.max(totals.totalMovies || 0, matchCount('movies')));
-    const catCountsObj = currentQuery ? queryCategoryCounts : serverCategoryCounts;
-    if (catCountsObj && Number.isFinite(Number(catCountsObj[catId]))) {
-      const sv = Number(catCountsObj[catId]);
-      return sv > 0 ? fmtCount(sv) : '0';
-    }
-    const cnt = matchCount(catId);
-    return cnt > 0 ? `${cnt}+` : '0';
-  };
-
-  const updateCategoryBadges = () => {
-    const favLen = getFavorites().length;
-    const hasSearch = Boolean(String(currentQuery || '').trim());
-    catBar.querySelectorAll('.cat-tab-pill[data-cat]').forEach((btn) => {
-      const catId = btn.dataset.cat;
-      const txt = getCategoryBadgeText(catId, favLen);
-      const cntEl = btn.querySelector('.cat-cnt');
-      if (cntEl) cntEl.textContent = txt;
-      btn.style.display = (hasSearch && catId !== 'all' && catId !== activeCat && (txt === '0' || txt === '0+')) ? 'none' : '';
-    });
-  };
-
-  const loadMorePage = async (btnEl) => {
-    if (loadingMore || !hasMorePages) return;
-    const reqSeq = seq;
-    const reqCatSeq = catSeq;
-    const reqCat = activeCat;
-    const reqQ = currentQuery;
-    loadingMore = true;
-    if (btnEl) {
-      btnEl.disabled = true;
-      btnEl.classList.add('is-loading');
-      btnEl.textContent = '⏳ Yükleniyor...';
-    }
-    try {
-      const nextPg = currentPage + 1;
-      const catData = await api(`/api/rave/catalog?${qs({ provider: p.id, category: reqCat === 'favs' ? 'all' : reqCat, q: reqQ, page: nextPg })}`, { timeout: 12000 }).catch(() => ({ items: [] }));
-      if (reqSeq !== seq || reqCatSeq !== catSeq || reqCat !== activeCat || reqQ !== currentQuery) return;
-      const more = catData.items || [];
-      if (more.length) {
-        currentPage = nextPg;
-        hasMorePages = catData.hasMore !== false;
-        const prevLen = currentItems.length;
-        currentItems = mergeUniqueItems(currentItems, more, activeCat);
-        if (activeCat === 'all' && !reqQ) {
-          allCatalogItems = mergeUniqueItems(allCatalogItems, more, 'all');
-          updateCategoryBadges();
-        } else if (activeCat === 'all' && reqQ) {
-          queryAllItems = mergeUniqueItems(queryAllItems, more, 'all');
-          updateCategoryBadges();
-        }
-        const added = currentItems.slice(prevLen);
-        if (!added.length && !hasMorePages) {
-          hasMorePages = false;
-        } else if (added.length) {
-          const gridEl = contentArea.querySelector('#cat-archive-grid');
-          const toAppend = activeCat === 'all' ? added : added.filter((it) => itemMatchesCat(it, activeCat));
-          if (gridEl && toAppend.length) {
-            gridEl.append(...toAppend.map(makePoster));
-            const headTitle = gridEl.closest('.cat-section')?.querySelector('.cat-sec-head h3');
-            if (headTitle && activeCat !== 'all') {
-              const catMeta = CATALOG_CATEGORIES.find((c) => c.id === activeCat) || CATALOG_CATEGORIES[0];
-              headTitle.textContent = `${catMeta.label} (${gridEl.children.length}+ Yapım Listeleniyor)`;
-            }
-          } else if (!gridEl) {
-            renderCategoryView();
-          }
-        }
-      } else {
-        hasMorePages = false;
-      }
-      if (!hasMorePages && ioObserver) {
-        ioObserver.disconnect();
-        ioObserver = null;
-      }
-    } finally {
-      loadingMore = false;
-      if (btnEl && btnEl.isConnected) {
-        btnEl.disabled = false;
-        btnEl.classList.remove('is-loading');
-        btnEl.textContent = hasMorePages ? `➕ Daha Fazla Dizi & Film Yükle (Sayfa ${currentPage + 1})` : '✓ Tüm Popüler Katalog Yüklendi';
-      }
-    }
-  };
-
-  const attachInfiniteScroll = (sentinelEl, btnEl) => {
-    if (ioObserver) ioObserver.disconnect();
-    if (!('IntersectionObserver' in window) || !sentinelEl) return;
-    ioObserver = new IntersectionObserver((entries) => {
-      if (!sentinelEl.isConnected || !body.isConnected) {
-        if (ioObserver) { ioObserver.disconnect(); ioObserver = null; }
-        return;
-      }
-      if (entries.some((e) => e.isIntersecting) && !loadingMore && hasMorePages) {
-        loadMorePage(btnEl);
-      }
-    }, { rootMargin: '320px' });
-    ioObserver.observe(sentinelEl);
-  };
-
-  const selectCategory = async (catId) => {
-    const myCatReq = ++catSeq;
-    const reqSeq = seq;
-    const reqQ = currentQuery;
-    if (activeCat === 'all' && !currentQuery && currentItems.length) {
-      allCatalogItems = [...currentItems];
-    } else if (activeCat === 'all' && currentQuery && currentItems.length && !queryAllItems.length) {
-      queryAllItems = [...currentItems];
-    }
-    activeCat = catId;
-    currentPage = 1;
-    hasMorePages = true;
-    if (catId === 'all' && !currentQuery && allCatalogItems.length) {
-      currentItems = [...allCatalogItems];
-    } else if (catId === 'all' && currentQuery && queryAllItems.length) {
-      currentItems = [...queryAllItems];
-    }
-    renderCategoryView();
-    if (currentQuery && catId !== 'favs') {
-      const catData = await api(`/api/rave/catalog?${qs({ provider: p.id, q: currentQuery, category: catId, page: 1 })}`, { timeout: 10000 }).catch(() => null);
-      if (myCatReq !== catSeq || activeCat !== catId || reqSeq !== seq || reqQ !== currentQuery) return;
-      if (catData && Array.isArray(catData.items)) {
-        currentItems = mergeUniqueItems([], catData.items, catId);
-        if (catId === 'all') {
-          queryAllItems = [...currentItems];
-          if (catData.totalAvailable !== undefined) {
-            queryAllTotals = {
-              totalAvailable: Number(catData.totalAvailable || 0),
-              totalTv: Number(catData.totalTv || 0),
-              totalMovies: Number(catData.totalMovies || 0),
-            };
-          }
-          if (catData.categoryCounts && typeof catData.categoryCounts === 'object') {
-            queryCategoryCounts = catData.categoryCounts;
-          }
-        }
-        hasMorePages = catData.hasMore !== false;
-        renderCategoryView();
-      }
-      return;
-    }
-    if (catId !== 'all' && catId !== 'favs' && !currentQuery) {
-      const catData = await api(`/api/rave/catalog?${qs({ provider: p.id, category: catId, page: 1 })}`, { timeout: 10000 }).catch(() => null);
-      if (myCatReq !== catSeq || activeCat !== catId || reqSeq !== seq || reqQ !== currentQuery) return;
-      if (Array.isArray(catData?.items)) {
-        currentItems = mergeUniqueItems([], catData.items, catId);
-        hasMorePages = catData.hasMore !== false;
-        renderCategoryView();
-      }
-    } else if (catId === 'all' && !currentQuery && !allCatalogItems.length) {
-      const catData = await api(`/api/rave/catalog?${qs({ provider: p.id, category: 'all', page: 1 })}`, { timeout: 10000 }).catch(() => null);
-      if (myCatReq !== catSeq || activeCat !== catId || reqSeq !== seq || reqQ !== currentQuery) return;
-      if (Array.isArray(catData?.items)) {
-        currentItems = mergeUniqueItems([], catData.items, 'all');
-        allCatalogItems = [...currentItems];
-        hasMorePages = catData.hasMore !== false;
-        renderCategoryView();
-      }
-    }
-  };
-
-  const renderCategoryView = () => {
-    const favList = getFavorites();
-    catBar.replaceChildren(...CATALOG_CATEGORIES.map((c) => {
-      const badgeTxt = getCategoryBadgeText(c.id, favList.length);
-      return h('button', {
-        type: 'button',
-        class: `cat-tab-pill ${activeCat === c.id ? 'active' : ''}`,
-        'data-cat': c.id,
-        onclick: () => selectCategory(c.id),
-      }, c.label, h('span', { class: 'cat-cnt' }, badgeTxt));
-    }));
-
-    if (activeCat === 'favs') {
-      const qLower = currentQuery.trim().toLowerCase();
-      const shownFavs = qLower ? favList.filter((it) => `${it.title || ''} ${it.originalTitle || ''} ${it.year || ''}`.toLowerCase().includes(qLower)) : favList;
-      if (!shownFavs.length) {
-        contentArea.replaceChildren(h('div', { class: 'lobby-empty' }, qLower ? 'Favorilerinizde aramanızla eşleşen içerik bulunamadı.' : 'Henüz favorilere eklenmiş bir dizi veya film yok.'));
-        return;
-      }
-      contentArea.replaceChildren(
-        h('section', { class: 'cat-section' },
-          h('div', { class: 'cat-sec-head' }, h('h3', {}, `❤️ Favori Dizi & Filmlerim (${shownFavs.length})`)),
-          h('div', { class: 'poster-grid' }, ...shownFavs.map(makePoster))));
-      return;
-    }
-
-    if (!currentItems.length) {
-      contentArea.replaceChildren(h('div', { class: 'lobby-empty' }, 'Katalogda içerik bulunamadı.'));
-      return;
-    }
-
-    const makeLoadMoreFooter = () => {
-      if (!hasMorePages) return null;
-      const moreBtn = h('button', {
-        type: 'button',
-        class: 'btn primary cat-load-more-btn',
-        onclick: (e) => loadMorePage(e.currentTarget),
-      }, `➕ Daha Fazla Dizi & Film Yükle (Sayfa ${currentPage + 1})`);
-      const wrap = h('div', { class: 'cat-load-more-wrap' }, moreBtn);
-      setTimeout(() => attachInfiniteScroll(wrap, moreBtn), 40);
-      return wrap;
-    };
-
-    if (activeCat !== 'all' || currentQuery || filterMinYear > 0 || filterMinRating > 0) {
-      const filtered = currentItems.filter((it) => (activeCat === 'all' || itemMatchesCat(it, activeCat)) && passesAdvFilter(it));
-      const catMeta = CATALOG_CATEGORIES.find((c) => c.id === activeCat) || CATALOG_CATEGORIES[0];
-      if (!filtered.length) {
-        contentArea.replaceChildren(h('div', { class: 'lobby-empty' }, catalogLoaded ? 'Bu kategoride eşleşen içerik bulunamadı.' : 'Bu kategoride içerik yükleniyor...'));
-        return;
-      }
-      contentArea.replaceChildren(
-        h('section', { class: 'cat-section' },
-          h('div', { class: 'cat-sec-head' },
-            h('h3', {}, `${catMeta.label} (${filtered.length}+ Yapım Listeleniyor)`),
-            activeCat !== 'all' ? h('button', { type: 'button', class: 'cat-see-all', onclick: () => selectCategory('all') }, '← Tüm Kategorilere Dön') : null),
-          h('div', { class: 'poster-grid', id: 'cat-archive-grid' }, ...filtered.map(makePoster)),
-          makeLoadMoreFooter()));
-      return;
-    }
-
-    const shelves = [
-      { id: 'vizyon', title: 'Vizyondakiler & Yeni Eklenenler' },
-      { id: 'trend', title: `${p.name} Trend & Top 20` },
-      { id: 'tr', title: 'Yerli Dizi & Film' },
-      { id: 'anime', title: 'Anime' },
-      { id: 'dublaj', title: 'Türkçe Dublaj' },
-      { id: 'series', title: `Popüler ${p.name} Dizileri` },
-      { id: 'movies', title: 'Gişe & Popüler Filmler' },
-      { id: 'action', title: 'Aksiyon & Macera' },
-      { id: 'scifi', title: 'Bilim Kurgu & Fantastik' },
-      { id: 'drama', title: 'Dram & Suç' },
-      { id: 'comedy', title: 'Komedi & Romantik' },
-      { id: 'horror', title: 'Korku & Gerilim' },
-      { id: 'animation', title: 'Animasyon & Aile' },
-      { id: 'doc', title: 'Belgesel & Tarih' },
-    ];
-    const buildShelfList = (shId, shownSet = new Set()) => {
-      const localMatches = currentItems.filter((it) => itemMatchesCat(it, shId));
-      const extras = shelfExtraItems.get(shId) || [];
-      let list = mergeUniqueItems(localMatches, extras, shId);
-      if (shId === 'trend') {
-        list = [...list].sort((a, b) => (Boolean(b.poster && String(b.poster).includes('image.tmdb.org')) - Boolean(a.poster && String(a.poster).includes('image.tmdb.org'))) || (Number(b.voteCount || 0) - Number(a.voteCount || 0)));
-      } else {
-        list = [...list].sort((a, b) => (Boolean(b.poster && String(b.poster).includes('image.tmdb.org')) - Boolean(a.poster && String(a.poster).includes('image.tmdb.org'))));
-        const fresh = list.filter((it) => !shownSet.has(`${it.mediaType}:${it.tmdbId || it.id}`));
-        const rest = list.filter((it) => shownSet.has(`${it.mediaType}:${it.tmdbId || it.id}`));
-        list = [...fresh, ...rest];
-      }
-      return list;
-    };
-    const buildShelfSection = (sh, list) => h('section', { class: 'cat-section', 'data-shelf': sh.id },
-      h('div', { class: 'cat-sec-head' },
-        h('h3', {}, `${sh.title}`),
-        h('button', {
-          type: 'button',
-          class: 'cat-see-all',
-          onclick: () => selectCategory(sh.id),
-        }, `Tümünü Gör →`)),
-      h('div', { class: 'cat-shelf-row' }, ...list.slice(0, 16).map(makePoster)));
-
-    const sections = [];
-    const shownFirstInShelf = new Set();
-    const sparseShelves = [];
-    for (const sh of shelves) {
-      const list = buildShelfList(sh.id, shownFirstInShelf);
-      if (list.length < 14 && !shelfBackfillRequested.has(sh.id)) {
-        sparseShelves.push(sh);
-      }
-      if (!list.length) continue;
-      list.slice(0, 6).forEach((it) => shownFirstInShelf.add(`${it.mediaType}:${it.tmdbId || it.id}`));
-      sections.push(buildShelfSection(sh, list));
-    }
-    const archiveTotal = Math.max(catalogTotals.totalAvailable || 0, currentItems.length);
-    sections.push(
-      h('section', { class: 'cat-section', 'data-shelf': 'full-archive' },
-        h('div', { class: 'cat-sec-head' },
-          h('h3', {}, archiveTotal > 0 ? `📚 Tüm ${p.name} Dizi ve Filmleri (${fmtCount(archiveTotal)} Arşiv)` : `📚 Tüm ${p.name} Dizi ve Filmleri`)),
-        h('div', { class: 'poster-grid', id: 'cat-archive-grid' }, ...currentItems.slice(0, 24).map(makePoster)),
-        makeLoadMoreFooter()));
-    contentArea.replaceChildren(...sections);
-
-    if (sparseShelves.length) {
-      const mySeq = seq;
-      const myCatSeq = catSeq;
-      const myBfSeq = ++backfillSeq;
-      sparseShelves.forEach((sh) => shelfBackfillRequested.add(sh.id));
-      (async () => {
-        for (let i = 0; i < sparseShelves.length; i += 4) {
-          if (mySeq !== seq || myCatSeq !== catSeq || myBfSeq !== backfillSeq || activeCat !== 'all' || currentQuery || !body.isConnected) return;
-          const batch = sparseShelves.slice(i, i + 4);
-          const settled = await Promise.allSettled(
-            batch.map((sh) =>
-              api(`/api/rave/catalog?${qs({ provider: p.id, category: sh.id, page: 1 })}`, { timeout: 12000 })
-                .then((data) => ({ sh, data }))
-            )
-          );
-          if (mySeq !== seq || myCatSeq !== catSeq || myBfSeq !== backfillSeq || activeCat !== 'all' || currentQuery || !body.isConnected) return;
-          for (const res of settled) {
-            if (res.status !== 'fulfilled') continue;
-            const { sh, data } = res.value;
-            if (!Array.isArray(data?.items) || !data.items.length) continue;
-            shelfExtraItems.set(sh.id, mergeUniqueItems(shelfExtraItems.get(sh.id) || [], data.items, sh.id));
-            allCatalogItems = mergeUniqueItems(allCatalogItems, data.items, sh.id);
-            const mergedList = buildShelfList(sh.id, new Set());
-            const existingRow = contentArea.querySelector(`section[data-shelf="${sh.id}"] .cat-shelf-row`);
-            if (existingRow) {
-              existingRow.replaceChildren(...mergedList.slice(0, 16).map(makePoster));
-            } else {
-              const newSec = buildShelfSection(sh, mergedList);
-              const myIdx = shelves.findIndex((s) => s.id === sh.id);
-              let anchor = contentArea.querySelector('section[data-shelf="full-archive"]');
-              for (let j = myIdx + 1; j < shelves.length; j += 1) {
-                const candidate = contentArea.querySelector(`section[data-shelf="${shelves[j].id}"]`);
-                if (candidate) { anchor = candidate; break; }
-              }
-              if (anchor) contentArea.insertBefore(newSec, anchor);
-              else contentArea.append(newSec);
-            }
-          }
-          updateCategoryBadges();
-        }
-      })().catch(() => {});
-    }
-  };
-
-  const run = async (q) => {
-    const mine = ++seq;
-    const reqCatSeq = catSeq;
-    const reqCat = activeCat;
-    detailWrap.classList.add('hidden');
-    mainWrap.classList.remove('hidden');
-    const raw = (q || '').trim();
-    if (raw !== currentQuery) {
-      queryAllItems = [];
-      queryAllTotals = { totalAvailable: 0, totalTv: 0, totalMovies: 0 };
-      queryCategoryCounts = null;
-      warmQueryAllKey = '';
-      if (raw) {
-        catalogTotals = { totalAvailable: 0, totalTv: 0, totalMovies: 0 };
-      } else if (baseAllTotals.totalAvailable) {
-        catalogTotals = { ...baseAllTotals };
-      }
-    }
-    currentQuery = raw;
-    currentPage = 1;
-    hasMorePages = true;
-    if (/^https?:\/\//i.test(raw)) {
-      if (pickFromUrl) { await pickFromUrl(raw, `${p.name} Videosu`); return; }
-      const parsed = parseVideoUrl(raw);
-      if (parsed) {
-        const media = await resolveMedia(parsed, `${p.name} Videosu`);
-        if (media) await pick(media);
-        return;
-      }
-    }
-    contentArea.replaceChildren(spinner());
-    const catData = await api(`/api/rave/catalog?${qs({ provider: p.id, q: raw, page: 1, category: activeCat === 'favs' ? 'all' : activeCat })}`, { timeout: 14000 }).catch(() => ({ items: [] }));
-    const liveVal = input.value.trim();
-    if (mine !== seq || reqCatSeq !== catSeq || reqCat !== activeCat || (raw ? liveVal !== raw : liveVal.length >= 2)) return;
-    currentItems = catData.items || [];
-    if (raw) {
-      if (catData.totalAvailable !== undefined) {
-        catalogTotals = {
-          totalAvailable: Number(catData.totalAvailable || 0),
-          totalTv: Number(catData.totalTv || 0),
-          totalMovies: Number(catData.totalMovies || 0),
-        };
-      }
-      if (activeCat === 'all') {
-        queryAllItems = mergeUniqueItems([], currentItems, 'all');
-        if (catData.totalAvailable !== undefined) {
-          queryAllTotals = { ...catalogTotals };
-        }
-        if (catData.categoryCounts && typeof catData.categoryCounts === 'object') {
-          queryCategoryCounts = catData.categoryCounts;
-        }
-      } else if (!queryAllItems.length && warmQueryAllKey !== raw) {
-        warmQueryAllKey = raw;
-        api(`/api/rave/catalog?${qs({ provider: p.id, q: raw, category: 'all', page: 1 })}`, { timeout: 12000 })
-          .then((allData) => {
-            if (mine !== seq || !body.isConnected || currentQuery !== raw || queryAllItems.length || !Array.isArray(allData?.items)) return;
-            queryAllItems = mergeUniqueItems([], allData.items, 'all');
-            if (allData.totalAvailable !== undefined) {
-              queryAllTotals = {
-                totalAvailable: Number(allData.totalAvailable || 0),
-                totalTv: Number(allData.totalTv || 0),
-                totalMovies: Number(allData.totalMovies || 0),
-              };
-            }
-            if (allData.categoryCounts && typeof allData.categoryCounts === 'object') {
-              queryCategoryCounts = allData.categoryCounts;
-            }
-            updateCategoryBadges();
-          })
-          .catch(() => { if (warmQueryAllKey === raw) warmQueryAllKey = ''; });
-      }
-    } else {
-      if (catData.categoryCounts && typeof catData.categoryCounts === 'object') {
-        serverCategoryCounts = catData.categoryCounts;
-      }
-      if (catData.totalAvailable !== undefined) {
-        catalogTotals = {
-          totalAvailable: Number(catData.totalAvailable || 0),
-          totalTv: Number(catData.totalTv || 0),
-          totalMovies: Number(catData.totalMovies || 0),
-        };
-      }
-      if (activeCat === 'all') {
-        allCatalogItems = mergeUniqueItems([], currentItems, 'all');
-        if (catData.totalAvailable !== undefined) {
-          baseAllTotals = { ...catalogTotals };
-        }
-      } else if (!allCatalogItems.length && !warmAllStarted) {
-        warmAllStarted = true;
-        api(`/api/rave/catalog?${qs({ provider: p.id, category: 'all', page: 1 })}`, { timeout: 12000 })
-          .then((allData) => {
-            if (mine !== seq || !body.isConnected || currentQuery || allCatalogItems.length) {
-              if (!allCatalogItems.length) warmAllStarted = false;
-              return;
-            }
-            if (!allData?.items?.length) {
-              warmAllStarted = false;
-              return;
-            }
-            allCatalogItems = mergeUniqueItems([], allData.items, 'all');
-            if (allData.totalAvailable) {
-              baseAllTotals = {
-                totalAvailable: allData.totalAvailable,
-                totalTv: allData.totalTv || 0,
-                totalMovies: allData.totalMovies || 0,
-              };
-            }
-            if (allData.categoryCounts && typeof allData.categoryCounts === 'object') {
-              serverCategoryCounts = allData.categoryCounts;
-            }
-            updateCategoryBadges();
-          })
-          .catch(() => { warmAllStarted = false; });
-      }
-    }
-    hasMorePages = catData.hasMore !== false;
-    renderCategoryView();
-  };
-
-  let debTimer = null;
-  const clearBtn = h('button', {
-    type: 'button',
-    class: `btn ${input.value ? '' : 'hidden'}`,
-    onclick: () => {
-      clearTimeout(debTimer);
-      input.value = '';
-      clearBtn.classList.add('hidden');
-      run('');
-    },
-  }, 'Temizle');
-  input.addEventListener('input', () => {
-    clearBtn.classList.toggle('hidden', !input.value.trim());
-    clearTimeout(debTimer);
-    const val = input.value.trim();
-    if (!val || (!/^https?:\/\//i.test(val) && val.length >= 2)) {
-      debTimer = setTimeout(() => run(input.value), 200);
-    } else if (val.length === 1 && currentQuery.length >= 2) {
-      debTimer = setTimeout(() => run(''), 200);
-    }
-  });
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      clearTimeout(debTimer);
-      run(input.value);
-    }
-  });
-  const isAdminUser = Boolean(state.self && !state.self.isGuest && (state.self.isAdmin === true || state.self.role === 'admin'));
-  mainWrap.append(
-    h('div', { class: 'sel-search' }, h('span', { html: icons.search, style: { display: 'flex', opacity: .7 } }), input,
-      createVoiceSearchButton({ h, icons, inputEl: input, toast, onResult: (q) => { clearTimeout(debTimer); run(q); } }),
-      h('button', { class: 'btn primary', onclick: () => { clearTimeout(debTimer); run(input.value); } }, 'Ara'),
-      h('button', {
-        type: 'button',
-        class: 'btn sm',
-        id: 'btn-catalog-vizyon',
-        title: isAdminUser ? 'Vizyondaki Yeni Filmleri Gör veya Yeni Film/Dizi Ekle' : 'Vizyondaki Yeni Filmleri ve Yeni Bölümleri Gör',
-        onclick: () => openVizyonModal(pick, (newItem) => {
-          currentItems = [newItem, ...currentItems];
-          renderCategoryView();
-        }),
-      }, isAdminUser ? 'Vizyon & Yeni Ekle' : 'Vizyon & Yeni Bölümler'),
-      clearBtn),
-    catBar,
-    advFilterBar,
-    contentArea);
-  renderAdvFilters();
-  body.append(authHolder, mainWrap, detailWrap);
-  refreshAuth();
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
+  body.append(
+    h('div', { class: 'sel-note' }, `Odadaki herkes ${p.name} sayfasını uygulamanın dahili tarayıcısında açar ve kendi ${p.name} hesabıyla giriş yapar. Watchlivo yalnızca oynat / duraklat / sar komutlarını eşitler.`),
+    h('div', { class: 'sel-search' }, h('span', { html: icons.link, style: { display: 'flex', opacity: .7 } }), input,
+      h('button', { class: 'btn primary', onclick: go }, 'Odada Aç')),
+    h('button', { class: 'btn', style: { marginTop: '.6em' }, onclick: () => startWith(p.homeUrl || HOME_URLS[p.id], p.name) }, `${p.name} ana sayfasını odada aç`));
 }
-
-export function openVizyonModal(pick, onAdded) {
-  const isAdminUser = Boolean(state.self && !state.self.isGuest && (state.self.isAdmin === true || state.self.role === 'admin'));
-  const wrap = h('div', { class: 'wl-vizyon-modal', style: { display: 'flex', flexDirection: 'column', gap: '14px', minHeight: '360px' } });
-  const titleIn = h('input', { class: 'input', placeholder: 'Film veya Dizi Adı (örn: Dune: Part Three, Eşref Rüya...)', 'aria-label': 'Film veya Dizi Adı' });
-  const typeSel = h('select', { class: 'input', style: { maxWidth: '140px' }, 'aria-label': 'Tür Seçimi' },
-    h('option', { value: 'movie' }, '🎬 Sinema Filmi'),
-    h('option', { value: 'tv' }, '📺 Dizi / Sezon'),
-  );
-  const yearIn = h('input', { class: 'input', placeholder: 'Yıl veya TMDB ID (opsiyonel)', style: { maxWidth: '190px' }, 'aria-label': 'Yıl veya TMDB ID' });
-  const streamIn = h('input', { class: 'input', placeholder: 'Doğrudan .m3u8 / .mp4 veya Kaynak URL (opsiyonel — boşsa otomatik aranır)', 'aria-label': 'Akış veya Kaynak URL' });
-  const addForm = h('div', {
-    class: 'wl-vizyon-form hidden',
-    style: { display: 'flex', flexDirection: 'column', gap: '8px', padding: '12px', borderRadius: '14px', background: 'rgba(15, 23, 42, 0.78)', border: '1px solid rgba(56, 189, 248, 0.28)' },
-  });
-  const gridWrap = h('div', { class: 'poster-grid', style: { minHeight: '220px' } }, spinner());
-  let closeRef = null;
-  let activeVizyonFilter = 'ready';
-  let cachedVizyonItems = [];
-  let cachedLatestEps = [];
-
-  const startItem = async (it, directEpisode = false) => {
-    if (!pick) return;
-    const itemSeason = parseNonNegSeason(it.season, null);
-    if (it.mediaType === 'tv' && directEpisode && itemSeason !== null && it.episode) {
-      toast(`🆕 "${it.title}" ${itemSeason}. Sezon ${it.episode}. Bölüm odada hazırlanıyor...`);
-      const resolved = await resolveCatalogItem(it, { id: it.provider || 'cinema', name: 'Sinema+ Yeni Bölüm' }, itemSeason, Number(it.episode) || 1);
-      if (resolved) {
-        closeRef?.close?.();
-        await pick(resolved);
-      }
-      return;
-    }
-    if (it.mediaType === 'tv') {
-      const seriesHost = h('div', { style: { minHeight: '220px' } });
-      let pickerPopup = null;
-      pickerPopup = popup({ title: `📺 ${it.title} — Sezon & Bölüm Seç`, content: seriesHost, wide: true, options: [] });
-      await renderSeriesPicker(
-        it,
-        { id: it.provider || 'cinema', name: 'Sinema+ Vizyon' },
-        seriesHost,
-        () => pickerPopup?.close?.(),
-        async (media) => {
-          pickerPopup?.close?.();
-          closeRef?.close?.();
-          await pick(media);
-        },
-        resolveCatalogItem
-      );
-      return;
-    }
-    toast(`🍿 "${it.title}" odada hazırlanıyor...`);
-    const resolved = await resolveCatalogItem(it, { id: it.provider || 'cinema', name: 'Sinema+ Vizyon' });
-    if (resolved) {
-      closeRef?.close?.();
-      await pick(resolved);
-    } else if (it.streamReady === false) {
-      toast(`🎟️ "${it.title}" şu an yalnızca sinema salonlarında — dijital akışa düştüğü anda otomatik aktifleşecek!`);
-    }
-  };
-
-  const renderItems = (items) => {
-    let list = Array.isArray(items) ? items : [];
-    const isEpMode = activeVizyonFilter === 'episodes';
-    if (!isEpMode) {
-      if (activeVizyonFilter === 'ready') {
-        const readyOnly = list.filter((x) => x.streamReady !== false);
-        if (readyOnly.length) list = readyOnly;
-      } else if (activeVizyonFilter === 'theatrical') {
-        list = list.filter((x) => x.streamReady === false);
-      }
-    }
-    if (!list.length) {
-      gridWrap.replaceChildren(h('div', { class: 'lobby-empty' }, activeVizyonFilter === 'theatrical' ? 'Şu an yalnızca sinemada olan bekleyen film bulunmuyor; tüm vizyon içeriklerinin akışı hazır!' : 'Vizyon havuzunda henüz içerik bulunamadı.'));
-      return;
-    }
-    gridWrap.replaceChildren(...list.slice(0, 36).map((it) => {
-      const isTv = it.mediaType === 'tv';
-      const itSeason = parseNonNegSeason(it.season, null);
-      const epTag = (isEpMode && itSeason !== null && it.episode) ? `S${itSeason}:B${it.episode}` : '';
-      const subLine = isEpMode && it.episodeTitle
-        ? `${epTag} · ${it.episodeTitle}`
-        : `${it.year || '2026'} · ${isTv ? 'Dizi' : 'Film'}`;
-      return h('div', {
-        class: 'poster-card',
-        tabIndex: 0,
-        role: 'button',
-        'aria-label': `${it.title} (${epTag || it.year || '2026'})`,
-        onclick: () => startItem(it, isEpMode),
-        onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); startItem(it, isEpMode); } },
-      },
-        h('div', { class: 'poster-img-wrap' },
-          h('img', {
-            src: proxyPosterUrl(it.poster || it.backdrop || '', { ...it, mediaType: isTv ? 'tv' : 'movie' }),
-            alt: it.title,
-            loading: 'lazy',
-            onerror: (e) => healPosterError(e.currentTarget || e.target, { ...it, mediaType: isTv ? 'tv' : 'movie' }),
-          }),
-          h('span', { class: 'poster-badge' }, epTag ? `🆕 ${epTag}` : (it.customRelease ? '✨ Yeni Eklendi' : (it.sourceBadge || '🍿 Vizyonda'))),
-          it.rating ? h('span', { class: 'poster-rating' }, `★ ${it.rating}`) : null,
-        ),
-        h('div', { class: 'poster-meta' },
-          h('div', { class: 'poster-title' }, it.title),
-          h('div', { class: 'poster-sub' }, subLine),
-        ),
-      );
-    }));
-  };
-
-  const loadVizyon = async (refresh = false) => {
-    gridWrap.replaceChildren(spinner());
-    if (activeVizyonFilter === 'episodes') {
-      if (!refresh && cachedLatestEps.length) {
-        renderItems(cachedLatestEps);
-        return;
-      }
-      try {
-        const epRes = await api(`/api/rave/latest-episodes${refresh ? '?refresh=1' : ''}`, { timeout: 10000 });
-        cachedLatestEps = epRes?.items || [];
-        renderItems(cachedLatestEps);
-        if (refresh) toast(`🆕 Yeni bölümler güncellendi (${cachedLatestEps.length} güncel bölüm aktif)!`);
-      } catch (e) {
-        const msg = humanApiError(e, 'Yeni bölümler yüklenemedi.');
-        gridWrap.replaceChildren(h('div', { class: 'lobby-empty' }, msg));
-        if (refresh) toast(msg);
-      }
-      return;
-    }
-    if (!refresh && cachedVizyonItems.length) {
-      renderItems(cachedVizyonItems);
-      return;
-    }
-    try {
-      const res = await api(`/api/rave/new-releases${refresh ? '?refresh=1' : ''}`, { timeout: 12000 });
-      if (res?.items) {
-        cachedVizyonItems = res.items;
-        renderItems(cachedVizyonItems);
-        if (refresh) toast(`🍿 Vizyon taraması tamamlandı (${res.items.length} film & dizi aktif)!`);
-      } else {
-        renderItems([]);
-      }
-    } catch (e) {
-      const msg = humanApiError(e, 'Vizyon kataloğu yüklenemedi.');
-      gridWrap.replaceChildren(h('div', { class: 'lobby-empty' }, msg));
-      if (refresh) toast(msg);
-    }
-  };
-
-  const submitNewRelease = async () => {
-    const title = titleIn.value.trim();
-    const rawYrTid = yearIn.value.trim();
-    if (!title && !/^\d+$/.test(rawYrTid)) {
-      toast('Lütfen film/dizi adını veya TMDB kimliğini girin.');
-      return;
-    }
-    const isTmdbId = /^\d{3,10}$/.test(rawYrTid) && Number(rawYrTid) > 2100;
-    const body = {
-      title,
-      mediaType: typeSel.value,
-      year: !isTmdbId && /^\d{4}$/.test(rawYrTid) ? rawYrTid : '',
-      tmdbId: isTmdbId ? rawYrTid : '',
-      streamUrl: streamIn.value.trim(),
-      sourceUrl: streamIn.value.trim(),
-    };
-    const subBtn = addForm.querySelector('#btn-submit-vizyon');
-    if (subBtn?.disabled) return;
-    if (subBtn) subBtn.disabled = true;
-    toast('⏳ Yeni içerik vizyon kataloğuna ekleniyor...');
-    try {
-      const res = await api('/api/rave/new-releases', { method: 'POST', body });
-      if (res?.ok && res.item) {
-        toast(`✅ "${res.item.title}" vizyon kataloğuna eklendi!`);
-        titleIn.value = '';
-        yearIn.value = '';
-        streamIn.value = '';
-        addForm.classList.add('hidden');
-        onAdded?.(res.item);
-        await loadVizyon(true);
-      } else {
-        toast(res?.error || 'Yeni içerik ekleme şu an kenar sunucuda desteklenmiyor.');
-      }
-    } catch (err) {
-      toast(humanApiError(err, 'İçerik eklenirken bir sorun oluştu.', 'Yeni içerik ekleme şu an kenar sunucuda desteklenmiyor.'));
-    } finally {
-      if (subBtn) subBtn.disabled = false;
-    }
-  };
-
-  addForm.append(
-    h('div', { style: { fontWeight: '700', fontSize: '0.9rem', color: '#38bdf8' } }, '➕ Yeni Vizyon Filmi veya Dizi Ekle (TMDB Otomatik Afiş & Akış Tanıma)'),
-    h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } }, titleIn, typeSel, yearIn),
-    streamIn,
-    h('div', { style: { display: 'flex', gap: '8px', justifyContent: 'flex-end' } },
-      h('button', { type: 'button', class: 'btn sm ghost', onclick: () => addForm.classList.add('hidden') }, 'Vazgeç'),
-      h('button', { type: 'button', class: 'btn sm primary', id: 'btn-submit-vizyon', onclick: submitNewRelease }, '🚀 Kataloğa Ekle'),
-    ),
-  );
-
-  const topActions = h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' } },
-    h('div', { style: { fontSize: '0.84rem', opacity: '0.85' } }, isAdminUser ? 'Sinema salonlarındaki yeni filmler ve yeni bölüm diziler otomatik taranır veya 1 tıkla eklenir.' : 'Sinema salonlarındaki yeni filmler ve yeni bölüm diziler otomatik taranır.'),
-    h('div', { style: { display: 'flex', gap: '8px', flexWrap: 'wrap' } },
-      h('button', {
-        type: 'button',
-        class: 'btn sm',
-        id: 'btn-scan-vizyon-now',
-        onclick: () => loadVizyon(true),
-      }, '🔄 Vizyonu Şimdi Tara'),
-      isAdminUser ? h('button', {
-        type: 'button',
-        class: 'btn sm primary',
-        id: 'btn-toggle-vizyon-form',
-        onclick: () => addForm.classList.toggle('hidden'),
-      }, '➕ Yeni Film / Dizi Ekle') : null,
-    ),
-  );
-
-  const filterTabs = h('div', { class: 'wl-vizyon-tabs', style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
-    ...[
-      ['ready', '✅ Akışı Hazır Olanlar'],
-      ['episodes', '🆕 Yeni Eklenen Bölümler (S:B)'],
-      ['theatrical', '🎟️ Sinemalarda (Yakında)'],
-      ['all', '🌐 Tüm Vizyon Havuzu'],
-    ].map(([fid, flabel]) => h('button', {
-      type: 'button',
-      class: `btn sm ${activeVizyonFilter === fid ? 'primary' : 'ghost'}`,
-      onclick: (ev) => {
-        activeVizyonFilter = fid;
-        filterTabs.querySelectorAll('button').forEach((b) => {
-          b.className = `btn sm ${b === ev.currentTarget ? 'primary' : 'ghost'}`;
-        });
-        loadVizyon(false);
-      },
-    }, flabel)),
-  );
-
-  wrap.append(topActions, filterTabs, isAdminUser ? addForm : null, gridWrap);
-  closeRef = popup({
-    title: '🍿 Vizyondakiler & Yeni Eklenen Film / Diziler (2026)',
-    content: wrap,
-    wide: true,
-    options: [{ label: 'Kapat' }],
-  });
-  loadVizyon(false);
-}
-
 
 export async function resolveMusicItem(item, prov = { id: 'music', name: 'Müzik & Klip' }, mode = '') {
   const effectiveMode = mode || item.musicMode || (item.preferAudio ? 'audio' : 'video');
@@ -1733,14 +616,13 @@ export async function resolveMusicItem(item, prov = { id: 'music', name: 'Müzik
   });
   try {
     const res = await api(`/api/rave/music-resolve?${query}`, { timeout: 14000 });
-    if (res && res.ok !== false && (res.url || res.videoId)) {
+    if (res && (res.url || res.videoId)) {
       res.musicMode = effectiveMode === 'audio' ? 'audio' : 'video';
       saveMusicHistory({ ...item, ...res });
       return res;
     }
-    toast(humanApiError({ status: 200, data: res }, 'Şarkı klibi veya ses akışı bulunamadı, lütfen başka bir parça dene.', 'Müzik çözümleme servisi şu an kullanılamıyor, lütfen biraz sonra tekrar dene.'));
   } catch (e) {
-    toast(humanApiError(e, 'Şarkı klibi şu an çözümlenemedi, lütfen tekrar dene.', 'Müzik çözümleme servisi şu an kullanılamıyor, lütfen biraz sonra tekrar dene.'));
+    toast('Şarkı klibi şu an çözümlenemedi, lütfen tekrar dene.');
   }
   return null;
 }
@@ -1764,6 +646,7 @@ export function renderMusicKind(p, body, presetQuery, pick) {
   let currentQuery = presetQuery || '';
   let seq = 0;
 
+  const aiCfg = getAiApiConfig();
   const banner = h('div', { class: 'rave-account-bar free-portal-bar music-portal-bar', style: { '--prov-accent': p.accent || '#ff0033' } },
     h('div', { class: 'rab-status' },
       h('span', { class: 'rab-dot ok' }),
@@ -1771,7 +654,9 @@ export function renderMusicKind(p, body, presetQuery, pick) {
         h('b', {}, `${p.name} · Klip, Şarkı Sözleri & Ortak DJ Partisi`),
         h('span', { class: 'dim' }, 'Güncel hitler, eski klasikler, son çalınanlar ve YouTube Music benzer şarkı radyosu hazır.'))),
     h('div', { class: 'rab-actions', style: { display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' } },
-      h('span', { style: { fontSize: '.74rem', fontWeight: '700', color: '#27dcc8', background: 'rgba(39,220,200,0.14)', border: '1px solid rgba(39,220,200,0.3)', padding: '4px 10px', borderRadius: '999px' } }, '🎵 Hi-Fi Klip & Plak Modu')));
+      h('span', { style: { fontSize: '.74rem', fontWeight: '700', color: '#6366f1', background: 'rgba(99, 102, 241,0.14)', border: '1px solid rgba(99, 102, 241,0.3)', padding: '4px 10px', borderRadius: '999px' } }, `● AI Radyo (${aiCfg.openaiModel})`),
+      h('span', { style: { fontSize: '.74rem', fontWeight: '700', color: '#fb7185', background: 'rgba(244,63,94,0.14)', border: '1px solid rgba(244,63,94,0.3)', padding: '4px 10px', borderRadius: '999px' } }, `● ${aiCfg.sunoModel || 'suno-v4.5'}`),
+      h('button', { type: 'button', class: 'btn', style: { padding: '5px 11px', fontSize: '.76rem' }, onclick: () => openAiConfigModal() }, '🔑 API & Model Ayarları')));
 
   const input = h('input', { placeholder: p.placeholder || 'Şarkı, sanatçı, klip ara veya bağlantı yapıştır...', value: currentQuery, 'aria-label': `${p.name} ara` });
   const catBar = h('div', { class: 'cat-filter-bar', id: 'music-cat-bar' });
@@ -1906,13 +791,7 @@ export function renderMusicKind(p, body, presetQuery, pick) {
     if (/^https?:\/\//i.test(raw)) {
       contentArea.replaceChildren(spinner());
       const media = await resolveMusicItem({ url: raw, title: `${p.name} Parçası` }, p);
-      if (mine !== seq) return;
-      if (media) {
-        await pick(media);
-        return;
-      }
-      if (lastData?.shelves?.length) renderShelves(lastData);
-      else contentArea.replaceChildren(h('div', { class: 'lobby-empty' }, 'Bu müzik bağlantısı çözümlenemedi.'));
+      if (media) await pick(media);
       return;
     }
     contentArea.replaceChildren(spinner());
@@ -1994,22 +873,9 @@ export function renderDriveKind(p, body, pick) {
     listHolder.replaceChildren(spinner());
     try {
       const res = await api(`/api/rave/gdrive-folder?${qs({ url: rawUrl })}`, { timeout: 12000 });
-      const items = res?.items || res?.presets || [];
-      if (res?.ok === false || !items.length) {
-        qualityHolder.replaceChildren();
-        listHolder.replaceChildren(h('div', { class: 'lobby-empty' }, res?.error || 'Bu Google Drive klasöründe oynatılabilir video bulunamadı.'));
-        return;
-      }
-      renderDriveItems(items);
+      renderDriveItems(res.items || res.presets || []);
     } catch (e) {
-      qualityHolder.replaceChildren();
-      const msg = humanApiError(
-        e,
-        'Google Drive klasörü okunamadı.',
-        'Google Drive klasör tarama şu an kenar sunucuda kullanılamıyor; tekil dosya bağlantısı (/file/d/...) yapıştırabilirsiniz.'
-      );
-      toast(msg);
-      listHolder.replaceChildren(h('div', { class: 'lobby-empty' }, msg));
+      listHolder.replaceChildren(h('div', { class: 'lobby-empty' }, 'Google Drive klasörü okunamadı.'));
     }
   };
 
@@ -2063,23 +929,16 @@ export function renderRaveDjKind(p, body, pick) {
       if (res?.mashup) {
         toast(`🎧 Watchlivo DJ Mashup hazır: ${res.mashup.title}`);
         await pick(res.mashup);
-      } else {
-        toast(res?.error || 'Watchlivo DJ Mashup oluşturulamadı.');
       }
     } catch (e) {
-      toast(humanApiError(e, 'Watchlivo DJ Mashup oluşturulamadı, lütfen tekrar dene.', 'Watchlivo DJ Mashup motoru şu an kenar sunucuda kullanılamıyor.'));
+      toast('Watchlivo DJ Mashup oluşturulamadı, lütfen tekrar dene');
     } finally {
       statusBox.replaceChildren();
     }
   };
 
-  presetGrid.replaceChildren(spinner());
   api('/api/rave/ravedj-trending').then((res) => {
-    const items = res?.items || res?.presets || [];
-    if (!items.length || res?.ok === false) {
-      presetGrid.replaceChildren(h('div', { class: 'lobby-empty' }, res?.error || 'Hazır DJ şablonu bulunamadı.'));
-      return;
-    }
+    const items = res.items || res.presets || [];
     presetGrid.replaceChildren(...items.map((it) => h('div', {
       class: 'vcard',
       role: 'button',
@@ -2099,9 +958,7 @@ export function renderRaveDjKind(p, body, pick) {
       h('div', { class: 'vcard-info' },
         h('div', { class: 'vcard-title' }, it.title),
         h('div', { class: 'vcard-sub' }, it.channel || (it.trackA && it.trackB ? `${it.trackA} × ${it.trackB}` : 'RaveDJ Mix'))))));
-  }).catch((e) => {
-    presetGrid.replaceChildren(h('div', { class: 'lobby-empty' }, humanApiError(e, 'Hazır DJ şablonları yüklenemedi.', 'Watchlivo DJ şablonları şu an kenar sunucuda kullanılamıyor.')));
-  });
+  }).catch(() => {});
 
   body.append(
     h('div', {
@@ -2127,30 +984,3 @@ export function renderRaveDjKind(p, body, pick) {
     presetGrid
   );
 }
-
-
-
-// ============================================================================
-// RAVE-PARITY HBO MAX PORTAL & DIRECT IN-APP LINK/TITLE SELECTOR
-// ============================================================================
-export function openTvSeriesModal(tvItem, tvProv, pickFn) {
-  const box = h('div', { style: { minHeight: '340px' } });
-  const modalRef = popup({
-    title: `📺 ${tvItem.title} — Sezon & Bölüm Seç`,
-    content: box,
-    wide: true,
-    options: [{ label: 'Kapat' }],
-  });
-  renderSeriesPicker(
-    tvItem,
-    tvProv || getProvider('cinema') || { id: 'cinema', name: 'Sinema, Dizi & Anime+' },
-    box,
-    () => modalRef?.close?.(),
-    async (media) => {
-      modalRef?.close?.();
-      if (pickFn) await pickFn(media);
-    },
-    resolveCatalogItem
-  );
-}
-

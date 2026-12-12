@@ -4,84 +4,13 @@
  * Routes: watchlivo.online/*, www.watchlivo.online/*
  * Primary Origin:   Vercel (via Cloudflare Zone DNS -> 216.198.79.1)
  * Secondary Origin: Render EU Frankfurt (https://watchlivo-origin-eu.onrender.com)
- * Stream Proxy:     Cloudflare Service Binding STREAM_PROXY (watchlivo-stream-proxy)
+ * Autonomous edge:  edge_autonomous.js (rooms via Durable Objects, KV auth) when both origins are down
  */
 
-import { handleAutonomousEdge, runScheduledCleanup } from "./edge_autonomous.js";
+import { handleAutonomousEdge } from "./edge_autonomous.js";
 export { WatchlivoRoomDO } from "./edge_rooms.js";
 
 const DEFAULT_SECONDARY_ORIGIN = "https://watchlivo-origin-eu.onrender.com";
-const DEFAULT_STREAM_PROXY_ORIGIN = "https://watchlivo-stream-proxy.watchlivo-edge.workers.dev";
-const BYPASS_WORKER_HOSTS = [
-  "hakunaymatata.com",
-  "vidmoly.",
-  "vmbox.",
-  "vmnow.",
-  "vmpx.",
-  "vmget.",
-  "vmeas.",
-  "sprintcdn",
-  "r66nv9ed",
-  "owphbf24",
-  "filemoon.",
-  "byse",
-  "webteizle.",
-  "dizibox.",
-  "sezonlukdizi.",
-  "hdfilmcehennemi.",
-  "fullhdfilmizlesene.",
-  "rapidrame.",
-  "rapidvid.",
-  "ag2m5.cfd",
-  "uk-traffic-",
-  "fastplay.",
-  "radyotvonline.com",
-  "radyotvonline.net",
-  "nexa.mov",
-  "dplayer",
-  "playmix.",
-  "makesomthingup.",
-  "cdnimages.",
-  "ercdn.net",
-  "daioncdn.net",
-  "dragonballzfans",
-  "molystream.org",
-  "irtau1.",
-  "tau-video.",
-  "niko-",
-  "pilavyer",
-  "ddizimag.",
-  "imgsapi.pro",
-  "ytenconline.xyz",
-  "filmmodu.",
-  "lightspeed.st",
-  "bright67.",
-  "centralodsseyproud",
-  "5d06cffcf9563c",
-  "gamma.",
-  "diziyou.",
-  "ksdpictures.",
-  "filmizle.in",
-  "monacesfofestom",
-  "vixsrc.",
-  "vix-content.",
-  "blackpuma",
-  "twimg.com",
-  "cdnimg",
-  "planetaryodyssey.xyz",
-  "vidzee.wtf",
-  "rezesubs.com",
-  "mntplayer.com",
-  "dizipal1.rest",
-  "cizgimax.online",
-  "okcdn.ru",
-  "dzen.ru",
-  "fpgvjbo5k8c8rd.org",
-  "drive.usercontent.google.com",
-  "googleusercontent.com",
-  "duhnet.tv",
-  "kanald.com.tr",
-];
 const NULL_BODY_STATUSES = new Set([204, 205, 304]);
 
 const EDGE_SECURITY_HEADERS = {
@@ -131,13 +60,13 @@ function hasAutonomousEdge(env) {
   return Boolean(env && (env.ASSETS || env.WATCHLIVO_KV || env.ROOM_DO));
 }
 
-async function runAutonomousFallback(request, url, safePath, bodyBuf, env, ctx = null) {
+async function runAutonomousFallback(request, url, safePath, bodyBuf, env) {
   const init = { method: request.method, headers: request.headers };
   if (bodyBuf !== null && bodyBuf !== undefined && request.method !== "GET" && request.method !== "HEAD") {
     init.body = bodyBuf;
   }
   const edgeReq = new Request(request.url, init);
-  return await handleAutonomousEdge(edgeReq, url, safePath, env, ctx);
+  return await handleAutonomousEdge(edgeReq, url, safePath, env);
 }
 
 const MAX_BUFFER_BYTES = 262_144;
@@ -210,35 +139,26 @@ function buildForwardHeaders(originalHeaders, clientIp, originalHost, targetHost
 
 function originTimeoutMs(pathname) {
   if (
-    pathname.startsWith("/api/rave/resolve") ||
     pathname.startsWith("/api/rave/subtitles") ||
-    pathname.startsWith("/api/rave/stream") ||
     pathname === "/api/upload"
   ) {
-    return 12_000;
+    return 18_000;
   }
   return 5_500;
 }
 
 function isStaticCacheablePath(pathname) {
   const p = normalizeSafePath(pathname);
-  const pl = p.toLowerCase();
-  if (
-    pl === "/static/desktop-auth.html" ||
-    pl === "/desktop-auth.html" ||
-    pl === "/static/sw.js" ||
-    pl === "/sw.js" ||
-    pl === "/manifest.json" ||
-    pl === "/manifest.webmanifest" ||
-    pl.endsWith(".json")
-  ) {
+  if (p === "/static/desktop-auth.html" || p === "/desktop-auth.html") {
     return false;
   }
   return (
     p.startsWith("/static/") ||
     p === "/favicon.ico" ||
     p === "/apple-touch-icon.png" ||
-    p === "/apple-touch-icon-precomposed.png"
+    p === "/apple-touch-icon-precomposed.png" ||
+    p === "/manifest.json" ||
+    p === "/manifest.webmanifest"
   );
 }
 
@@ -276,7 +196,7 @@ function buildGracefulOverloadResponse(request, url) {
   crypto.getRandomValues(nonceBytes);
   const nonce = btoa(String.fromCharCode(...nonceBytes));
   const retryHref = url ? `${normalizeSafePath(url.pathname)}${url.search ? `${url.search}&_r=${Date.now()}` : `?_r=${Date.now()}`}` : `/?_r=${Date.now()}`;
-  const html = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Watchlivo — Bağlanıyor...</title><style>body{margin:0;background:#06090e;color:#e6edf3;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center}.box{padding:28px;max-width:360px}.sp{width:36px;height:36px;border:3px solid rgba(39,220,200,.2);border-top-color:#27DCC8;border-radius:50%;animation:s .8s linear infinite;margin:0 auto 16px}@keyframes s{to{transform:rotate(360deg)}}h1{font-size:18px;margin:0 0 8px}p{font-size:13px;color:#8b949e;margin:0 0 18px}.btn{display:inline-block;padding:10px 20px;border-radius:10px;background:#27DCC8;color:#041014;font-weight:700;font-size:14px;text-decoration:none}</style></head><body><div class="box"><div class="sp"></div><h1>Watchlivo'ya bağlanılıyor...</h1><p>Yayın sunucusu hazırlanıyor, sayfa otomatik açılacak.</p><a class="btn" href="${retryHref}">Şimdi Bağlan</a></div><script nonce="${nonce}">(function(){var busy=false;function p(){if(busy)return;busy=true;fetch('/api/health?_t='+Date.now(),{cache:'no-store'}).then(function(r){if(r&&r.ok){var u=new URL(location.href);u.searchParams.set('_r',String(Date.now()));location.replace(u.toString());return;}busy=false;}).catch(function(){busy=false;});}setInterval(p,1500);setTimeout(p,600);})();</script></body></html>`;
+  const html = `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="3"><title>Watchlivo — Bağlanıyor...</title><style>body{margin:0;background:#06090e;color:#e6edf3;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;text-align:center}.box{padding:28px;max-width:360px}.sp{width:36px;height:36px;border:3px solid rgba(39,220,200,.2);border-top-color:#27DCC8;border-radius:50%;animation:s .8s linear infinite;margin:0 auto 16px}@keyframes s{to{transform:rotate(360deg)}}h1{font-size:18px;margin:0 0 8px}p{font-size:13px;color:#8b949e;margin:0 0 18px}.btn{display:inline-block;padding:10px 20px;border-radius:10px;background:#27DCC8;color:#041014;font-weight:700;font-size:14px;text-decoration:none}</style></head><body><div class="box"><div class="sp"></div><h1>Watchlivo'ya bağlanılıyor...</h1><p>Yayın sunucusu hazırlanıyor, sayfa otomatik açılacak.</p><a class="btn" href="${retryHref}">Şimdi Bağlan</a></div><script nonce="${nonce}">(function(){var busy=false;function p(){if(busy)return;busy=true;fetch('/api/health?_t='+Date.now(),{cache:'no-store'}).then(function(r){if(r&&r.ok){var u=new URL(location.href);u.searchParams.set('_r',String(Date.now()));location.replace(u.toString());return;}busy=false;}).catch(function(){busy=false;});}setInterval(p,1500);setTimeout(p,600);})();</script></body></html>`;
   return new Response(html, {
     status: 503,
     headers: {
@@ -321,25 +241,6 @@ async function fetchOriginBase(baseOrigin, request, url, bodyBuf, env, originTag
     statusText: resp.statusText,
     headers: outHeaders,
   });
-}
-
-async function fetchSecondaryFast429(request, url, bodyBuf, env, originTag = "render-eu-429-failover", timeoutMs = 6000) {
-  const secondaryBase = (env.SECONDARY_ORIGIN || "").trim().replace(/\/+$/, "");
-  if (!secondaryBase) return null;
-  const cleanSearch = new URLSearchParams(url.search);
-  cleanSearch.delete("__simulate_vercel_pause");
-  const safePath = normalizeSafePath(url.pathname);
-  const secUrl = buildSafeOriginUrl(secondaryBase, safePath, cleanSearch.toString());
-  const clientIp = request.headers.get("CF-Connecting-IP") || "";
-  const headers = buildForwardHeaders(request.headers, clientIp, "watchlivo.online", secUrl.host, env, false);
-  const init = { method: request.method, headers, redirect: "manual", signal: AbortSignal.timeout(timeoutMs) };
-  if (bodyBuf !== null && request.method !== "GET" && request.method !== "HEAD") init.body = bodyBuf;
-  const resp = await fetch(secUrl.toString(), init);
-  if (!resp.ok) { resp.body?.cancel?.(); return null; }
-  const outHeaders = new Headers(resp.headers);
-  outHeaders.set("X-Watchlivo-Origin", originTag);
-  const safeBody = NULL_BODY_STATUSES.has(resp.status) || request.method === "HEAD" ? null : resp.body;
-  return new Response(safeBody, { status: resp.status, statusText: resp.statusText, headers: outHeaders });
 }
 
 async function fetchSecondary(request, url, bodyBuf, env, originTag = "render-eu-failover") {
@@ -469,12 +370,12 @@ async function safeFetchSecondary(
   const safePath = normalizeSafePath(url.pathname);
   const edgeOnlyOverride = isAdminEdge(request, env) && url.searchParams.get("__edge_only") === "1";
   if (hasAutonomousEdge(env) && (edgeOnlyOverride || Date.now() < tunnelOfflineUntil)) {
-    return await runAutonomousFallback(request, url, safePath, bodyBuf, env, ctx);
+    return await runAutonomousFallback(request, url, safePath, bodyBuf, env);
   }
   const ua = request.headers.get("user-agent") || "";
   const isBotUa = BOT_UA_RE.test(ua);
-  const rootCacheKey = isIdempotent && safePath === "/" && !isBotUa ? new Request("https://watchlivo.online/__wl_edge_cache__/v348/__root_shell__", { method: "GET" }) : null;
-  const staticCacheKey = isIdempotent && isStaticCacheablePath(safePath) && !request.headers.get("range") ? new Request(`https://watchlivo.online/__wl_edge_cache__/v348/static${safePath}${url.search}`, { method: "GET" }) : null;
+  const rootCacheKey = isIdempotent && safePath === "/" && !isBotUa ? new Request("https://edge-cache-v216.watchlivo.internal/__root_shell__", { method: "GET" }) : null;
+  const staticCacheKey = isIdempotent && isStaticCacheablePath(safePath) ? new Request(`https://edge-cache-v216.watchlivo.internal${safePath}${url.search}`, { method: "GET" }) : null;
 
   let sawExplicitSuspension = false;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
@@ -532,7 +433,7 @@ async function safeFetchSecondary(
   if (env.FORCE_SECONDARY !== "1") {
     if (sawExplicitSuspension) {
       secondaryCircuitOpenUntil = Date.now() + 60_000;
-    } else if (!safePath.startsWith("/api/rave/resolve") && !safePath.startsWith("/api/rave/stream")) {
+    } else {
       secondaryCircuitOpenUntil = Date.now() + 15_000;
     }
   }
@@ -551,8 +452,8 @@ async function safeFetchSecondary(
   }
 
   if (hasAutonomousEdge(env)) {
-    tunnelOfflineUntil = Date.now() + (sawExplicitSuspension ? 300_000 : 25_000);
-    return await runAutonomousFallback(request, url, safePath, bodyBuf, env, ctx);
+    tunnelOfflineUntil = Date.now() + 25_000;
+    return await runAutonomousFallback(request, url, safePath, bodyBuf, env);
   }
 
   if (cache && isIdempotent) {
@@ -594,11 +495,9 @@ export default {
           gateway: "watchlivo-ha-gateway-v196",
           primaryCircuitOpen: Date.now() < primaryCircuitOpenUntil,
           secondaryCircuitOpen: Date.now() < secondaryCircuitOpenUntil,
-          hasStreamBinding: Boolean(env.STREAM_PROXY),
         };
         if (adminOk) {
           statusPayload.secondaryOrigin = env.SECONDARY_ORIGIN || DEFAULT_SECONDARY_ORIGIN;
-          statusPayload.streamProxyOrigin = env.STREAM_PROXY_ORIGIN || DEFAULT_STREAM_PROXY_ORIGIN;
         }
         return new Response(JSON.stringify(statusPayload), {
           status: 200,
@@ -610,11 +509,11 @@ export default {
         });
       }
 
-      // 2b. Fast Edge Cache hit for static assets (/static/*, icons)
+      // 2b. Fast Edge Cache hit for static assets (/static/*, icons, manifest)
       const edgeCache = getEdgeCache();
-      if (edgeCache && (request.method === "GET" || request.method === "HEAD") && !request.headers.get("range") && isStaticCacheablePath(safePath)) {
+      if (edgeCache && (request.method === "GET" || request.method === "HEAD") && isStaticCacheablePath(safePath)) {
         try {
-          const staticKey = new Request(`https://watchlivo.online/__wl_edge_cache__/v348/static${safePath}${url.search}`, { method: "GET" });
+          const staticKey = new Request(`https://edge-cache-v216.watchlivo.internal${safePath}${url.search}`, { method: "GET" });
           const cachedStatic = await edgeCache.match(staticKey);
           if (cachedStatic) {
             const h = new Headers(cachedStatic.headers);
@@ -624,124 +523,7 @@ export default {
         } catch {}
       }
 
-      // 3. Direct zero-egress offload via Service Binding (0ms RPC) for APK/IPA, stream-proxy, and edge-fetch
-      const isIpaDownload =
-        safePath === "/download/ipa" ||
-        /^\/download\/Watchlivo.*\.ipa$/i.test(safePath);
-      if (isIpaDownload && env.ASSETS) {
-        try {
-          const ipaAsset = await env.ASSETS.fetch(new Request("https://assets.local/static/Watchlivo.ipa"));
-          if (ipaAsset.ok) {
-            const h = new Headers(ipaAsset.headers);
-            h.set("Content-Type", "application/octet-stream");
-            h.set("Content-Disposition", 'attachment; filename="Watchlivo.ipa"');
-            h.set("Cache-Control", "no-store");
-            h.set("X-Watchlivo-Origin", "cf-ha-assets-ipa");
-            for (const [k, v] of Object.entries(EDGE_SECURITY_HEADERS)) h.set(k, v);
-            return new Response(request.method === "HEAD" ? null : ipaAsset.body, { status: 200, headers: h });
-          }
-        } catch {}
-      }
-      const isApkDownload =
-        safePath === "/download/apk" ||
-        /^\/download\/Watchlivo.*\.apk$/i.test(safePath);
-      if (isApkDownload && env.ASSETS) {
-        try {
-          const apkAsset = await env.ASSETS.fetch(new Request("https://assets.local/static/Watchlivo-v2.0.apk"));
-          if (apkAsset.ok) {
-            const h = new Headers(apkAsset.headers);
-            h.set("Content-Type", "application/vnd.android.package-archive");
-            h.set("Content-Disposition", 'attachment; filename="Watchlivo-v2.0.apk"');
-            h.set("Cache-Control", "no-store");
-            h.set("X-Watchlivo-Origin", "cf-ha-assets-apk");
-            for (const [k, v] of Object.entries(EDGE_SECURITY_HEADERS)) h.set(k, v);
-            return new Response(request.method === "HEAD" ? null : apkAsset.body, { status: 200, headers: h });
-          }
-        } catch {}
-      }
-      const isBinaryDownload = isApkDownload || isIpaDownload;
-      const isEdgeFetchPath = safePath === "/api/rave/edge-fetch";
-      const isStreamProxyPath =
-        safePath === "/api/rave/stream-proxy" ||
-        safePath === "/api/rave/stream_chunk" ||
-        isEdgeFetchPath;
-      if (isBinaryDownload || isStreamProxyPath) {
-        const rawSig = (url.searchParams.get("sig") || "").trim();
-        const hasSigParam = Boolean(rawSig);
-        const cfFallback = url.searchParams.get("cf_fb") === "1" && (hasSigParam || isAdminEdge(request, env));
-        let bypassWorker = cfFallback || Boolean(url.searchParams.get("br")) || rawSig.startsWith("p1.");
-        if (!bypassWorker && isStreamProxyPath && !isEdgeFetchPath) {
-          const rawTarget = (url.searchParams.get("url") || url.searchParams.get("u") || "").trim();
-          let rawHost = "";
-          try {
-            rawHost = new URL(rawTarget).hostname.toLowerCase();
-          } catch {}
-          if (rawHost) {
-            bypassWorker = rawHost.endsWith(".shop") || BYPASS_WORKER_HOSTS.some((h) => {
-              const pat = String(h || "").toLowerCase();
-              if (!pat) return false;
-              return pat.endsWith(".") ? rawHost.includes(pat) : (rawHost === pat || rawHost.endsWith(`.${pat}`) || rawHost.includes(pat));
-            });
-          }
-          const reqRef = url.searchParams.get("referer") || "";
-          if (
-            !bypassWorker &&
-            (rawTarget.includes("/sheila_") ||
-              rawTarget.includes("/file/tau-video/") ||
-              reqRef.includes("rapidvid.org") ||
-              reqRef.includes("molystream.org") ||
-              reqRef.includes("tau-video.xyz") ||
-              reqRef.includes("filmmodu.") ||
-              reqRef.includes("filmizle.in") ||
-              reqRef.includes("vixsrc.") ||
-              reqRef.includes("mntplayer.com") ||
-              reqRef.includes("diziyou.") ||
-              reqRef.includes("ksdpictures."))
-          ) {
-            bypassWorker = true;
-          }
-        }
-        if (!bypassWorker) {
-          if (env.STREAM_PROXY) {
-            try {
-              const spResp = await env.STREAM_PROXY.fetch(request);
-              if (spResp.status !== 503 && !(hasSigParam && spResp.status === 403)) return spResp;
-              spResp.body?.cancel?.();
-            } catch {}
-            if (isEdgeFetchPath) {
-              return new Response(JSON.stringify({ ok: false, error: "Kenar servisi geçici olarak meşgul." }), {
-                status: 502,
-                headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...EDGE_SECURITY_HEADERS },
-              });
-            }
-            if (hasAutonomousEdge(env)) {
-              return await runAutonomousFallback(request, url, safePath, null, env, ctx);
-            }
-            return await safeFetchSecondary(request, url, null, env, "render-eu-stream-fallback", ctx, false);
-          }
-          if (hasAutonomousEdge(env)) {
-            return await runAutonomousFallback(request, url, safePath, null, env, ctx);
-          }
-          return await safeFetchSecondary(request, url, null, env, "tunnel-stream-proxy", ctx, false);
-        }
-        if (bypassWorker) {
-          if (hasAutonomousEdge(env) && (env.EDGE_PRIMARY === "1" || Date.now() < tunnelOfflineUntil || env.FORCE_SECONDARY === "1")) {
-            const edgeResp = await runAutonomousFallback(request, url, safePath, null, env, ctx);
-            // v318: Fast 8.5s single-attempt failover to Secondary Origin on 429 (never hangs 35s+ on sleeping Render!).
-            if (edgeResp.status === 502 && edgeResp.headers.get("X-Watchlivo-Upstream-Status") === "429" && env.SECONDARY_ORIGIN) {
-              try {
-                const secResp = await fetchSecondaryFast429(request, url, null, env, "render-eu-429-failover", 8500);
-                if (secResp) {
-                  edgeResp.body?.cancel?.();
-                  return secResp;
-                }
-              } catch {}
-            }
-            return edgeResp;
-          }
-          return await safeFetchSecondary(request, url, null, env, "tunnel-stream-proxy", ctx, false);
-        }
-      }
+      // 3. APK/IPA downloads and all other HTTP traffic use the normal origin routing below.
 
       // 4. Native WebSockets (/ws/*) -> route directly to stateful ASGI Secondary Origin (Render)
       const upgrade = (request.headers.get("Upgrade") || "").toLowerCase();
@@ -753,7 +535,7 @@ export default {
           });
         }
         const edgeOnlyWs = isAdminEdge(request, env) && url.searchParams.get("__edge_only") === "1";
-        if (hasAutonomousEdge(env) && (env.EDGE_PRIMARY === "1" || edgeOnlyWs || Date.now() < tunnelOfflineUntil)) {
+        if (hasAutonomousEdge(env) && (edgeOnlyWs || Date.now() < tunnelOfflineUntil)) {
           return await handleAutonomousEdge(request, url, safePath, env);
         }
         if (env.FORCE_SECONDARY !== "1" && Date.now() < secondaryCircuitOpenUntil) {
@@ -787,12 +569,10 @@ export default {
               headers: wsHeaders,
             });
             if (wsResp.status >= 502) {
-              const wsRenderRouting = (wsResp.headers.get("x-render-routing") || "").toLowerCase();
-              const wsExplicitDown = wsRenderRouting.includes("suspend") || wsResp.status === 503 || wsResp.status === 530;
               wsResp.body?.cancel?.();
               if (wi + 1 < wsCandidates.length) continue;
               if (hasAutonomousEdge(env)) {
-                tunnelOfflineUntil = Date.now() + (wsExplicitDown ? 300_000 : 25_000);
+                tunnelOfflineUntil = Date.now() + 25_000;
                 return await handleAutonomousEdge(request, url, safePath, env);
               }
               if (safePath.startsWith("/ws/") && env.FORCE_SECONDARY !== "1") {
@@ -823,13 +603,6 @@ export default {
       let bodyBuf = null;
       if (request.method !== "GET" && request.method !== "HEAD") {
         const contentLen = parseInt(request.headers.get("content-length") || "0", 10);
-        const allowVoiceNoteEdgeBuf =
-          safePath === "/api/rave/voice-note" &&
-          hasAutonomousEdge(env);
-        const allowRoomSyncEdgeBuf =
-          /^\/api\/rooms\/[^/]+\/sync$/i.test(safePath) &&
-          hasAutonomousEdge(env);
-        const maxBufBytes = allowVoiceNoteEdgeBuf ? 1_572_864 : (allowRoomSyncEdgeBuf ? 655_360 : MAX_BUFFER_BYTES);
         const streamLargeToSecondary = async (streamBody) => {
           const secondaryBase = (env.SECONDARY_ORIGIN || DEFAULT_SECONDARY_ORIGIN).replace(/\/+$/, "");
           const secUrl = buildSafeOriginUrl(secondaryBase, safePath, url.search);
@@ -847,7 +620,7 @@ export default {
               headers,
               body: streamBody,
               redirect: "manual",
-              signal: AbortSignal.timeout(12_000),
+              signal: AbortSignal.timeout(28_000),
             });
             if (resp.status === 101) return resp;
             const outH = new Headers(resp.headers);
@@ -862,11 +635,11 @@ export default {
           }
         };
 
-        if (!Number.isNaN(contentLen) && contentLen > maxBufBytes) {
+        if (!Number.isNaN(contentLen) && contentLen > MAX_BUFFER_BYTES) {
           return await streamLargeToSecondary(request.body);
         }
         try {
-          const { buf, overflowStream } = await readBoundedBody(request, maxBufBytes);
+          const { buf, overflowStream } = await readBoundedBody(request, MAX_BUFFER_BYTES);
           if (overflowStream) {
             return await streamLargeToSecondary(overflowStream);
           }
@@ -890,17 +663,7 @@ export default {
         }
       }
 
-      // 6b. Stateful Origin Affinity (rooms, voice-relay, uploads, stream/catalog caches) -> Render EU primary with instant Vercel fallback
-      const isStreamOrResolveRoute =
-        safePath === "/api/rave/resolve-catalog" ||
-        safePath === "/api/rave/resolve-stream" ||
-        safePath === "/api/rave/stream" ||
-        safePath === "/api/rave/stream-manifest" ||
-        safePath === "/api/rave/stream_manifest" ||
-        safePath === "/api/rave/stream-proxy" ||
-        safePath === "/api/rave/stream_chunk" ||
-        safePath === "/api/rave/hls-proxy";
-
+      // 6b. Stateful Origin Affinity (rooms, voice-relay, uploads) -> Render EU primary with instant Vercel fallback
       const prefersStatefulOrigin =
         safePath === "/api/rooms" ||
         safePath.startsWith("/api/rooms/") ||
@@ -909,75 +672,14 @@ export default {
         safePath === "/api/rave/voice-relay" ||
         safePath.startsWith("/api/rave/voice-relay/") ||
         safePath.startsWith("/api/rave/social/voice-relay") ||
-        safePath === "/api/rave/voice-note" ||
-        safePath.startsWith("/api/rave/voice-note/") ||
         safePath.startsWith("/r/") ||
         safePath.startsWith("/join/") ||
-        isStreamOrResolveRoute ||
         safePath === "/api/upload" ||
         safePath.startsWith("/uploads/");
 
       const edgeOnlyHttp = isAdminEdge(request, env) && url.searchParams.get("__edge_only") === "1";
-      const isDirectEdgeAuthRoute =
-        safePath === "/api/auth/oauth" ||
-        safePath === "/api/auth/login" ||
-        safePath === "/api/auth/register" ||
-        safePath === "/api/auth/me" ||
-        safePath === "/api/auth/profile" ||
-        safePath === "/api/auth/password" ||
-        safePath === "/api/auth/change-password" ||
-        safePath === "/api/auth/email-action" ||
-        safePath === "/api/auth/reset-password" ||
-        safePath === "/api/auth/logout" ||
-        safePath === "/api/auth/delete" ||
-        safePath === "/api/auth/account/delete" ||
-        safePath === "/api/auth/account" ||
-        safePath === "/api/auth/export" ||
-        safePath === "/api/auth/sessions" ||
-        safePath === "/api/user/preferences" ||
-        safePath === "/api/user/watch-minutes" ||
-        safePath === "/api/rave/social/claim-guest" ||
-        safePath === "/api/app/version" ||
-        safePath === "/api/ios/version" ||
-        safePath === "/api/ios/manifest.plist";
-      // Mirror auth logout to stateful secondary origin so in-memory token caches evict immediately across origins
-      if (request.method === "POST" && safePath === "/api/auth/logout" && Date.now() >= secondaryCircuitOpenUntil) {
-        ctx?.waitUntil?.(
-          fetchSecondary(request, url, bodyBuf, env, "render-eu-logout-mirror").catch(() => null)
-        );
-      }
-
-      const isLargeUploadPath = safePath === "/api/upload" || safePath.startsWith("/uploads/");
-      if (hasAutonomousEdge(env) && (edgeOnlyHttp || isDirectEdgeAuthRoute || (env.EDGE_PRIMARY === "1" && !isLargeUploadPath) || Date.now() < tunnelOfflineUntil)) {
-        const edgeResp = await runAutonomousFallback(request, url, safePath, bodyBuf, env, ctx);
-        if ((request.method === "GET" || request.method === "HEAD") && safePath.startsWith("/api/rave/voice-note/") && edgeResp.status === 404 && env.SECONDARY_ORIGIN) {
-          try {
-            const secResp = await fetchSecondary(request, url, bodyBuf, env, "render-eu-voice-note-fallback");
-            if (secResp && secResp.status < 400) {
-              edgeResp.body?.cancel?.();
-              return secResp;
-            }
-          } catch {}
-        }
-        if (safePath === "/api/rave/resolve-catalog" && edgeResp.status === 404 && env.SECONDARY_ORIGIN && Date.now() >= secondaryCircuitOpenUntil) {
-          try {
-            const secResp = await fetchSecondary(request, url, bodyBuf, env, "render-eu-resolve-fallback");
-            if (secResp && secResp.status < 400) {
-              edgeResp.body?.cancel?.();
-              return secResp;
-            }
-          } catch {}
-        }
-        if (safePath === "/api/rave/stream" && edgeResp.status === 502 && edgeResp.headers.get("X-Watchlivo-Upstream-Status") === "429" && env.SECONDARY_ORIGIN) {
-          try {
-            const secResp = await fetchSecondaryFast429(request, url, bodyBuf, env, "render-eu-stream-429-failover", 8500);
-            if (secResp) {
-              edgeResp.body?.cancel?.();
-              return secResp;
-            }
-          } catch {}
-        }
-        return edgeResp;
+      if (hasAutonomousEdge(env) && (edgeOnlyHttp || Date.now() < tunnelOfflineUntil)) {
+        return await runAutonomousFallback(request, url, safePath, bodyBuf, env);
       }
 
       let alreadyTriedSecondary = false;
@@ -985,13 +687,6 @@ export default {
         alreadyTriedSecondary = true;
         try {
           const statefulResp = await fetchSecondary(request, url, bodyBuf, env, "render-eu-stateful");
-          if ((request.method === "GET" || request.method === "HEAD") && safePath.startsWith("/api/rave/voice-note/") && statefulResp.status === 404 && hasAutonomousEdge(env)) {
-            const edgeVnResp = await runAutonomousFallback(request, url, safePath, bodyBuf, env, ctx);
-            if (edgeVnResp && edgeVnResp.status < 400) {
-              statefulResp.body?.cancel?.();
-              return edgeVnResp;
-            }
-          }
           if (!shouldFailoverResponse(statefulResp)) {
             tunnelOfflineUntil = 0;
             return statefulResp;
@@ -1001,25 +696,32 @@ export default {
             renderRouting.includes("suspend") || statefulResp.status === 503 || statefulResp.status === 530;
           statefulResp.body?.cancel?.();
           if (hasAutonomousEdge(env)) {
-            tunnelOfflineUntil = Date.now() + (isExplicitlyDown ? 300_000 : 25_000);
-            return await runAutonomousFallback(request, url, safePath, bodyBuf, env, ctx);
+            tunnelOfflineUntil = Date.now() + 25_000;
+            return await runAutonomousFallback(request, url, safePath, bodyBuf, env);
           }
           if (env.FORCE_SECONDARY !== "1") {
             if (isExplicitlyDown) {
               secondaryCircuitOpenUntil = Date.now() + 60_000;
-            } else if (!isStreamOrResolveRoute) {
+            } else {
               secondaryCircuitOpenUntil = Date.now() + 15_000;
             }
           }
         } catch {
           if (hasAutonomousEdge(env)) {
             tunnelOfflineUntil = Date.now() + 25_000;
-            return await runAutonomousFallback(request, url, safePath, bodyBuf, env, ctx);
+            return await runAutonomousFallback(request, url, safePath, bodyBuf, env);
           }
           if (env.FORCE_SECONDARY !== "1") {
             secondaryCircuitOpenUntil = Date.now() + 15_000;
           }
         }
+      }
+
+      // Mirror auth logout to stateful secondary origin so in-memory token caches evict immediately across origins
+      if (request.method === "POST" && safePath === "/api/auth/logout" && Date.now() >= secondaryCircuitOpenUntil) {
+        ctx?.waitUntil?.(
+          fetchSecondary(request, url, bodyBuf, env, "render-eu-logout-mirror").catch(() => null)
+        );
       }
 
       if (
@@ -1053,7 +755,6 @@ export default {
 
       return primaryResp;
     } catch (_topErr) {
-      try { console.error("[ha-gateway topErr]", url?.pathname || "", String(_topErr?.message || _topErr || "")); } catch {}
       return buildGracefulOverloadResponse(request, url);
     }
   },
@@ -1067,10 +768,7 @@ export default {
         signal: AbortSignal.timeout(12_000),
       });
     ctx.waitUntil(
-      Promise.allSettled([
-        pingOnce().catch(() => pingOnce()),
-        runScheduledCleanup(env),
-      ])
+      pingOnce().catch(() => pingOnce()).catch(() => null)
     );
   },
 };

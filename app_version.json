@@ -11,5 +11,8 @@
   "mandatory": true,
   "autoInstall": true,
   "publishedAt": "2026-12-08T02:13:23.022121+00:00",
-  "changelog": "v4.5.5: Masaustu kenarsiz gercek tam ekran modu, 60 FPS akici kamera ve paket birlestirme, oda kapatmada tum istemcilerden aninda cikis ve kirik katalog kaynak duzeltmeleri"
+  "changelog": "v4.5.5: Masaustu kenarsiz gercek tam ekran modu, 60 FPS akici kamera ve paket birlestirme, oda kapatmada tum istemcilerden aninda cikis ve kirik katalog kaynak duzeltmeleri",
+  "version": "4.5.5",
+  "build": 455,
+  "description": "Rave-model watch party client"
 }

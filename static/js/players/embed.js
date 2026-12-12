@@ -1,8 +1,9 @@
-// Embed adapter for iframe-based sources (Cinema full movie/episode embeds, Twitch live/VOD, Google Drive preview).
+// Embed adapter for official iframe players (YouTube, Vimeo, Dailymotion, Twitch, Kick, TikTok,
+// Google Drive preview, archive.org, VK / Rutube public videos). Only first-party players are allowed.
 const _TRUSTED_EMBED_DOMAINS = [
   'youtube.com', 'youtube-nocookie.com', 'youtu.be', 'vimeo.com', 'dailymotion.com', 'dai.ly',
-  'twitch.tv', 'kick.com', 'tiktok.com', 'drive.google.com', 'docs.google.com', 'archive.org', 'ok.ru', 'vk.com', 'vkvideo.ru',
-  'rutube.ru', 'sibnet.ru',
+  'twitch.tv', 'kick.com', 'tiktok.com', 'drive.google.com', 'docs.google.com', 'archive.org', 'vk.com', 'vkvideo.ru',
+  'rutube.ru',
 ];
 
 export function isTrustedEmbedUrl(rawUrl) {
@@ -10,8 +11,7 @@ export function isTrustedEmbedUrl(rawUrl) {
     const u = new URL(String(rawUrl || '').trim());
     if (u.protocol !== 'https:') return false;
     const h = u.hostname.toLowerCase().replace(/\.$/, '');
-    if (_TRUSTED_EMBED_DOMAINS.some((d) => h === d || h.endsWith('.' + d))) return true;
-    return false;
+    return _TRUSTED_EMBED_DOMAINS.some((d) => h === d || h.endsWith('.' + d));
   } catch (_) {
     return false;
   }
@@ -144,11 +144,9 @@ export class EmbedAdapter {
     const f = document.createElement('iframe');
     f.allow = 'autoplay; fullscreen; encrypted-media; picture-in-picture';
     f.allowFullscreen = true;
-    f.referrerPolicy = 'no-referrer';
-    // Restrict third-party embeds from opening popups or hijacking top navigation while keeping player scripts/fullscreen working.
-    const isFirstParty = this._expectedOrigin === (typeof location !== 'undefined' ? location.origin : '');
-    if (isFirstParty) f.removeAttribute('sandbox');
-    else f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-presentation allow-fullscreen');
+    f.referrerPolicy = 'origin';
+    // Not: Bazı resmi gömülü oynatıcılar "sandbox" özniteliğini algılayıp "Disable sandbox" hatası verir; bu yüzden sandbox kullanılmıyor.
+    f.removeAttribute('sandbox');
     f.src = src;
     this.frame = f;
     window.addEventListener('message', this._onMsg);

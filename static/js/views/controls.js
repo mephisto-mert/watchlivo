@@ -7,8 +7,7 @@ import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=202
 import { getProvider } from '../providers.js?v=20261211_v355';
 import { expectedPosition } from '../sync.js?v=20261211_v355';
 import { thumbFor } from './lobby.js?v=20261211_v355';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261211_v355';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261211_v355';
+import { launchProviderWindow } from '../accounts.js?v=20261211_v355';
 import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261211_v355';
 import { avatar } from '../profile.js?v=20261211_v355';
 import { unlockSfxAudio } from './chat.js?v=20261211_v355';
@@ -371,6 +370,7 @@ export function buildControls(frame, ctx) {
     'aria-valuemin': '0',
     'aria-valuemax': '100',
     'aria-valuenow': '0',
+    'aria-valuetext': '0:00 / 0:00',
     onkeydown: (e) => {
       if (e.key === 'Home' && canSeekNow()) {
         e.preventDefault();
@@ -883,248 +883,16 @@ export function buildControls(frame, ctx) {
   };
 
   let nextEpBusy = false;
-  const setNextEpBusy = (busy) => {
-    nextEpBusy = Boolean(busy);
-    nextEpTopBtn.disabled = nextEpBusy;
-    nextEpTopBtn.classList.toggle('is-busy', nextEpBusy);
-    nextEpTopBtn.setAttribute('aria-busy', nextEpBusy ? 'true' : 'false');
-    nextEpTopBtn.style.opacity = nextEpBusy ? '0.55' : '';
-    nextEpTopBtn.style.pointerEvents = nextEpBusy ? 'none' : '';
-  };
+  // Catalog episode auto-advance removed (Rave model): no stream is resolved for series.
   async function triggerPrevEpisode(manual = false) {
-    const m = state.mesh?.media;
-    if (!m) return;
-    const parsedEp = String(m.title || '').match(/S(\d+)\s*:\s*B(\d+)|(\d+)\.\s*Sezon\s*(\d+)\.\s*Bölüm/i);
-    const curS = Number(m.season || parsedEp?.[1] || parsedEp?.[3] || 1);
-    const curE = Number(m.episode || parsedEp?.[2] || parsedEp?.[4] || 1);
-    const isMovie = m.mediaType === 'movie' || /Tam Film/i.test(String(m.channel || ''));
-    const isSeries = !isMovie && Boolean(m.mediaType === 'tv' || parsedEp);
-    if (!isSeries) return;
-    if (!isLeader() && !canSelectVideo()) {
-      if (manual) toast('Bölümü yalnızca oda başkanı değiştirebilir');
-      return;
-    }
-    if (curS <= 1 && curE <= 1) {
-      if (manual) toast('🏁 Dizinin ilk bölümündesiniz');
-      return;
-    }
-    if (nextEpBusy) return;
-    const cleanTitle = String(m.seriesTitle || m.title || 'Dizi').replace(/\s*(?:[—–-]\s*)?(?:S\d+\s*:\s*B\d+|\d+\.\s*Sezon\s*\d+\.\s*Bölüm).*$/i, '').trim() || 'Dizi';
-    setNextEpBusy(true);
-    nextEpBanner.classList.add('hidden');
-    let targetSeason = curE > 1 ? curS : Math.max(1, curS - 1);
-    let targetEp = curE > 1 ? curE - 1 : 1;
-    let epName = '';
-    loading.classList.remove('hidden');
-    let switchedPrev = false;
-    try {
-      try {
-        const prevCacheKey = `${normSeriesIdKey(m, cleanTitle)}:${targetSeason}`;
-        let cachedPrevMeta = seasonMetaCache.get(prevCacheKey) || null;
-        if (!cachedPrevMeta) {
-          const sData = await api(`/api/rave/seasons?${buildQs({ id: m.id || '', tmdbId: m.tmdbId || '', title: cleanTitle, mediaType: 'tv', season: targetSeason })}`, { timeout: 6500 });
-          if (sData) {
-            const eps = Array.isArray(sData.episodes) ? sData.episodes : [];
-            const seasons = Array.isArray(sData.seasons) ? sData.seasons : [];
-            cachedPrevMeta = { epCount: eps.length, hasNextSeason: seasons.some((s) => Number(s.season) === Number(targetSeason) + 1), episodes: eps, isFallback: Boolean(sData.isFallback) };
-            seasonMetaCache.set(prevCacheKey, cachedPrevMeta);
-          }
-        }
-        if (cachedPrevMeta) {
-          const eps = Array.isArray(cachedPrevMeta.episodes) ? cachedPrevMeta.episodes : [];
-          if (curE <= 1 && eps.length > 0) {
-            targetEp = Number(eps[eps.length - 1]?.episode || eps.length);
-          }
-          const foundEp = eps.find((x) => Number(x.episode) === targetEp);
-          if (foundEp) {
-            const rawName = String(foundEp.name || '').trim();
-            const isRedundant = new RegExp(`^(?:${targetEp}\\.\\s*bölüm|bölüm\\s*${targetEp}|episode\\s*${targetEp})(?:\\s*\\([^)]*\\))?$`, 'i').test(rawName);
-            epName = isRedundant ? '' : rawName;
-          }
-        }
-      } catch (e) { /* ignore */ }
-      showOverlay(`⏮️ S${targetSeason}:B${targetEp} hazırlanıyor…`, 4000);
-      if (manual) toast(`⏮️ S${targetSeason}:B${targetEp} bölümüne geçiliyor…`);
-      const rawProvId = String(m.catalogProvider || m.provider || 'cinema').toLowerCase();
-      const safeProvId = (rawProvId === 'youtube' || rawProvId === 'web' || rawProvId === 'hls' || rawProvId === 'mp4') ? 'cinema' : rawProvId;
-      const prov = getProvider(safeProvId) || { id: 'cinema', name: 'Sinema & Dizi' };
-      const rawSrcUrl = String(m.sourceUrl || '').trim();
-      const safeSrcUrl = (/youtube\.com|youtu\.be|\/search\?|[-/]bolum|episode-|sezon-\d+/i.test(rawSrcUrl)) ? '' : rawSrcUrl;
-      const cleanOrigTitle = String(m.originalTitle || cleanTitle).replace(/\s*(?:[—–-]\s*)?(?:S\d+\s*:\s*B\d+|\d+\.\s*Sezon\s*\d+\.\s*Bölüm).*$/i, '').trim() || cleanTitle;
-      const prevMedia = await resolveCatalogItem(
-        { id: m.id || '', tmdbId: /^\d+$/.test(String(m.tmdbId || '')) ? String(m.tmdbId) : '', imdbId: m.imdbId || '', title: cleanTitle, seriesTitle: cleanTitle, originalTitle: cleanOrigTitle, year: m.year || '', mediaType: 'tv', sourceUrl: safeSrcUrl, backdrop: m.thumbnail, poster: m.thumbnail },
-        prov,
-        targetSeason,
-        targetEp,
-        epName,
-        { applySavedResume: false },
-      );
-      if (prevMedia) {
-        switchedPrev = true;
-        actions.pickMedia({
-          ...prevMedia,
-          id: prevMedia.id || m.id || '',
-          tmdbId: prevMedia.tmdbId || m.tmdbId || '',
-          imdbId: prevMedia.imdbId || m.imdbId || '',
-          catalogProvider: (prevMedia.catalogProvider && prevMedia.catalogProvider !== 'youtube') ? prevMedia.catalogProvider : safeProvId,
-          mediaType: 'tv',
-          season: targetSeason,
-          episode: targetEp,
-          currentTime: 0,
-          meshStatePosition: 0,
-          seriesTitle: cleanTitle,
-          originalTitle: prevMedia.originalTitle || cleanOrigTitle,
-          sourceUrl: prevMedia.sourceUrl || safeSrcUrl || '',
-        });
-      } else {
-        toast('⚠️ Önceki bölüm kaynağı bulunamadı');
-      }
-    } finally {
-      if (!switchedPrev) loading.classList.add('hidden');
-      setNextEpBusy(false);
-    }
+    if (manual && state.mesh?.media) openEpisodeModal();
   }
+
+  // Catalog episode auto-advance removed (Rave model): no stream is resolved for series.
   async function triggerNextEpisode(manual = false) {
-    const m = state.mesh?.media;
-    if (!m) return;
-    const parsedEp = String(m.title || '').match(/S(\d+)\s*:\s*B(\d+)|(\d+)\.\s*Sezon\s*(\d+)\.\s*Bölüm/i);
-    const hasExplicitSeason = m.season !== undefined && m.season !== null && m.season !== '' && Number.isFinite(Number(m.season));
-    const parsedSeason = parsedEp?.[1] !== undefined ? Number(parsedEp[1]) : (parsedEp?.[3] !== undefined ? Number(parsedEp[3]) : NaN);
-    const curS = hasExplicitSeason ? Number(m.season) : (Number.isFinite(parsedSeason) ? parsedSeason : 1);
-    const curE = Number(m.episode || parsedEp?.[2] || parsedEp?.[4] || 0);
-    const isMovie = m.mediaType === 'movie' || /Tam Film/i.test(String(m.channel || ''));
-    const isSeries = !isMovie && Boolean(m.mediaType === 'tv' || parsedEp);
-    if (!isSeries) return;
-    if (!isLeader() && !canSelectVideo()) {
-      if (manual) toast('Bölümü yalnızca oda başkanı değiştirebilir');
-      return;
-    }
-    if (!manual && (state.mesh?.queue || []).length > 0) return;
-    if (nextEpBusy) return;
-    const cleanTitle = String(m.seriesTitle || m.title || 'Dizi').replace(/\s*(?:[—–-]\s*)?(?:S\d+\s*:\s*B\d+|\d+\.\s*Sezon\s*\d+\.\s*Bölüm).*$/i, '').trim() || 'Dizi';
-    const seriesIdKey = m.tmdbId || m.id || cleanTitle;
-    if (!seriesIdKey) return;
-    const curKey = `${seriesIdKey}:${curS}:${curE || 1}`;
-    if (!manual && autoAdvancingKey === curKey) return;
-    autoAdvancingKey = curKey;
-    setNextEpBusy(true);
-    nextEpBanner.classList.add('hidden');
-    let targetSeason = curS;
-    let targetEp = (curE || 1) + 1;
-    let epName = '';
-    loading.classList.remove('hidden');
-    let switchedNext = false;
-    try {
-      try {
-        const curCacheKey = `${normSeriesIdKey(m, cleanTitle)}:${targetSeason}`;
-        let curSeasonMeta = seasonMetaCache.get(curCacheKey) || null;
-        if (!curSeasonMeta) {
-          const sData = await api(`/api/rave/seasons?${buildQs({ id: m.id || '', tmdbId: m.tmdbId || '', title: cleanTitle, mediaType: 'tv', season: targetSeason })}`, { timeout: 6500 });
-          if (sData) {
-            const eps = Array.isArray(sData.episodes) ? sData.episodes : [];
-            const seasons = Array.isArray(sData.seasons) ? sData.seasons : [];
-            curSeasonMeta = { epCount: eps.length, hasNextSeason: seasons.some((s) => Number(s.season) === Number(targetSeason) + 1), episodes: eps, isFallback: Boolean(sData.isFallback) };
-            seasonMetaCache.set(curCacheKey, curSeasonMeta);
-          }
-        }
-        if (curSeasonMeta) {
-          const isFallback = Boolean(curSeasonMeta.isFallback);
-          const eps = Array.isArray(curSeasonMeta.episodes) ? curSeasonMeta.episodes : [];
-          const foundEp = eps.find((x) => Number(x.episode) === targetEp);
-          if (foundEp) {
-            const rawName = String(foundEp.name || '').trim();
-            const isRedundant = new RegExp(`^(?:${targetEp}\\.\\s*bölüm|bölüm\\s*${targetEp}|episode\\s*${targetEp})(?:\\s*\\([^)]*\\))?$`, 'i').test(rawName);
-            epName = isRedundant ? '' : rawName;
-          } else if (!isFallback && eps.length > 0 && targetEp === eps.length + 1) {
-            if (curSeasonMeta.hasNextSeason) {
-              targetSeason += 1;
-              targetEp = 1;
-              const nextSKey = `${normSeriesIdKey(m, cleanTitle)}:${targetSeason}`;
-              let nextSMeta = seasonMetaCache.get(nextSKey) || null;
-              if (!nextSMeta) {
-                const s2 = await api(`/api/rave/seasons?${buildQs({ id: m.id || '', tmdbId: m.tmdbId || '', title: cleanTitle, mediaType: 'tv', season: targetSeason })}`, { timeout: 6500 });
-                if (s2) {
-                  const s2Eps = Array.isArray(s2.episodes) ? s2.episodes : [];
-                  const s2Seasons = Array.isArray(s2.seasons) ? s2.seasons : [];
-                  nextSMeta = { epCount: s2Eps.length, hasNextSeason: s2Seasons.some((s) => Number(s.season) === Number(targetSeason) + 1), episodes: s2Eps, isFallback: Boolean(s2.isFallback) };
-                  seasonMetaCache.set(nextSKey, nextSMeta);
-                }
-              }
-              if (nextSMeta) {
-                const ep1 = (nextSMeta.episodes || []).find((x) => Number(x.episode) === 1);
-                if (ep1?.name && !/^(?:1\.\s*bölüm|bölüm\s*1|episode\s*1)(?:\s*\([^)]*\))?$/i.test(ep1.name.trim())) {
-                  epName = ep1.name.trim();
-                }
-              }
-            } else {
-              toast('🏁 Dizinin son bölümüne ulaşıldı');
-              autoAdvancingKey = '';
-              return;
-            }
-          }
-        }
-      } catch (e) { /* fallback to +1 */ }
-      showOverlay(`⏭️ S${targetSeason}:B${targetEp} hazırlanıyor…`, 4500);
-      if (manual) toast(`⏭️ S${targetSeason}:B${targetEp} bölümüne geçiliyor…`);
-      const rawProvId = String(m.catalogProvider || m.provider || 'cinema').toLowerCase();
-      const safeProvId = (rawProvId === 'youtube' || rawProvId === 'web' || rawProvId === 'hls' || rawProvId === 'mp4') ? 'cinema' : rawProvId;
-      const prov = getProvider(safeProvId) || { id: 'cinema', name: 'Sinema & Dizi' };
-      const rawSrcUrl = String(m.sourceUrl || '').trim();
-      const safeSrcUrl = (/youtube\.com|youtu\.be|\/search\?|[-/]bolum|episode-|sezon-\d+/i.test(rawSrcUrl)) ? '' : rawSrcUrl;
-      const safeOfficialUrl = String(m.officialUrl || '').trim();
-      const cleanOrigTitle = String(m.originalTitle || cleanTitle).replace(/\s*(?:[—–-]\s*)?(?:S\d+\s*:\s*B\d+|\d+\.\s*Sezon\s*\d+\.\s*Bölüm).*$/i, '').trim() || cleanTitle;
-      showOverlay(`⏭️ ${targetSeason}. Sezon ${targetEp}. Bölüm yükleniyor…`, 4000);
-      const nextMedia = await resolveCatalogItem(
-        {
-          id: m.id || '',
-          tmdbId: /^\d+$/.test(String(m.tmdbId || '')) ? String(m.tmdbId) : '',
-          imdbId: m.imdbId || '',
-          title: cleanTitle,
-          seriesTitle: cleanTitle,
-          originalTitle: cleanOrigTitle,
-          origLang: String(m.origLang || ''),
-          year: m.year || '',
-          mediaType: 'tv',
-          sourceUrl: safeSrcUrl,
-          officialUrl: safeOfficialUrl,
-          backdrop: m.thumbnail,
-          poster: m.thumbnail,
-        },
-        prov,
-        targetSeason,
-        targetEp,
-        epName,
-        { applySavedResume: false },
-      );
-      if (nextMedia) {
-        switchedNext = true;
-        actions.pickMedia({
-          ...nextMedia,
-          id: nextMedia.id || m.id || '',
-          tmdbId: nextMedia.tmdbId || m.tmdbId || '',
-          imdbId: nextMedia.imdbId || m.imdbId || '',
-          origLang: nextMedia.origLang || m.origLang || '',
-          catalogProvider: (nextMedia.catalogProvider && nextMedia.catalogProvider !== 'youtube') ? nextMedia.catalogProvider : safeProvId,
-          mediaType: 'tv',
-          season: targetSeason,
-          episode: targetEp,
-          currentTime: 0,
-          meshStatePosition: 0,
-          seriesTitle: cleanTitle,
-          originalTitle: nextMedia.originalTitle || cleanOrigTitle,
-          sourceUrl: nextMedia.sourceUrl || safeSrcUrl || '',
-          officialUrl: nextMedia.officialUrl || safeOfficialUrl || '',
-        });
-      } else {
-        autoAdvancingKey = '';
-        toast('⚠️ Sonraki bölüm kaynağı bulunamadı');
-      }
-    } finally {
-      if (!switchedNext) loading.classList.add('hidden');
-      setNextEpBusy(false);
-      setTimeout(() => { if (autoAdvancingKey === curKey) autoAdvancingKey = ''; }, 3000);
-    }
+    if (manual && state.mesh?.media) openEpisodeModal();
   }
+
   const closeMenu = () => {
     currentMenuView = '';
     delete menu.dataset.view;
@@ -1556,7 +1324,7 @@ export function buildControls(frame, ctx) {
     if (document.body.classList.contains('mesh-minimized')) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const tag = (e.target?.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || e.target?.isContentEditable || document.querySelector('.popup-backdrop')) return;
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || e.target?.isContentEditable || document.querySelector('.popup-backdrop')) return;
     if (e.key === 'Escape') {
       if (!menu.classList.contains('hidden')) { e.preventDefault(); closeMenu(); return; }
       const toolsPop = document.getElementById('chat-tools-popover');
@@ -1577,10 +1345,12 @@ export function buildControls(frame, ctx) {
       revealControls();
     }
     else if (e.key === 'ArrowLeft' || e.key === 'j' || e.key === 'J') {
+      if (tag === 'button' || tag === 'select') return;
       e.preventDefault();
       seekStep(-10);
     }
     else if (e.key === 'ArrowRight' || e.key === 'l' || e.key === 'L') {
+      if (tag === 'button' || tag === 'select') return;
       e.preventDefault();
       seekStep(10);
     }
@@ -2093,63 +1863,11 @@ export function buildControls(frame, ctx) {
   }
 
   function openEpisodeModal() {
-    if (!canSelectVideo()) {
-      toast("Oynatma ayarı 'Liderin Seçimi'. Yalnızca lider bölüm değiştirebilir.");
-      return;
-    }
     const m = state.mesh?.media;
-    if (!m) return;
-    const parsedEp = String(m.title || '').match(/S(\d+)\s*:\s*B(\d+)|(\d+)\.\s*Sezon\s*(\d+)\.\s*Bölüm/i);
-    const curS = Number(m.season || parsedEp?.[1] || parsedEp?.[3] || 0);
-    const curE = Number(m.episode || parsedEp?.[2] || parsedEp?.[4] || 0);
-    const isMovie = m.mediaType === 'movie' || /Tam Film/i.test(String(m.channel || ''));
-    if (isMovie || (m.mediaType !== 'tv' && !parsedEp)) return;
-    const rawProvId = String(m.catalogProvider || m.provider || 'cinema').toLowerCase();
-    const safeProvId = (rawProvId === 'youtube' || rawProvId === 'web' || rawProvId === 'hls' || rawProvId === 'mp4') ? 'cinema' : rawProvId;
-    const prov = getProvider(safeProvId) || getProvider('cinema') || getProvider('netflix');
-    const cleanTitle = String(m.seriesTitle || m.title || 'Dizi').replace(/\s*(?:[—–-]\s*)?(?:S\d+\s*:\s*B\d+|\d+\.\s*Sezon\s*\d+\.\s*Bölüm).*$/i, '').trim() || 'Dizi';
-    const cleanOrigTitle = String(m.originalTitle || cleanTitle).replace(/\s*(?:[—–-]\s*)?(?:S\d+\s*:\s*B\d+|\d+\.\s*Sezon\s*\d+\.\s*Bölüm).*$/i, '').trim() || cleanTitle;
-    const rawSrcUrl = String(m.sourceUrl || '').trim();
-    const safeSrcUrl = (/youtube\.com|youtu\.be|\/search\?|[-/]bolum|episode-|sezon-\d+/i.test(rawSrcUrl)) ? '' : rawSrcUrl;
-    const box = h('div', { style: { minHeight: '280px' } });
-    const epModal = popup({ title: `📺 ${cleanTitle} — Sezon & Bölüm Seç`, content: box, options: [{ label: 'Kapat' }] });
-    renderSeriesPicker(
-      {
-        id: m.id || '',
-        tmdbId: /^\d+$/.test(String(m.tmdbId || '')) ? String(m.tmdbId) : '',
-        imdbId: m.imdbId || '',
-        title: cleanTitle,
-        seriesTitle: cleanTitle,
-        originalTitle: cleanOrigTitle,
-        year: m.year || '',
-        season: curS || 1,
-        episode: curE || 1,
-        mediaType: 'tv',
-        sourceUrl: safeSrcUrl,
-        poster: m.thumbnail,
-      },
-      prov,
-      box,
-      () => epModal.close(),
-      async (nextMedia) => {
-        epModal.close();
-        const pickFn = actions?.pickMedia || ctx.actions?.pickMedia || ctx.pickMedia;
-        if (typeof pickFn === 'function') {
-          await pickFn({
-            ...nextMedia,
-            id: nextMedia.id || m.id || '',
-            tmdbId: nextMedia.tmdbId || m.tmdbId || '',
-            imdbId: nextMedia.imdbId || m.imdbId || '',
-            catalogProvider: (nextMedia.catalogProvider && nextMedia.catalogProvider !== 'youtube') ? nextMedia.catalogProvider : safeProvId,
-            mediaType: 'tv',
-            seriesTitle: cleanTitle,
-            originalTitle: nextMedia.originalTitle || cleanOrigTitle,
-            sourceUrl: nextMedia.sourceUrl || safeSrcUrl || '',
-          });
-        }
-      },
-      resolveCatalogItem,
-    );
+    const prov = m ? getProvider(m.provider) : null;
+    toast(prov?.kind === 'account'
+      ? `Bölümü ${prov.name} oynatıcısının kendi menüsünden değiştir; oda zamanı otomatik eşitlenir.`
+      : 'Bu kaynakta sezon / bölüm seçimi yok.');
   }
 
   let currentMenuView = 'list';
@@ -2233,49 +1951,6 @@ export function buildControls(frame, ctx) {
     const curPos = position();
     const cleanSeriesTitle = String(m.seriesTitle || m.title || '').replace(/\s*(?:[—–-]\s*)?(?:S\d+\s*:\s*B\d+|\d+\.\s*Sezon\s*\d+\.\s*Bölüm).*$/i, '').trim();
     const cleanOrigTitle = String(m.originalTitle || cleanSeriesTitle || m.title || '').replace(/\s*(?:[—–-]\s*)?(?:S\d+\s*:\s*B\d+|\d+\.\s*Sezon\s*\d+\.\s*Bölüm).*$/i, '').trim();
-    try {
-      const qs = new URLSearchParams({
-        id: String(m.id || ''),
-        provider: String(m.catalogProvider || m.provider || 'cinema'),
-        title: cleanOrigTitle || cleanSeriesTitle,
-        originalTitle: cleanOrigTitle,
-        displayTitle: cleanSeriesTitle,
-        year: String(m.year || ''),
-        tmdbId: String(m.tmdbId || ''),
-        imdbId: String(m.imdbId || ''),
-        origLang: String(m.origLang || ''),
-        sourceUrl: String(m.officialUrl || m.sourceUrl || ''),
-        mediaType: String(m.mediaType || 'movie'),
-        season: String(m.season || 1),
-        episode: String(m.episode || 1),
-        refresh: '1',
-      });
-      const wasPlaying = Boolean(!host.adapter?.isPaused?.() && isRoomMediaPlaying(m));
-      if (!state.mesh?.curated && !m.live) {
-        const fresh = await api(`/api/rave/resolve-catalog?${qs.toString()}`, { timeout: 12000 });
-        if (isStale()) return;
-        if (fresh && fresh.url) {
-          m.url = fresh.url;
-          if (Array.isArray(fresh.altUrls)) m.altUrls = fresh.altUrls;
-          if (Array.isArray(fresh.servers)) m.servers = fresh.servers;
-          if (Array.isArray(fresh.audioTracks) && fresh.audioTracks.length) m.audioTracks = fresh.audioTracks;
-          if (Array.isArray(fresh.subtitleTracks) && fresh.subtitleTracks.length) m.subtitleTracks = fresh.subtitleTracks;
-          if (fresh.imdbId && !m.imdbId) m.imdbId = fresh.imdbId;
-          if (fresh.origLang && !m.origLang) m.origLang = fresh.origLang;
-          host.key = '';
-          host.loadedUrl = '';
-          await host.setMedia(m, curPos, wasPlaying);
-          if (isStale()) return;
-          if (isLeader()) {
-            ctx.conn?.send('resolve_media', { ...m, currentTime: curPos, playing: wasPlaying });
-          }
-          loading.classList.add('hidden');
-          showOverlay('✅ Yayın kaynağı yenilendi', 2200);
-          update();
-          return;
-        }
-      }
-    } catch (e) { /* ignore */ }
     if (isStale()) return;
     if ((m.url || m.videoId) && (errorBox._autoRetryCount || 0) < 2) {
       const wasPlaying = Boolean(!host.adapter?.isPaused?.() && isRoomMediaPlaying(m));
@@ -2603,48 +2278,9 @@ export function buildControls(frame, ctx) {
               || localStorage.getItem('vortex_audio_proxy_pref')
               || ''
             ).trim().toLowerCase();
-            const isExplicitOrig = stickyPref === 'orig' || stickyPref.startsWith('orig-') || curAudioId === 'orig' || String(curAudioId || '').startsWith('orig-');
-            const wantTrAud = !isExplicitOrig && (
-              curAudioId === 'tr-dub'
-              || String(curAudioId || '').startsWith('tr-dub-')
-              || stickyPref === 'tr-dub'
-              || stickyPref === 'tr'
-              || stickyPref.startsWith('tr-dub-')
-              || (!stickyPref && m?.origLang && m.origLang !== 'tr')
-            );
-            const isDualSrv = /dual|dublaj.*altyaz|tr dublaj.*orijinal|fullhd|ref=fhd/i.test(`${srv.label || ''} ${nextSrvUrl}`);
-            if (nextSrvUrl.includes('/api/rave/stream?') && !/[?&]aud=/.test(nextSrvUrl) && isDualSrv) {
-              const audVal = isExplicitOrig ? 'orig' : (wantTrAud ? 'tr' : '');
-              if (audVal) {
-                nextSrvUrl = nextSrvUrl.includes('&ext=.m3u8')
-                  ? nextSrvUrl.replace('&ext=.m3u8', `&aud=${audVal}&ext=.m3u8`)
-                  : `${nextSrvUrl}&aud=${audVal}`;
-              }
-            }
-            const shouldPlay = Boolean(isRoomMediaPlaying(m) || !host.adapter?.isPaused?.());
-            const curPos = Number(position() || m.currentTime || 0);
-            const wantYtSrv = Boolean(srv.streamType === 'youtube' || (srv.videoId && /youtube\.com|youtu\.be/i.test(nextSrvUrl)));
-            const isCurrentlyYt = Boolean(m.provider === 'youtube' || m.streamType === 'youtube' || host.adapter?.constructor?.name === 'YouTubeAdapter');
-            if (wantYtSrv || isCurrentlyYt) {
-              const nextMedia = wantYtSrv
-                ? { ...m, provider: 'youtube', videoId: srv.videoId || '', url: nextSrvUrl, streamType: 'youtube', currentTime: curPos, playing: shouldPlay }
-                : { ...m, provider: 'netflix', videoId: '', url: nextSrvUrl, streamType: srv.streamType || 'hls', currentTime: curPos, playing: shouldPlay };
-              Object.assign(m, nextMedia);
-              host.setMedia(nextMedia, curPos, shouldPlay);
-              if (isLeader() && !state.mesh?.curated) {
-                ctx.conn?.send('resolve_media', nextMedia);
-              }
-            } else {
-              m.url = nextSrvUrl;
-              host.loadedUrl = nextSrvUrl;
-              if (host.adapter) host.adapter.wantPlaying = shouldPlay;
-              host.adapter?.switchStreamSource?.(nextSrvUrl);
-              if (shouldPlay) host.adapter?.tryPlay?.();
-              host.adapter?.subs?.onStreamFallbackUrl?.(nextSrvUrl);
-              if (isLeader() && !state.mesh?.curated) {
-                ctx.conn?.send('resolve_media', { ...m, url: nextSrvUrl, currentTime: curPos, playing: shouldPlay });
-              }
-            }
+            m.url = nextSrvUrl;
+            host.adapter?.switchStreamSource?.(nextSrvUrl);
+            host.adapter?.subs?.onStreamFallbackUrl?.(nextSrvUrl);
             showOverlay(srv.label, 2200);
             closeMenu();
             update();

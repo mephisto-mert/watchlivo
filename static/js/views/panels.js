@@ -9,9 +9,9 @@ import { avatar } from '../profile.js?v=20261211_v355';
 import { clock } from '../sync.js?v=20261211_v355';
 import { fetchRooms, meshThumb, thumbFor, openFriendsManagerModal, openRoomInviteModal } from './lobby.js?v=20261211_v355';
 import { copyInvite, inviteUrl } from './chat.js?v=20261211_v355';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261211_v355';
+import { parseVideoUrl } from '../providers.js?v=20261211_v355';
 import { resolveMedia } from './selection.js?v=20261211_v355';
-import { resolveMusicItem, resolveCatalogItem } from './selection-kinds.js?v=20261211_v355';
+import { resolveMusicItem } from './selection-kinds.js?v=20261211_v355';
 
 const seg = (options, current, onPick, disabled) => h('div', { class: 'seg' }, options.map(([k, label, desc]) =>
   h('button', { class: current === k ? 'on' : '', disabled: disabled ? true : null, 'data-value': k, onclick: () => onPick(k) }, label, desc ? h('small', {}, desc) : null)));
@@ -272,11 +272,6 @@ function Vote(ctx) {
         pie.textContent = Math.ceil(rem / 1000);
       }, 200);
     }
-    const _parseSeasonNum = (val, fallback = 1) => {
-      if (val === undefined || val === null || val === '' || typeof val === 'boolean') return fallback;
-      const n = Number(val);
-      return (Number.isFinite(n) && n >= 0) ? Math.floor(n) : fallback;
-    };
     const resolveHistoryEntry = async (item) => {
       if (!item) return null;
       const isMus = Boolean(item.isMusic || item.mediaType === 'music' || item.provider === 'music' || item.artist);
@@ -285,11 +280,6 @@ function Vote(ctx) {
         return resolved || (item.videoId ? { ...item, provider: 'youtube', isMusic: true } : null);
       }
       if (item.provider === 'youtube' && item.videoId) return item;
-      if (item.tmdbId || item.catalogProvider || /cinema|anime|turkish/i.test(String(item.provider || ''))) {
-        const prov = getProvider(item.catalogProvider || item.provider || 'cinema') || { id: 'cinema', name: 'Sinema & Dizi' };
-        const resolved = await resolveCatalogItem(item, prov, _parseSeasonNum(item.season, 1), Number(item.episode || 1), '', { applySavedResume: false }).catch(() => null);
-        if (resolved) return resolved;
-      }
       return (item.url || item.videoId || item.embedUrl) ? item : null;
     };
     const recentHistory = [...getWatchHistory().slice(0, 4), ...getMusicHistory().slice(0, 3)].slice(0, 5);

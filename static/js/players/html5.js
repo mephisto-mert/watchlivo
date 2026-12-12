@@ -886,11 +886,6 @@ export class Html5Adapter {
     const normDedupeKey = (u) => {
       const raw = String(u || '').trim();
       if (!raw) return '';
-      const mSid = raw.match(/[?&]sid=([^&#]+)/);
-      if (mSid && (raw.includes('/api/rave/stream') || raw.includes('/api/rave/stream_manifest') || raw.includes('/api/rave/stream_chunk'))) {
-        const mAud = raw.match(/[?&]aud=([^&#]+)/);
-        return `sid:${mSid[1]}${mAud ? `:aud:${mAud[1]}` : ''}`;
-      }
       return raw.replace(/&ext=\.m3u8\b/i, '');
     };
     const pushAlt = (u) => {
@@ -984,94 +979,16 @@ export class Html5Adapter {
     this._isApple = isApple;
     this._canAppleMseHls = false;
     this.useNativeHls = useNativeHls;
-    const withProxySegs = (u) => {
-      const s = String(u || '');
-      if (!/\/api\/rave\/stream(?:\?|_manifest\?|-proxy\/)/i.test(s) || s.includes('proxy_segs=1')) return u;
-      return s.includes('&ext=.m3u8')
-        ? s.replace('&ext=.m3u8', '&proxy_segs=1&ext=.m3u8')
-        : `${s}${s.includes('?') ? '&' : '?'}proxy_segs=1`;
-    };
+    // Segment-proxy fallback removed with the server-side stream proxy.
+    const withProxySegs = (u) => u;
     this._withProxySegs = withProxySegs;
 
-    let lastLiveRefreshAt = 0;
     const handleExhaustedCandidates = async (srcUrl, doneCb) => {
       const proxied = withProxySegs(srcUrl || this.currentUrl);
       if (!triedProxySegs && proxied && proxied !== (srcUrl || this.currentUrl)) {
         triedProxySegs = true;
         loadCandidateUrl(proxied, doneCb);
         return;
-      }
-      const nowRefreshMs = Date.now();
-      if ((nowRefreshMs - lastLiveRefreshAt > 60000) && !this.isMusic && !media?.live && (media?.tmdbId || media?.imdbId || media?.title)) {
-        lastLiveRefreshAt = nowRefreshMs;
-        try {
-          const stripEpSuffix = (s) => String(s || '').replace(/\s*(?:[—–-]\s*)?(?:S\d+\s*:\s*B\d+|\d+\.\s*Sezon\s*\d+\.\s*Bölüm).*$/i, '').trim();
-          const cleanDisp = stripEpSuffix(media.seriesTitle || media.title || '');
-          const cleanOrig = stripEpSuffix(media.originalTitle || cleanDisp || media.title || '');
-          const qs = new URLSearchParams({
-            id: String(media.id || ''),
-            provider: String(media.catalogProvider || media.provider || 'cinema'),
-            title: cleanOrig || cleanDisp,
-            originalTitle: cleanOrig,
-            displayTitle: cleanDisp,
-            year: String(media.year || ''),
-            tmdbId: String(media.tmdbId || ''),
-            imdbId: String(media.imdbId || ''),
-            origLang: String(media.origLang || ''),
-            sourceUrl: String(media.officialUrl || media.sourceUrl || ''),
-            mediaType: String(media.mediaType || 'movie'),
-            season: String(media.season || 1),
-            episode: String(media.episode || 1),
-            refresh: '1',
-          });
-          const fresh = await api(`/api/rave/resolve-catalog?${qs.toString()}`, { timeout: 12000 });
-          if (this.video === v && fresh && fresh.url) {
-            if (Array.isArray(fresh.servers) && fresh.servers.length) media.servers = fresh.servers;
-            if (Array.isArray(fresh.altUrls) && fresh.altUrls.length) media.altUrls = fresh.altUrls;
-            if (fresh.imdbId && !media.imdbId) media.imdbId = fresh.imdbId;
-            if (fresh.origLang && !media.origLang) media.origLang = fresh.origLang;
-            if (Array.isArray(fresh.audioTracks) && fresh.audioTracks.length) {
-              media.audioTracks = fresh.audioTracks;
-              if (this.subs) {
-                this.subs.audioTracks = [...fresh.audioTracks];
-              }
-            }
-            if (Array.isArray(fresh.subtitleTracks) && fresh.subtitleTracks.length) {
-              const mergedSubs = this.subs?._dedupeSubtitleTrackIds
-                ? this.subs._dedupeSubtitleTrackIds([...(this.subs.subtitleTracks || []), ...fresh.subtitleTracks])
-                : fresh.subtitleTracks;
-              media.subtitleTracks = mergedSubs;
-              if (this.subs) this.subs.subtitleTracks = mergedSubs;
-            }
-            const freshList = [fresh.url, ...(fresh.altUrls || []), ...((fresh.servers || []).map((s) => s?.url))].filter(Boolean);
-            const rcStamp = Date.now();
-            const withRefreshBust = (u) => {
-              const s = String(u || '').trim();
-              if (!s || !/\/api\/rave\/stream/i.test(s)) return s;
-              const cleaned = s.replace(/([?&])rc=\d+(&?)/g, (_m, p1, p2) => (p1 === '?' && p2 ? '?' : (p2 ? p1 : '')));
-              return cleaned.includes('&ext=.m3u8')
-                ? cleaned.replace('&ext=.m3u8', `&rc=${rcStamp}&ext=.m3u8`)
-                : `${cleaned}${cleaned.includes('?') ? '&' : '?'}rc=${rcStamp}`;
-            };
-            const prevLen = alts.length;
-            const localFreshSeen = new Set();
-            for (const fu of freshList) {
-              const busted = withRefreshBust(fu);
-              if (busted && !localFreshSeen.has(busted)) {
-                localFreshSeen.add(busted);
-                seenUrls.add(busted);
-                alts.push(busted);
-              }
-            }
-            const addedAny = alts.length > prevLen;
-            if (addedAny) {
-              triedProxySegs = false;
-              nativeAltIdx = prevLen;
-              loadCandidateUrl(alts[nativeAltIdx++], doneCb);
-              return;
-            }
-          }
-        } catch (err) { /* ignore and fall through */ }
       }
       // v301: If browser is currently offline, wait for connectivity to return and resume cleanly instead of flashing "Oynatıcı hatası".
       if (typeof navigator !== 'undefined' && navigator.onLine === false && this.currentUrl) {
@@ -1784,14 +1701,6 @@ export class Html5Adapter {
           if (this.wantPlaying) this.tryPlay();
         }, 1200 * this._progNetRetries);
         return;
-      }
-      if (this.useNativeHls && this.currentUrl && String(this.currentUrl).includes('/api/rave/stream') && !String(this.currentUrl).includes('proxy_segs=1') && !this._switchedToProxySegs) {
-        this._switchedToProxySegs = true;
-        const proxied = withProxySegs(this.currentUrl);
-        if (proxied && proxied !== this.currentUrl) {
-          loadCandidateUrl(proxied);
-          return;
-        }
       }
       if (nativeAltIdx < alts.length) {
         this._reportStreamHealth?.(this.currentUrl, false, { stalled: false });

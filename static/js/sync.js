@@ -85,8 +85,7 @@ export function expectedPosition(media) {
   }
   const status = isRoomMediaPlaying(media) ? 'PLAYING' : 'PAUSED';
   const pos = Number(media.meshStatePosition ?? media.currentTime ?? 0);
-  const rawUrl = String(media.url || '');
-  if (status !== 'PLAYING' || (rawUrl.startsWith('/api/rave/resolve-catalog') && !media.playbackAnchored && pos <= 0.5)) {
+  if (status !== 'PLAYING') {
     return Math.max(0, pos);
   }
   const rawT0 = Number(media.meshStateTime ?? media.updatedAt ?? clock.now());
@@ -106,8 +105,9 @@ export function expectedPosition(media) {
 }
 
 export class SyncEngine {
-  constructor({ getMedia, getAdapter, isLeader, isSolo, onLeaderSync, onStatus }) {
+  constructor({ getMedia, getAdapter, isLeader, isSolo, onLeaderSync, onStatus, clock: syncClock }) {
     this.getMedia = getMedia;
+    this.clock = syncClock || clock;
     this.getAdapter = getAdapter;
     this.isLeader = isLeader || (() => false);
     this.isSolo = isSolo || (() => false);
@@ -227,10 +227,7 @@ export class SyncEngine {
             : (rawTitleSig && !media.isMusic && media.mediaType !== 'music' && !media.live)
               ? `title|${rawTitleSig}|${media.mediaType || 'movie'}|${s}|${e}`
               : `${media.provider}|${media.videoId || ''}|${media.url || ''}|${s}|${e}`;
-    const isUnresolvedUrl = String(media.url || '').startsWith('/api/rave/resolve-catalog');
-    const justResolvedUrl = Boolean(this.wasUnresolvedUrl && !isUnresolvedUrl);
-    this.wasUnresolvedUrl = isUnresolvedUrl;
-    if (mediaIdSig !== this.mediaIdSig || justResolvedUrl) {
+    if (mediaIdSig !== this.mediaIdSig) {
       this.mediaIdSig = mediaIdSig;
       this.loadedAt = now;
       this.initialSyncReadyAt = 0;
@@ -365,7 +362,12 @@ export class SyncEngine {
       const attempts = this.initialSyncAttempts || 0;
       if ((abs <= 3.5 && curr >= Math.max(0, expected - 3.5)) || (attempts >= 1 && abs <= JUMP_DELTA) || attempts >= 2 || (this.initialSyncReadyAt && initElapsedMs > 12000)) {
         this.didInitialSync = true;
-      } else if (expected >= 1.5 && abs > 3.5 && now >= this.seekUntil) {
+      } else if (expected >= 0.8 && abs > 1.2 && now >= this.seekUntil) {
+        // Until the NTP-style clock has converged, small apparent drift is likely offset error:
+        // wait for more samples instead of seeking to a possibly wrong position.
+        if (abs < 4.0 && (this.clock?.samples || 0) < 4) {
+          return 600;
+        }
         const inBufInit = buffered(expected);
         this.initialSyncAttempts = attempts + 1;
         this.deferStartedAt = 0;
@@ -408,23 +410,10 @@ export class SyncEngine {
       this.bufferLatency = Math.min(5, Math.max(0.2, (this.bufferLatency || 0.4) * 0.5 + lat * 0.5));
       this.pendingSeekAt = 0;
     }
-    if ((stateChanged && abs > 2.5 && now > this.seekUntil) || abs > JUMP_DELTA) {
-      if (!stateChanged && ad.abrGraceUntil && now < ad.abrGraceUntil && abs < 14.0) {
-        this.mode = 'inSync';
-        this.onStatus({ mode: 'inSync', delta: 0, curr, expected: curr, rate: base });
-        return 1200;
-      }
-      const fwdBuf = (Number(ad.getBuffered?.() || 0)) - curr;
-      if (!stateChanged && delta < 0 && abs < 10.0 && fwdBuf > 4.0) {
-        // Viewer is slightly ahead of Host: never distort playbackRate (resampling causes A/V stutter on phones/viewers).
-        // Let natural drift settle unless > 10s ahead.
-        this.deferStartedAt = 0;
-        this.isRateNudging = false;
-        if (Math.abs(ad.getRate() - base) >= 0.005) ad.setRate(base);
-        this.mode = 'inSync';
-        this.onStatus({ mode: 'inSync', delta: 0, curr, expected: curr, rate: base });
-        return 1200;
-      }
+    // Native HLS (iOS/Safari) glitches audio on playbackRate changes, so it is never nudged.
+    const canRateNudge = !ad.useNativeHls && ad.caps?.rate !== false;
+    const allowDriftJump = abs >= 4.0 || (this.clock?.samples || 0) >= 4;
+    if (allowDriftJump && ((stateChanged && abs > 2.5 && now > this.seekUntil) || abs > JUMP_DELTA)) {
       const inBuf = buffered(expected);
       if (!stateChanged && delta > 0 && !inBuf && ad.isBuffering?.()) {
         this.mode = 'buffering';
@@ -460,12 +449,41 @@ export class SyncEngine {
       this.lastJumpAt = now; this.reJumps = 0;
       this.inSyncCount = 0;
       this.mode = 'jumpSync';
+    } else if (!canRateNudge && abs > 1.5 && (this.clock?.samples || 0) >= 4 && safeBuffered(expected, 2.8) && now > this.seekUntil) {
+      // Anti-stutter: sub-JUMP_DELTA drift is corrected by rate nudging, never by frequent
+      // micro-seeks. Only adapters that cannot nudge (native HLS, no rate control) fall back to
+      // an occasional buffered seek, and only once drift is clearly noticeable.
+      this.deferStartedAt = 0;
+      this.isRateNudging = false;
+      if (Math.abs(ad.getRate() - base) >= 0.005) ad.setRate(base);
+      this.lastSeekTarget = expected;
+      this.lastSeekWallAt = now;
+      ad.seek(expected);
+      this.seekUntil = now + 2600;
+      this.inSyncCount = 0;
+      this.mode = 'inSync';
     } else {
       this.deferStartedAt = 0;
-      // v296: Never distort Viewer playbackRate (1.03x/0.97x forces audio pitch-resampling & 24fps judder on Viewers).
-      this.isRateNudging = false;
-      if (Math.abs(ad.getRate() - base) >= 0.005) {
-        ad.setRate(base);
+      const fwdBuf = (Number(ad.getBuffered?.() || 0)) - curr;
+      const shouldNudge = canRateNudge
+        && (abs > 0.085 || (this.isRateNudging && abs > 0.04))
+        && abs <= JUMP_DELTA
+        && buffered(expected)
+        && fwdBuf > 1.2;
+      if (shouldNudge) {
+        this.isRateNudging = true;
+        const maxNudge = abs > 0.35 ? 0.14 : 0.08;
+        const nudge = Math.sign(delta) * Math.min(maxNudge, Math.max(0.025, abs * 0.28));
+        const targetRate = Number((base + nudge).toFixed(3));
+        if (Math.abs(ad.getRate() - targetRate) >= 0.01) {
+          ad.setRate(targetRate);
+        }
+        timeout = 380;
+      } else {
+        this.isRateNudging = false;
+        if (Math.abs(ad.getRate() - base) >= 0.005) {
+          ad.setRate(base);
+        }
       }
       this.inSyncCount += 1;
       if (this.inSyncCount >= 4) this.flipCount = 0;

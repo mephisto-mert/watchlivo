@@ -1,8 +1,11 @@
-// Rave-parity Webview & DRM Provider Bridge adapter:
-// - In Desktop App (Electron): mounts provider page in persist:vortex-drm partition with Widevine CDM
-//   and synchronizes internal HTML5 <video> element via executeJavaScript.
-// - In Web Browser: provides official player window bridge with real-time timestamp synchronization,
-//   BroadcastChannel/postMessage protocol for companion extension/popup, and live playback controls.
+// Rave-model own-account platform adapter (Netflix, Disney+, Prime Video, Exxen, BluTV, …):
+// - In the Watchlivo desktop app: mounts the platform's own site in a persistent webview partition.
+//   Each participant signs in there with their OWN account; only play / pause / seek / rate of the
+//   page's <video> element is synchronised via executeJavaScript. Watchlivo never fetches the stream.
+// - Elsewhere: shows a room-clock bridge that opens the platform in the in-app browser / a separate
+//   window (own login) and explains that the Watchlivo app is needed for fully synced playback.
+
+import { getProvider } from '../providers.js?v=20261118_v216';
 
 const _DRM_WEBVIEW_HOSTS = [
   'netflix.com', 'disneyplus.com', 'primevideo.com', 'amazon.com', 'max.com', 'hbomax.com',
@@ -89,7 +92,8 @@ export class WebviewAdapter {
     clearInterval(this.timer);
     this.loadedAtMs = Date.now();
     this.wantPlaying = Boolean(shouldPlay);
-    this.mediaUrl = isAllowedWebviewUrl(media?.url) ? String(media.url).trim() : 'https://play.max.com';
+    const homeUrl = getProvider(media?.provider)?.homeUrl;
+    this.mediaUrl = isAllowedWebviewUrl(media?.url) ? String(media.url).trim() : (isAllowedWebviewUrl(homeUrl) ? homeUrl : 'https://www.netflix.com/browse');
     this.baseTime = Math.max(0, Number(startAt) || 0);
     this.state.t = this.baseTime;
     this.duration = Number(media?.duration) || (media?.mediaType === 'tv' ? 2700 : 7200);
@@ -149,7 +153,11 @@ export class WebviewAdapter {
 
     const isNf = /netflix\.com/i.test(this.mediaUrl) || media?.provider === 'netflix';
     const isMax = /max\.com|hbomax\.com/i.test(this.mediaUrl) || media?.provider === 'max';
-    const provName = isNf ? 'Netflix' : (isMax ? 'Max (HBO)' : (media?.provider ? media.provider.toUpperCase() : 'DRM Oynatıcı'));
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    const _names = { netflix: 'Netflix', disney: 'Disney+', prime: 'Prime Video', max: 'Max', apple: 'Apple TV+', mubi: 'MUBI', hulu: 'Hulu', paramount: 'Paramount+', peacock: 'Peacock', plex: 'Plex', pluto: 'Pluto TV', tubi: 'Tubi', exxen: 'Exxen', blutv: 'BluTV', gain: 'GAİN', tod: 'TOD', tabii: 'tabii', tvplus: 'TV+', puhutv: 'puhutv', crunchyroll: 'Crunchyroll' };
+    const provName = _names[media?.provider] || (isNf ? 'Netflix' : (isMax ? 'Max' : 'Platform'));
+    const safeProvName = esc(provName);
+    const safeTitle = esc(media?.title || (isNf ? 'Netflix Yayını' : (isMax ? 'Max Yayını' : 'Resmi Oynatıcı')));
     const provBadgeColor = isNf ? '#f87171' : (isMax ? '#60a5fa' : '#38bdf8');
     const provBadgeBg = isNf ? 'rgba(229,9,20,0.25)' : (isMax ? 'rgba(0,43,231,0.25)' : 'rgba(56,189,248,0.2)');
     const provBadgeBorder = isNf ? '#e50914' : (isMax ? '#002be7' : '#38bdf8');
@@ -157,60 +165,63 @@ export class WebviewAdapter {
     const openBtnColor = isNf ? '#e50914' : (isMax ? '#002be7' : '#2563eb');
     const playBtnGrad = isNf ? 'linear-gradient(135deg, #e50914, #b20710)' : 'linear-gradient(135deg, #002be7, #2563eb)';
 
-    const dom = (tag, attrs = {}, ...kids) => {
-      const n = document.createElement(tag);
-      for (const [k, v] of Object.entries(attrs)) {
-        if (k === 'style') n.style.cssText = v;
-        else n.setAttribute(k, v);
-      }
-      for (const k of kids) {
-        if (k != null) n.append(k instanceof Node ? k : document.createTextNode(String(k)));
-      }
-      return n;
-    };
+    bridge.innerHTML = `
+      <div style="max-width:540px;width:100%;background:rgba(16,18,26,0.92);backdrop-filter:blur(16px);border:1px solid ${isNf ? 'rgba(229,9,20,0.45)' : 'rgba(255,255,255,0.12)'};border-radius:18px;padding:28px 24px;box-shadow:0 20px 40px rgba(0,0,0,0.7), 0 0 30px ${isNf ? 'rgba(229,9,20,0.25)' : 'rgba(0,43,231,0.2)'};">
+        <div style="display:inline-flex;align-items:center;gap:8px;padding:4px 12px;background:${provBadgeBg};border:1px solid ${provBadgeBorder};border-radius:99px;font-size:12px;font-weight:700;color:${provBadgeColor};margin-bottom:14px;">
+          <span style="width:8px;height:8px;border-radius:50%;background:${provDotBg};box-shadow:0 0 8px ${provDotBg};animation:pulse 2s infinite;"></span>
+          ${safeProvName} · Kendi hesabınla
+        </div>
+        <h2 style="margin:0 0 8px;font-size:22px;font-weight:800;letter-spacing:-0.5px;color:#ffffff;">
+          ${safeTitle}
+        </h2>
+        <p style="margin:0 0 20px;font-size:13px;line-height:1.5;color:#94a3b8;">
+          ${safeProvName} ile birlikte izlemek için Watchlivo uygulamasını indir ve kendi ${safeProvName} hesabınla giriş yap. Watchlivo içeriği barındırmaz veya yayınlamaz; herkes kendi aboneliğiyle izler, oda yalnızca oynat / duraklat / sar komutlarını eşitler.
+        </p>
+        <div style="background:rgba(0,0,0,0.4);border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:14px;margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;">
+          <div style="text-align:left;">
+            <div style="font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:0.5px;font-weight:700;">Oda Zamanı</div>
+            <div id="vortex-bridge-timer" style="font-size:20px;font-weight:800;color:#38bdf8;font-variant-numeric:tabular-nums;">
+              ${_formatSeconds(this.baseTime)} / ${_formatSeconds(this.duration)}
+            </div>
+          </div>
+          <div id="vortex-bridge-status" style="font-size:12px;font-weight:700;padding:6px 12px;border-radius:8px;background:${this.paused ? 'rgba(239,68,68,0.15)' : 'rgba(34,197,94,0.15)'};color:${this.paused ? '#f87171' : '#4ade80'};">
+            ${this.paused ? '⏸ Duraklatıldı' : '▶️ Oynatılıyor'}
+          </div>
+        </div>
 
-    const card = dom('div', {
-      style: `max-width:540px;width:100%;background:rgba(16,18,26,0.92);backdrop-filter:blur(16px);border:1px solid ${isNf ? 'rgba(229,9,20,0.45)' : 'rgba(255,255,255,0.12)'};border-radius:18px;padding:28px 24px;box-shadow:0 20px 40px rgba(0,0,0,0.7), 0 0 30px ${isNf ? 'rgba(229,9,20,0.25)' : 'rgba(0,43,231,0.2)'};`
-    },
-      dom('div', { style: `display:inline-flex;align-items:center;gap:8px;padding:4px 12px;background:${provBadgeBg};border:1px solid ${provBadgeBorder};border-radius:99px;font-size:12px;font-weight:700;color:${provBadgeColor};margin-bottom:14px;` },
-        dom('span', { style: `width:8px;height:8px;border-radius:50%;background:${provDotBg};box-shadow:0 0 8px ${provDotBg};animation:pulse 2s infinite;` }),
-        ` ${provName} Canlı Oda Köprüsü`
-      ),
-      dom('h2', { style: 'margin:0 0 8px;font-size:22px;font-weight:800;letter-spacing:-0.5px;color:#ffffff;' },
-        media?.title || (isNf ? 'Netflix Yayını' : (isMax ? 'Max Yayını' : 'Resmi Oynatıcı'))
-      ),
-      dom('p', { style: 'margin:0 0 20px;font-size:13px;line-height:1.5;color:#94a3b8;' },
-        isNf
-          ? 'Web tarayıcılarında DRM güvenlik ilkeleri nedeniyle Netflix ayrı sekmede veya pencerede oynatılır. Odanızın zamanlaması bu ekranda milisaniyelik senkronize edilir.'
-          : `Web tarayıcılarında DRM güvenlik ilkeleri nedeniyle ${provName} ayrı pencerede oynatılır. Odanızın zamanlaması bu ekranda milisaniyelik senkronize edilir.`
-      ),
-      dom('div', { style: 'background:rgba(0,0,0,0.4);border:1px solid rgba(255,255,255,0.08);border-radius:12px;padding:14px;margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;' },
-        dom('div', { style: 'text-align:left;' },
-          dom('div', { style: 'font-size:11px;color:#64748b;text-transform:uppercase;letter-spacing:0.5px;font-weight:700;' }, 'Oda Zamanı'),
-          dom('div', { id: 'vortex-bridge-timer', style: 'font-size:20px;font-weight:800;color:#38bdf8;font-variant-numeric:tabular-nums;' },
-            `${_formatSeconds(this.baseTime)} / ${_formatSeconds(this.duration)}`
-          )
-        ),
-        dom('div', { id: 'vortex-bridge-status', style: `font-size:12px;font-weight:700;padding:6px 12px;border-radius:8px;background:${this.paused ? 'rgba(239,68,68,0.15)' : 'rgba(34,197,94,0.15)'};color:${this.paused ? '#f87171' : '#4ade80'};` },
-          this.paused ? '⏸ Duraklatıldı' : '▶️ Oynatılıyor'
-        )
-      ),
-      dom('div', { style: 'display:flex;gap:8px;justify-content:center;margin-bottom:14px;' },
-        dom('button', { id: 'vortex-bridge-seek-back', type: 'button', style: 'padding:8px 14px;border-radius:8px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:#e2e8f0;font-size:12px;font-weight:700;cursor:pointer;' }, '⏪ -10s'),
-        dom('button', { id: 'vortex-bridge-play-toggle', type: 'button', style: `padding:8px 20px;border-radius:8px;background:${playBtnGrad};border:none;color:#ffffff;font-size:13px;font-weight:800;cursor:pointer;box-shadow:0 4px 12px rgba(0,43,231,0.4);` }, this.paused ? '▶️ Odayı Oynat' : '⏸ Odayı Duraklat'),
-        dom('button', { id: 'vortex-bridge-seek-fwd', type: 'button', style: 'padding:8px 14px;border-radius:8px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:#e2e8f0;font-size:12px;font-weight:700;cursor:pointer;' }, '+10s ⏩')
-      ),
-      dom('div', { style: 'display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-bottom:14px;' },
-        dom('button', { id: 'vortex-bridge-open-btn', type: 'button', style: `flex:1;min-width:170px;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:12px 18px;border-radius:10px;background:${openBtnColor};color:#ffffff;font-size:13px;font-weight:700;border:none;cursor:pointer;transition:transform 0.15s, background 0.15s;` }, `🎬 ${provName}'te Aç (Yan Yana İzle)`),
-        dom('button', { id: 'vortex-bridge-sync-btn', type: 'button', style: 'display:inline-flex;align-items:center;gap:6px;padding:12px 16px;border-radius:10px;background:rgba(16,185,129,0.15);border:1px solid rgba(16,185,129,0.4);color:#34d399;font-size:13px;font-weight:700;cursor:pointer;' }, '⚡ Canlı Eşitle'),
-        dom('button', { id: 'vortex-bridge-copy-btn', type: 'button', style: 'padding:12px 14px;border-radius:10px;background:rgba(255,255,255,0.08);color:#f1f5f9;font-size:13px;font-weight:600;border:1px solid rgba(255,255,255,0.14);cursor:pointer;' }, '⏱ Zamanı Kopyala')
-      ),
-      dom('div', { style: 'border-top:1px solid rgba(255,255,255,0.08);padding-top:14px;font-size:12px;color:#94a3b8;display:flex;align-items:center;justify-content:center;gap:6px;' },
-        dom('span', {}, 'Tam gömülü ve otomatik izleme için:'),
-        dom('a', { href: '/download/windows', download: 'Watchlivo.exe', style: 'color:#38bdf8;text-decoration:none;font-weight:700;' }, 'Masaüstü Sürümünü İndir ↗')
-      )
-    );
-    bridge.replaceChildren(card);
+        <!-- Rave / Teleparty Companion Controller -->
+        <div style="display:flex;gap:8px;justify-content:center;margin-bottom:14px;">
+          <button id="vortex-bridge-seek-back" type="button" style="padding:8px 14px;border-radius:8px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:#e2e8f0;font-size:12px;font-weight:700;cursor:pointer;">
+            ⏪ -10s
+          </button>
+          <button id="vortex-bridge-play-toggle" type="button" style="padding:8px 20px;border-radius:8px;background:${playBtnGrad};border:none;color:#ffffff;font-size:13px;font-weight:800;cursor:pointer;box-shadow:0 4px 12px rgba(0,43,231,0.4);">
+            ${this.paused ? '▶️ Odayı Oynat' : '⏸ Odayı Duraklat'}
+          </button>
+          <button id="vortex-bridge-seek-fwd" type="button" style="padding:8px 14px;border-radius:8px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:#e2e8f0;font-size:12px;font-weight:700;cursor:pointer;">
+            +10s ⏩
+          </button>
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-bottom:14px;">
+          <button id="vortex-bridge-open-btn" type="button" style="flex:1;min-width:170px;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:12px 18px;border-radius:10px;background:${openBtnColor};color:#ffffff;font-size:13px;font-weight:700;border:none;cursor:pointer;transition:transform 0.15s, background 0.15s;">
+            🔑 ${safeProvName}'i kendi hesabınla aç
+          </button>
+          <button id="vortex-bridge-sync-btn" type="button" style="display:inline-flex;align-items:center;gap:6px;padding:12px 16px;border-radius:10px;background:rgba(16,185,129,0.15);border:1px solid rgba(16,185,129,0.4);color:#34d399;font-size:13px;font-weight:700;cursor:pointer;">
+            ⚡ Canlı Eşitle
+          </button>
+          <button id="vortex-bridge-copy-btn" type="button" style="padding:12px 14px;border-radius:10px;background:rgba(255,255,255,0.08);color:#f1f5f9;font-size:13px;font-weight:600;border:1px solid rgba(255,255,255,0.14);cursor:pointer;">
+            ⏱ Zamanı Kopyala
+          </button>
+        </div>
+
+        <div class="wl-account-dl-row" style="border-top:1px solid rgba(255,255,255,0.08);padding-top:14px;font-size:12px;color:#94a3b8;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px;">
+          <span>Watchlivo uygulaması:</span>
+          <a href="/download/apk" style="color:#38bdf8;text-decoration:none;font-weight:700;">Android ↗</a>
+          <a href="/download/windows" style="color:#38bdf8;text-decoration:none;font-weight:700;">Windows ↗</a>
+          <a href="/download/ios" style="color:#38bdf8;text-decoration:none;font-weight:700;">iPhone / iPad ↗</a>
+        </div>
+      </div>
+    `;
 
     this.bridgeEl = bridge;
     this.container.replaceChildren(bridge);
