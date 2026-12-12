@@ -1531,6 +1531,13 @@ public class MainActivity extends Activity {
                         chatMicActive = !pl.optBoolean("muted", false) && pl.optBoolean("inCall", true);
                         try { if (camActiveFlag) pl.put("inCall", true); } catch (Exception ignored) {}
                     }
+                    String actType = pl.optString("type", "");
+                    if ("chat".equals(actType) || "reaction".equals(actType) || "soundfx".equals(actType)
+                            || "poll_create".equals(actType) || "break_request".equals(actType)) {
+                        mainHandler.post(() -> platformWebView.evaluateJavascript(
+                                "window.gtag && window.gtag('event', 'room_dock_action', {action_type: " + JSONObject.quote(actType) + "})",
+                                null));
+                    }
                     netPool.execute(() -> {
                         JSONObject res = sendRoomSyncAction(pl);
                         if (!reqId.isEmpty()) postToChat(makeObj("type", "rpc_reply", "reqId", reqId, "data", res));

@@ -2603,7 +2603,7 @@ def _handle_social(room, cid, data, out, name, is_host):
     req_act_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(data.get("actionId") or ""))[:32]
     rl = me.setdefault("_rl", {})
     if mtype in ("chat", "reaction", "soundfx", "poll_create", "break_request"):
-        cd = 3.5 if mtype == "poll_create" else (1.5 if mtype == "break_request" else (0.04 if mtype == "chat" else 0.15))
+        cd = 3.5 if mtype == "poll_create" else (1.5 if mtype == "break_request" else (0.4 if mtype == "chat" else 0.15))
         if t_now - float(rl.get(mtype) or 0.0) < cd:
             return out
         rl[mtype] = t_now
