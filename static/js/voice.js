@@ -2,6 +2,12 @@
 import { toast } from './ui.js?v=20261118_v216';
 import { applyStreamBoost, releaseStreamBoost, closeSharedAudioContext } from './players/audio-gain.js?v=20261118_v216';
 import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261118_v216';
+import { SfuVoice } from './voice-sfu.js?v=20261118_v216';
+
+// Mesh (P2P) is capped at 12 total peer connections (see peer() below) because P2P cost grows
+// O(n^2). Past this size we hand off to the optional SFU path (voice-sfu.js) instead of raising
+// the mesh cap.
+const SFU_HANDOFF_PARTICIPANT_COUNT = 8;
 
 const ICE = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -59,6 +65,17 @@ export class Voice {
     this.peerVolumes = new Map();
     this._chimeCtxs = new Set();
     this._onStateChange = null;
+    this._useSfu = false;
+    this.sfu = new SfuVoice({
+      getRoomId: this.getRoomId,
+      getClientId: this.getSelfId,
+      getClientToken: () => {
+        try { return sessionStorage.getItem('vortex_ct_' + this.getRoomId()) || ''; } catch (_) { return ''; }
+      },
+      attachVideoBubble: (id, stream, label, isScreen) => this._attachVideoBubble(id, stream, label, isScreen),
+      removeVideoBubble: (id) => this._removeVideoBubble(id),
+      ensureAudioHost: () => this._ensureAudioHost(),
+    });
     this._syncStoreVoice();
     this._unlockBound = () => {
       for (const st of this.peers.values()) {
@@ -1044,6 +1061,23 @@ export class Voice {
 
   async toggleCamera() {
     if (this.camPending) return this.camOn;
+    if (this._useSfu) {
+      this.camPending = true;
+      try {
+        if (this.camOn) {
+          await this.sfu.setCameraEnabled(false);
+          this.camOn = false;
+        } else {
+          this.camOn = Boolean(await this.sfu.setCameraEnabled(true));
+        }
+        this.send('voice_state', { cam: this.camOn, inCall: true });
+        this.onStateChange?.();
+        toast(this.camOn ? '📷 Kamera açık' : '📷 Kamera kapatıldı');
+        return this.camOn;
+      } finally {
+        this.camPending = false;
+      }
+    }
     this.camPending = true;
     try {
       if (this.camOn) {
@@ -1165,6 +1199,20 @@ export class Voice {
   }
 
   async toggleMic() {
+    if (this.micPending) return this.micOn;
+    if (this._useSfu) {
+      if (this.micOn) {
+        await this.sfu.setMicEnabled(false);
+        this.micOn = false;
+      } else {
+        this.micOn = Boolean(await this.sfu.setMicEnabled(true));
+      }
+      this.onMicLevel?.(0);
+      this.send('voice_state', { muted: !this.micOn, speaking: false, inCall: true });
+      this.onStateChange?.();
+      toast(this.micOn ? '📞 Mikrofon açık' : '🔇 Mikrofon kapatıldı');
+      return this.micOn;
+    }
     if (this.micOn) {
       const ua = typeof navigator !== 'undefined' ? (navigator.userAgent || '') : '';
       const isIos = /iP(hone|ad|od)/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -1299,6 +1347,19 @@ export class Voice {
   }
 
   async joinCall({ withMic = true, withCam = false } = {}) {
+    // Rooms past the mesh cap hand off to the SFU (see voice-sfu.js) instead of letting P2P
+    // mesh degrade. isAvailable() is false (and this is a no-op) whenever the server has no
+    // LIVEKIT_* configured, so unconfigured deployments keep the original mesh-only behavior.
+    if (!this._useSfu) {
+      const activeParts = (this.getRoom?.()?.participants || []).filter((p) => p && (!p.muted || p.cam || p.screen)).length;
+      if (activeParts >= SFU_HANDOFF_PARTICIPANT_COUNT && await this.sfu.isAvailable()) {
+        this._useSfu = true;
+      }
+    }
+    if (this._useSfu) {
+      const connected = await this.sfu.connect({});
+      if (!connected) this._useSfu = false; // SFU connect failed — fall back to mesh below.
+    }
     prepareAudioSessionForMic();
     this.inCall = true;
     this.onStateChange?.();
@@ -1366,6 +1427,10 @@ export class Voice {
     this._mutedByDeafen = false;
     if (typeof window !== 'undefined') window.__vortexVoiceDeafened = false;
     this.selfSpeaking = false;
+    if (this._useSfu) {
+      this.sfu.disconnect();
+      this._useSfu = false;
+    }
     this._removeVideoBubble('self');
     this._removeVideoBubble('self-screen');
     if (typeof window !== 'undefined') {
