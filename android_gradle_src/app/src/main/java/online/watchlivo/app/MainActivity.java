@@ -276,10 +276,70 @@ public class MainActivity extends Activity {
         "})(" + quotedNonce + ");";
     }
 
+    // There was previously no crash reporting at all on Android: an uncaught exception just
+    // killed the process silently, with nobody (not even a server log) ever finding out. This
+    // posts to the same /api/telemetry endpoint bootstrap.js uses for web JS errors, so crashes
+    // from either platform land in one place. It is deliberately synchronous (not posted via
+    // netPool) because the process is about to die — an async executor task could simply never
+    // run before the OS tears everything down.
+    private void installCrashReporter() {
+        final Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((thread, throwable) -> {
+            try {
+                reportNativeCrashSync(throwable);
+            } catch (Throwable ignored) { /* never let telemetry reporting mask the real crash */ }
+            if (previous != null) {
+                previous.uncaughtException(thread, throwable);
+            } else {
+                android.os.Process.killProcess(android.os.Process.myPid());
+                System.exit(10);
+            }
+        });
+    }
+
+    private void reportNativeCrashSync(Throwable throwable) {
+        java.io.StringWriter sw = new java.io.StringWriter();
+        throwable.printStackTrace(new java.io.PrintWriter(sw));
+        String stack = sw.toString();
+        if (stack.length() > 4000) stack = stack.substring(0, 4000);
+        JSONObject data = new JSONObject();
+        JSONObject body = new JSONObject();
+        try {
+            data.put("message", String.valueOf(throwable.getMessage()));
+            data.put("exceptionClass", throwable.getClass().getName());
+            data.put("stack", stack);
+            body.put("type", "native_crash");
+            body.put("platform", "android");
+            body.put("appVersion", APP_VERSION);
+            body.put("data", data);
+        } catch (Exception ignored) {
+            return;
+        }
+        java.net.HttpURLConnection conn = null;
+        try {
+            java.net.URL url = new java.net.URL(WATCHLIVO_ORIGIN + "/api/telemetry");
+            conn = (java.net.HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setConnectTimeout(2000);
+            conn.setReadTimeout(2000);
+            conn.setDoOutput(true);
+            byte[] payload = body.toString().getBytes("UTF-8");
+            conn.getOutputStream().write(payload);
+            conn.getOutputStream().flush();
+            conn.getResponseCode(); // forces the request to actually be sent before we move on
+        } catch (Exception ignored) {
+            // Best-effort only — a crash reporter must never throw or block the real crash path.
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        installCrashReporter();
         requestWindowFeature(Window.FEATURE_NO_TITLE);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         if (Build.VERSION.SDK_INT >= 21) {

@@ -22,6 +22,11 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from security import BoundedTTLCache, RateLimiter, client_ip, constant_time_eq, is_ip_public_global, server_secret
 
+try:
+    from livekit import api as _livekit_api
+except Exception:
+    _livekit_api = None
+
 # No hard-coded fallback: without VORTEX_SECRET the process gets an unguessable
 # per-instance secret (or refuses to boot when WATCHLIVO_STRICT_SECRETS=1).
 SYNC_SECRET = server_secret("SYNC_SECRET", min_len=16)
@@ -48,6 +53,7 @@ SYNC_TOKEN_TTL = 86400.0
 CLIENT_TOKEN_TTL = 86400.0
 _JOIN_LIMITER = RateLimiter(12, 300.0, name="room_pwd")
 _CREATE_ROOM_LIMIT = RateLimiter(120, 60.0, name="room_create")
+_LIVEKIT_TOKEN_LIMIT = RateLimiter(30, 60.0, name="livekit_token")
 _PWD_ITERATIONS = 120_000
 
 
@@ -4292,6 +4298,65 @@ async def room_info_or_delete(request: Request):
         _LOBBY_CACHE["ts"] = 0.0
         return JSONResponse({"ok": True, "roomClosed": True})
     return await room_info(request)
+
+
+def livekit_sfu_configured() -> bool:
+    """SFU (mediasoup/LiveKit) is opt-in: unset env vars mean every room stays on P2P mesh."""
+    return bool(
+        _livekit_api
+        and os.environ.get("LIVEKIT_URL")
+        and os.environ.get("LIVEKIT_API_KEY")
+        and os.environ.get("LIVEKIT_API_SECRET")
+    )
+
+
+async def livekit_token(request: Request):
+    """Issue a short-lived LiveKit room-join token for the caller.
+
+    Rave/WeMesh uses a central SFU (mediasoup) instead of P2P mesh, which is why their rooms
+    aren't capped the way ours were. This gives Watchlivo the same escape hatch: when
+    LIVEKIT_URL/API_KEY/API_SECRET are configured, clients can join the SFU for large rooms
+    instead of the capped P2P mesh in voice.js. No server config present -> SFU unavailable,
+    and callers fall back to mesh.
+    """
+    if not livekit_sfu_configured():
+        return JSONResponse({"ok": False, "error": "SFU yapılandırılmamış", "sfuEnabled": False}, status_code=503)
+    allowed_rl, retry_rl = _LIVEKIT_TOKEN_LIMIT.hit(client_ip(request))
+    if not allowed_rl:
+        return JSONResponse({"ok": False, "error": "Çok fazla istek", "retryAfter": int(retry_rl)}, status_code=429)
+    room_id = (request.path_params.get("room_id") or "").lower()
+    if not valid_room_id(room_id):
+        return JSONResponse({"ok": False, "error": "Geçersiz oda"}, status_code=400)
+    room = await STORE.get(room_id)
+    if not room:
+        return JSONResponse({"ok": False, "error": "Oda bulunamadı"}, status_code=404)
+    try:
+        data = await request.json()
+    except Exception:
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    signed_cid = verify_client_token(room_id, data.get("clientToken"))
+    if not signed_cid or signed_cid not in (room.get("participants") or {}):
+        return JSONResponse({"ok": False, "error": "Katılımcı doğrulanamadı"}, status_code=403)
+    participant = room["participants"].get(signed_cid) or {}
+    display_name = clean_str(participant.get("name"), 45) or "Watchlivo"
+    grants = _livekit_api.VideoGrants(
+        room_join=True,
+        room=f"wl-{room_id}",
+        can_publish=True,
+        can_subscribe=True,
+        can_publish_data=True,
+    )
+    jwt_token = (
+        _livekit_api.AccessToken(os.environ["LIVEKIT_API_KEY"], os.environ["LIVEKIT_API_SECRET"])
+        .with_identity(signed_cid)
+        .with_name(display_name)
+        .with_ttl(__import__("datetime").timedelta(hours=6))
+        .with_grants(grants)
+        .to_jwt()
+    )
+    return JSONResponse({"ok": True, "sfuEnabled": True, "token": jwt_token, "url": os.environ["LIVEKIT_URL"], "identity": signed_cid})
 
 
 async def room_info(request: Request):

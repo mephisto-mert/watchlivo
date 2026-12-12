@@ -11997,6 +11997,53 @@ def _mask_email(raw_email: str) -> str:
 
 
 _CONTACT_LIMIT = RateLimiter(15, 600.0, name="contact_post")
+_TELEMETRY_LIMIT = RateLimiter(40, 60.0, name="telemetry_post")
+_TELEMETRY_MEM: list = []
+_TELEMETRY_ALLOWED_TYPES = ("js_error", "web_vitals", "native_crash", "native_anr")
+
+
+def _save_telemetry_sync(entry: dict) -> None:
+    # bootstrap.js's window.__wlReportTelemetry (web JS errors + Web Vitals) and the Android
+    # client's native crash handler both post here. Previously there was no /api/telemetry route
+    # at all, so every one of those reports was silently dropped as a 404 — nothing was ever
+    # recorded. This keeps a bounded recent window (same pattern as _save_contact_message_sync)
+    # plus a stdout log line so it shows up in the platform's own log viewer (e.g. Vercel logs).
+    global _TELEMETRY_MEM
+    print(f"[telemetry] {entry.get('type')} platform={entry.get('platform')} detail={json.dumps(entry.get('data'), ensure_ascii=False)[:500]}")
+    _TELEMETRY_MEM.insert(0, entry)
+    _TELEMETRY_MEM = _TELEMETRY_MEM[:200]
+    try:
+        social_engine._kv_set("wl:telemetry:v1", _TELEMETRY_MEM)
+    except Exception:
+        pass
+
+
+async def telemetry_endpoint(request: Request) -> JSONResponse:
+    allowed_t, retry_t = _TELEMETRY_LIMIT.hit(client_ip(request))
+    if not allowed_t:
+        return too_many_response(retry_t)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        return JSONResponse({"ok": False}, status_code=400)
+    ttype = str(body.get("type") or "").strip()[:24]
+    if ttype not in _TELEMETRY_ALLOWED_TYPES:
+        return JSONResponse({"ok": False, "error": "Geçersiz telemetry tipi"}, status_code=400)
+    raw_data = body.get("data")
+    data = raw_data if isinstance(raw_data, dict) else {}
+    # Cap nested string fields so one bad client can't push an unbounded payload into memory/logs.
+    clipped = {str(k)[:40]: (str(v)[:900] if isinstance(v, str) else v) for k, v in list(data.items())[:20]}
+    entry = {
+        "ts": time.time(),
+        "type": ttype,
+        "platform": str(body.get("platform") or "web").strip()[:16],
+        "appVersion": str(body.get("appVersion") or "").strip()[:32],
+        "data": clipped,
+    }
+    await asyncio.to_thread(_save_telemetry_sync, entry)
+    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
 
 
 async def rave_analytics_endpoint(request: Request) -> JSONResponse:
@@ -12476,6 +12523,7 @@ app = Starlette(
         Route("/contact", legal_page_endpoint, methods=["GET", "HEAD"]),
         Route("/api/rave/contact", rave_contact_endpoint, methods=["GET", "POST"]),
         Route("/api/rave/analytics", rave_analytics_endpoint, methods=["GET", "POST"]),
+        Route("/api/telemetry", telemetry_endpoint, methods=["POST"]),
         Route("/api/rave/ga-collect/{rest:path}", rave_ga_collect_proxy, methods=["GET", "POST", "OPTIONS"]),
         Route("/api/rave/ga-collect", rave_ga_collect_proxy, methods=["GET", "POST", "OPTIONS"]),
         Route("/r/{room_id}", room_share_landing),
@@ -12613,6 +12661,7 @@ app = Starlette(
         Route("/b8f4e2a9c1d74e36a5b09f82c4e1d3a7.txt", indexnow_key_endpoint),
         Route("/api/rooms/create", rooms.create_room, methods=["POST"]),
         Route("/api/rooms/{room_id}", rooms.room_info_or_delete, methods=["GET", "DELETE"]),
+        Route("/api/rooms/{room_id}/livekit-token", rooms.livekit_token, methods=["POST"]),
         Route("/api/rooms/{room_id}/sync", rooms.http_sync, methods=["GET", "POST"]),
         Route("/api/rooms/{room_id}/poll", rooms.http_sync, methods=["GET", "POST"]),
         Route("/api/rooms/{room_id}/action", rooms.http_sync, methods=["POST"]),

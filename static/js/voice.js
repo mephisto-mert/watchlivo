@@ -3,6 +3,12 @@ import { toast } from './ui.js?v=20261211_v355';
 import { state, isLeader } from './store.js?v=20261211_v355';
 import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261211_v355';
 import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261211_v355';
+import { SfuVoice } from './voice-sfu.js?v=20261211_v355';
+
+// Mesh (P2P) is capped at 8 active mic/cam participants and 12 total peer connections (see
+// _canActivateVoip and peer() below) because P2P cost grows O(n^2). Past this size we hand off
+// to the optional SFU path (voice-sfu.js) instead of raising the mesh cap.
+const SFU_HANDOFF_PARTICIPANT_COUNT = 8;
 
 const ICE = [
   { urls: 'stun:stun.cloudflare.com:3478' },
@@ -88,6 +94,17 @@ export class Voice {
     this.lastLocalVoiceAt = 0;
     this._screenProfileId = 'cinema';
     this._screenShareAudio = true;
+    this._useSfu = false;
+    this.sfu = new SfuVoice({
+      getRoomId: this.getRoomId,
+      getClientId: this.getSelfId,
+      getClientToken: () => {
+        try { return sessionStorage.getItem('vortex_ct_' + this.getRoomId()) || ''; } catch (_) { return ''; }
+      },
+      attachVideoBubble: (id, stream, label, isScreen) => this._attachVideoBubble(id, stream, label, isScreen),
+      removeVideoBubble: (id) => this._removeVideoBubble(id),
+      ensureAudioHost: () => this._ensureAudioHost(),
+    });
     this._loadIceServers();
     try {
       const savedProf = JSON.parse(localStorage.getItem(SCREEN_PROFILE_STORAGE_KEY) || 'null');
@@ -1767,8 +1784,10 @@ export class Voice {
       return false;
     }
     const alreadyActive = Boolean(this.micOn || this.camOn || this.screenOn);
-    if (!alreadyActive && !hasVoipPriv) {
+    if (!alreadyActive && !hasVoipPriv && !this._useSfu) {
       const activeSpeakers = parts.filter((p) => p && p.id !== selfId && (!p.muted || p.cam || p.screen)).length;
+      // Mesh (P2P) is only capped when the SFU hand-off (voice-sfu.js) isn't in play for this
+      // call — see joinCall(), which decides _useSfu before mic/cam are ever requested.
       if (activeSpeakers >= 8) {
         toast('Odada aynı anda en fazla 8 aktif konuşmacı olabilir');
         return false;
@@ -1779,6 +1798,24 @@ export class Voice {
 
   async toggleCamera() {
     if (this.camPending) return this.camOn;
+    if (this._useSfu) {
+      this.camPending = true;
+      try {
+        if (this.camOn) {
+          await this.sfu.setCameraEnabled(false);
+          this.camOn = false;
+        } else {
+          if (!this._canActivateVoip('cam')) return false;
+          this.camOn = Boolean(await this.sfu.setCameraEnabled(true));
+        }
+        this._emitVoiceState(true);
+        this.onStateChange?.();
+        toast(this.camOn ? '📷 Kamera açık' : '📷 Kamera kapatıldı');
+        return this.camOn;
+      } finally {
+        this.camPending = false;
+      }
+    }
     this.camPending = true;
     try {
       if (!this.camOn) this._unlockAudioContextsSync(false);
@@ -2042,6 +2079,20 @@ export class Voice {
 
   async toggleMic() {
     if (this.micPending) return this.micOn;
+    if (this._useSfu) {
+      if (this.micOn) {
+        await this.sfu.setMicEnabled(false);
+        this.micOn = false;
+      } else {
+        if (!this._canActivateVoip('mic')) return false;
+        this.micOn = Boolean(await this.sfu.setMicEnabled(true));
+      }
+      this.onMicLevel?.(0);
+      this._emitVoiceState(true);
+      this.onStateChange?.();
+      toast(this.micOn ? '📞 Mikrofon açık' : '🔇 Mikrofon kapatıldı');
+      return this.micOn;
+    }
     if (this.micOn) {
       this.micOn = false;
       this.selfSpeaking = false;
@@ -2249,6 +2300,19 @@ export class Voice {
       toast('Bu odada sesli ve görüntülü sohbet kapalı');
       return false;
     }
+    // Rooms past the mesh cap hand off to the SFU (see voice-sfu.js) instead of letting P2P
+    // mesh degrade. isAvailable() is false (and this is a no-op) whenever the server has no
+    // LIVEKIT_* configured, so unconfigured deployments keep the original mesh-only behavior.
+    if (!this._useSfu) {
+      const activeParts = (this.getRoom?.()?.participants || []).filter((p) => p && (!p.muted || p.cam || p.screen)).length;
+      if (activeParts >= SFU_HANDOFF_PARTICIPANT_COUNT && await this.sfu.isAvailable()) {
+        this._useSfu = true;
+      }
+    }
+    if (this._useSfu) {
+      const connected = await this.sfu.connect({});
+      if (!connected) this._useSfu = false; // SFU connect failed — fall back to mesh below.
+    }
     this._unlockAudioContextsSync(Boolean(withMic));
     await this._waitIceReady(1200);
     const wantMicNow = Boolean(withMic && !this.micOn && this._canActivateVoip('mic'));
@@ -2330,6 +2394,10 @@ export class Voice {
       this._chimeCtxs.clear();
     }
 
+    if (this._useSfu) {
+      this.sfu.disconnect();
+      this._useSfu = false;
+    }
     // Close all RTCPeerConnections & detach all WebRTC <audio> elements so mobile OS releases VoiceProcessingIO / MODE_IN_COMMUNICATION.
     this._closeAllPeers();
     this._removeVideoBubble('self');
