@@ -2570,7 +2570,7 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
       // Coalesce with an already-running Edge prefetch or concurrent peer segment fetch so 10+ room viewers don't stampede origin!
       const inflightP = _INFLIGHT_PREFETCH.get(target);
       if (inflightP) {
-        await Promise.race([inflightP, new Promise((r) => setTimeout(r, 7000))]).catch(() => {});
+        await Promise.race([inflightP, new Promise((r) => setTimeout(r, 2200))]).catch(() => {});
         const coalescedHit = await edgeCache.match(segCacheKey);
         if (coalescedHit) return coalescedHit;
       }

@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
-import { SubtitleDubController } from './subtitles.js?v=20261213_v356';
-import { api } from '../api.js?v=20261213_v356';
-import { expectedPosition } from '../sync.js?v=20261213_v356';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261213_v356';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261213_v356';
-import { ensureHlsJs } from './hls-loader.js?v=20261213_v356';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261213_v356';
+import { SubtitleDubController } from './subtitles.js?v=20261213_v357';
+import { api } from '../api.js?v=20261213_v357';
+import { expectedPosition } from '../sync.js?v=20261213_v357';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261213_v357';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261213_v357';
+import { ensureHlsJs } from './hls-loader.js?v=20261213_v357';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261213_v357';
 
 function isAutoPipEnabledForDevice() {
   try {
@@ -1201,6 +1201,18 @@ export class Html5Adapter {
         this.initialSeekPending = resumePos;
         this.loadedAtMs = Date.now();
       }
+      const canonStreamUrl = (u) => {
+        const raw = String(u || '').trim();
+        if (!raw) return '';
+        try {
+          const parsed = new URL(raw, typeof location !== 'undefined' ? location.origin : 'https://watchlivo.online');
+          for (const k of ['rc', 'start', 'max_h', 'abr_low', 'low_start', 'no_sub', 'proxy_segs']) parsed.searchParams.delete(k);
+          return `${parsed.origin}${parsed.pathname}?${parsed.searchParams.toString()}`.replace(/\?$/, '');
+        } catch (_) {
+          return raw.replace(/([?&])(rc|start|max_h|abr_low|low_start|no_sub|proxy_segs)=[^&#]*(&?)/gi, (_m, p1, _k, p3) => (p1 === '?' && p3 ? '?' : (p3 ? p1 : ''))).replace(/[?&]$/, '');
+        }
+      };
+      const prevCandUrl = this.currentUrl || '';
       this.currentUrl = nextUrl;
       this._currentIsDirectProxy = Boolean(/\/api\/rave\//i.test(String(nextUrl || '')));
       this._zeroDimPlayStartAt = 0;
@@ -1218,6 +1230,9 @@ export class Html5Adapter {
       this._hlsQuotaFlushes = 0;
       this._seekingSinceMs = 0;
       this.subs?.onStreamFallbackUrl?.(nextUrl);
+      if (prevCandUrl && nextUrl && canonStreamUrl(prevCandUrl) !== canonStreamUrl(nextUrl)) {
+        this.events?.onStreamFallback?.({ url: nextUrl, prevUrl: prevCandUrl });
+      }
       const effNativeHls = Boolean(useNativeHls || this.useNativeHls);
       syncVideoCors(nextUrl, effNativeHls && isUrlHls(nextUrl));
       if (this.isMusic) {
@@ -2179,10 +2194,13 @@ export class Html5Adapter {
           const decoderAudioDead = Boolean(
             hasAudBytesMetric
             && this._audioSeenDecodedBytes
+            && !v.muted
+            && v.volume > 0
             && curT > 3.0
             && this._audioSilentStartPos >= 0
-            && (curT - this._audioSilentStartPos) >= 5.0
+            && (curT - this._audioSilentStartPos) >= 9.0
             && !audBytesAdvancing
+            && (hlsAudioStarved || (this._audStarveTicks || 0) >= 2 || (curT - this._audioSilentStartPos) >= 12.0)
           );
           const triggerAudioRecovery = () => {
             const nowMs = Date.now();
@@ -2197,19 +2215,18 @@ export class Html5Adapter {
               if (hasWebAudioGraph(v)) resumeSharedAudioContext();
               if (this.hls) {
                 if (strike === 0) {
-                  // Stage 1: Reload HLS audio/main loader + micro-seek to re-lock audio PTS!
-                  const nextA = clampSafeSeek(curT + 0.25);
-                  this.hls.startLoad(nextA);
-                  v.currentTime = nextA;
+                  // Stage 1: Reload HLS audio/main loader at current position without jumping video GOP.
+                  this.hls.startLoad(curT);
                 } else if (strike === 1) {
-                  // Stage 2: Full MSE media recovery at curT + 0.35s
-                  const nextA = clampSafeSeek(curT + 0.35);
+                  // Stage 2: Full MSE media recovery at curT (only micro-nudge if decoder actually stalled).
                   this.hls.recoverMediaError();
-                  this.hls.startLoad(nextA);
-                  v.currentTime = nextA;
+                  this.hls.startLoad(curT);
+                  if (v.readyState < 3) {
+                    v.currentTime = clampSafeSeek(curT + 0.15);
+                  }
                 } else if (strike === 2) {
                   // Stage 3: Swap audio codec + MSE recover (handles AAC/sample-rate mismatch)
-                  const nextA = clampSafeSeek(curT + 0.5);
+                  const nextA = clampSafeSeek(curT + 0.25);
                   this.hls.swapAudioCodec?.();
                   this.hls.recoverMediaError();
                   this.hls.startLoad(nextA);
@@ -2393,11 +2410,14 @@ export class Html5Adapter {
                 this.hls.startLoad(next3);
               }
             }
-            // v308: Unstick wedged MSE or Native AVPlayer decoder at ANY readyState (2/3/4) when buffered ahead — pause->step+0.9s->play flushes Apple AVPlayer!
-            if (bufNow >= 0.4 || !this.hls) {
+            // v308 + v357: Flush Native AVPlayer with pause->step->play, but never call v.pause() on active hls.js MSE (can stick paused on viewers).
+            if (!this.hls) {
               try { v.pause(); } catch (_) {}
               v.currentTime = clampSafeSeek(curT + 0.9);
               if (this.wantPlaying) this.tryPlay();
+            } else if (bufNow >= 0.4) {
+              v.currentTime = clampSafeSeek(curT + 0.5);
+              if (this.wantPlaying && v.paused) this.tryPlay();
             }
           } catch (err) { /* ignore */ }
         } else if (consecutiveMidStalls === 4) {
@@ -2438,13 +2458,16 @@ export class Html5Adapter {
               }
               if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
               const nowJumpMs = Date.now();
-              const isViewerNow = Boolean(state.mesh?.id && state.mesh.host_id && state.self?.id !== state.mesh.host_id);
+              const roomHostCid = state.mesh?.host_id || state.mesh?.hostId || '';
+              const isViewerNow = Boolean(state.mesh?.id && roomHostCid && state.clientId && state.clientId !== roomHostCid);
               if (isViewerNow && nowJumpMs - (this._lastWatchdogJumpAt || 0) < 6000) return;
               this._lastWatchdogJumpAt = nowJumpMs;
               const nextR = clampSafeSeek(curT + 0.8);
               this.hls.recoverMediaError();
               this.hls.startLoad(nextR);
-              if (bufNow >= 0.4) v.currentTime = nextR;
+              if (bufNow >= 0.4 || isStuckSeek || (nowJumpMs - (this._hlsLastActivityAt || 0)) > 4500) {
+                v.currentTime = nextR;
+              }
               if (this.wantPlaying && v.paused) this.tryPlay();
             } else if (this.currentUrl && (this._nativeMidReloads || 0) < 1) {
               // v308: Try one fresh cache-busted reload +2.0s past the stuck frame before abandoning Turkish Dub for a fallback server!

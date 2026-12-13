@@ -1,13 +1,13 @@
 // Port of Rave's VideoPlayerSync (common.deobf.js @587800/@730900), adapter-agnostic.
 // Mesh state is authoritative: {meshStateStatus, meshStatePosition, meshStateTime, meshStatePlaybackSpeed}.
-import { isRoomMediaPlaying } from './store.js?v=20261213_v356';
+import { isRoomMediaPlaying } from './store.js?v=20261213_v357';
 
 const CYCLE_MS = 1000;
-const JUMP_DELTA = 5.5;
-const IN_SYNC = 5.5;
-const STARVE_CEILING = 55.0;  // Max behind before forcing jump
-const DEFER_MAX_MS = 35000;   // Max defer window while buffer builds
-const SEEK_SETTLE_MS = 12000;
+const JUMP_DELTA = 3.5;
+const IN_SYNC = 3.5;
+const STARVE_CEILING = 18.0;  // Max behind before forcing jump
+const DEFER_MAX_MS = 12000;   // Max defer window while buffer builds
+const SEEK_SETTLE_MS = 9000;
 
 function isMobilePlaybackDevice() {
   if (typeof navigator === 'undefined') return false;
@@ -415,7 +415,7 @@ export class SyncEngine {
         return 1200;
       }
       const fwdBuf = (Number(ad.getBuffered?.() || 0)) - curr;
-      if (!stateChanged && delta < 0 && abs < 10.0 && fwdBuf > 4.0) {
+      if (!stateChanged && delta < 0 && abs <= JUMP_DELTA && fwdBuf > 4.0) {
         // Viewer is slightly ahead of Host: never distort playbackRate (resampling causes A/V stutter on phones/viewers).
         // Let natural drift settle unless > 10s ahead.
         this.deferStartedAt = 0;
@@ -462,14 +462,25 @@ export class SyncEngine {
       this.mode = 'jumpSync';
     } else {
       this.deferStartedAt = 0;
-      // v296: Never distort Viewer playbackRate (1.03x/0.97x forces audio pitch-resampling & 24fps judder on Viewers).
-      this.isRateNudging = false;
-      if (Math.abs(ad.getRate() - base) >= 0.005) {
-        ad.setRate(base);
+      const allowRateCatchup = !isMobilePlaybackDevice() && ad.caps?.rate !== false;
+      const shouldNudge = allowRateCatchup && (
+        (abs > 1.25 && abs <= JUMP_DELTA) ||
+        (this.isRateNudging && abs > 0.45 && abs <= JUMP_DELTA)
+      );
+      if (shouldNudge) {
+        const nudgeRate = Number((base * (delta > 0 ? 1.03 : 0.97)).toFixed(3));
+        this.isRateNudging = true;
+        if (Math.abs(ad.getRate() - nudgeRate) >= 0.005) ad.setRate(nudgeRate);
+        this.mode = 'rateSync';
+      } else {
+        this.isRateNudging = false;
+        if (Math.abs(ad.getRate() - base) >= 0.005) {
+          ad.setRate(base);
+        }
+        this.inSyncCount += 1;
+        if (this.inSyncCount >= 4) this.flipCount = 0;
+        this.mode = 'inSync';
       }
-      this.inSyncCount += 1;
-      if (this.inSyncCount >= 4) this.flipCount = 0;
-      this.mode = 'inSync';
     }
     this.onStatus({ mode: this.mode, delta, curr, expected, rate: ad.getRate() });
     return timeout;

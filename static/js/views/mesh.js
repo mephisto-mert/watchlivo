@@ -1,19 +1,31 @@
 // Mesh controller: connection, server messages, playback actions, play-mode rules (Rave Mesh parity).
-import { h, popup, toast, setBackground } from '../ui.js?v=20261213_v356';
-import { api } from '../api.js?v=20261213_v356';
-import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat, safeStorageSet } from '../store.js?v=20261213_v356';
-import { resolveMusicItem } from './selection-kinds.js?v=20261213_v356';
-import { MeshConnection } from '../realtime.js?v=20261213_v356';
-import { PlayerHost, mediaKey } from '../players/host.js?v=20261213_v356';
-import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261213_v356';
-import { buildLayout } from './mesh-layout.js?v=20261213_v356';
-import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261213_v356';
-import { Voice } from '../voice.js?v=20261213_v356';
-import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261213_v356';
-import { ensureHlsJs } from '../players/hls-loader.js?v=20261213_v356';
-import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261213_v356';
+import { h, popup, toast, setBackground } from '../ui.js?v=20261213_v357';
+import { api } from '../api.js?v=20261213_v357';
+import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat, safeStorageSet } from '../store.js?v=20261213_v357';
+import { resolveMusicItem } from './selection-kinds.js?v=20261213_v357';
+import { MeshConnection } from '../realtime.js?v=20261213_v357';
+import { PlayerHost, mediaKey } from '../players/host.js?v=20261213_v357';
+import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261213_v357';
+import { buildLayout } from './mesh-layout.js?v=20261213_v357';
+import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261213_v357';
+import { Voice } from '../voice.js?v=20261213_v357';
+import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261213_v357';
+import { ensureHlsJs } from '../players/hls-loader.js?v=20261213_v357';
+import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261213_v357';
 
 let ctx = null;
+
+function canonicalStreamUrl(u) {
+  const raw = String(u || '').trim();
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw, 'https://watchlivo.online');
+    for (const k of ['rc', 'start', 'max_h', 'abr_low', 'low_start', 'no_sub', 'proxy_segs']) parsed.searchParams.delete(k);
+    return `${parsed.origin}${parsed.pathname}?${parsed.searchParams.toString()}`.replace(/\?$/, '');
+  } catch (_) {
+    return raw.replace(/([?&])(rc|start|max_h|abr_low|low_start|no_sub|proxy_segs)=[^&#]*(&?)/gi, (_m, p1, _k, p3) => (p1 === '?' && p3 ? '?' : (p3 ? p1 : ''))).replace(/[?&]$/, '');
+  }
+}
 
 clock.onOffsetJump((delta) => {
   const m = state.mesh?.media;
@@ -523,6 +535,10 @@ function applyRoom(room, { reload = false, viaPoll = false, fromInit = false } =
           const vEl = ctx.host.adapter.video;
           const nowP = performance.now();
           if (!room.curated && !room.media.live && fromInit && target >= 1.5 && Math.abs((ctx.host.adapter.getTime?.() || 0) - target) > 3.5 && (!vEl || (!vEl.seeking && vEl.readyState >= 1)) && nowP >= (ctx.sync?.seekUntil || 0)) {
+            if (ctx.host?.adapter) {
+              ctx.host.adapter.initialSeekPending = 0;
+              ctx.host.adapter._clearInitSeekListeners?.();
+            }
             ctx.host.adapter.seek?.(target);
             if (ctx.sync) {
               ctx.sync.lastSeekTarget = target;
@@ -555,13 +571,12 @@ async function loadMedia(media) {
   const mKey = mediaKey(media);
   const sig = `${mKey}|${media.url || ''}`;
   if (ctx.loadingSig === sig) return;
-  const stripAudParam = (u) => String(u || '').replace(/&proxy_segs=1/g, '');
   const alreadyLoadedResolved = Boolean(
     mKey && ctx.host?.key === mKey && ctx.host?.adapter
     && ctx.host?.loadedUrl && !String(ctx.host.loadedUrl).startsWith('/api/rave/resolve-catalog')
     && (
       (String(media.url || '').startsWith('/api/rave/resolve-catalog') && !/[?&]aud=/i.test(String(media.url || '')))
-      || stripAudParam(ctx.host.loadedUrl) === stripAudParam(media.url)
+      || canonicalStreamUrl(ctx.host.loadedUrl) === canonicalStreamUrl(media.url)
     )
   );
   if (alreadyLoadedResolved) {
@@ -575,6 +590,10 @@ async function loadMedia(media) {
       const vEl = ctx.host.adapter.video;
       const nowP = performance.now();
       if (liveExp >= 1.5 && Math.abs((ctx.host.adapter.getTime?.() || 0) - liveExp) > 3.5 && (!vEl || (!vEl.seeking && vEl.readyState >= 1)) && (!ctx.sync || nowP >= (ctx.sync.seekUntil || 0))) {
+        if (ctx.host?.adapter) {
+          ctx.host.adapter.initialSeekPending = 0;
+          ctx.host.adapter._clearInitSeekListeners?.();
+        }
         ctx.host.adapter.seek?.(liveExp);
         if (ctx.sync) {
           ctx.sync.lastSeekTarget = liveExp;
@@ -864,12 +883,23 @@ function onMessage(data) {
         }
         const nextKey = mediaKey(mergedMedia);
         const urlResolved = Boolean(nextUrl && !nextUrl.startsWith('/api/rave/resolve-catalog') && (!prevUrl || prevUrl.startsWith('/api/rave/resolve-catalog') || !ctx?.host?.adapter));
+        const curLoadedUrl = String(ctx?.host?.adapter?.currentUrl || ctx?.host?.loadedUrl || '');
+        const viewerCustomAud = Boolean(/[?&]aud=/i.test(curLoadedUrl) && !/[?&]aud=/i.test(nextUrl));
+        const streamUrlSwitched = Boolean(
+          !isTimeKeeper()
+          && !viewerCustomAud
+          && nextUrl && prevUrl
+          && !nextUrl.startsWith('/api/rave/resolve-catalog')
+          && !prevUrl.startsWith('/api/rave/resolve-catalog')
+          && canonicalStreamUrl(nextUrl) !== canonicalStreamUrl(prevUrl)
+        );
         const prevPlayingSync = isRoomMediaPlaying(room.media);
         const nextPlayingSync = isRoomMediaPlaying(mergedMedia);
         const isSilentHeartbeat = Boolean(
           (data.action === 'heartbeat' || data.action === 'poll_sync')
           && nextKey === prevKey
           && !urlResolved
+          && !streamUrlSwitched
           && ctx?.host?.adapter
           && prevPlayingSync === nextPlayingSync
           && (room.media?.title || '') === (mergedMedia?.title || '')
@@ -895,7 +925,7 @@ function onMessage(data) {
         const updatedRoom = { ...room, media: mergedMedia };
         set({ mesh: updatedRoom });
         if (ctx?.conn) ctx.conn.lastRoom = updatedRoom;
-        if (nextKey && (nextKey !== prevKey || urlResolved || !ctx?.host?.adapter)) {
+        if (nextKey && (nextKey !== prevKey || urlResolved || streamUrlSwitched || !ctx?.host?.adapter)) {
           loadMedia(mergedMedia);
           break;
         }
@@ -931,6 +961,10 @@ function onMessage(data) {
             ctx.sync.lastSeekTarget = target;
             ctx.sync.lastSeekWallAt = performance.now();
             ctx.sync.seekUntil = performance.now() + 3200;
+          }
+          if (ctx?.host?.adapter) {
+            ctx.host.adapter.initialSeekPending = 0;
+            ctx.host.adapter._clearInitSeekListeners?.();
           }
           ctx?.host?.adapter?.seek?.(target);
         } else if (data.action === 'rate') {
@@ -1923,7 +1957,7 @@ function ensureMeshCss() {
     const link = document.createElement('link');
     link.id = 'wl-mesh-css';
     link.rel = 'stylesheet';
-    link.href = '/static/css/mesh.css?v=20261213_v356';
+    link.href = '/static/css/mesh.css?v=20261213_v357';
     link.onload = () => resolve();
     link.onerror = () => resolve();
     const lg = document.querySelector('link[rel="stylesheet"][href*="/static/css/liquid-glass.css"]');
@@ -2124,6 +2158,8 @@ function onPlayerEvent(ev, arg) {
         const nowP = performance.now();
         const snapThreshold = (ev === 'play' && ctx.sync?.didInitialSync) ? 4.2 : 2.4;
         if (liveExp >= 0.8 && Math.abs(curTime - liveExp) > snapThreshold && ctx.host?.adapter && (!vEl || (!vEl.seeking && vEl.readyState >= 1)) && (!ctx.sync || nowP >= (ctx.sync.seekUntil || 0))) {
+          ctx.host.adapter.initialSeekPending = 0;
+          ctx.host.adapter._clearInitSeekListeners?.();
           ctx.host.adapter.seek?.(liveExp);
           if (ctx.sync) {
             ctx.sync.lastSeekTarget = liveExp;
@@ -2170,6 +2206,18 @@ function onPlayerEvent(ev, arg) {
   }
   if (ev === 'select-similar-music' && arg) {
     actions.pickMedia(arg);
+    return;
+  }
+  if (ev === 'stream-fallback' && arg?.url) {
+    if (isTimeKeeper() && state.mesh?.media && !state.mesh.curated) {
+      const prevCanon = canonicalStreamUrl(state.mesh.media.url);
+      const nextCanon = canonicalStreamUrl(arg.url);
+      if (nextCanon && nextCanon !== prevCanon) {
+        state.mesh.media.url = arg.url;
+        if (ctx.host) ctx.host.loadedUrl = arg.url;
+        actions.heartbeat(ctx.host.adapter?.getTime?.(), true);
+      }
+    }
     return;
   }
   if (ev === 'autoplay-blocked') ctx.layout.showUnmute(true);

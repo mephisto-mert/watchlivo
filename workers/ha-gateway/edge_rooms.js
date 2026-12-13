@@ -1560,8 +1560,18 @@ function applyRoomAction(rm, cid, body, opts = {}) {
     }
     rm.media.currentTime = nextPos;
     rm.media.updatedAt = t;
+    const normStreamUrl = (u) => String(u || "").replace(/([?&])(rc|start|max_h|abr_low|low_start|no_sub|proxy_segs)=[^&#]*(&?)/gi, (_m, p1, _k, p3) => (p1 === "?" && p3 ? "?" : (p3 ? p1 : ""))).replace(/[?&]$/, "");
+    let urlChanged = false;
+    const incActiveUrl = typeof body.activeMedia?.url === "string" ? body.activeMedia.url.trim() : "";
+    if (incActiveUrl && (/^\/api\/rave\//i.test(incActiveUrl) || /^https:\/\//i.test(incActiveUrl)) && !incActiveUrl.startsWith("/api/rave/resolve-catalog")) {
+      const curRoomUrl = String(rm.media.url || "");
+      if ((body.anchor || !curRoomUrl || curRoomUrl.startsWith("/api/rave/resolve-catalog")) && normStreamUrl(incActiveUrl) !== normStreamUrl(curRoomUrl)) {
+        rm.media.url = incActiveUrl;
+        urlChanged = true;
+      }
+    }
     const playingChanged = prevPlaying !== Boolean(rm.media.playing);
-    const significantDrift = Boolean(body.anchor || playingChanged || driftSec >= 1.8);
+    const significantDrift = Boolean(body.anchor || playingChanged || urlChanged || driftSec >= 1.0);
     if (significantDrift || !rm._lastHbSave || (t - Number(rm._lastHbSave || 0) >= 20)) {
       rm._lastHbSave = t;
       dirty = true;
