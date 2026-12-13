@@ -1,6 +1,6 @@
-// Watchlivo Service Worker v20261213_v370
+// Watchlivo Service Worker v20261213_v371
 // Watchlivo Rave-Parity Service Worker (Versioned Static Cache + Network-Only HTML/API + Offline Fallback + Push)
-const STATIC_CACHE = 'watchlivo-static-20261213_v370';
+const STATIC_CACHE = 'watchlivo-static-20261213_v371';
 const OFFLINE_HTML = `<!doctype html>
 <html lang="tr">
 <head>
@@ -62,6 +62,7 @@ self.addEventListener('fetch', (event) => {
   try {
     const u = new URL(req.url);
     if (u.origin === self.location.origin && u.pathname.startsWith('/static/')) {
+      if (/\.(?:mp4|webm)$/i.test(u.pathname)) return;
       if (u.searchParams.has('v')) {
         event.respondWith(
           caches.open(STATIC_CACHE).then(async (cache) => {

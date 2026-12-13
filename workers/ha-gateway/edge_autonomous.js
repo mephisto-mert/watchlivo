@@ -3204,6 +3204,40 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     if (env?.ASSETS) {
       const ar = await env.ASSETS.fetch(new Request(`https://assets.local${assetPath}`));
       if (ar.ok) {
+        const isVideoAsset = assetPath.toLowerCase().endsWith(".mp4") || assetPath.toLowerCase().endsWith(".webm");
+        if (isVideoAsset) {
+          const buf = await ar.arrayBuffer();
+          const total = buf.byteLength;
+          const h = new Headers({
+            "Content-Type": assetPath.toLowerCase().endsWith(".mp4") ? "video/mp4" : "video/webm",
+            "Accept-Ranges": "bytes",
+            "Cache-Control": "public, max-age=86400",
+            "X-Watchlivo-Origin": "cf-autonomous-edge",
+            "X-Content-Type-Options": "nosniff",
+            "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+          });
+          const rangeHdr = request.headers.get("Range") || "";
+          const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHdr.trim());
+          if (m) {
+            let start = m[1] !== "" ? Number(m[1]) : 0;
+            let end = m[2] !== "" ? Number(m[2]) : total - 1;
+            if (m[1] === "" && m[2] !== "") {
+              const suffix = Number(m[2]);
+              start = Math.max(0, total - suffix);
+              end = total - 1;
+            }
+            if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end >= total || start > end) {
+              h.set("Content-Range", `bytes */${total}`);
+              return new Response(null, { status: 416, headers: h });
+            }
+            const chunk = buf.slice(start, end + 1);
+            h.set("Content-Range", `bytes ${start}-${end}/${total}`);
+            h.set("Content-Length", String(chunk.byteLength));
+            return new Response(request.method === "HEAD" ? null : chunk, { status: 206, headers: h });
+          }
+          h.set("Content-Length", String(total));
+          return new Response(request.method === "HEAD" ? null : buf, { status: 200, headers: h });
+        }
         const h = new Headers(ar.headers);
         h.set("X-Watchlivo-Origin", "cf-autonomous-edge");
         h.set("X-Content-Type-Options", "nosniff");

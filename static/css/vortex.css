@@ -8219,20 +8219,34 @@ body.in-room:not(.mesh-minimized) .floating-dock {
   user-select: none;
 }
 .wl-site-splash-poster {
+  z-index: 2;
   opacity: 1;
   transition: opacity 180ms ease;
 }
 .wl-site-splash-sheen {
   position: absolute;
   inset: -40%;
-  background: linear-gradient(125deg, transparent 36%, rgba(255, 248, 240, 0.16) 50%, transparent 64%);
+  z-index: 3;
+  background: linear-gradient(125deg, transparent 34%, rgba(255, 248, 240, 0.24) 50%, transparent 66%);
   transform: translateX(-60%) translateY(-60%);
   opacity: 0;
   pointer-events: none;
 }
+.wl-site-splash-video {
+  z-index: 1;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+.wl-site-splash.is-fallback .wl-site-splash-video {
+  display: none !important;
+}
 .wl-site-splash.is-fallback .wl-site-splash-sheen {
   opacity: 1;
   animation: wlSplashSheen 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.wl-site-splash.is-video-playing .wl-site-splash-video {
+  z-index: 4;
+  opacity: 1;
 }
 .wl-site-splash.is-video-playing .wl-site-splash-poster,
 .wl-site-splash.is-video-playing .wl-site-splash-sheen {
@@ -8250,7 +8264,8 @@ body.in-room:not(.mesh-minimized) .floating-dock {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .wl-site-splash {
-    display: none !important;
+  .wl-site-splash.is-fallback .wl-site-splash-sheen {
+    animation: none !important;
+    opacity: 0 !important;
   }
 }

@@ -208,20 +208,19 @@
     var el = document.getElementById('wl-site-splash');
     if (!el) return;
     var hash = String(location.hash || '');
-    var reduced = false;
+    var navType = '';
     try {
-      reduced = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      var navEntries = performance.getEntriesByType && performance.getEntriesByType('navigation');
+      navType = (navEntries && navEntries[0] && navEntries[0].type) || '';
     } catch (_) {}
-    var seen = false;
-    try {
-      seen = sessionStorage.getItem('wl_splash_seen_v2') === '1';
-    } catch (_) {}
-    if (seen || reduced || hash.indexOf('#/mesh/') === 0) {
+    if (hash.indexOf('#/mesh/') === 0 || navType === 'back_forward') {
       if (el.parentNode) el.parentNode.removeChild(el);
       return;
     }
+
+    var reduced = false;
     try {
-      sessionStorage.setItem('wl_splash_seen_v2', '1');
+      reduced = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
     } catch (_) {}
 
     el.removeAttribute('hidden');
@@ -250,19 +249,24 @@
     function onKey(ev) {
       if (ev && ev.key === 'Escape') onUserSkip();
     }
-    function startFallbackSheen() {
+    function startFallbackSheen(holdMs) {
       if (done || el.classList.contains('is-video-playing')) return;
       el.classList.add('is-fallback');
-      fallbackHoldTimer = setTimeout(dismiss, 2500);
+      fallbackHoldTimer = setTimeout(dismiss, holdMs || 2500);
     }
 
     el.addEventListener('click', onUserSkip);
     document.addEventListener('keydown', onKey);
-    maxTimer = setTimeout(dismiss, 4600);
+    maxTimer = setTimeout(dismiss, 4800);
+
+    if (reduced) {
+      startFallbackSheen(1600);
+      return;
+    }
 
     var vid = el.querySelector('video');
     if (!vid) {
-      startFallbackSheen();
+      startFallbackSheen(2500);
       return;
     }
     vid.muted = true;
@@ -271,27 +275,40 @@
     vid.setAttribute('playsinline', '');
     vid.setAttribute('webkit-playsinline', '');
 
-    vid.addEventListener('playing', function () {
+    function markVideoPlaying() {
+      if (done || el.classList.contains('is-video-playing')) return;
       if (fallbackProbeTimer) clearTimeout(fallbackProbeTimer);
       el.classList.remove('is-fallback');
       el.classList.add('is-video-playing');
+    }
+
+    vid.addEventListener('playing', function () {
+      if (vid.readyState >= 2) markVideoPlaying();
     }, { once: true });
+    vid.addEventListener('timeupdate', function onTimeUpdate() {
+      if (vid.currentTime > 0.03) {
+        vid.removeEventListener('timeupdate', onTimeUpdate);
+        markVideoPlaying();
+      }
+    });
 
     vid.addEventListener('ended', function () {
       setTimeout(dismiss, 350);
     }, { once: true });
 
-    fallbackProbeTimer = setTimeout(startFallbackSheen, 700);
+    fallbackProbeTimer = setTimeout(function () {
+      startFallbackSheen(2500);
+    }, 750);
 
     try {
       var p = vid.play();
       if (p && typeof p.catch === 'function') {
         p.catch(function () {
-          startFallbackSheen();
+          startFallbackSheen(2500);
         });
       }
     } catch (_) {
-      startFallbackSheen();
+      startFallbackSheen(2500);
     }
   }
 
