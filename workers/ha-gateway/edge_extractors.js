@@ -4088,7 +4088,6 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
       let lu;
       try {
         lu = new URL(loc);
-        if (isBlockedAdHost(lu.hostname)) return null;
       } catch {
         return null;
       }
@@ -4124,6 +4123,7 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
           subs: (fm.subs || []).map((sb) => ({ ...sb, source: "cizgimax" })),
         };
       }
+      if (isBlockedAdHost(lu.hostname)) return null;
 
     // 2. Dzen.ru -> okcdn.ru direct multi-ABR HLS (Ben 10, Sürekli Dizi, Teen Titans, etc.)
     if (/(?:^|\.)dzen\.ru$/i.test(lu.hostname)) {
@@ -4709,6 +4709,24 @@ export async function extractVidlink({ tmdbId = "", mtype = "movie", s = 1, e = 
 }
 
 export async function resolveTurkishCatalogStream({ title, displayTitle, originalTitle, sourceUrl, year = "", mtype, s, e, tmdbId = "", imdbId = "", origLang = "", seasonCounts = [], fetchPublicFn }) {
+  const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
+  let subreqCount = 0;
+  const SUBREQ_HARD_CAP = 42;
+  const fetchBudgeted = async (targetUrl, hdrs, maxRedirects = 4, timeoutMs = 4500, ...rest) => {
+    if (ac?.signal?.aborted || subreqCount >= SUBREQ_HARD_CAP) {
+      if (ac && !ac.signal.aborted) ac.abort();
+      throw new Error("subrequest_budget_exhausted");
+    }
+    subreqCount += 1;
+    if (ac?.signal) {
+      if (rest[0] && typeof rest[0] === "object" && !rest[0].signal) {
+        rest[0] = { ...rest[0], signal: ac.signal };
+      } else if (rest.length === 0) {
+        rest.push({ signal: ac.signal });
+      }
+    }
+    return await fetchPublicFn(targetUrl, hdrs, maxRedirects, timeoutMs, ...rest);
+  };
   try {
     const src = String(sourceUrl || "").trim();
     const isDirectFhd = /fullhdfilmizlesene\./i.test(src);
@@ -4716,7 +4734,7 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
     const isDirectSc = /^https?:\/\/(?:www\.)?sinemacc\.com\/film\/[a-z0-9-]+\/?$/i.test(src);
 
     if (mtype === "tv" && isDirectHdfc) {
-      const hdfcRes = await extractHdfcPage(src, mtype, s, e, fetchPublicFn);
+      const hdfcRes = await extractHdfcPage(src, mtype, s, e, fetchBudgeted);
       if (hdfcRes?.url) return hdfcRes;
     }
 
@@ -4779,7 +4797,7 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
     const runMovieWaves = async (tInfo) => {
       let scDirect = null;
       if (isDirectSc) {
-        scDirect = await extractSinemaccMovie({ ...tInfo, sourceUrl: src, year }, fetchPublicFn);
+        scDirect = await extractSinemaccMovie({ ...tInfo, sourceUrl: src, year }, fetchBudgeted);
         if (scDirect?.url) {
           const covSc = getStreamAudioCoverage(scDirect.streams || [scDirect]);
           // Short-circuit immediately ONLY when the direct SinemaCC stream already has both TR Dub & Original audio!
@@ -4788,15 +4806,15 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
       }
 
       const wave1Tasks = [
-        isDirectSc ? Promise.resolve(scDirect) : extractSinemaccMovie({ ...tInfo, sourceUrl: src, year }, fetchPublicFn),
-        extractVidmody({ imdbId, tmdbId, mtype: "movie", s, e }, fetchPublicFn),
-        extractWebteizleMovie({ ...tInfo, year }, fetchPublicFn),
-        extractDizilife({ ...tInfo, sourceUrl: src, year, mtype: "movie", s, e }, fetchPublicFn),
-        extractDizipalRest({ ...tInfo, year, mtype: "movie", s, e }, fetchPublicFn),
-        extractCizgiMax({ ...tInfo, year, mtype: "movie", s, e }, fetchPublicFn),
-        extractVidzee({ tmdbId, mtype: "movie", s, e }, fetchPublicFn),
-        isDirectFhd ? extractFullhdMoviePage(src, fetchPublicFn) : Promise.resolve(null),
-        isDirectHdfc ? extractHdfcPage(src, mtype, s, e, fetchPublicFn) : Promise.resolve(null),
+        isDirectSc ? Promise.resolve(scDirect) : extractSinemaccMovie({ ...tInfo, sourceUrl: src, year }, fetchBudgeted),
+        extractVidmody({ imdbId, tmdbId, mtype: "movie", s, e }, fetchBudgeted),
+        extractWebteizleMovie({ ...tInfo, year }, fetchBudgeted),
+        extractDizilife({ ...tInfo, sourceUrl: src, year, mtype: "movie", s, e }, fetchBudgeted),
+        extractDizipalRest({ ...tInfo, year, mtype: "movie", s, e }, fetchBudgeted),
+        extractCizgiMax({ ...tInfo, year, mtype: "movie", s, e }, fetchBudgeted),
+        extractVidzee({ tmdbId, mtype: "movie", s, e }, fetchBudgeted),
+        isDirectFhd ? extractFullhdMoviePage(src, fetchBudgeted) : Promise.resolve(null),
+        isDirectHdfc ? extractHdfcPage(src, mtype, s, e, fetchBudgeted) : Promise.resolve(null),
       ];
       const wave1Vals = await settleWithFastClean(wave1Tasks, 650, 3800);
       const firstMerged = mergeResolvedResults(wave1Vals);
@@ -4806,11 +4824,11 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
       if (firstMerged?.url && hasCleanStream && hasNonVidzeeMovie && wave1Cov.hasTr) return firstMerged;
 
       const [fhdVal, fmVal, dmVal, acVal, vlVal] = await settleWithFastClean([
-        extractFullhdSearchMovie({ ...tInfo, year }, fetchPublicFn),
-        extractFilmmoduMovie({ ...tInfo, year }, fetchPublicFn),
-        extractDdizimag({ ...tInfo, sourceUrl: src, year, mtype: "movie", s, e }, fetchPublicFn),
-        extractAnimecix({ ...tInfo, tmdbId, year, mtype: "movie", s, e }, fetchPublicFn),
-        extractVidlink({ tmdbId, mtype: "movie", s, e }, fetchPublicFn),
+        extractFullhdSearchMovie({ ...tInfo, year }, fetchBudgeted),
+        extractFilmmoduMovie({ ...tInfo, year }, fetchBudgeted),
+        extractDdizimag({ ...tInfo, sourceUrl: src, year, mtype: "movie", s, e }, fetchBudgeted),
+        extractAnimecix({ ...tInfo, tmdbId, year, mtype: "movie", s, e }, fetchBudgeted),
+        extractVidlink({ tmdbId, mtype: "movie", s, e }, fetchBudgeted),
       ], 1200, 2200);
       const secondMerged = mergeResolvedResults([firstMerged, fhdVal, fmVal, dmVal, acVal, vlVal]);
       return secondMerged?.url ? secondMerged : null;
@@ -4821,15 +4839,15 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
         String(origLang || "").trim().toLowerCase() === "tr" ||
         /poyraz\s*karayel/i.test(`${tInfo.displayTitle || ""} ${tInfo.title || ""}`);
       const [kdVal, vmVal, dbxVal, dlVal, dnVal, dylVal, dpVal, cmVal, vzVal] = await settleWithFastClean([
-        isTrNative ? extractKanalD({ ...tInfo, s, e, seasonCounts }, fetchPublicFn) : Promise.resolve(null),
-        extractVidmody({ imdbId, tmdbId, mtype: "tv", s, e }, fetchPublicFn),
-        extractDiziboxEpisode({ ...tInfo, sourceUrl: src, year, s, e }, fetchPublicFn),
-        extractDizilife({ ...tInfo, sourceUrl: src, year, mtype: "tv", s, e }, fetchPublicFn),
-        extractDiziyouNet({ ...tInfo, year, s, e }, fetchPublicFn),
-        extractDiziyouLove({ ...tInfo, year, s, e }, fetchPublicFn),
-        extractDizipalRest({ ...tInfo, year, mtype: "tv", s, e }, fetchPublicFn),
-        extractCizgiMax({ ...tInfo, year, mtype: "tv", s, e }, fetchPublicFn),
-        extractVidzee({ tmdbId, mtype: "tv", s, e }, fetchPublicFn),
+        isTrNative ? extractKanalD({ ...tInfo, s, e, seasonCounts }, fetchBudgeted) : Promise.resolve(null),
+        extractVidmody({ imdbId, tmdbId, mtype: "tv", s, e }, fetchBudgeted),
+        extractDiziboxEpisode({ ...tInfo, sourceUrl: src, year, s, e }, fetchBudgeted),
+        extractDizilife({ ...tInfo, sourceUrl: src, year, mtype: "tv", s, e }, fetchBudgeted),
+        extractDiziyouNet({ ...tInfo, year, s, e }, fetchBudgeted),
+        extractDiziyouLove({ ...tInfo, year, s, e }, fetchBudgeted),
+        extractDizipalRest({ ...tInfo, year, mtype: "tv", s, e }, fetchBudgeted),
+        extractCizgiMax({ ...tInfo, year, mtype: "tv", s, e }, fetchBudgeted),
+        extractVidzee({ tmdbId, mtype: "tv", s, e }, fetchBudgeted),
       ], 600, 4200);
       const firstMerged = mergeResolvedResults([kdVal, vmVal, dbxVal, dlVal, dnVal, dylVal, dpVal, cmVal, vzVal]);
       const hasCleanTv = Boolean(firstMerged?.streams?.some((st) => !isVmpxOrVidmolyUrl(st?.url)));
@@ -4838,10 +4856,10 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
       if (firstMerged?.url && hasCleanTv && hasNonVidzeeTv && wave1TvCov.hasTr) return firstMerged;
 
       const [szVal, dmVal, acVal, vlVal] = await settleWithFastClean([
-        extractSezonlukDizi({ ...tInfo, year, s, e }, fetchPublicFn),
-        extractDdizimag({ ...tInfo, sourceUrl: src, year, mtype: "tv", s, e }, fetchPublicFn),
-        extractAnimecix({ ...tInfo, tmdbId, year, mtype: "tv", s, e }, fetchPublicFn),
-        extractVidlink({ tmdbId, mtype: "tv", s, e }, fetchPublicFn),
+        extractSezonlukDizi({ ...tInfo, year, s, e }, fetchBudgeted),
+        extractDdizimag({ ...tInfo, sourceUrl: src, year, mtype: "tv", s, e }, fetchBudgeted),
+        extractAnimecix({ ...tInfo, tmdbId, year, mtype: "tv", s, e }, fetchBudgeted),
+        extractVidlink({ tmdbId, mtype: "tv", s, e }, fetchBudgeted),
       ], 1200, 2200);
       const secondMerged = mergeResolvedResults([firstMerged, szVal, dmVal, acVal, vlVal]);
       return secondMerged?.url ? secondMerged : null;
@@ -4860,11 +4878,11 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
 
     // Bilingual TMDB title recovery on miss (e.g. "Vikings" -> "Vikingler", "Taht Oyunları" -> "Game of Thrones")
     const tidClean = String(tmdbId || "").trim();
-    if ((mtype === "movie" || mtype === "tv") && /^\d+$/.test(tidClean)) {
+    if (subreqCount < 32 && (mtype === "movie" || mtype === "tv") && /^\d+$/.test(tidClean)) {
       const kind = mtype === "tv" ? "tv" : "movie";
       const [trRaw, enRaw] = await Promise.all([
-        fetchTextSafe(`https://api.themoviedb.org/3/${kind}/${tidClean}?api_key=4f042878f22ef63cb94f25e60cb4ec6e&language=tr-TR`, { "User-Agent": UA_EDGE, Accept: "application/json" }, fetchPublicFn, 2200),
-        fetchTextSafe(`https://api.themoviedb.org/3/${kind}/${tidClean}?api_key=4f042878f22ef63cb94f25e60cb4ec6e&language=en-US`, { "User-Agent": UA_EDGE, Accept: "application/json" }, fetchPublicFn, 2200),
+        fetchTextSafe(`https://api.themoviedb.org/3/${kind}/${tidClean}?api_key=4f042878f22ef63cb94f25e60cb4ec6e&language=tr-TR`, { "User-Agent": UA_EDGE, Accept: "application/json" }, fetchBudgeted, 2200),
+        fetchTextSafe(`https://api.themoviedb.org/3/${kind}/${tidClean}?api_key=4f042878f22ef63cb94f25e60cb4ec6e&language=en-US`, { "User-Agent": UA_EDGE, Accept: "application/json" }, fetchBudgeted, 2200),
       ]);
       let trName = "";
       let enName = "";
@@ -4891,6 +4909,8 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
         if (retryHit?.url) return retryHit;
       }
     }
-  } catch {}
+  } catch {} finally {
+    ac?.abort();
+  }
   return null;
 }

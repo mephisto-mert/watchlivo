@@ -1,7 +1,7 @@
 // YouTube Ad-Free Direct HTML5/HLS/fMP4 Engine + Music Vinyl Visualizer (with youtube-nocookie.com fallback).
-import { SubtitleDubController } from './subtitles.js?v=20261213_v367';
-import { applyElementVolume, ensureIosPlaybackAudioSession, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext } from './audio-gain.js?v=20261213_v367';
-import { ensureHlsJs } from './hls-loader.js?v=20261213_v367';
+import { SubtitleDubController } from './subtitles.js?v=20261213_v368';
+import { applyElementVolume, ensureIosPlaybackAudioSession, isIosWebKit, releaseMediaBoost, resumeSharedAudioContext } from './audio-gain.js?v=20261213_v368';
+import { ensureHlsJs } from './hls-loader.js?v=20261213_v368';
 
 let apiPromise = null;
 let _cfEdgePromise = null;
@@ -109,6 +109,9 @@ export class YouTubeAdapter {
     this.subTimer = null;
     this._visHandler = null;
     this._pageHideHandler = null;
+    this._mount = null;
+    this._midErrorHandler = null;
+    this._midFallbackTriggered = false;
     this.media = null;
     this.altQueue = [];
     this.subs = new SubtitleDubController(this);
@@ -117,6 +120,7 @@ export class YouTubeAdapter {
 
   async load(media, startAt = 0, autoplay = true) {
     this.media = media || {};
+    this._midFallbackTriggered = false;
     this.loadedAtMs = Date.now();
     this.wantPlaying = Boolean(autoplay);
     this.altQueue = Array.isArray(media?.altVideoIds) ? [...media.altVideoIds] : [];
@@ -130,6 +134,7 @@ export class YouTubeAdapter {
     const mount = document.createElement('div');
     mount.className = 'yt-mount';
     mount.style.cssText = 'position:relative;width:100%;height:100%;background:transparent;';
+    this._mount = mount;
     this.container.replaceChildren(mount);
 
     if (media?.isMusic) this._mountVinylOverlay(media);
@@ -176,6 +181,10 @@ export class YouTubeAdapter {
       window.removeEventListener('pagehide', this._pageHideHandler);
       this._pageHideHandler = null;
     }
+    if (this._midErrorHandler && this.video) {
+      try { this.video.removeEventListener('error', this._midErrorHandler); } catch (_) {}
+    }
+    this._midErrorHandler = null;
     if (this.hls) {
       try { this.hls.destroy(); } catch (_) {}
       this.hls = null;
@@ -345,6 +354,10 @@ export class YouTubeAdapter {
   }
 
   _attachDirectCandidate(v, srcUrl, validStart = 0, autoplay = true) {
+    if (this._midErrorHandler && this.video) {
+      try { this.video.removeEventListener('error', this._midErrorHandler); } catch (_) {}
+    }
+    this._midErrorHandler = null;
     if (this.hls) {
       try { this.hls.destroy(); } catch (_) {}
       this.hls = null;
@@ -362,7 +375,27 @@ export class YouTubeAdapter {
 
     return new Promise((resolve) => {
       let settled = false;
+      let succeeded = false;
       let timer = null;
+      const triggerMidPlaybackFallback = () => {
+        if (this._destroyed || this.video !== v || this._midFallbackTriggered) return;
+        this._midFallbackTriggered = true;
+        const resumeAt = Math.max(0, Number(v.currentTime || 0));
+        const shouldPlay = Boolean(this.wantPlaying);
+        this.ready = false;
+        this._teardownDirectVideo();
+        if (this.media?.videoId && this._mount) {
+          this._mount.style.background = '#000';
+          if (isIosWebKit() && /^[A-Za-z0-9_-]{11}$/.test(this.media.videoId)) {
+            this._ensureIosPipBridge(this.media.videoId);
+          }
+          this._loadNoCookieIframeFallback(this._mount, this.media.videoId, resumeAt, shouldPlay).catch(() => {
+            if (!this._destroyed) this.events.onError?.('YouTube akışı kesildi');
+          });
+        } else {
+          this.events.onError?.('YouTube akışı kesildi');
+        }
+      };
       const cleanup = () => {
         clearTimeout(timer);
         v.removeEventListener('loadedmetadata', onOk);
@@ -374,6 +407,7 @@ export class YouTubeAdapter {
         settled = true;
         cleanup();
         if (ok && !this._destroyed && this.video === v) {
+          succeeded = true;
           const effTarget = (this.initialSeekPending && this.initialSeekPending > 0.5) ? this.initialSeekPending : validStart;
           if (effTarget > 0.5 && !this.media?.live && Math.abs((v.currentTime || 0) - effTarget) > 1.2) {
             try { v.currentTime = effTarget; } catch (_) {}
@@ -384,6 +418,11 @@ export class YouTubeAdapter {
           this.events.onBuffering?.(false);
           this.events.onReady?.();
           if (autoplay && this.wantPlaying) this._attemptDirectPlay(v);
+          if (this._midErrorHandler) {
+            try { v.removeEventListener('error', this._midErrorHandler); } catch (_) {}
+          }
+          this._midErrorHandler = () => triggerMidPlaybackFallback();
+          v.addEventListener('error', this._midErrorHandler);
         }
         resolve(ok);
       };
@@ -420,6 +459,10 @@ export class YouTubeAdapter {
           if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR && !mediaRecovered) {
             mediaRecovered = true;
             try { hls.recoverMediaError(); return; } catch (_) {}
+          }
+          if (settled) {
+            if (succeeded && this.hls === hls) triggerMidPlaybackFallback();
+            return;
           }
           finish(false);
         });
@@ -1004,7 +1047,11 @@ export class YouTubeAdapter {
     if (this.video) {
       if (this.video.readyState < 1) {
         this.initialSeekPending = target;
-        if (this.hls) { try { this.hls.startLoad?.(target >= 0.5 ? target : -1); } catch (_) {} }
+        if (this._midErrorHandler && this.video) {
+      try { this.video.removeEventListener('error', this._midErrorHandler); } catch (_) {}
+    }
+    this._midErrorHandler = null;
+    if (this.hls) { try { this.hls.startLoad?.(target >= 0.5 ? target : -1); } catch (_) {} }
       } else {
         try { this.video.currentTime = target; } catch (_) {}
       }
@@ -1152,6 +1199,7 @@ export class YouTubeAdapter {
     if (this.audioEl) { try { releaseMediaBoost(this.audioEl); this.audioEl.pause(); this.audioEl.remove(); } catch (_) {} this.audioEl = null; }
     try { this.player?.destroy?.(); } catch (_) {}
     this.player = null;
+    this._mount = null;
     this.container.replaceChildren();
   }
 }

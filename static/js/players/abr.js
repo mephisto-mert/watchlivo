@@ -328,8 +328,13 @@ export class AdaptiveQualityController {
     return this.maxAutoPos;
   }
 
+  isAscendingHlsOrder() {
+    return this.ladder.every((lvl, i) => i === 0 || lvl.hlsIndex > this.ladder[i - 1].hlsIndex);
+  }
+
   getAutoLevelCapping() {
     if (this.manualLocked || this.capPos < 0 || !this.ladder[this.capPos]) return -1;
+    if (!this.isAscendingHlsOrder()) return -1;
     return this.ladder[this.capPos].hlsIndex;
   }
 

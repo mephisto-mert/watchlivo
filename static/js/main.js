@@ -1,10 +1,10 @@
 // Watchlivo entry: profile bootstrap + hash router (#/ home, #/mesh/:id) — Rave home ⇄ mesh navigation parity.
-import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261213_v367';
-import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261213_v367';
-import { renderHome, destroyHome } from './views/home.js?v=20261213_v367';
-import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261213_v367';
-import { api, humanApiError } from './api.js?v=20261213_v367';
-import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261213_v367';
+import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261213_v368';
+import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261213_v368';
+import { renderHome, destroyHome } from './views/home.js?v=20261213_v368';
+import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261213_v368';
+import { api, humanApiError } from './api.js?v=20261213_v368';
+import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261213_v368';
 
 const MODULE_VER = (() => {
   try { return new URL(import.meta.url).searchParams.get('v') || '20261202_v255'; } catch (_) { return '20261202_v255'; }
@@ -16,7 +16,7 @@ let _meshModPromise = null;
 function loadMeshModule() {
   if (_meshMod) return Promise.resolve(_meshMod);
   if (!_meshModPromise) {
-    _meshModPromise = import('./views/mesh.js?v=20261213_v367')
+    _meshModPromise = import('./views/mesh.js?v=20261213_v368')
       .then((mod) => {
         _meshMod = mod;
         return mod;
@@ -181,7 +181,10 @@ window.vortexCloseMinimizedRoom = () => {
   toast('Odadan ayrıldın');
 };
 
+let routeGen = 0;
+
 async function route() {
+  const myRouteGen = ++routeGen;
   const r = parseRoute();
   const app = document.getElementById('app');
   const { homeRoot, meshRoot } = ensureViewRoots(app);
@@ -212,6 +215,7 @@ async function route() {
       enteringMeshRoomId = r.params.id;
       try {
         const { enterMesh } = await loadMeshModule();
+        if (routeGen !== myRouteGen || activeMeshRoomId !== r.params.id) return;
         await enterMesh(meshRoot, r.params);
       } catch (err) {
         console.error('[Route] enterMesh error:', err);
@@ -1457,7 +1461,7 @@ try {
   if (sharedUrlM?.[0]) {
     const sharedLink = sharedUrlM[0];
     setTimeout(() => {
-      const inp = document.querySelector('#super-search-input, input[type="search"]');
+      const inp = document.querySelector('.wl-search-input, #super-search-input, input[type="search"]');
       if (inp) {
         inp.value = sharedLink;
         inp.dispatchEvent(new Event('input', { bubbles: true }));

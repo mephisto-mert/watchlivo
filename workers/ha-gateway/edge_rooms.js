@@ -664,8 +664,12 @@ function checkLobbyModeGate(rm, cid, uname, isExistingOrCreator) {
   if (approved.includes(cid)) {
     return { blocked: false, added: false };
   }
-  const knocks = Array.isArray(rm.pendingKnocks) ? rm.pendingKnocks : [];
   const cleanName = String(uname || "Misafir").trim().slice(0, 40) || "Misafir";
+  const rejTs = Number(rm.rejectedKnocks?.[cid] || 0);
+  if (rejTs > 0 && (nowSec() - rejTs) < 600) {
+    return { blocked: true, rejected: true, added: false, username: cleanName };
+  }
+  const knocks = Array.isArray(rm.pendingKnocks) ? rm.pendingKnocks : [];
   const existingIdx = knocks.findIndex((k) => k && k.cid === cid);
   let added = false;
   if (existingIdx >= 0) {
@@ -1972,7 +1976,7 @@ function applyRoomAction(rm, cid, body, opts = {}) {
   } else if (act === "host_action") {
     const subAct = String(body.subAction || body.action || "");
     const targetCid = String(body.targetId || body.targetCid || "");
-    const allowCoHostSub = ["toggle_stage_mode", "toggle_stage_speaker"].includes(subAct);
+    const allowCoHostSub = ["toggle_stage_mode", "toggle_stage_speaker", "approve_knock", "reject_knock"].includes(subAct);
     const permitted = allowCoHostSub ? isPrivilegedInRoom(rm, cid) : isHostOrCreator(rm, cid);
     if (!tokenVerified || !permitted) {
       return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError: "Bu yönetici işlemi için geçerli host doğrulaması gerekli.", rateLimitedError };
@@ -2009,7 +2013,10 @@ function applyRoomAction(rm, cid, body, opts = {}) {
       }
       if (body.lobbyMode !== undefined) {
         rm.lobbyMode = Boolean(body.lobbyMode);
-        if (!rm.lobbyMode) rm.pendingKnocks = [];
+        if (!rm.lobbyMode) {
+          rm.pendingKnocks = [];
+          rm.rejectedKnocks = {};
+        }
         changed = true;
       }
       if (Array.isArray(body.invitedUids)) {
@@ -2034,6 +2041,11 @@ function applyRoomAction(rm, cid, body, opts = {}) {
       rm.pendingKnocks = (Array.isArray(rm.pendingKnocks) ? rm.pendingKnocks : []).filter((k) => k && k.cid !== targetCid);
       if (subAct === "approve_knock") {
         rm.approvedCids = Array.from(new Set([...(Array.isArray(rm.approvedCids) ? rm.approvedCids : []), targetCid])).slice(-100);
+        if (rm.rejectedKnocks && typeof rm.rejectedKnocks === "object") {
+          delete rm.rejectedKnocks[targetCid];
+        }
+      } else {
+        rm.rejectedKnocks = { ...(rm.rejectedKnocks && typeof rm.rejectedKnocks === "object" ? rm.rejectedKnocks : {}), [targetCid]: nowSec() };
       }
       pushEv({ type: "host_action", subAction: subAct, targetCid }, { attachRoom: true });
     } else if ((subAct === "toggle_lock" || subAct === "set_locked") && !rm.curated) {
@@ -2321,6 +2333,12 @@ export class WatchlivoRoomDO {
     let healed = false;
     if (!this.room) {
       let stored = await this.state.storage.get("room");
+      if (stored && this.env?.ROOMS_DB) {
+        if (await d1IsRoomClosed(this.env, roomId)) {
+          await this.state.storage.delete("room").catch(() => {});
+          return null;
+        }
+      }
       if (!stored && this.env?.ROOMS_DB) {
         const d1Rec = await d1GetRoomRecord(this.env, roomId);
         if (d1Rec?.rm && !d1Rec.closed) {
@@ -2691,18 +2709,21 @@ export class WatchlivoRoomDO {
       if (rm.locked && !rm.curated && !isExistingOrCreator) {
         return Response.json({ ok: false, error: "room_locked", message: "Oda kilitli." }, { status: 403 });
       }
+      if (!tokVerified && isCidOccupiedOrReferenced(rm, cid)) {
+        do {
+          cid = `h_${makeHexNonce(4)}`;
+        } while (isCidOccupiedOrReferenced(rm, cid));
+      }
       const wsKnock = checkLobbyModeGate(rm, cid, u.searchParams.get("username") || u.searchParams.get("name"), isExistingOrCreator);
       if (wsKnock.blocked) {
+        if (wsKnock.rejected) {
+          return Response.json({ ok: false, error: "lobby_rejected", rejected: true, message: "Giriş isteğiniz oda sahibi tarafından reddedildi." }, { status: 403 });
+        }
         await this._save();
         if (wsKnock.added) {
           await this._broadcastRoomEvent(rm, { ev: { type: "knock_request", cid, username: wsKnock.username }, attachRoom: true }, null);
         }
         return Response.json({ ok: false, error: "lobby_pending", pendingApproval: true, clientId: cid, message: "Oda sahibinin giriş onayı bekleniyor..." }, { status: 403 });
-      }
-      if (!tokVerified && isCidOccupiedOrReferenced(rm, cid)) {
-        do {
-          cid = `h_${makeHexNonce(4)}`;
-        } while (isCidOccupiedOrReferenced(rm, cid));
       }
       if (getKickBanStatus(rm, cid, blockUid).kicked) {
         return new Response("Kicked", { status: 410 });
@@ -2870,18 +2891,21 @@ export class WatchlivoRoomDO {
     if (rm.locked && !rm.curated && !isExistingOrCreator) {
       return Response.json({ ok: false, error: "room_locked", message: "Oda kilitli." }, { status: 403 });
     }
+    if (!tokenVerified && isCidOccupiedOrReferenced(rm, cid)) {
+      do {
+        cid = `h_${makeHexNonce(4)}`;
+      } while (isCidOccupiedOrReferenced(rm, cid));
+    }
     const doKnock = checkLobbyModeGate(rm, cid, body.username || body.name, isExistingOrCreator);
     if (doKnock.blocked) {
+      if (doKnock.rejected) {
+        return Response.json({ ok: false, error: "lobby_rejected", rejected: true, message: "Giriş isteğiniz oda sahibi tarafından reddedildi." }, { status: 403 });
+      }
       await this._save();
       if (doKnock.added) {
         await this._broadcastRoomEvent(rm, { ev: { type: "knock_request", cid, username: doKnock.username }, attachRoom: true }, null);
       }
       return Response.json({ ok: false, error: "lobby_pending", pendingApproval: true, clientId: cid, message: "Oda sahibinin giriş onayı bekleniyor..." }, { status: 403 });
-    }
-    if (!tokenVerified && isCidOccupiedOrReferenced(rm, cid)) {
-      do {
-        cid = `h_${makeHexNonce(4)}`;
-      } while (isCidOccupiedOrReferenced(rm, cid));
     }
     if (getKickBanStatus(rm, cid, blockUid).kicked) {
       return Response.json({ ok: false, error: "kicked" }, { status: 410 });
@@ -3130,6 +3154,16 @@ async function ensureD1RoomsSchema(env) {
       .finally(() => { _d1RoomsSchemaPromise = null; });
   }
   return await _d1RoomsSchemaPromise;
+}
+
+async function d1IsRoomClosed(env, roomId) {
+  if (!env?.ROOMS_DB || !roomId) return false;
+  if (!(await ensureD1RoomsSchema(env))) return false;
+  try {
+    const row = await env.ROOMS_DB.prepare("SELECT closed FROM edge_rooms WHERE id = ?").bind(roomId).first();
+    return Boolean(row && Number(row.closed || 0) === 1);
+  } catch {}
+  return false;
 }
 
 async function d1GetRoomRecord(env, roomId) {
@@ -3557,15 +3591,21 @@ export async function handleEdgeRoomSync(roomId, request, env, jsonResp, curated
   if (rm.locked && !rm.curated && !isExistingOrCreator) {
     return jsonResp({ ok: false, error: "room_locked", message: "Oda kilitli." }, 403);
   }
-  const fbKnock = checkLobbyModeGate(rm, cid, body.username || body.name, isExistingOrCreator);
-  if (fbKnock.blocked) {
-    memSetRoom(roomId, rm);
-    return jsonResp({ ok: false, error: "lobby_pending", pendingApproval: true, clientId: cid, message: "Oda sahibinin giriş onayı bekleniyor..." }, 403);
-  }
   if (!tokenVerified && isCidOccupiedOrReferenced(rm, cid)) {
     do {
       cid = `h_${makeHexNonce(4)}`;
     } while (isCidOccupiedOrReferenced(rm, cid));
+  }
+  const fbKnock = checkLobbyModeGate(rm, cid, body.username || body.name, isExistingOrCreator);
+  if (fbKnock.blocked) {
+    if (fbKnock.rejected) {
+      return jsonResp({ ok: false, error: "lobby_rejected", rejected: true, message: "Giriş isteğiniz oda sahibi tarafından reddedildi." }, 403);
+    }
+    memSetRoom(roomId, rm);
+    if (fbKnock.added) {
+      await d1PutRoom(env, roomId, rm);
+    }
+    return jsonResp({ ok: false, error: "lobby_pending", pendingApproval: true, clientId: cid, message: "Oda sahibinin giriş onayı bekleniyor..." }, 403);
   }
   if (getKickBanStatus(rm, cid, blockUid).kicked) return jsonResp({ ok: false, error: "kicked" }, 410);
   if (body.type === "close_room") {

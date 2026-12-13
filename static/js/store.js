@@ -1,5 +1,5 @@
 // Minimal reactive store (mirrors Rave's redux slices: self, view, mesh, selection, uiPrefs/theme schemas).
-import { api, getEdgeToken, refreshEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261213_v367';
+import { api, getEdgeToken, refreshEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261213_v368';
 const _STORE_SINGLETON = (typeof window !== 'undefined' && window.__wlStoreSingleton) || null;
 const listeners = _STORE_SINGLETON ? _STORE_SINGLETON.listeners : new Set();
 const UI_PREFS_KEY = 'vortex_ui_prefs_v1';
@@ -766,8 +766,6 @@ export async function syncCloudUserMedia(force = false) {
         }
         if (!cloudKeys.has(k) && !loc.cloudSynced) {
           toPush.push({ ...loc, key: k, historyId: k });
-          loc.cloudSynced = true;
-          historyChanged = true;
         }
         byKey.set(k, loc);
       }
@@ -824,7 +822,7 @@ export async function syncCloudUserMedia(force = false) {
           historyChanged = true;
         } else if (prev && !prev.cloudSynced) {
           const { mergedEp: mergedEpProg } = _mergeEpMaps(c.epProgress, prev.epProgress, cTs, pTs);
-          const nextEntry = { ...prev, key: k, historyId: k, epProgress: mergedEpProg, cloudSynced: true };
+          const nextEntry = { ...prev, key: k, historyId: k, epProgress: mergedEpProg, cloudSynced: false };
           toPush.push(nextEntry);
           byKey.set(k, nextEntry);
           historyChanged = true;
@@ -862,11 +860,26 @@ export async function syncCloudUserMedia(force = false) {
           sourceUrl: item.officialUrl || item.url || '',
           updatedAt: _normTs(item.updatedAt) || Date.now(),
         }));
+        const pushedKeys = new Set(batchItems.map((b) => b.key));
         fetch('/api/user/progress', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', ..._authHdrs() },
           body: JSON.stringify({ action: 'bulk_upsert', items: batchItems }),
           keepalive: true,
+        }).then((r) => {
+          if (!r?.ok) return;
+          try {
+            const curList = JSON.parse(localStorage.getItem(_historyKey(effScope)) || '[]');
+            let changed = false;
+            for (const item of curList) {
+              const ik = _boundProgressKey(item.historyId || item.key || '');
+              if (ik && pushedKeys.has(ik) && !item.cloudSynced) {
+                item.cloudSynced = true;
+                changed = true;
+              }
+            }
+            if (changed) localStorage.setItem(_historyKey(effScope), JSON.stringify(curList.slice(0, 50)));
+          } catch (_) {}
         }).catch(() => {});
       }
       if (historyChanged || effScope !== startScope) {
@@ -895,8 +908,6 @@ export async function syncCloudUserMedia(force = false) {
         }
         if (!cloudFavKeys.has(fk) && !f.cloudSynced) {
           favsToPush.push({ ...f, key: fk });
-          f.cloudSynced = true;
-          favsChanged = true;
         }
         byFav.set(fk, { ...f, key: fk });
       }
@@ -971,6 +982,20 @@ export async function syncCloudUserMedia(force = false) {
             rating: Number(fav.rating || 8.0) || 8.0,
           }),
           keepalive: true,
+        }).then((r) => {
+          if (!r?.ok) return;
+          try {
+            const curFavs = JSON.parse(localStorage.getItem(_favKey(effScope)) || '[]');
+            let changed = false;
+            for (const item of curFavs) {
+              const ik = _boundProgressKey(item.key || (item.tmdbId ? `${item.mediaType || 'movie'}:${item.tmdbId}` : item.favId || ''));
+              if (ik === fav.key && !item.cloudSynced) {
+                item.cloudSynced = true;
+                changed = true;
+              }
+            }
+            if (changed) localStorage.setItem(_favKey(effScope), JSON.stringify(curFavs.slice(0, 60)));
+          } catch (_) {}
         }).catch(() => {});
       }
       if (favsChanged || effScope !== startScope) {
@@ -1288,7 +1313,7 @@ export function saveWatchProgress(media, currentTime, duration, opts = {}) {
       percent: savedPct,
       completed,
       epProgress: epMap,
-      cloudSynced: shouldPushCloud,
+      cloudSynced: false,
       updatedAt: now,
     });
     localStorage.setItem(_historyKey(), JSON.stringify(list.slice(0, 50)));
@@ -1331,6 +1356,16 @@ export function saveWatchProgress(media, currentTime, duration, opts = {}) {
         updatedAt: now,
       }),
       keepalive: true,
+    }).then((r) => {
+      if (!r?.ok) return;
+      try {
+        const curList = getWatchHistory();
+        const idx = curList.findIndex((x) => String(x.historyId || x.key || '') === id);
+        if (idx >= 0 && !curList[idx].cloudSynced) {
+          curList[idx] = { ...curList[idx], cloudSynced: true };
+          localStorage.setItem(_historyKey(), JSON.stringify(curList.slice(0, 50)));
+        }
+      } catch (_) {}
     }).catch(() => {});
   }
 }
@@ -1356,7 +1391,6 @@ export function toggleFavoriteMedia(item) {
   const ikey = _boundProgressKey(item.key || `${mtype}:${id}`);
   const list = getFavorites();
   const exists = list.some((f) => String(f.favId) === id || _boundProgressKey(f.key || '') === ikey);
-  const isAuthed = Boolean(typeof fetch === 'function' && isCloudAuthenticated());
   const next = exists
     ? list.filter((f) => String(f.favId) !== id && _boundProgressKey(f.key || '') !== ikey)
     : [{
@@ -1379,7 +1413,7 @@ export function toggleFavoriteMedia(item) {
         poster: item.poster || item.thumbnail || '',
         backdrop: item.backdrop || item.poster || item.thumbnail || '',
         provider: item.catalogProvider || item.provider || 'netflix',
-        cloudSynced: isAuthed,
+        cloudSynced: false,
         addedAt: Date.now(),
       }, ...list].slice(0, 60);
   try { localStorage.setItem(_favKey(), JSON.stringify(next)); } catch (e) { /* ignore */ }
@@ -1407,6 +1441,16 @@ export function toggleFavoriteMedia(item) {
         rating: Number(item.rating || 8.0) || 8.0,
       }),
       keepalive: true,
+    }).then((r) => {
+      if (!r?.ok || exists) return;
+      try {
+        const curFavs = getFavorites();
+        const idx = curFavs.findIndex((f) => String(f.favId) === id || _boundProgressKey(f.key || '') === ikey);
+        if (idx >= 0 && !curFavs[idx].cloudSynced) {
+          curFavs[idx] = { ...curFavs[idx], cloudSynced: true };
+          localStorage.setItem(_favKey(), JSON.stringify(curFavs.slice(0, 60)));
+        }
+      } catch (_) {}
     }).catch(() => {});
   }
   return !exists;
