@@ -217,6 +217,12 @@ button:hover > img.ic, .active > img.ic { opacity: 1; }
 }
 .plat-tile:hover img.plat-ic { filter: none; transform: scale(1.08); }
 .plat-tile.keep-mono:hover img.plat-ic { filter: brightness(0) invert(1); }
+.plat-tile.wl-featured { background: rgba(0,245,212,0.06); border: 1px solid rgba(0,245,212,0.18); }
+.plat-tile.wl-featured:hover { background: rgba(0,245,212,0.13); border-color: rgba(0,245,212,0.45); }
+.plat-tile.wl-featured img.wl-ic { width: 30px; height: 30px; object-fit: contain; border-radius: 7px; filter: drop-shadow(0 0 8px rgba(0,245,212,0.35)); transition: transform 0.16s; }
+.plat-tile.wl-featured:hover img.wl-ic { transform: scale(1.08); }
+.plat-tile.wl-featured span { color: #99f6e4; }
+.plat-tile.wl-featured:hover span { color: #fff; }
 .plat-tile img.util-ic { width: 28px; height: 28px; object-fit: contain; opacity: 0.92; transition: transform 0.16s, opacity 0.16s; }
 .plat-tile:hover img.util-ic { opacity: 1; transform: scale(1.08); }
 .plat-tile span { font-size: 11px; font-weight: 700; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
@@ -299,24 +305,108 @@ button:hover > img.ic, .active > img.ic { opacity: 1; }
   display: flex; flex-direction: column; align-items: center; gap: 12px;
 }
 
-/* Watchlivo catalog cards. Platform tiles still open the platform UI. */
-.catalog-panel { margin: 8px 0 22px; }
-.catalog-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.catalog-tools .active { background: #fff; color: #000; border-color: #fff; }
+/* Dedicated Watchlivo+ Platform View (#view-catalog) */
+#view-catalog.page-wrap { max-width: 1180px; }
+.cat-hero-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line);
+}
+.cat-hero-brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.cat-hero-brand img { width: 32px; height: 32px; border-radius: 8px; object-fit: contain; box-shadow: 0 0 14px rgba(0,245,212,0.25); }
+.cat-hero-title { font-size: 17px; font-weight: 900; color: #fff; letter-spacing: -0.2px; display: flex; align-items: center; gap: 8px; }
+.cat-hero-sub { font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
+.cat-count-pill {
+  font-size: 11px; font-weight: 800; padding: 2px 9px; border-radius: 99px;
+  background: rgba(0,245,212,0.14); border: 1px solid rgba(0,245,212,0.32); color: #5eead4;
+}
+.cat-hero-actions { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
 .catalog-search-row { margin: 0 0 12px; }
-.catalog-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; }
+.cat-tabs-bar {
+  display: flex; align-items: center; gap: 7px; overflow-x: auto; padding: 2px 2px 10px;
+  scrollbar-width: thin; margin-bottom: 6px;
+}
+.cat-tabs-bar::-webkit-scrollbar { height: 5px; }
+.cat-tabs-bar::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 99px; }
+.cat-tab-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 99px;
+  border: 1px solid var(--line); background: rgba(255,255,255,0.04); color: var(--text-2);
+  font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer; flex-shrink: 0;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+.cat-tab-pill:hover { background: rgba(255,255,255,0.1); color: #fff; border-color: var(--line-2); }
+.cat-tab-pill.active { background: #fff; color: #000; border-color: #fff; }
+.cat-tab-pill .cat-cnt {
+  font-size: 10px; font-weight: 800; padding: 1px 6px; border-radius: 99px;
+  background: rgba(255,255,255,0.12); color: inherit;
+}
+.cat-tab-pill.active .cat-cnt { background: rgba(0,0,0,0.12); color: #000; }
+.cat-adv-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 14px;
+}
+.cat-adv-pill {
+  padding: 4px 10px; border-radius: 99px; border: 1px solid var(--line);
+  background: rgba(255,255,255,0.03); color: var(--text-2); font-size: 11px; font-weight: 700; cursor: pointer;
+}
+.cat-adv-pill:hover { color: #fff; border-color: var(--line-2); }
+.cat-adv-pill.active { background: rgba(0,245,212,0.16); border-color: rgba(0,245,212,0.5); color: #5eead4; }
+.cat-adv-sep { color: var(--text-3); opacity: 0.4; font-size: 11px; margin: 0 2px; }
+.cat-section { margin-bottom: 22px; }
+.cat-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 4px 0 10px; }
+.cat-sec-head h3 { font-size: 14.5px; font-weight: 800; color: #fff; margin: 0; }
+.cat-see-all {
+  border: 0; background: transparent; color: #5eead4; font-size: 11.5px; font-weight: 700;
+  cursor: pointer; padding: 3px 6px; border-radius: 8px;
+}
+.cat-see-all:hover { background: rgba(0,245,212,0.1); color: #fff; }
+.cat-shelf-row {
+  display: flex; gap: 11px; overflow-x: auto; padding-bottom: 8px;
+  scroll-snap-type: x proximity; scrollbar-width: thin;
+}
+.cat-shelf-row::-webkit-scrollbar { height: 5px; }
+.cat-shelf-row::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 99px; }
+.cat-shelf-row .catalog-card { flex: 0 0 154px; scroll-snap-align: start; }
+.catalog-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(154px, 1fr)); gap: 11px; }
 .catalog-card {
-  min-width: 0; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; overflow: hidden;
+  position: relative; min-width: 0; border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; overflow: hidden;
   background: rgba(255,255,255,0.035); color: #fff; text-align: left; cursor: pointer;
   transition: border-color 0.15s, background 0.15s, transform 0.15s;
 }
 .catalog-card:hover { border-color: rgba(0,245,212,0.55); background: rgba(255,255,255,0.08); transform: translateY(-2px); }
-.catalog-poster { display: block; width: 100%; aspect-ratio: 2 / 3; object-fit: cover; background: #15151a; }
+.catalog-poster-wrap { position: relative; width: 100%; aspect-ratio: 2 / 3; overflow: hidden; background: #15151a; }
+.catalog-card.is-live .catalog-poster-wrap {
+  aspect-ratio: 16 / 9; display: flex; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 25% 20%, rgba(0,245,212,0.18), #111118 76%);
+}
+.catalog-poster { display: block; width: 100%; height: 100%; object-fit: cover; background: #15151a; }
+.catalog-card.is-live .catalog-poster { object-fit: contain; padding: 12px; }
+.catalog-live-fallback { font-size: 13px; font-weight: 900; color: #5eead4; text-align: center; padding: 8px; }
+.catalog-type-pill {
+  position: absolute; top: 7px; left: 7px; z-index: 2; padding: 2px 6px; border-radius: 6px;
+  background: rgba(0,0,0,0.74); backdrop-filter: blur(4px); font-size: 9.5px; font-weight: 800; color: #e4e4e7;
+}
+.catalog-type-pill.live { background: rgba(220,38,38,0.88); color: #fff; }
+.catalog-fav-btn {
+  position: absolute; top: 6px; right: 6px; z-index: 3; width: 26px; height: 26px; border-radius: 50%;
+  border: 1px solid rgba(255,255,255,0.18); background: rgba(0,0,0,0.68); color: #fff;
+  font-size: 13px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.catalog-fav-btn:hover { background: rgba(0,0,0,0.9); border-color: rgba(255,255,255,0.4); }
+.catalog-fav-btn.on { background: rgba(244,63,94,0.85); border-color: #fb7185; color: #fff; }
+.catalog-rating-pill {
+  position: absolute; bottom: 7px; left: 7px; z-index: 2; padding: 2px 6px; border-radius: 6px;
+  background: rgba(0,0,0,0.76); font-size: 10px; font-weight: 800; color: #fbbf24;
+}
+.catalog-dub-pill {
+  position: absolute; bottom: 7px; right: 7px; z-index: 2; padding: 2px 6px; border-radius: 6px;
+  background: rgba(16,185,129,0.86); font-size: 9px; font-weight: 900; color: #052e16;
+}
 .catalog-info { padding: 8px 9px 9px; min-width: 0; }
 .catalog-title { font-size: 12px; font-weight: 800; line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .catalog-meta { margin-top: 4px; color: var(--text-3); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.catalog-empty { grid-column: 1 / -1; padding: 24px 12px; border: 1px dashed var(--line); border-radius: 12px; color: var(--text-2); text-align: center; font-size: 12px; }
-.catalog-skeleton { height: 210px; border-radius: 12px; background: linear-gradient(110deg, #121217 8%, #202029 18%, #121217 33%); background-size: 200% 100%; animation: catalog-shimmer 1.1s linear infinite; }
+.catalog-empty { grid-column: 1 / -1; padding: 28px 14px; border: 1px dashed var(--line); border-radius: 12px; color: var(--text-2); text-align: center; font-size: 12.5px; }
+.cat-load-more-wrap { display: flex; justify-content: center; margin-top: 16px; }
+.cat-load-more-btn { padding: 9px 20px; border-radius: 99px; }
+.catalog-skeleton { height: 220px; border-radius: 12px; background: linear-gradient(110deg, #121217 8%, #202029 18%, #121217 33%); background-size: 200% 100%; animation: catalog-shimmer 1.1s linear infinite; }
 @keyframes catalog-shimmer { to { background-position-x: -200%; } }
 
 /* ========== FRIENDS VIEW ========== */
@@ -616,23 +706,6 @@ body.native-player-active .hide-in-native-player { display: none !important; }
       </div>
       <div id="extra-plats-drawer" class="hidden"></div>
 
-      <section class="catalog-panel" id="catalog-panel">
-        <div class="feed-head">
-          <div class="feed-title"><img class="ic md" src="icons/play.png" alt=""><span>Watchlivo Kataloğu</span><span style="font-size:12px;color:var(--text-3);font-weight:600;" id="catalog-count">40K</span></div>
-          <div class="catalog-tools">
-            <button type="button" class="pill-btn xs catalog-filter active" data-catalog-type="">Tümü</button>
-            <button type="button" class="pill-btn xs catalog-filter" data-catalog-type="movie">Filmler</button>
-            <button type="button" class="pill-btn xs catalog-filter" data-catalog-type="tv">Diziler</button>
-            <button type="button" class="pill-btn xs" id="catalog-refresh" title="Kataloğu yenile"><img class="ic xs" src="icons/refresh.png" alt=""></button>
-          </div>
-        </div>
-        <div class="search-row catalog-search-row">
-          <img class="ic sm" src="icons/search.png" alt="" style="opacity:0.55;">
-          <input id="catalog-search-inp" class="search-inp" placeholder="Katalogda film veya dizi ara...">
-        </div>
-        <div id="catalog-grid" class="catalog-grid"><div class="catalog-empty">Katalog yükleniyor…</div></div>
-      </section>
-
       <div class="feed-head">
         <div class="feed-title"><img class="ic md" src="icons/globe.png" alt=""><span>Herkese Açık</span><span style="font-size:12px;color:var(--text-3);font-weight:600;" id="live-rooms-count">0</span></div>
         <div style="display:flex;gap:6px;flex-shrink:0;">
@@ -644,6 +717,31 @@ body.native-player-active .hide-in-native-player { display: none !important; }
       <div class="rooms-grid" id="live-rooms-grid">
         <div class="empty-clean"><span>Açık odalar yükleniyor…</span></div>
       </div>
+    </section>
+
+    <!-- VIEW 1B: WATCHLIVO+ DEDICATED PLATFORM -->
+    <section id="view-catalog" class="page-wrap hidden">
+      <div class="cat-hero-head">
+        <div class="cat-hero-brand">
+          <img src="__WL_LOGO__" alt="Watchlivo+">
+          <div>
+            <div class="cat-hero-title"><span>Watchlivo+</span><span class="cat-count-pill" id="catalog-count">40K</span></div>
+            <div class="cat-hero-sub">Sinema · Dizi · Anime · Türkçe Dublaj · Canlı TV</div>
+          </div>
+        </div>
+        <div class="cat-hero-actions">
+          <button type="button" class="pill-btn xs" id="catalog-refresh" title="Kataloğu yenile"><img class="ic xs" src="icons/refresh.png" alt=""><span>Yenile</span></button>
+          <button type="button" class="pill-btn xs" data-act="goto-view" data-val="home"><img class="ic xs" src="icons/back.png" alt=""><span>Ana Sayfa</span></button>
+        </div>
+      </div>
+      <div class="search-row catalog-search-row">
+        <img class="ic sm" src="icons/search.png" alt="" style="opacity:0.55;">
+        <input id="catalog-search-inp" class="search-inp" placeholder="Film, dizi, anime veya canlı TV kanalı ara...">
+        <button type="button" class="ic-btn hidden" id="catalog-search-clear" title="Aramayı temizle" style="width:26px;height:26px;"><img class="ic xs" src="icons/close.png" alt=""></button>
+      </div>
+      <div id="catalog-cat-bar" class="cat-tabs-bar"></div>
+      <div id="catalog-adv-bar" class="cat-adv-bar"></div>
+      <div id="catalog-content"><div class="catalog-empty">Katalog yükleniyor…</div></div>
     </section>
 
     <!-- VIEW 2: FRIENDS -->
@@ -800,7 +898,12 @@ const state = {
   rooms: [], history: [], watchlist: [], recentMet: [], blockedUsers: [], watchLog: {},
   stats: { joinedAt: '', longestMin: 0, biggestRoom: 1, totalMin: 0 },
   liveRooms: [], social: null, searchUsers: [], activeDmPeer: null,
-  catalogItems: [], catalogQuery: '', catalogType: '', catalogTotal: 0, catalogReqSeq: 0, catalogLoaded: false, catalogSearchTimer: null,
+  catalogItems: [], catalogAllItems: [], catalogShelfExtras: {}, catalogCategoryCounts: {},
+  catalogTotals: { totalAvailable: 0, totalTv: 0, totalMovies: 0 },
+  catalogCat: 'all', catalogQuery: '', catalogMinYear: 0, catalogMinRating: 0,
+  catalogPage: 1, catalogHasMore: true, catalogLoading: false, catalogLoadingMore: false,
+  catalogReqSeq: 0, catalogLoaded: false, catalogSearchTimer: null, catalogFavs: [],
+  catalogBackfillDone: {}, catalogRenderMap: {},
   m3uChannels: [], m3uReqSeq: 0, cmdkRows: [], cmdkSelectedIdx: 0,
   audioDevices: { inputs: [], outputs: [] }, micTestStream: null, micTestCtx: null, micTestGain: null, micTestActive: false, micTestLoopback: false, micTestGen: 0,
   profVidTab: 'history', profFrTab: 'friends', profSearchUsers: [], profFrQuery: '', _authBusy: false, _dmPollTimer: null, _socialPollTimer: null, _saveDebounce: null, _socialError: ''
@@ -929,6 +1032,7 @@ function loadSavedState() {
       if (Array.isArray(raw.rooms)) state.rooms = raw.rooms;
       if (Array.isArray(raw.history)) state.history = raw.history;
       if (Array.isArray(raw.watchlist)) state.watchlist = raw.watchlist;
+      if (Array.isArray(raw.catalogFavs)) state.catalogFavs = raw.catalogFavs;
       if (Array.isArray(raw.recentMet)) state.recentMet = raw.recentMet;
       if (Array.isArray(raw.blockedUsers)) state.blockedUsers = raw.blockedUsers;
       if (Array.isArray(raw.m3uChannels)) state.m3uChannels = raw.m3uChannels;
@@ -957,7 +1061,7 @@ function saveState() {
     const payload = JSON.stringify({
       user: safeUser, prefs: state.prefs,
       rooms: state.rooms.slice(0, 20), history: state.history.slice(0, 40),
-      watchlist: state.watchlist.slice(0, 50), recentMet: state.recentMet.slice(0, 80),
+      watchlist: state.watchlist.slice(0, 50), catalogFavs: state.catalogFavs.slice(0, 120), recentMet: state.recentMet.slice(0, 80),
       blockedUsers: state.blockedUsers.slice(0, 80), m3uChannels: state.m3uChannels.slice(0, 300),
       watchLog: state.watchLog, stats: state.stats
     });
@@ -1158,7 +1262,6 @@ function showMainApp() {
     if (!state.user) return;
     loadSocialState(false);
     loadLiveRooms(false);
-    loadCatalog(false);
   });
   if (!state._socialPollTimer) {
     state._socialPollTimer = setInterval(() => {
@@ -1176,12 +1279,19 @@ function showMainApp() {
 function switchView(v) {
   stopMicTestCleanly();
   state.activeView = v;
-  ['home', 'friends', 'settings', 'likes', 'history', 'media', 'vault'].forEach(k => {
+  ['home', 'catalog', 'friends', 'settings', 'likes', 'history', 'media', 'vault'].forEach(k => {
     document.getElementById('view-' + k)?.classList.toggle('hidden', k !== v);
   });
   document.getElementById('btn-tb-settings').classList.toggle('active', v === 'settings');
   document.getElementById('btn-tb-friends').classList.toggle('active', v === 'friends');
-  if (v === 'home') { renderHomePlatforms(); renderLiveRooms(); renderCatalog(); if (state.user) { loadLiveRooms(false); if (!state.catalogLoaded && (state.hasHostToken || !state.user.isGuest)) loadCatalog(false); } }
+  if (v === 'home') { renderHomePlatforms(); renderLiveRooms(); if (state.user) loadLiveRooms(false); }
+  if (v === 'catalog') {
+    const inp = document.getElementById('catalog-search-inp');
+    if (inp && inp.value !== state.catalogQuery) inp.value = state.catalogQuery;
+    document.getElementById('catalog-search-clear')?.classList.toggle('hidden', !state.catalogQuery);
+    renderCatalogView();
+    if (state.user && !state.catalogLoaded && (state.hasHostToken || !state.user.isGuest)) loadCatalog(false);
+  }
   if (v === 'friends') { loadSocialState(false); renderFriendsTab(); }
   if (v === 'settings') { renderSettings(); }
   if (v === 'likes') { renderLikesView(); }
@@ -1191,12 +1301,19 @@ function switchView(v) {
 }
 
 /* ========== HOME: 2-ROW MONOCHROME PLATFORM STRIP (ALL PNG/SVG — ZERO EMOJIS!) ========== */
-const PRIMARY_STRIP_IDS = ['youtube', 'x', 'soundcloud', 'netflix', 'prime', 'disney', 'max', 'crunchyroll', 'tubi', 'twitch'];
+const PRIMARY_STRIP_IDS = ['youtube', 'x', 'soundcloud', 'netflix', 'prime', 'disney', 'max', 'crunchyroll', 'twitch'];
 
 function renderHomePlatforms() {
   const q = (document.getElementById('home-search-inp')?.value || '').trim().toLowerCase();
   const strip = document.getElementById('home-plat-strip');
   const tiles = [];
+
+  if (!q || 'watchlivo+ sinema dizi film anime canli tv katalog'.includes(q)) {
+    tiles.push(`<button type="button" class="plat-tile wl-featured" data-act="goto-view" data-val="catalog" title="Watchlivo+ — Film, Dizi, Anime &amp; Canlı TV">
+      <img class="wl-ic" src="__WL_LOGO__" alt="Watchlivo+">
+      <span>Watchlivo+</span>
+    </button>`);
+  }
 
   for (const id of PRIMARY_STRIP_IDS) {
     const p = PROVIDERS.find(x => x.id === id);
@@ -1276,70 +1393,384 @@ function catalogResolveUrl(item, season = 1, episode = 1) {
   });
   return WL_ORIGIN + '/api/rave/resolve-catalog?' + q.toString();
 }
-function catalogMeta(item) {
-  const type = item?.mediaType === 'tv' ? 'Dizi' : 'Film';
-  const rating = item?.rating ? ' · ★ ' + Number(item.rating).toFixed(1) : '';
-  return [item?.year || '', type].filter(Boolean).join(' · ') + rating;
+const CATALOG_CATEGORIES = [
+  { id: 'all', label: 'Tüm Katalog' },
+  { id: 'vizyon', label: 'Vizyondakiler & Yeni' },
+  { id: 'tr', label: 'Yerli Dizi & Film' },
+  { id: 'series', label: 'Tüm Diziler' },
+  { id: 'movies', label: 'Tüm Filmler' },
+  { id: 'anime', label: 'Anime' },
+  { id: 'animation', label: 'Animasyon & Çizgi Film' },
+  { id: 'dublaj', label: 'Türkçe Dublaj' },
+  { id: 'livetv', label: 'Canlı TV' },
+  { id: 'trend', label: 'Trend & Top 20' },
+  { id: 'action', label: 'Aksiyon & Macera' },
+  { id: 'scifi', label: 'Bilim Kurgu & Fantastik' },
+  { id: 'drama', label: 'Dram & Suç' },
+  { id: 'comedy', label: 'Komedi & Romantik' },
+  { id: 'horror', label: 'Korku & Gerilim' },
+  { id: 'doc', label: 'Belgesel & Tarih' },
+  { id: 'favs', label: 'Favorilerim' }
+];
+const CATALOG_SHELVES = [
+  { id: 'vizyon', title: 'Vizyondakiler & Yeni Eklenenler' },
+  { id: 'trend', title: 'Trend & Top 20' },
+  { id: 'tr', title: 'Yerli Dizi & Film' },
+  { id: 'anime', title: 'Anime' },
+  { id: 'dublaj', title: 'Türkçe Dublaj' },
+  { id: 'series', title: 'Popüler Diziler' },
+  { id: 'movies', title: 'Gişe & Popüler Filmler' },
+  { id: 'animation', title: 'Animasyon & Çizgi Film' },
+  { id: 'action', title: 'Aksiyon & Macera' },
+  { id: 'scifi', title: 'Bilim Kurgu & Fantastik' },
+  { id: 'drama', title: 'Dram & Suç' },
+  { id: 'comedy', title: 'Komedi & Romantik' },
+  { id: 'horror', title: 'Korku & Gerilim' },
+  { id: 'doc', title: 'Belgesel & Tarih' }
+];
+function fmtCatalogCount(n) {
+  const num = Number(n || 0);
+  if (num >= 1000) return `${(num / 1000).toFixed(1).replace('.', ',')}B+`;
+  return String(num);
 }
-function renderCatalog() {
-  const grid = document.getElementById('catalog-grid');
-  if (!grid) return;
-  const q = String(state.catalogQuery || '').toLowerCase();
-  const list = (state.catalogItems || []).filter(item => {
-    const hay = [item.title, item.originalTitle, item.year, item.mediaType].join(' ').toLowerCase();
-    return (!state.catalogType || item.mediaType === state.catalogType) && (!q || hay.includes(q));
-  });
-  const count = document.getElementById('catalog-count');
-  if (count) count.textContent = state.catalogTotal ? String(state.catalogTotal) : String(list.length);
-  if (!list.length) {
-    grid.innerHTML = `<div class="catalog-empty">${state.catalogLoading ? 'Katalog yükleniyor…' : 'Bu aramada içerik bulunamadı.'}</div>`;
+function catalogItemKey(it) {
+  if (!it) return '';
+  if (it.live || it.mediaType === 'live') return `live:${it.id || it.roomId || it.title || ''}`;
+  return `${it.mediaType === 'tv' ? 'tv' : 'movie'}:${it.tmdbId || it.id || catalogItemTitle(it)}`;
+}
+function mergeUniqueCatalogItems(base, extra) {
+  const seen = new Set();
+  const out = [];
+  for (const it of [...(base || []), ...(extra || [])]) {
+    const k = catalogItemKey(it);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(it);
+  }
+  return out;
+}
+function isCatalogItemFav(it) {
+  const k = catalogItemKey(it);
+  return Boolean(k && (state.catalogFavs || []).some(x => catalogItemKey(x) === k));
+}
+function toggleCatalogFav(it) {
+  const k = catalogItemKey(it);
+  if (!k) return;
+  const idx = (state.catalogFavs || []).findIndex(x => catalogItemKey(x) === k);
+  if (idx >= 0) {
+    state.catalogFavs.splice(idx, 1);
+    showToast('Favorilerden çıkarıldı');
+  } else {
+    state.catalogFavs = [it, ...(state.catalogFavs || [])].slice(0, 120);
+    showToast(`"${catalogItemTitle(it)}" favorilere eklendi`);
+  }
+  saveState();
+  renderCatalogView();
+}
+function catalogItemMatchesCat(it, catId) {
+  if (!it) return false;
+  if (catId === 'all') return true;
+  if (catId === 'livetv') return Boolean(it.live || it.mediaType === 'live' || it.provider === 'livetv');
+  if (it.live || it.mediaType === 'live') return false;
+  const cats = Array.isArray(it.categories) ? it.categories.map(c => String(c).toLowerCase()) : [];
+  if (catId === 'tr') {
+    const badge = String(it.sourceBadge || it.audioBadge || it.genreLabel || '');
+    return Boolean(cats.includes('tr') || it.origLang === 'tr' || it.country === 'TR' || /yerli/i.test(badge));
+  }
+  if (catId === 'vizyon') {
+    return Boolean(it.isVizyon || it.customRelease || cats.includes('vizyon') || Number(it.year || 0) >= 2025);
+  }
+  if (catId === 'dublaj') {
+    const badge = String(it.sourceBadge || it.audioBadge || '');
+    return Boolean(cats.includes('dublaj') || it.hasTrDub || it.origLang === 'tr' || /dublaj|türkçe|yerli/i.test(badge));
+  }
+  const isTv = it.mediaType === 'tv' || it.type === 'SHOW';
+  if (catId === 'series') return isTv;
+  if (catId === 'movies') return !isTv;
+  const gids = Array.isArray(it.genreIds) ? it.genreIds.map(Number) : [];
+  if (catId === 'anime') {
+    return (
+      cats.includes('anime') ||
+      String(it.id || '').startsWith('ac-') ||
+      (it.origLang === 'ja' && gids.includes(16)) ||
+      String(it.sourceBadge || '').includes('Animetrix') ||
+      /Naruto|One Piece|Bleach|Attack on Titan|Shingeki|Jujutsu|Kimetsu|İblis Keser|Solo Leveling|Death Note|Dragon Ball|Fullmetal|Hunter|Tokyo Ghoul|Demon Slayer|Doraemon|One Punch|Haikyuu|Chainsaw|Spy x Family|Boku no Hero|Fairy Tail|Gintama|Black Clover|Steins|Boruto|Frieren|Vinland|Code Geass|Evangelion|Ghibli|Spirited Away|Ruhların Kaçışı|Yürüyen Şato|Prenses Mononoke|Senin Adın|Your Name|Suzume/i.test(`${it.title || ''} ${it.originalTitle || ''}`)
+    );
+  }
+  if (cats.includes(catId)) return true;
+  if (catId === 'action' && (gids.includes(28) || gids.includes(12) || gids.includes(10759))) return true;
+  if (catId === 'scifi' && (gids.includes(878) || gids.includes(14) || gids.includes(10765))) return true;
+  if (catId === 'drama' && (gids.includes(18) || gids.includes(80))) return true;
+  if (catId === 'comedy' && (gids.includes(35) || gids.includes(10749))) return true;
+  if (catId === 'horror' && (gids.includes(27) || gids.includes(53) || gids.includes(9648))) return true;
+  if (catId === 'animation' && (gids.includes(16) || gids.includes(10751))) return true;
+  if (catId === 'doc' && (gids.includes(99) || gids.includes(36) || gids.includes(10752))) return true;
+  if (catId === 'trend') return Number(it.rating || 0) >= 7.5;
+  return false;
+}
+function passesCatalogAdvFilter(it) {
+  if (state.catalogMinYear > 0) {
+    const y = Number(String(it?.year || '').slice(0, 4)) || 0;
+    if (y < state.catalogMinYear) return false;
+  }
+  if (state.catalogMinRating > 0) {
+    const r = parseFloat(String(it?.rating || it?.vote_average || '0')) || 0;
+    if (r < state.catalogMinRating) return false;
+  }
+  return true;
+}
+function catalogMeta(item) {
+  if (item?.live || item?.mediaType === 'live') {
+    const grp = Array.isArray(item.categories) ? item.categories.find(c => c && c !== 'livetv') : '';
+    return grp ? `Canlı Yayın · ${grp}` : 'Canlı TV Kanalı';
+  }
+  const type = item?.mediaType === 'tv' ? 'Dizi' : 'Film';
+  const extra = item?.genreLabel || item?.sourceBadge || '';
+  return [item?.year || '', type, extra].filter(Boolean).join(' · ');
+}
+function getCatalogCategoryBadge(catId) {
+  if (catId === 'favs') return String((state.catalogFavs || []).length);
+  if (catId === 'livetv') return state.catalogCategoryCounts?.livetv ? fmtCatalogCount(state.catalogCategoryCounts.livetv) : '410+';
+  const pool = state.catalogQuery ? (state.catalogItems || []) : ((state.catalogAllItems && state.catalogAllItems.length) ? state.catalogAllItems : (state.catalogItems || []));
+  const tot = state.catalogTotals || {};
+  if (catId === 'all') {
+    const n = Math.max(Number(tot.totalAvailable || 0), pool.length);
+    return n ? fmtCatalogCount(n) : '40B+';
+  }
+  if (catId === 'series' && Number(tot.totalTv || 0) > 0) return fmtCatalogCount(tot.totalTv);
+  if (catId === 'movies' && Number(tot.totalMovies || 0) > 0) return fmtCatalogCount(tot.totalMovies);
+  const sv = state.catalogCategoryCounts?.[catId];
+  if (sv !== undefined && Number.isFinite(Number(sv)) && Number(sv) > 0) return fmtCatalogCount(sv);
+  const cnt = pool.filter(it => catalogItemMatchesCat(it, catId)).length;
+  return cnt > 0 ? `${cnt}+` : '•';
+}
+function renderCatalogCardHtml(item) {
+  const key = catalogItemKey(item);
+  state.catalogRenderMap[key] = item;
+  const title = catalogItemTitle(item);
+  const isLive = Boolean(item?.live || item?.mediaType === 'live');
+  const poster = catalogPoster(item);
+  const isFav = isCatalogItemFav(item);
+  const isAnime = catalogItemMatchesCat(item, 'anime');
+  const typeLbl = isLive ? 'CANLI' : (isAnime ? 'ANİME' : (item?.mediaType === 'tv' ? 'DİZİ' : 'FİLM'));
+  const hasDub = !isLive && catalogItemMatchesCat(item, 'dublaj');
+  const ratingVal = !isLive && item?.rating ? Number(item.rating).toFixed(1) : '';
+  return `<div class="catalog-card ${isLive ? 'is-live' : ''}" role="button" tabindex="0" data-cat-key="${esc(key)}" title="${esc(title)}">
+    <div class="catalog-poster-wrap">
+      ${poster ? `<img class="catalog-poster" src="${esc(poster)}" alt="" loading="lazy">` : (isLive ? `<div class="catalog-live-fallback">${esc(title)}</div>` : '<div class="catalog-poster"></div>')}
+      <span class="catalog-type-pill ${isLive ? 'live' : ''}">${typeLbl}</span>
+      ${isLive ? '' : `<button type="button" class="catalog-fav-btn ${isFav ? 'on' : ''}" data-cat-fav="${esc(key)}" title="${isFav ? 'Favorilerden çıkar' : 'Favorilere ekle'}">${isFav ? '♥' : '♡'}</button>`}
+      ${ratingVal ? `<span class="catalog-rating-pill">★ ${ratingVal}</span>` : ''}
+      ${hasDub ? '<span class="catalog-dub-pill">TR</span>' : ''}
+    </div>
+    <div class="catalog-info">
+      <div class="catalog-title">${esc(title)}</div>
+      <div class="catalog-meta">${esc(catalogMeta(item))}</div>
+    </div>
+  </div>`;
+}
+function renderCatalogView() {
+  const catBar = document.getElementById('catalog-cat-bar');
+  const advBar = document.getElementById('catalog-adv-bar');
+  const content = document.getElementById('catalog-content');
+  const countEl = document.getElementById('catalog-count');
+  if (!content) return;
+  state.catalogRenderMap = {};
+  const totalShown = Math.max(Number(state.catalogTotals?.totalAvailable || 0), (state.catalogItems || []).length);
+  if (countEl) countEl.textContent = totalShown ? fmtCatalogCount(totalShown) : '40B+';
+
+  if (catBar) {
+    catBar.innerHTML = CATALOG_CATEGORIES.map(c => `<button type="button" class="cat-tab-pill ${state.catalogCat === c.id ? 'active' : ''}" data-cat-tab="${c.id}"><span>${esc(c.label)}</span><span class="cat-cnt">${esc(getCatalogCategoryBadge(c.id))}</span></button>`).join('');
+  }
+  if (advBar) {
+    if (state.catalogCat === 'livetv') {
+      advBar.classList.add('hidden');
+      advBar.innerHTML = '';
+    } else {
+      advBar.classList.remove('hidden');
+      const yOpts = [[0, 'Tüm Yıllar'], [2024, '2024+'], [2020, '2020+'], [2010, '2010+']];
+      const rOpts = [[0, 'Tüm Puanlar'], [7, 'IMDb 7+'], [8, 'IMDb 8+']];
+      advBar.innerHTML = yOpts.map(([y, lbl]) => `<button type="button" class="cat-adv-pill ${state.catalogMinYear === y ? 'active' : ''}" data-cat-year="${y}">${lbl}</button>`).join('')
+        + '<span class="cat-adv-sep">|</span>'
+        + rOpts.map(([r, lbl]) => `<button type="button" class="cat-adv-pill ${state.catalogMinRating === r ? 'active' : ''}" data-cat-rating="${r}">${lbl}</button>`).join('')
+        + ((state.catalogMinYear > 0 || state.catalogMinRating > 0) ? '<button type="button" class="cat-adv-pill" data-cat-reset="1">Sıfırla</button>' : '');
+    }
+  }
+
+  if (state.catalogCat === 'favs') {
+    const qLow = String(state.catalogQuery || '').trim().toLowerCase();
+    const favs = (state.catalogFavs || []).filter(it => passesCatalogAdvFilter(it) && (!qLow || `${it.title || ''} ${it.originalTitle || ''} ${it.year || ''}`.toLowerCase().includes(qLow)));
+    content.innerHTML = favs.length
+      ? `<section class="cat-section"><div class="cat-sec-head"><h3>Favori Dizi &amp; Filmlerim (${favs.length})</h3><button type="button" class="cat-see-all" data-cat-tab="all">← Tüm Kategorilere Dön</button></div><div class="catalog-grid">${favs.map(renderCatalogCardHtml).join('')}</div></section>`
+      : `<div class="catalog-empty">${qLow ? 'Favorilerinizde aramanızla eşleşen içerik bulunamadı.' : 'Henüz favorilere eklenmiş bir dizi veya film yok. Posterlerin sağ üstündeki kalbe basarak ekleyebilirsin.'}</div>`;
     return;
   }
-  grid.innerHTML = list.map((item, index) => {
-    const poster = catalogPoster(item);
-    return `<button type="button" class="catalog-card" data-catalog-index="${index}" title="${esc(catalogItemTitle(item))}">
-      ${poster ? `<img class="catalog-poster" src="${esc(poster)}" alt="" loading="lazy">` : '<div class="catalog-poster"></div>'}
-      <div class="catalog-info"><div class="catalog-title">${esc(catalogItemTitle(item))}</div><div class="catalog-meta">${esc(catalogMeta(item))}</div></div>
-    </button>`;
-  }).join('');
-  grid.querySelectorAll('.catalog-card').forEach((card, index) => {
-    card.addEventListener('click', () => {
-      const item = list[index];
-      if (item?.mediaType === 'tv') openCatalogSeriesModal(item);
-      else playCatalogItem(item);
-    });
-  });
+
+  if (state.catalogLoading && !(state.catalogItems || []).length) {
+    content.innerHTML = `<div class="catalog-grid">${Array.from({ length: 12 }, () => '<div class="catalog-skeleton"></div>').join('')}</div>`;
+    return;
+  }
+
+  const items = state.catalogItems || [];
+  if (!items.length) {
+    content.innerHTML = `<div class="catalog-empty">${state.catalogLoaded ? 'Bu kategoride eşleşen içerik bulunamadı.' : 'Katalog yükleniyor…'}</div>`;
+    return;
+  }
+
+  const loadMoreHtml = state.catalogHasMore
+    ? `<div class="cat-load-more-wrap"><button type="button" class="pill-btn white sm cat-load-more-btn" id="btn-cat-load-more" ${state.catalogLoadingMore ? 'disabled' : ''}>${state.catalogLoadingMore ? 'Yükleniyor…' : `Daha Fazla Yükle (Sayfa ${state.catalogPage + 1})`}</button></div>`
+    : '';
+
+  if (state.catalogCat !== 'all' || state.catalogQuery || state.catalogMinYear > 0 || state.catalogMinRating > 0) {
+    const filtered = items.filter(it => (state.catalogCat === 'all' || state.catalogCat === 'livetv' || catalogItemMatchesCat(it, state.catalogCat)) && passesCatalogAdvFilter(it));
+    const catMetaObj = CATALOG_CATEGORIES.find(c => c.id === state.catalogCat) || CATALOG_CATEGORIES[0];
+    if (!filtered.length) {
+      content.innerHTML = `<div class="catalog-empty">Bu filtrede eşleşen içerik bulunamadı.</div>`;
+      return;
+    }
+    content.innerHTML = `<section class="cat-section">
+      <div class="cat-sec-head">
+        <h3>${esc(catMetaObj.label)} (${filtered.length}${state.catalogHasMore ? '+' : ''} Yapım)</h3>
+        ${state.catalogCat !== 'all' ? '<button type="button" class="cat-see-all" data-cat-tab="all">← Tüm Kategorilere Dön</button>' : ''}
+      </div>
+      <div class="catalog-grid">${filtered.map(renderCatalogCardHtml).join('')}</div>
+      ${loadMoreHtml}
+    </section>`;
+    return;
+  }
+
+  const sections = [];
+  const shownInShelf = new Set();
+  const sparseShelves = [];
+  for (const sh of CATALOG_SHELVES) {
+    const localMatches = items.filter(it => catalogItemMatchesCat(it, sh.id));
+    const extras = state.catalogShelfExtras?.[sh.id] || [];
+    let list = mergeUniqueCatalogItems(localMatches, extras);
+    if (list.length < 10 && !state.catalogBackfillDone?.[sh.id]) sparseShelves.push(sh.id);
+    if (!list.length) continue;
+    const fresh = list.filter(it => !shownInShelf.has(catalogItemKey(it)));
+    const rest = list.filter(it => shownInShelf.has(catalogItemKey(it)));
+    list = [...fresh, ...rest].slice(0, 16);
+    list.slice(0, 6).forEach(it => shownInShelf.add(catalogItemKey(it)));
+    sections.push(`<section class="cat-section" data-shelf="${sh.id}">
+      <div class="cat-sec-head"><h3>${esc(sh.title)}</h3><button type="button" class="cat-see-all" data-cat-tab="${sh.id}">Tümünü Gör →</button></div>
+      <div class="cat-shelf-row">${list.map(renderCatalogCardHtml).join('')}</div>
+    </section>`);
+  }
+  const archiveTotal = Math.max(Number(state.catalogTotals?.totalAvailable || 0), items.length);
+  sections.push(`<section class="cat-section" data-shelf="full-archive">
+    <div class="cat-sec-head"><h3>Tüm Katalog Arşivi (${fmtCatalogCount(archiveTotal)})</h3></div>
+    <div class="catalog-grid">${items.slice(0, 36).map(renderCatalogCardHtml).join('')}</div>
+    ${loadMoreHtml}
+  </section>`);
+  content.innerHTML = sections.join('');
+
+  if (sparseShelves.length && state.activeView === 'catalog') {
+    backfillSparseCatalogShelves(sparseShelves.slice(0, 4), state.catalogReqSeq);
+  }
 }
-async function loadCatalog(force = false) {
-  if (!state.user) return;
-  if (state.catalogLoading && !force) return;
-  const seq = (state.catalogReqSeq = (state.catalogReqSeq || 0) + 1);
-  state.catalogLoading = true;
-  const grid = document.getElementById('catalog-grid');
-  if (grid && !state.catalogItems.length) grid.innerHTML = '<div class="catalog-empty">Katalog yükleniyor…</div>';
+async function backfillSparseCatalogShelves(catIds, reqSeq) {
+  if (!catIds.length || !state.user) return;
+  for (const cid of catIds) state.catalogBackfillDone[cid] = true;
+  let updated = false;
+  await Promise.all(catIds.map(async (cid) => {
+    try {
+      const qs = new URLSearchParams({ provider: 'cinema', category: cid, page: '1', limit: '24' });
+      const res = await wlApi('/api/rave/catalog?' + qs.toString());
+      if (reqSeq !== state.catalogReqSeq) return;
+      const d = res?.data || {};
+      if (res?.ok && Array.isArray(d.items) && d.items.length) {
+        state.catalogShelfExtras[cid] = mergeUniqueCatalogItems(state.catalogShelfExtras[cid] || [], d.items);
+        updated = true;
+      }
+    } catch (_) {}
+  }));
+  if (updated && reqSeq === state.catalogReqSeq && state.activeView === 'catalog' && state.catalogCat === 'all' && !state.catalogQuery && !state.catalogMinYear && !state.catalogMinRating) {
+    renderCatalogView();
+  }
+}
+function selectCatalogCategory(catId) {
+  state.catalogCat = catId || 'all';
+  state.catalogPage = 1;
+  state.catalogHasMore = state.catalogCat !== 'favs';
+  if (state.catalogCat === 'favs') { renderCatalogView(); return; }
+  if (state.catalogCat === 'all' && !state.catalogQuery && state.catalogAllItems.length) {
+    state.catalogItems = [...state.catalogAllItems];
+    state.catalogHasMore = true;
+    renderCatalogView();
+    return;
+  }
+  state.catalogItems = [];
+  renderCatalogView();
+  loadCatalog(true, false);
+}
+async function loadCatalog(force = false, append = false) {
+  if (!state.user || state.catalogCat === 'favs') return;
+  if (append && (state.catalogLoadingMore || !state.catalogHasMore)) return;
+  if (!append && state.catalogLoading && !force) return;
+  const seq = append ? state.catalogReqSeq : (state.catalogReqSeq = (state.catalogReqSeq || 0) + 1);
+  if (append) state.catalogLoadingMore = true;
+  else {
+    state.catalogLoading = true;
+    state.catalogPage = 1;
+  }
+  renderCatalogView();
   try {
-    const qs = new URLSearchParams({ provider: 'cinema', page: '1', limit: '36' });
+    const targetPage = append ? (state.catalogPage + 1) : 1;
+    const isLive = state.catalogCat === 'livetv';
+    const qs = new URLSearchParams({
+      provider: isLive ? 'livetv' : 'cinema',
+      page: String(targetPage),
+      limit: isLive ? '60' : '48'
+    });
+    if (!isLive && state.catalogCat && state.catalogCat !== 'all') qs.set('category', state.catalogCat);
     if (state.catalogQuery) qs.set('q', state.catalogQuery);
-    if (state.catalogType) qs.set('mediaType', state.catalogType);
-    if (!state.catalogQuery) qs.set('shuffle', '1');
     const res = await wlApi('/api/rave/catalog?' + qs.toString());
     if (seq !== state.catalogReqSeq) return;
     const data = res?.data || {};
     if (!res?.ok || data.ok === false) throw new Error(data.error || res?.error || 'Katalog yüklenemedi');
-    state.catalogItems = Array.isArray(data.items) ? data.items : [];
-    state.catalogTotal = Number(data.totalAvailable || data.total || state.catalogItems.length);
+    const incoming = Array.isArray(data.items) ? data.items : [];
+    state.catalogPage = targetPage;
+    state.catalogHasMore = data.hasMore !== false && incoming.length > 0;
+    state.catalogItems = append ? mergeUniqueCatalogItems(state.catalogItems, incoming) : incoming;
+    if (isLive && data.totalAvailable) {
+      state.catalogCategoryCounts.livetv = Number(data.totalAvailable);
+    }
+    if (!isLive && state.catalogCat === 'all' && !state.catalogQuery) {
+      state.catalogAllItems = [...state.catalogItems];
+      state.catalogTotals = {
+        totalAvailable: Number(data.totalAvailable || data.total || state.catalogItems.length),
+        totalTv: Number(data.totalTv || 0),
+        totalMovies: Number(data.totalMovies || 0)
+      };
+      if (data.categoryCounts && typeof data.categoryCounts === 'object') {
+        state.catalogCategoryCounts = { ...state.catalogCategoryCounts, ...data.categoryCounts };
+      }
+    }
     state.catalogLoaded = true;
-    renderCatalog();
+    renderCatalogView();
   } catch (err) {
     if (seq !== state.catalogReqSeq) return;
-    state.catalogItems = [];
-    state.catalogTotal = 0;
-    const gridEl = document.getElementById('catalog-grid');
-    if (gridEl) gridEl.innerHTML = `<div class="catalog-empty">Katalog açılamadı. Tekrar dene.</div>`;
+    if (!append) {
+      state.catalogItems = [];
+      const contentEl = document.getElementById('catalog-content');
+      if (contentEl) contentEl.innerHTML = `<div class="catalog-empty">Katalog açılamadı. Tekrar dene.</div>`;
+    }
     console.warn('[catalog]', err);
   } finally {
-    if (seq === state.catalogReqSeq) state.catalogLoading = false;
+    if (seq === state.catalogReqSeq) {
+      state.catalogLoading = false;
+      state.catalogLoadingMore = false;
+      if (append) renderCatalogView();
+    }
   }
+}
+function playCatalogLiveChannel(item) {
+  const streamUrl = normalizeWatchlivoUrl(item?.url || item?.streamUrl || '');
+  if (!streamUrl) { showToast('Canlı yayın adresi bulunamadı'); return; }
+  const title = catalogItemTitle(item);
+  showToast(`${title} canlı yayını açılıyor…`);
+  nativeSend({ cmd: 'open_local_media', streamUrl, title, provider: 'watchlivo', forceHls: true });
 }
 
 
@@ -2798,20 +3229,69 @@ function closeModal() {
 
 document.getElementById('catalog-search-inp')?.addEventListener('input', (e) => {
   state.catalogQuery = String(e.target.value || '').trim();
-  state.catalogLoaded = false;
+  state.catalogPage = 1;
+  document.getElementById('catalog-search-clear')?.classList.toggle('hidden', !state.catalogQuery);
   clearTimeout(state.catalogSearchTimer);
-  renderCatalog();
-  state.catalogSearchTimer = setTimeout(() => loadCatalog(true), 320);
+  if (state.catalogCat === 'favs') { renderCatalogView(); return; }
+  state.catalogSearchTimer = setTimeout(() => loadCatalog(true, false), 320);
 });
-document.querySelectorAll('[data-catalog-type]').forEach(btn => {
-  btn.addEventListener('click', () => {
-    state.catalogType = btn.dataset.catalogType || '';
-    document.querySelectorAll('[data-catalog-type]').forEach(x => x.classList.toggle('active', x === btn));
-    state.catalogLoaded = false;
-    loadCatalog(true);
-  });
+document.getElementById('catalog-search-clear')?.addEventListener('click', () => {
+  const inp = document.getElementById('catalog-search-inp');
+  if (inp) inp.value = '';
+  state.catalogQuery = '';
+  state.catalogPage = 1;
+  document.getElementById('catalog-search-clear')?.classList.add('hidden');
+  if (state.catalogCat === 'all' && state.catalogAllItems.length) {
+    state.catalogItems = [...state.catalogAllItems];
+    state.catalogHasMore = true;
+    renderCatalogView();
+  } else {
+    loadCatalog(true, false);
+  }
 });
-document.getElementById('catalog-refresh')?.addEventListener('click', () => loadCatalog(true));
+document.getElementById('catalog-cat-bar')?.addEventListener('click', (e) => {
+  const tab = e.target.closest('[data-cat-tab]');
+  if (tab) selectCatalogCategory(tab.dataset.catTab);
+});
+document.getElementById('catalog-adv-bar')?.addEventListener('click', (e) => {
+  const yBtn = e.target.closest('[data-cat-year]');
+  if (yBtn) { state.catalogMinYear = Number(yBtn.dataset.catYear) || 0; renderCatalogView(); return; }
+  const rBtn = e.target.closest('[data-cat-rating]');
+  if (rBtn) { state.catalogMinRating = Number(rBtn.dataset.catRating) || 0; renderCatalogView(); return; }
+  if (e.target.closest('[data-cat-reset]')) { state.catalogMinYear = 0; state.catalogMinRating = 0; renderCatalogView(); }
+});
+document.getElementById('catalog-content')?.addEventListener('click', (e) => {
+  const favBtn = e.target.closest('[data-cat-fav]');
+  if (favBtn) {
+    e.stopPropagation();
+    const item = state.catalogRenderMap?.[favBtn.dataset.catFav];
+    if (item) toggleCatalogFav(item);
+    return;
+  }
+  const tabBtn = e.target.closest('[data-cat-tab]');
+  if (tabBtn) { selectCatalogCategory(tabBtn.dataset.catTab); return; }
+  if (e.target.closest('#btn-cat-load-more')) { loadCatalog(true, true); return; }
+  const card = e.target.closest('[data-cat-key]');
+  if (card) {
+    const item = state.catalogRenderMap?.[card.dataset.catKey];
+    if (!item) return;
+    if (item.live || item.mediaType === 'live') playCatalogLiveChannel(item);
+    else if (item.mediaType === 'tv') openCatalogSeriesModal(item);
+    else playCatalogItem(item);
+  }
+});
+document.getElementById('catalog-content')?.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const card = e.target.closest('[data-cat-key]');
+  if (!card) return;
+  e.preventDefault();
+  card.click();
+});
+document.getElementById('catalog-refresh')?.addEventListener('click', () => {
+  state.catalogBackfillDone = {};
+  state.catalogShelfExtras = {};
+  loadCatalog(true, false);
+});
 
 function applyAccountsData(d) {
   if (!d?.ok) return;
@@ -2864,7 +3344,7 @@ document.addEventListener('click', async (e) => {
     if (ch) ch.src = isNowHidden ? 'icons/chevron-down.png' : 'icons/chevron-up.png';
     return;
   }
-  if (act === 'refresh-home') { refreshAccounts(false); loadLiveRooms(true); loadCatalog(true); return; }
+  if (act === 'refresh-home') { refreshAccounts(false); loadLiveRooms(true); return; }
   if (act === 'refresh-accounts') { refreshAccounts(true); return; }
   if (act === 'open-create-room') { openCreateRoomModal(); setTimeout(() => document.getElementById('cr-name')?.focus(), 40); return; }
   if (act === 'submit-create-room') { submitCreateRoom(); return; }
@@ -3112,12 +3592,10 @@ document.addEventListener('keydown', (e) => {
         else openPlatform(detectProviderFromUrl(q, 'web'), q, true);
       } else {
         state.catalogQuery = q;
-        state.catalogType = '';
-        const catalogSearch = document.getElementById('catalog-search-inp');
-        if (catalogSearch) catalogSearch.value = q;
-        document.querySelectorAll('[data-catalog-type]').forEach(x => x.classList.toggle('active', !x.dataset.catalogType));
-        loadCatalog(true);
-        document.getElementById('catalog-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        state.catalogCat = 'all';
+        state.catalogPage = 1;
+        switchView('catalog');
+        loadCatalog(true, false);
       }
     }
   }
