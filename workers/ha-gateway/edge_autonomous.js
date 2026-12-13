@@ -71,19 +71,21 @@ async function ensureD1KvSchema(db) {
 }
 
 async function d1KvGet(db, k) {
-  if (!db) return { found: false, deleted: false, value: null, error: false };
-  if (!(await ensureD1KvSchema(db))) return { found: false, deleted: false, value: null, error: true };
+  if (!db) return { found: false, deleted: false, value: null, exp: 0, error: false };
+  if (!(await ensureD1KvSchema(db))) return { found: false, deleted: false, value: null, exp: 0, error: true };
   try {
     const row = await db.prepare("SELECT v, exp, deleted FROM edge_kv WHERE k = ?").bind(k).first();
-    if (!row) return { found: false, deleted: false, value: null, error: false };
+    if (!row) return { found: false, deleted: false, value: null, exp: 0, error: false };
     const nowS = Math.floor(Date.now() / 1000);
-    if (Number(row.exp || 0) > 0 && Number(row.exp) < nowS) {
+    const exp = Number(row.exp || 0);
+    if (exp > 0 && exp < nowS) {
       await db.prepare("DELETE FROM edge_kv WHERE k = ?").bind(k).run().catch(() => {});
-      return { found: false, deleted: false, value: null, error: false };
+      return { found: false, deleted: false, value: null, exp: 0, error: false };
     }
-    return { found: true, deleted: Number(row.deleted || 0) === 1, value: Number(row.deleted || 0) === 1 ? null : row.v, error: false };
+    const isDeleted = Number(row.deleted || 0) === 1;
+    return { found: true, deleted: isDeleted, value: isDeleted ? null : row.v, exp: isDeleted ? 0 : exp, error: false };
   } catch {
-    return { found: false, deleted: false, value: null, error: true };
+    return { found: false, deleted: false, value: null, exp: 0, error: true };
   }
 }
 
@@ -260,8 +262,14 @@ function createDurableKvAdapter(env) {
           d1Answered = true;
           if (d1Res.found) {
             _memDoMissStore.delete(k);
-            if (d1Res.deleted || d1Res.value === null || d1Res.value === undefined) return { value: null, storageError: false };
-            memStoreSet(_memPersistFallback, k, d1Res.value, 600, false, 600);
+            if (d1Res.deleted || d1Res.value === null || d1Res.value === undefined) {
+              _memPersistFallback.delete(k);
+              return { value: null, storageError: false };
+            }
+            const nowS = Math.floor(Date.now() / 1000);
+            const remTtl = Number(d1Res.exp || 0) > 0 ? Math.max(1, Math.min(600, Number(d1Res.exp) - nowS)) : 600;
+            const cacheTtl = k.startsWith("handoff:") ? Math.min(remTtl, 60) : remTtl;
+            memStoreSet(_memPersistFallback, k, d1Res.value, cacheTtl, false, 600);
             return { value: parseOut(d1Res.value, wantJson), storageError: false };
           }
         }
@@ -273,14 +281,17 @@ function createDurableKvAdapter(env) {
           anyBackendSucceeded = true;
           if (res && res.found) {
             if (res.deleted || res.value === null || res.value === undefined) {
+              _memPersistFallback.delete(k);
               memStoreSet(_memDoMissStore, k, "1", 120, false, 2000);
               return { value: null, storageError: false };
             }
+            const backfillTtl = k.startsWith("handoff:") ? 60 : (k.startsWith("session:") ? 3600 : 0);
             if (d1Db) {
-              d1KvPut(d1Db, k, res.value, 0).catch(() => {});
+              d1KvPut(d1Db, k, res.value, backfillTtl).catch(() => {});
             }
             _memDoMissStore.delete(k);
-            memStoreSet(_memPersistFallback, k, res.value, 600, false, 600);
+            const doCacheTtl = k.startsWith("handoff:") ? 60 : 600;
+            memStoreSet(_memPersistFallback, k, res.value, doCacheTtl, false, 600);
             return { value: parseOut(res.value, wantJson), storageError: false };
           }
           memStoreSet(_memDoMissStore, k, "1", 120, false, 2000);
@@ -300,13 +311,17 @@ function createDurableKvAdapter(env) {
         }
       }
       if (!anyBackendSucceeded) {
+        const pHit = memStoreGet(_memPersistFallback, k);
+        if (pHit.hit) {
+          return { value: pHit.deleted ? null : parseOut(pHit.value, wantJson), storageError: false };
+        }
         return { value: null, storageError: true };
       }
-      const pHit = memStoreGet(_memPersistFallback, k);
-      if (pHit.hit) {
-        return { value: pHit.deleted ? null : parseOut(pHit.value, wantJson), storageError: false };
+      if (rawOk && rawVal !== null && rawVal !== undefined) {
+        return { value: rawVal, storageError: false };
       }
-      return { value: rawOk ? (rawVal ?? null) : null, storageError: false };
+      _memPersistFallback.delete(k);
+      return { value: null, storageError: false };
     },
     async get(key, typeOrOpts) {
       return (await this.getDetailed(key, typeOrOpts)).value;
@@ -340,7 +355,8 @@ function createDurableKvAdapter(env) {
       }
 
       _memDoMissStore.delete(k);
-      memStoreSet(_memPersistFallback, k, strVal, ttl > 0 ? Math.min(ttl, 3600) : 1800, false, 600);
+      const memTtl = ttl > 0 ? Math.min(ttl, 3600) : 1800;
+      memStoreSet(_memPersistFallback, k, strVal, k.startsWith("handoff:") ? Math.min(memTtl, 60) : memTtl, false, 600);
       let persisted = false;
       if (d1Db) {
         persisted = await d1KvPut(d1Db, k, strVal, ttl);
@@ -2224,11 +2240,20 @@ async function resolveSocialCaller(request, env, fallbackUid = "", body = null) 
   if (!authRes.user && !memberInvalidToken && env?.WATCHLIVO_KV) {
     const gTok = (request.headers.get("X-Guest-Token") || (body && typeof body.guestToken === "string" ? body.guestToken : "") || "").trim();
     if (gTok.length >= 16) {
+      if (gTok.startsWith("wl2.")) {
+        return { uid: "guest_default", user: null, authenticated: false, isGuest: true, invalidToken: true, storageError: false };
+      }
       const gRes = await kvReadStrict(env.WATCHLIVO_KV, `session:${gTok}`, "json");
       if (gRes.storageError) {
         return { uid: "guest_default", user: null, authenticated: false, isGuest: true, invalidToken: false, storageError: true };
       }
-      if (gRes.value) authRes = { user: gRes.value, token: gTok, invalidToken: false, storageError: false };
+      if (gRes.value) {
+        const isExplicitGuest = Boolean(gRes.value.isGuest) || String(gRes.value.uid || "").startsWith("guest_");
+        if (!isExplicitGuest) {
+          return { uid: "guest_default", user: null, authenticated: false, isGuest: true, invalidToken: true, storageError: false };
+        }
+        authRes = { user: gRes.value, token: gTok, invalidToken: false, storageError: false };
+      }
     }
   }
   if (authRes.user) {
@@ -4948,8 +4973,9 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       passwordSet: true,
       isGuest: false,
     }, email);
+    const initialSv = Math.floor(Date.now() / 1000);
     await env.WATCHLIVO_KV.delete(`deleted_acct:${email}`).catch(() => {});
-    await env.WATCHLIVO_KV.put(`acct:${email}`, JSON.stringify({ user, passHash })).catch(() => {});
+    await env.WATCHLIVO_KV.put(`acct:${email}`, JSON.stringify({ user, passHash, sv: initialSv })).catch(() => {});
     await env.WATCHLIVO_KV.put(`acct_handle:${cleanH}`, email).catch(() => {});
     const nameKey = normalizeSearchText(displayName);
     if (nameKey && !(await env.WATCHLIVO_KV.get(`acct_name:${nameKey}`).catch(() => null))) {
@@ -4957,7 +4983,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     }
     await upsertSocialDir(env, user);
     await ensureUserSocial(env, uid, user, true);
-    const authToken = await issueAuthSessionToken(user, 0, env, request);
+    const authToken = await issueAuthSessionToken(user, initialSv, env, request);
     return edgeJson({ ok: true, authToken, user }, 200, {
       "Set-Cookie": `wl_auth=${encodeURIComponent(authToken)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000`,
     });
@@ -5060,6 +5086,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     let rec = await env.WATCHLIVO_KV.get(`acct:${fbEmail}`, "json").catch(() => null);
     let user = rec?.user ? normalizeMemberUserObj(rec.user, fbEmail) : null;
     if (rec && !rec.passHash && user) user.passwordSet = false;
+    let accountSv = Number(rec?.sv || 0);
     if (!user) {
       const uid = `u_${(await sha256Hex(fbEmail)).slice(0, 14)}`;
       const displayName = (fbName || String(b.name || "").trim() || fbEmail.split("@")[0] || "Kullanıcı").slice(0, 40);
@@ -5082,8 +5109,9 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       const pass = String(b.password || "");
       const passHash = pass.length >= 6 ? await hashPasswordPbkdf2(pass) : "";
       if (passHash) user.passwordSet = true;
+      accountSv = Math.floor(Date.now() / 1000);
       await env.WATCHLIVO_KV.delete(`deleted_acct:${fbEmail}`).catch(() => {});
-      await env.WATCHLIVO_KV.put(`acct:${fbEmail}`, JSON.stringify({ user, passHash, sv: 0 })).catch(() => {});
+      await env.WATCHLIVO_KV.put(`acct:${fbEmail}`, JSON.stringify({ user, passHash, sv: accountSv })).catch(() => {});
       await env.WATCHLIVO_KV.put(`acct_handle:${handleBase}`, fbEmail).catch(() => {});
       const nameKey = normalizeSearchText(displayName);
       if (nameKey && !(await env.WATCHLIVO_KV.get(`acct_name:${nameKey}`).catch(() => null))) {
@@ -5092,11 +5120,11 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     } else if (!rec?.passHash && String(b.password || "").length >= 6) {
       const passHash = await hashPasswordPbkdf2(String(b.password));
       user.passwordSet = true;
-      await env.WATCHLIVO_KV.put(`acct:${fbEmail}`, JSON.stringify({ user, passHash, sv: Number(rec?.sv || 0) })).catch(() => {});
+      await env.WATCHLIVO_KV.put(`acct:${fbEmail}`, JSON.stringify({ user, passHash, sv: accountSv })).catch(() => {});
     }
     await upsertSocialDir(env, user);
     await ensureUserSocial(env, user.uid, user, true);
-    const authToken = await issueAuthSessionToken(user, Number(rec?.sv || 0), env, request);
+    const authToken = await issueAuthSessionToken(user, accountSv, env, request);
     return edgeJson({ ok: true, authToken, user }, 200, {
       "Set-Cookie": `wl_auth=${encodeURIComponent(authToken)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000`,
     });
@@ -5385,6 +5413,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       }
       let rec = env?.WATCHLIVO_KV ? await env.WATCHLIVO_KV.get(`acct:${email}`, "json").catch(() => null) : null;
       let user = rec?.user ? normalizeMemberUserObj(rec.user, email) : null;
+      let accountSv = Number(rec?.sv || 0);
       if (!user) {
         const uid = `u_${(await sha256Hex(email)).slice(0, 14)}`;
         const name = email.split("@")[0].slice(0, 24) || "Kullanıcı";
@@ -5397,14 +5426,15 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
           }
         }
         user = normalizeMemberUserObj({ id: uid, uid, email, name, handle: h, authProvider: "email", verified: true, passwordSet: false, isGuest: false }, email);
+        accountSv = Math.floor(Date.now() / 1000);
         if (env?.WATCHLIVO_KV) {
           await env.WATCHLIVO_KV.delete(`deleted_acct:${email}`).catch(() => {});
-          await env.WATCHLIVO_KV.put(`acct:${email}`, JSON.stringify({ user, passHash: "" })).catch(() => {});
+          await env.WATCHLIVO_KV.put(`acct:${email}`, JSON.stringify({ user, passHash: "", sv: accountSv })).catch(() => {});
           await env.WATCHLIVO_KV.put(`acct_handle:${h}`, email).catch(() => {});
         }
       }
       await upsertSocialDir(env, user);
-      const authToken = await issueAuthSessionToken(user, Number(rec?.sv || 0), env, request);
+      const authToken = await issueAuthSessionToken(user, accountSv, env, request);
       return edgeJson({ ok: true, user, authToken }, 200, {
         "Set-Cookie": `wl_auth=${encodeURIComponent(authToken)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000`,
       });
@@ -6073,6 +6103,13 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     if (!caller.authenticated || caller.uid === "guest_default") {
       return edgeJson({ ok: false, error: "Oturum doğrulaması gerekli." }, 401);
     }
+    const pushIp = (request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown").split(",")[0].trim();
+    const pushBucket = Math.floor(Date.now() / 60000);
+    const pushRlKey = `push_test:${caller.uid.toLowerCase()}:${(await sha256Hex(pushIp)).slice(0, 12)}:${pushBucket}`;
+    const pushRl = await bumpAuthRateLimit(env, pushRlKey, _authRateLimitMap, 5);
+    if (pushRl.limited) {
+      return edgeJson({ ok: false, error: "Çok fazla test bildirimi isteği. Lütfen bir dakika sonra tekrar deneyin." }, 429);
+    }
     const res = await dispatchWebPushToUser(env, caller.uid, {
       title: "Watchlivo",
       body: "Arka plan bildirimleri aktif!",
@@ -6135,12 +6172,20 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     const caller = await resolveSocialCaller(request, env, b?.uid || b?.name, b);
     if (caller.storageError) return edgeJson({ ok: false, error: "storage_unavailable", storageError: true }, 503);
     if (caller.invalidToken) return edgeJson({ ok: false, error: "invalid_session", invalidToken: true }, 401);
+    if (!caller.authenticated || caller.uid === "guest_default") {
+      return edgeJson({ ok: false, error: "Oturum doğrulaması gerekli." }, 401);
+    }
+    const subObj = b?.subscription && typeof b.subscription === "object" ? b.subscription : b;
+    const valid = validatePushSubscription(subObj);
+    if (!valid.ok) {
+      return edgeJson({ ok: false, error: valid.error }, 400);
+    }
     const uid = caller.uid.toLowerCase();
     if (env?.WATCHLIVO_KV) {
       await env.WATCHLIVO_KV.put(`soc:push:${uid}`, JSON.stringify({
         uid,
         name: cleanStr(b?.name, 32),
-        subscription: b?.subscription && typeof b.subscription === "object" ? b.subscription : {},
+        subscription: valid.subscription,
         updatedAt: Math.floor(Date.now() / 1000),
       }), { expirationTtl: 2592000 }).catch(() => {});
     }

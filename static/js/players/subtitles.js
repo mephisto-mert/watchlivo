@@ -216,7 +216,6 @@ export function parseVtt(vttText, opts = {}) {
   }
   rawCues.sort((a, b) => (a.start - b.start) || (a.end - b.end));
   const cues = [];
-  let runningMaxEnd = 0;
   for (let k = 0; k < rawCues.length; k += 1) {
     const c = rawCues[k];
     let merged = false;
@@ -224,15 +223,17 @@ export function parseVtt(vttText, opts = {}) {
       const prev = cues[j];
       if ((Math.abs(prev.start - c.start) < 0.6 || c.start <= prev.end + 0.35) && (prev.norm === c.norm || prev.text === c.text)) {
         prev.end = Math.max(prev.end, c.end);
-        runningMaxEnd = Math.max(runningMaxEnd, prev.end);
-        prev.maxEnd = runningMaxEnd;
         merged = true;
         break;
       }
     }
     if (merged) continue;
-    runningMaxEnd = Math.max(runningMaxEnd, c.end);
-    cues.push({ idx: cues.length, start: c.start, end: c.end, maxEnd: runningMaxEnd, text: c.text, norm: c.norm });
+    cues.push({ idx: cues.length, start: c.start, end: c.end, maxEnd: c.end, text: c.text, norm: c.norm });
+  }
+  let runMax = 0;
+  for (const c of cues) {
+    runMax = Math.max(runMax, c.end);
+    c.maxEnd = runMax;
   }
   if (tsMap) cues._tsMap = tsMap;
   return cues;
@@ -1081,8 +1082,10 @@ export class SubtitleDubController {
     this.secondaryCues = [];
     this.activeCueText = '';
     this.activeSecondaryCueText = '';
+    this._revokeNativeVttBlobUrl();
     this._autoHealedLang = '';
     this._healingInFlight = false;
+    this._healAttemptedTracks = new Set();
     this._emptyReloadCount = 0;
     this._userPickedSubForMedia = false;
     this._durationValidatedForMedia = false;
@@ -1800,15 +1803,19 @@ export class SubtitleDubController {
       if (!txt) continue;
       parts.push(`${this._fmtVttTs(st)} --> ${this._fmtVttTs(en)}\n${txt}\n\n`);
     }
-    if (this._nativeVttBlobUrl) {
-      try { URL.revokeObjectURL(this._nativeVttBlobUrl); } catch (_) {}
-      this._nativeVttBlobUrl = '';
-    }
+    this._revokeNativeVttBlobUrl();
     try {
       this._nativeVttBlobUrl = URL.createObjectURL(new Blob(parts, { type: 'text/vtt;charset=utf-8' }));
       return this._nativeVttBlobUrl;
     } catch (_) {
       return '';
+    }
+  }
+
+  _revokeNativeVttBlobUrl() {
+    if (this._nativeVttBlobUrl) {
+      try { URL.revokeObjectURL(this._nativeVttBlobUrl); } catch (_) {}
+      this._nativeVttBlobUrl = '';
     }
   }
 
@@ -1844,6 +1851,7 @@ export class SubtitleDubController {
   }
 
   _clearNativeTrackElement(trEl) {
+    this._revokeNativeVttBlobUrl();
     if (!trEl) return;
     try { trEl.default = false; } catch (_) {}
     try { trEl.removeAttribute('src'); } catch (_) {}
@@ -1994,6 +2002,7 @@ export class SubtitleDubController {
     if (!isInit) this._userPickedSubForMedia = true;
     this._lastFastCueStart = 0;
     this._lastFastCueEnd = 0;
+    this._revokeNativeVttBlobUrl();
     this.selectedSubId = cleanId;
     if (!isInit && cleanId === 'off') {
       this._prevSubBeforeDub = null;
@@ -2140,6 +2149,7 @@ export class SubtitleDubController {
       this.subCues = cues;
       this._lastFastCueStart = 0;
       this._lastFastCueEnd = 0;
+      this._revokeNativeVttBlobUrl();
       if (!this.intro) this.intro = this._detectIntroFromCues(cues);
       if (this.dualSubEnabled) {
         await this._syncSecondaryDualTrack();
@@ -2536,6 +2546,7 @@ export class SubtitleDubController {
         if (lastEnd >= adjT + 30 && altCues.length >= 40) {
           this.selectedSubId = alt.id;
           this.subCues = altCues;
+          this._revokeNativeVttBlobUrl();
           this._attachNativeTrack(alt);
           this.onTimeUpdate(this.adapter.getTime(), true);
           this.adapter.events.onTracksChanged?.();
@@ -2572,6 +2583,11 @@ export class SubtitleDubController {
       && this._lastFastCueEnd > this._lastFastCueStart
       && adjT >= this._lastFastCueStart && adjT < this._lastFastCueEnd
     ) {
+      const lastEnd = this.subCues[this.subCues.length - 1]?.end || 0;
+      if (adjT > 420 && lastEnd > 0 && adjT > lastEnd + 45 && !this._healAttemptedTracks?.has(this.selectedSubId)) {
+        (this._healAttemptedTracks ||= new Set()).add(this.selectedSubId);
+        this._tryHealTruncatedTrack(adjT);
+      }
       return;
     }
     const curSubObj = this.subtitleTracks.find((tr) => tr.id === this.selectedSubId);
@@ -2597,7 +2613,8 @@ export class SubtitleDubController {
       }
     } else if (this.subCues.length && this.selectedSubId !== 'off') {
       const lastEnd = this.subCues[this.subCues.length - 1]?.end || 0;
-      if (adjT > 420 && lastEnd > 0 && adjT > lastEnd + 45) {
+      if (adjT > 420 && lastEnd > 0 && adjT > lastEnd + 45 && !this._healAttemptedTracks?.has(this.selectedSubId)) {
+        (this._healAttemptedTracks ||= new Set()).add(this.selectedSubId);
         this._tryHealTruncatedTrack(adjT);
       }
       const state = this.findCueStateAt(this.subCues, adjT);
@@ -2764,10 +2781,7 @@ export class SubtitleDubController {
         try { URL.revokeObjectURL(this.blobUrl); } catch (e) { /* ignore */ }
         this.blobUrl = null;
       }
-      if (this._nativeVttBlobUrl) {
-        try { URL.revokeObjectURL(this._nativeVttBlobUrl); } catch (e) { /* ignore */ }
-        this._nativeVttBlobUrl = '';
-      }
+      this._revokeNativeVttBlobUrl();
       if (typeof window !== 'undefined' && window.__activeSubsController === this) {
         window.__activeSubsController = null;
         if (window.__kinoxHost) {

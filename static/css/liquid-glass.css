@@ -503,7 +503,7 @@ a.btn.primary.sm.wl-banner-apk-btn:hover,
 #mesh-root .v-error,
 #mesh-root .video-error,
 #mesh-root .stage-error {
-  z-index: 45 !important;
+  z-index: 26 !important;
   padding-bottom: 56px !important;
 }
 /* Prevent corner badge overlap inside narrow Watch Room media search drawer */

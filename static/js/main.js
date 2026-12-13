@@ -757,6 +757,18 @@ function initRaveNotifications() {
     // Zero-cache network-only SW: never force-reload on controllerchange (prevents double-boot flicker)
     navigator.serviceWorker.register(`/sw.js?v=${encodeURIComponent(MODULE_VER)}`, { updateViaCache: 'none' }).then((reg) => {
       swReg = reg;
+      if (reg.waiting) {
+        reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      }
+      reg.addEventListener('updatefound', () => {
+        const nw = reg.installing;
+        if (!nw) return;
+        nw.addEventListener('statechange', () => {
+          if (nw.state === 'installed') {
+            nw.postMessage({ type: 'SKIP_WAITING' });
+          }
+        });
+      });
       setTimeout(() => { window.watchlivoPush?.syncIfGranted?.().catch(() => {}); }, 800);
     }).catch(() => {});
     navigator.serviceWorker.addEventListener('message', (ev) => {

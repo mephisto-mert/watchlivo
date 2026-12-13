@@ -1929,11 +1929,24 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
               class: 'btn sm ghost',
               onclick: () => {
                 try {
+                  const PROFILE_KEYS = new Set(['vortex_profile_v2', 'vortex_profile_v1', 'vortex_self']);
+                  const SENSITIVE_FIELDS = ['authToken', 'guestToken', 'token', 'refreshToken', 'password', 'passHash'];
                   const dump = {};
                   for (let i = 0; i < localStorage.length; i++) {
                     const k = localStorage.key(i);
                     if (k && /^(?:vortex_|wl_)/.test(k) && !/token|auth|secret/i.test(k)) {
-                      dump[k] = localStorage.getItem(k);
+                      const raw = localStorage.getItem(k);
+                      if (PROFILE_KEYS.has(k)) {
+                        try {
+                          const obj = JSON.parse(raw || '{}');
+                          if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+                            for (const f of SENSITIVE_FIELDS) delete obj[f];
+                            dump[k] = JSON.stringify(obj);
+                          }
+                        } catch (_) {}
+                      } else {
+                        dump[k] = raw;
+                      }
                     }
                   }
                   const blob = new Blob([JSON.stringify({ app: 'watchlivo', exportedAt: new Date().toISOString(), data: dump }, null, 2)], { type: 'application/json' });
@@ -1960,11 +1973,43 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
                     const parsed = JSON.parse(await f.text());
                     const data = parsed?.data || parsed;
                     if (!data || typeof data !== 'object') throw new Error('invalid');
+                    const PROFILE_KEYS = new Set(['vortex_profile_v2', 'vortex_profile_v1', 'vortex_self']);
+                    const SAFE_PREF_FIELDS = [
+                      'name', 'handle', 'color', 'avatar', 'avatarUrl', 'bio',
+                      'statusText', 'statusEmoji', 'hideLocation', 'hideWatching', 'hideFriends',
+                    ];
                     let restored = 0;
                     for (const [k, v] of Object.entries(data)) {
                       if (/^(?:vortex_|wl_)/.test(k) && !/token|auth|secret/i.test(k) && typeof v === 'string') {
-                        localStorage.setItem(k, v);
-                        restored += 1;
+                        if (PROFILE_KEYS.has(k)) {
+                          try {
+                            const imp = JSON.parse(v);
+                            if (!imp || typeof imp !== 'object' || Array.isArray(imp)) continue;
+                            for (const fk of Object.keys(imp)) {
+                              if (/token|auth|secret|pass|uid|email|session|cookie|credential/i.test(fk)) delete imp[fk];
+                            }
+                            let cur = {};
+                            try {
+                              const rawCur = localStorage.getItem(k);
+                              const parsedCur = rawCur ? JSON.parse(rawCur) : {};
+                              if (parsedCur && typeof parsedCur === 'object' && !Array.isArray(parsedCur)) cur = parsedCur;
+                            } catch (_) {}
+                            for (const pf of SAFE_PREF_FIELDS) {
+                              if (Object.prototype.hasOwnProperty.call(imp, pf)) {
+                                if (pf === 'avatar' || pf === 'avatarUrl') {
+                                  cur[pf] = sanitizeAvatarUrl(imp[pf]);
+                                } else {
+                                  cur[pf] = imp[pf];
+                                }
+                              }
+                            }
+                            localStorage.setItem(k, JSON.stringify(cur));
+                            restored += 1;
+                          } catch (_) {}
+                        } else {
+                          localStorage.setItem(k, v);
+                          restored += 1;
+                        }
                       }
                     }
                     toast(`✅ ${restored} ayar/kayıt geri yüklendi — sayfa yenileniyor...`);

@@ -472,8 +472,12 @@ export function buildUniversalAudioNotePlayer(an, { h, toast } = {}) {
     const activeCount = Math.round(Math.max(0, Math.min(1, ratio)) * barEls.length);
     barEls.forEach((b, i) => b.classList.toggle('played', i < activeCount));
   };
+  let playGen = 0;
+  let activeSrcKind = 'http';
   const ensureAudio = () => {
     if (audioEl) return audioEl;
+    playGen += 1;
+    activeSrcKind = hasHttpUrl ? 'http' : 'blob';
     let primarySrc = an.url;
     if (!hasHttpUrl) {
       activeBlobUrl = dataUrlToBlobUrl(an.dataUrl);
@@ -511,17 +515,25 @@ export function buildUniversalAudioNotePlayer(an, { h, toast } = {}) {
       if (!playBtn.isConnected || audioEl?.ended) revokeBlob(true);
     };
     audioEl.onerror = () => {
-      if (!blobFallbackTried && hasDataUrl) {
+      const myGen = playGen;
+      if (!blobFallbackTried && hasDataUrl && activeSrcKind === 'http') {
         blobFallbackTried = true;
+        playGen += 1;
+        activeSrcKind = 'blob';
+        const fallbackGen = playGen;
         revokeBlob(false);
         const bUrl = dataUrlToBlobUrl(an.dataUrl);
         if (bUrl) {
           activeBlobUrl = bUrl;
           audioEl.src = bUrl;
-          audioEl.play().catch(() => onStop());
+          audioEl.play().catch(() => {
+            if (fallbackGen !== playGen) return;
+            onStop();
+          });
           return;
         }
       }
+      if (myGen !== playGen) return;
       onStop();
       audioEl = null;
       toast?.('Sesli mesaj oynatılamadı');
@@ -538,14 +550,20 @@ export function buildUniversalAudioNotePlayer(an, { h, toast } = {}) {
       activeGlobalVoiceAudio = el;
       window.vortexSetVoiceNotePlaying?.(true);
       playBtn.textContent = '⏸';
+      const myGen = playGen;
       el.play().catch(() => {
-        if (!blobFallbackTried && hasDataUrl) {
+        if (myGen !== playGen) return;
+        if (!blobFallbackTried && hasDataUrl && activeSrcKind === 'http') {
           blobFallbackTried = true;
+          playGen += 1;
+          activeSrcKind = 'blob';
+          const fallbackGen = playGen;
           revokeBlob(false);
           activeBlobUrl = dataUrlToBlobUrl(an.dataUrl);
           if (activeBlobUrl) {
             el.src = activeBlobUrl;
             el.play().catch(() => {
+              if (fallbackGen !== playGen) return;
               if (activeGlobalVoiceAudio === el) activeGlobalVoiceAudio = null;
               playBtn.textContent = '▶';
               window.vortexSetVoiceNotePlaying?.(false);

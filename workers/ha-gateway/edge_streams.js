@@ -330,6 +330,13 @@ function buildGreekMirrorCandidates(targetUrl) {
 
 async function fetchOneAttempt(targetUrl, curHeaders, timeoutMs, cfOpts, headersOnlyTimeout, method) {
   if (!isPublicHttpUrl(targetUrl)) throw new Error("Blocked redirect target");
+  const extSig = cfOpts?.signal;
+  if (extSig?.aborted) throw extSig.reason || new DOMException("Aborted", "AbortError");
+  let cleanCf = null;
+  if (cfOpts && typeof cfOpts === "object") {
+    const { signal: _ignoredSignal, ...restCf } = cfOpts;
+    if (Object.keys(restCf).length > 0) cleanCf = restCf;
+  }
   let ac = null;
   let timer = null;
   let sig;
@@ -340,12 +347,35 @@ async function fetchOneAttempt(targetUrl, curHeaders, timeoutMs, cfOpts, headers
   } else {
     sig = AbortSignal.timeout(timeoutMs);
   }
+  let linkCleanup = null;
+  if (extSig) {
+    if (typeof AbortSignal !== "undefined" && typeof AbortSignal.any === "function") {
+      sig = AbortSignal.any([sig, extSig]);
+    } else {
+      const linkAc = new AbortController();
+      const baseSig = sig;
+      const onBaseAbort = () => linkAc.abort(baseSig.reason);
+      const onExtAbort = () => linkAc.abort(extSig.reason);
+      if (baseSig.aborted) linkAc.abort(baseSig.reason);
+      else if (extSig.aborted) linkAc.abort(extSig.reason);
+      else {
+        baseSig.addEventListener("abort", onBaseAbort, { once: true });
+        extSig.addEventListener("abort", onExtAbort, { once: true });
+        linkCleanup = () => {
+          baseSig.removeEventListener("abort", onBaseAbort);
+          extSig.removeEventListener("abort", onExtAbort);
+        };
+      }
+      sig = linkAc.signal;
+    }
+  }
   const init = { method: method === "HEAD" ? "HEAD" : "GET", headers: curHeaders, redirect: "manual", signal: sig };
-  if (cfOpts) init.cf = cfOpts;
+  if (cleanCf) init.cf = cleanCf;
   try {
     return await fetch(targetUrl, init);
   } finally {
     if (timer !== null) clearTimeout(timer);
+    if (linkCleanup) linkCleanup();
   }
 }
 
@@ -2442,11 +2472,24 @@ export function detectCloakedMediaInfo(buf, extHint = "", hasRange = false) {
       };
     }
   }
-  // Scan first 1024 bytes for prepended fake image/PNG/CSS header before MPEG-TS 0x47 sync bytes
-  const scanMax = Math.min(buf.length - 189, 1024);
-  for (let i = 1; i <= scanMax; i++) {
-    if (buf[i] === 0x47 && buf[i + 188] === 0x47) {
-      return { mime: "video/mp2t", stripOffset: i };
+  // Scan first 1024 bytes for prepended fake image/PNG/CSS header before 3 consecutive MPEG-TS 0x47 sync bytes
+  const hasCloakedWrapper =
+    (buf[0] === 0x89 && buf[1] === 0x50) ||
+    (buf[0] === 0xff && buf[1] === 0xd8) ||
+    (buf.length >= 3 && buf[0] === 0x47 && buf[1] === 0x49 && buf[2] === 0x46) ||
+    (buf[0] === 0x52 && buf[1] === 0x49) ||
+    (buf[0] === 0x42 && buf[1] === 0x4d) ||
+    (buf.length >= 4 && buf[0] === 0x00 && buf[1] === 0x00 && buf[2] === 0x01 && buf[3] === 0x00) ||
+    buf[0] === 0x3c ||
+    (buf[0] === 0x2f && buf[1] === 0x2a) ||
+    buf[0] === 0x40 ||
+    (buf.length >= 4 && String.fromCharCode(buf[0], buf[1], buf[2], buf[3]).toLowerCase() === "body");
+  const scanMax = Math.min(buf.length - 377, 1024);
+  if (hasCloakedWrapper && scanMax >= 1) {
+    for (let i = 1; i <= scanMax; i++) {
+      if (buf[i] === 0x47 && buf[i + 188] === 0x47 && buf[i + 376] === 0x47) {
+        return { mime: "video/mp2t", stripOffset: i };
+      }
     }
   }
   // Allow encrypted AES-128 HLS segments/keys or audio/mid-file Range MP4 chunks if clearly binary and NOT HTML/JS/SVG
@@ -3486,6 +3529,7 @@ export async function translateVttCues(vtt, targetLang) {
   const SUBREQ_CAP = 42;
   const runBatch = async (batch) => {
     if (subreqCount >= SUBREQ_CAP) {
+      truncated = true;
       failedBatches += 1;
       return;
     }
@@ -3568,7 +3612,10 @@ export async function translateVttCues(vtt, targetLang) {
   };
 
   for (let i = 0; i < batches.length; i += 10) {
-    if (subreqCount >= SUBREQ_CAP) break;
+    if (subreqCount >= SUBREQ_CAP) {
+      truncated = true;
+      break;
+    }
     const wave = batches.slice(i, i + 10);
     await Promise.allSettled(wave.map((b) => runBatch(b)));
   }
@@ -3585,6 +3632,18 @@ export async function translateVttCues(vtt, targetLang) {
     failedBatches,
     hasPartialFailure: failedBatches > 0 || truncated,
   };
+}
+
+const ALLOWED_SUBTITLE_HOST_RE =
+  /^(?:subs5\.strem\.io|(?:[a-z0-9-]+\.)*strem\.io|(?:[a-z0-9-]+\.)*opensubtitles\.(?:org|com)|(?:[a-z0-9-]+\.)*subdl\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*subsource\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*youtube\.com|(?:[a-z0-9-]+\.)*watchlivo\.online|(?:[a-z0-9-]+\.)*vidzee\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*hdfilmcehennemi\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*fullhdfilmizlesene\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*filmmodu\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*dizipal\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*sezonlukdizi\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*animecix\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*tranime\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*mntplayer\.com|(?:[a-z0-9-]+\.)*shegu\.net|(?:[a-z0-9-]+\.)*vidmoly\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*sibnet\.ru|(?:[a-z0-9-]+\.)*ok\.ru|(?:[a-z0-9-]+\.)*vk\.com|(?:[a-z0-9-]+\.)*bunny\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*b-cdn\.net|(?:[a-z0-9-]+\.)*cloudflare[a-z0-9-]*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*workers\.dev)$/i;
+
+function isAllowedSubtitleHost(rawUrl) {
+  try {
+    const h = new URL(rawUrl).hostname.toLowerCase().replace(/\.+$/, "");
+    return Boolean(h && ALLOWED_SUBTITLE_HOST_RE.test(h));
+  } catch {
+    return false;
+  }
 }
 
 export async function handleEdgeSubtitle(url, env, ctx = null) {
@@ -3605,6 +3664,7 @@ export async function handleEdgeSubtitle(url, env, ctx = null) {
   const lang = (url.searchParams.get("lang") || "").trim().toLowerCase();
   const translateRaw = (url.searchParams.get("translate") || "").trim().toLowerCase();
   const mtype = (url.searchParams.get("mtype") || "").trim().toLowerCase();
+  const sig = (url.searchParams.get("sig") || "").trim();
   const reqTranslate = (translateRaw === "tr" || translateRaw === "tur")
     ? "tr"
     : ((translateRaw === "en" || translateRaw === "eng") ? "en" : "");
@@ -3618,6 +3678,23 @@ export async function handleEdgeSubtitle(url, env, ctx = null) {
     } catch {}
   }
   if (!ref) ref = inferStreamReferer(target);
+
+  const targetHostAllowed = isAllowedSubtitleHost(target);
+  const targetSigOk = sig
+    ? ((await verifyProxySig(target, ref, sig, env)) || (ref ? await verifyProxySig(target, "", sig, env) : false))
+    : false;
+  if (!targetHostAllowed && !targetSigOk) {
+    return new Response("Blocked subtitle URL", {
+      status: 403,
+      headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*", "X-Content-Type-Options": "nosniff" },
+    });
+  }
+  if (reqTranslate && !targetHostAllowed && !targetSigOk) {
+    return new Response("Blocked subtitle translation host", {
+      status: 403,
+      headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*", "X-Content-Type-Options": "nosniff" },
+    });
+  }
 
   const edgeCache = getStreamEdgeCache();
   const cacheOrigin = getOnZoneCacheOrigin(url);
@@ -3654,7 +3731,11 @@ export async function handleEdgeSubtitle(url, env, ctx = null) {
   let usedFb = false;
   let autoNeedTr = false;
 
-  if (cueCount < minCues && fb && fb !== target && isPublicHttpUrl(fb)) {
+  const fbAllowed = fb && fb !== target && isPublicHttpUrl(fb) && (
+    isAllowedSubtitleHost(fb) ||
+    (sig ? await verifyProxySig(fb, inferStreamReferer(fb), sig, env) : false)
+  );
+  if (cueCount < minCues && fbAllowed) {
     try {
       const fbRes = await fetchAndNormalizeSubtitle(fb, inferStreamReferer(fb), 8000);
       if (fbRes?.vtt && fbRes.cues > cueCount) {
@@ -3731,19 +3812,39 @@ function isSafeRasterImageType(ct) {
   return ALLOWED_POSTER_TYPES.has(clean);
 }
 
+const ALLOWED_POSTER_HOST_RE =
+  /^(?:image\.tmdb\.org|(?:[a-z0-9-]+\.)*tmdb\.org|i\.ytimg\.com|yt3\.ggpht\.com|lh3\.googleusercontent\.com|(?:[a-z0-9-]+\.)*wp\.com|(?:[a-z0-9-]+\.)*imdb\.com|m\.media-amazon\.com|(?:[a-z0-9-]+\.)*cloudinary\.com|(?:[a-z0-9-]+\.)*imgur\.com|(?:[a-z0-9-]+\.)*hdfilmcehennemi\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*fullhdfilmizlesene\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*filmmodu\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*dizipal\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*sezonlukdizi\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*animecix\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*tranime\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*vidzee\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*watchlivo\.online)$/i;
+
+function isAllowedPosterHost(rawUrl) {
+  try {
+    const h = new URL(rawUrl).hostname.toLowerCase().replace(/\.+$/, "");
+    return Boolean(h && ALLOWED_POSTER_HOST_RE.test(h));
+  } catch {
+    return false;
+  }
+}
+
 export async function handleEdgePoster(url, env) {
-  let target = (url.searchParams.get("u") || url.searchParams.get("url") || "").trim();
+  const rawTarget = (url.searchParams.get("u") || url.searchParams.get("url") || "").trim();
+  let target = rawTarget;
   if (target && /image\.tmdb\.org\/t\/p\/original\//i.test(target)) {
     target = target.replace(/\/t\/p\/original\//i, "/t/p/w342/");
   }
   const tid = (url.searchParams.get("tid") || url.searchParams.get("tmdbId") || "").trim();
   const title = (url.searchParams.get("t") || url.searchParams.get("ot") || "").trim();
-  if (target && !isPublicHttpUrl(target) && !tid && !title) {
-    return new Response("Blocked poster URL", { status: 403, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
-  }
-  if (target && isPublicHttpUrl(target)) {
+  const sig = (url.searchParams.get("sig") || "").trim();
+  if (target) {
+    if (!isPublicHttpUrl(target)) {
+      return new Response("Blocked poster URL", { status: 403, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+    }
+    const ref = inferStreamReferer(target);
+    const sigOk = sig
+      ? ((await verifyProxySig(rawTarget, ref, sig, env)) || (await verifyProxySig(rawTarget, "", sig, env)) || (target !== rawTarget && (await verifyProxySig(target, ref, sig, env))))
+      : false;
+    if (!isAllowedPosterHost(target) && !sigOk) {
+      return new Response("Blocked poster URL", { status: 403, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
+    }
     try {
-      const ref = inferStreamReferer(target);
       const hdrs = { "User-Agent": UA_CHROME, Accept: "image/avif,image/webp,image/png,image/jpeg,image/gif" };
       if (ref) {
         hdrs.Referer = ref;
@@ -3753,7 +3854,7 @@ export async function handleEdgePoster(url, env) {
       }
       const { resp: r } = await fetchPublicWithRedirects(target, hdrs, 4, 6000, { cacheTtl: 86400, cacheEverything: true });
       const ct = r.headers.get("Content-Type") || "";
-      if (r.ok && isSafeRasterImageType(ct)) {
+      if (r.ok && ct.trim().toLowerCase().startsWith("image/") && isSafeRasterImageType(ct)) {
         return new Response(r.body, {
           status: r.status,
           headers: {

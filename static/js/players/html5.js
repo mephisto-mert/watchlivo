@@ -891,7 +891,10 @@ export class Html5Adapter {
         const mAud = raw.match(/[?&]aud=([^&#]+)/);
         const mMaxH = raw.match(/[?&]max_h=([^&#]+)/);
         const mLow = raw.match(/[?&]low_start=([^&#]+)/);
-        return `sid:${mSid[1]}${mAud ? `:aud:${mAud[1]}` : ''}${mMaxH ? `:maxh:${mMaxH[1]}` : ''}${mLow ? `:low:${mLow[1]}` : ''}`;
+        const mProxy = raw.match(/[?&]proxy_segs=([^&#]+)/);
+        const mRc = raw.match(/[?&]rc=([^&#]+)/);
+        const mAbrLow = raw.match(/[?&]abr_low=([^&#]+)/);
+        return `sid:${mSid[1]}${mAud ? `:aud:${mAud[1]}` : ''}${mMaxH ? `:maxh:${mMaxH[1]}` : ''}${mLow ? `:low:${mLow[1]}` : ''}${mProxy ? `:ps:${mProxy[1]}` : ''}${mRc ? `:rc:${mRc[1]}` : ''}${mAbrLow ? `:abrl:${mAbrLow[1]}` : ''}`;
       }
       return raw.replace(/&ext=\.m3u8\b/i, '');
     };
@@ -1224,12 +1227,11 @@ export class Html5Adapter {
         const nextCnt = withinWin ? (prevEntry.count + 1) : 1;
         if (withinWin && prevEntry.count >= 2) {
           clearBuf();
-          if (typeof doneCb === 'function') {
-            doneCb();
+          const nextAlt = popNextFallbackAlt();
+          if (nextAlt) {
+            loadCandidateUrl(nextAlt, doneCb);
           } else {
-            const nextAlt = popNextFallbackAlt();
-            if (nextAlt) loadCandidateUrl(nextAlt);
-            else handleExhaustedCandidates(nextUrl);
+            handleExhaustedCandidates(nextUrl, doneCb);
           }
           return;
         }
@@ -1424,8 +1426,29 @@ export class Html5Adapter {
           if (this.abr?.manualLocked && this.abr.manualHlsIndex >= 0 && this.abr.manualHlsIndex < data.levels.length) {
             this.hls.autoLevelCapping = -1;
             this.hls.currentLevel = this.abr.manualHlsIndex;
-          } else if (initCap >= 0 && initCap < data.levels.length) {
-            this.hls.autoLevelCapping = initCap;
+          } else {
+            if (initCap >= 0 && initCap < data.levels.length) {
+              this.hls.autoLevelCapping = initCap;
+            }
+            const startLow = Boolean(isMobileScreen || netSnap.isSlow || netSnap.isVerySlow || netSnap.lowBwPref);
+            if (startLow && this.abr) {
+              const lowIdx = this.abr.getLowestLevelIndex();
+              this.hls.startLevel = lowIdx;
+              this.hls.nextLevel = lowIdx;
+              if (this.abr.isAscendingHlsOrder()) {
+                clearTimeout(this._abrRestoreAutoTimer);
+                this._abrRestoreAutoTimer = setTimeout(() => {
+                  if (!this._destroyed && this.hls && !this.abr?.manualLocked) {
+                    try { this.hls.nextLevel = -1; } catch (_) {}
+                  }
+                }, 180);
+              }
+            } else if (this.abr && !this.abr.isAscendingHlsOrder()) {
+              const capIdx = this.abr.getCappedLevelIndex();
+              if (capIdx >= 0 && capIdx < data.levels.length) {
+                this.hls.nextLevel = capIdx;
+              }
+            }
           }
         }
         this.events.onTracksChanged?.();
@@ -2117,7 +2140,7 @@ export class Html5Adapter {
           zeroDimDowngraded = true;
           lastZeroDimSwitchAt = nowMs;
           try {
-            if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
+            if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = this.abr?.getLowestLevelIndex?.() ?? 0;
             if (hasZeroDecodedFrames) this.hls.recoverMediaError();
           } catch (e) { /* ignore */ }
           return;
@@ -2198,7 +2221,7 @@ export class Html5Adapter {
         if (stallChecks <= (isMobViewport ? 3 : 2) && isActivelyLoading) {
           try {
             if (this.hls) {
-              if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
+              if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = this.abr?.getLowestLevelIndex?.() ?? 0;
               // v316: If cold mid-episode seek or initial fragment fetch stalled with no buffer, kick startLoad on a fresh socket!
               if (stuckStartupSeek || (stallChecks >= 2 && !hasAnyBuffer)) {
                 const kickPos = Number(v.currentTime || this.initialSeekPending || 0);
@@ -2221,7 +2244,7 @@ export class Html5Adapter {
           this.watchdogTimer = setTimeout(checkUniversalStall, stallWindowMs);
         } else if (stallChecks < 2 && this.hls) {
           try {
-            if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
+            if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = this.abr?.getLowestLevelIndex?.() ?? 0;
           } catch (e) { /* ignore */ }
           this.watchdogTimer = setTimeout(checkUniversalStall, stallWindowMs);
           } else {
@@ -2575,7 +2598,7 @@ export class Html5Adapter {
               if (this.hls.levels?.length > 1 && this.abr) {
                 this._applyAbrDecision(this.abr.handleStall({ reason: 'timeout', bufAheadSec: bufNow, currentHlsLevel: curLvl }));
               } else if (this.hls.levels?.length > 1 && curLvl > 0) {
-                this.hls.nextAutoLevel = 0;
+                this.hls.nextAutoLevel = this.abr?.getLowestLevelIndex?.() ?? 0;
               }
               // v319: If still frozen at ~6s with empty buffer and silent loader (>5s), recover MSE immediately instead of waiting until 12s!
               if (bufNow < 0.4 && (Date.now() - (this._hlsLastActivityAt || 0)) > 5000) {
@@ -2600,7 +2623,7 @@ export class Html5Adapter {
             this._lastHlsKickAt = nowMs;
             if (this.hls) {
               try {
-                if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
+                if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = this.abr?.getLowestLevelIndex?.() ?? 0;
                 const hlsState = String(this.hls.streamController?.state || '');
                 const hlsSilentMs = nowMs - (this._hlsLastActivityAt || 0);
                 // v307: Abort wedged FRAG_LOADING sockets silent > 6.5s instead of waiting 100s+!
@@ -2630,7 +2653,7 @@ export class Html5Adapter {
                   return;
                 }
               }
-              if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
+              if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = this.abr?.getLowestLevelIndex?.() ?? 0;
               const nowJumpMs = Date.now();
               const roomHostCid = state.mesh?.host_id || state.mesh?.hostId || '';
               const isViewerNow = Boolean(state.mesh?.id && roomHostCid && state.clientId && state.clientId !== roomHostCid);
@@ -2663,7 +2686,7 @@ export class Html5Adapter {
         } else if (consecutiveMidStalls === 8) {
           try {
             if (this.hls) {
-              if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
+              if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = this.abr?.getLowestLevelIndex?.() ?? 0;
               const nextR = clampSafeSeek(curT + 1.0);
               this.hls.swapAudioCodec?.();
               this.hls.recoverMediaError();
@@ -3195,13 +3218,7 @@ export class Html5Adapter {
   _applyAbrDecision(decision) {
     if (!decision?.changed || !this.hls) return;
     try {
-      const lvls = this.hls.levels || [];
-      let isAsc = true;
-      for (let i = 1; i < lvls.length; i += 1) {
-        const prevH = Number(lvls[i - 1]?.height || 0);
-        const curH = Number(lvls[i]?.height || 0);
-        if (prevH > 0 && curH > 0 && curH < prevH) { isAsc = false; break; }
-      }
+      const isAsc = this.abr ? this.abr.isAscendingHlsOrder() : true;
       if (isAsc) {
         this.hls.autoLevelCapping = decision.targetHlsIndex;
       }
@@ -3224,7 +3241,12 @@ export class Html5Adapter {
           }, 180);
         }
       } else if (decision.direction === 'up') {
-        this.hls.nextLevel = isAsc ? -1 : decision.targetHlsIndex;
+        if (isAsc) {
+          this.hls.nextLevel = -1;
+        } else {
+          const capIdx = this.abr?.getCappedLevelIndex?.() ?? -1;
+          this.hls.nextLevel = (capIdx >= 0 && this.abr?.lowBwMode) ? capIdx : decision.targetHlsIndex;
+        }
       }
     } catch (_) {}
     this.events.onQualityAutoChanged?.(decision);
@@ -3267,12 +3289,19 @@ export class Html5Adapter {
     const nextOn = setLowBandwidthMode(enabled);
     if (this.hls && this.abr) {
       const cap = this.abr.setLowBwMode(nextOn);
+      const isAsc = this.abr.isAscendingHlsOrder();
+      const capIdx = this.abr.getCappedLevelIndex();
       if (!this.abr.manualLocked) {
         try {
+          clearTimeout(this._abrRestoreAutoTimer);
           this.hls.autoLevelCapping = cap;
-          if (nextOn && cap >= 0) {
+          if (!isAsc) {
+            if (capIdx >= 0) {
+              this.hls.nextLevel = capIdx;
+              if (nextOn) this.hls.currentLevel = capIdx;
+            }
+          } else if (nextOn && cap >= 0) {
             this.hls.nextLevel = cap;
-            clearTimeout(this._abrRestoreAutoTimer);
             this._abrRestoreAutoTimer = setTimeout(() => {
               if (!this._destroyed && this.hls && !this.abr?.manualLocked) {
                 try { this.hls.nextLevel = -1; } catch (_) {}
@@ -3732,7 +3761,9 @@ export class Html5Adapter {
       this._wakeLock = null;
     }
   }
-  destroy({ keepVideo = false } = {}) {
+  destroy({ keepVideo = false, skipClearContainer = false } = {}) {
+    if (this._destroyDone) return null;
+    this._destroyDone = true;
     this._releaseWakeLock();
     this._clearInitSeekListeners?.();
     if (Array.isArray(this._vCleanups)) {
@@ -3816,6 +3847,7 @@ export class Html5Adapter {
       this.hls = null;
     }
     const keptVideo = (keepVideo && this.video && !this.isMusic && !hasWebAudioGraph(this.video)) ? this.video : null;
+    const prevVideo = this.video;
     if (this.video) {
       try {
         this.video._hls = null;
@@ -3827,8 +3859,10 @@ export class Html5Adapter {
       } catch (e) { /* ignore */ }
     }
     this.video = null;
-    if (!keptVideo) {
-      this.container.replaceChildren();
+    const curVid = this.container?.querySelector?.('video');
+    const ownedByOther = Boolean(curVid && prevVideo && curVid !== prevVideo);
+    if (!keptVideo && !skipClearContainer && !ownedByOther) {
+      this.container?.replaceChildren?.();
     }
     return keptVideo;
   }

@@ -140,6 +140,27 @@ function isPrivateOrBlockedHost(hostname) {
   return false;
 }
 
+const ALLOWED_PUSH_EXACT_HOSTS = new Set([
+  "fcm.googleapis.com",
+  "android.googleapis.com",
+]);
+
+const ALLOWED_PUSH_HOST_SUFFIXES = [
+  ".push.services.mozilla.com",
+  ".push.apple.com",
+  ".notify.windows.com",
+  ".push.opera.com",
+  ".push.samsungosp.com",
+  ".push.brave.com",
+];
+
+function isAllowedPushHost(hostname) {
+  const host = String(hostname || "").trim().toLowerCase().replace(/\.+$/, "");
+  if (!host) return false;
+  if (ALLOWED_PUSH_EXACT_HOSTS.has(host)) return true;
+  return ALLOWED_PUSH_HOST_SUFFIXES.some((suffix) => host.endsWith(suffix) && host.length > suffix.length);
+}
+
 export function isValidPushEndpoint(endpoint) {
   const raw = String(endpoint || "").trim();
   if (!raw || raw.length > 2048) return false;
@@ -147,6 +168,7 @@ export function isValidPushEndpoint(endpoint) {
     const u = new URL(raw);
     if (u.protocol !== "https:") return false;
     if (isPrivateOrBlockedHost(u.hostname)) return false;
+    if (!isAllowedPushHost(u.hostname)) return false;
     return true;
   } catch {
     return false;
@@ -376,10 +398,14 @@ export async function sendWebPush(env, subscription, payloadObj) {
         "Authorization": authHeader,
       },
       body: encryptedBody,
+      redirect: "error",
+      signal: AbortSignal.timeout(8000),
     });
     const status = Number(resp?.status || 0);
+    const ok = Boolean(resp?.ok);
+    await resp?.body?.cancel?.().catch(() => {});
     return {
-      ok: Boolean(resp?.ok),
+      ok,
       status,
       gone: status === 404 || status === 410,
     };

@@ -1,6 +1,6 @@
-// Watchlivo Service Worker v20261213_v374
+// Watchlivo Service Worker v20261213_v375
 // Watchlivo Rave-Parity Service Worker (Versioned Static Cache + Network-Only HTML/API + Offline Fallback + Push)
-const STATIC_CACHE = 'watchlivo-static-20261213_v374';
+const STATIC_CACHE = 'watchlivo-static-20261213_v375';
 const OFFLINE_HTML = `<!doctype html>
 <html lang="tr">
 <head>
@@ -25,11 +25,7 @@ const OFFLINE_HTML = `<!doctype html>
 </html>`;
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true })
-      .then((list) => (!list || list.length === 0) ? self.skipWaiting() : undefined)
-      .catch(() => {})
-  );
+  event.waitUntil(self.skipWaiting());
 });
 
 self.addEventListener('message', (event) => {
@@ -68,11 +64,15 @@ self.addEventListener('fetch', (event) => {
           caches.open(STATIC_CACHE).then(async (cache) => {
             const hit = await cache.match(req);
             if (hit) return hit;
-            const resp = await fetch(req);
-            if (resp && resp.ok && resp.status === 200) {
-              cache.put(req, resp.clone()).catch(() => {});
+            try {
+              const resp = await fetch(req);
+              if (resp && resp.ok && resp.status === 200) {
+                cache.put(req, resp.clone()).catch(() => {});
+              }
+              return resp;
+            } catch (_) {
+              return new Response('Offline', { status: 503 });
             }
-            return resp;
           })
         );
       } else if (/\.(?:png|svg|webp|jpg|jpeg|woff2)$/i.test(u.pathname)) {
@@ -80,10 +80,17 @@ self.addEventListener('fetch', (event) => {
           caches.open(STATIC_CACHE).then(async (cache) => {
             const hit = await cache.match(req);
             const netPromise = fetch(req).then((resp) => {
-              if (resp && resp.ok && resp.status === 200) cache.put(req, resp.clone()).catch(() => {});
+              if (resp && resp.ok && resp.status === 200) {
+                return cache.put(req, resp.clone()).catch(() => {}).then(() => resp);
+              }
               return resp;
-            }).catch(() => hit);
-            return hit || netPromise;
+            }).catch(() => null);
+            if (hit) {
+              event.waitUntil(netPromise);
+              return hit;
+            }
+            const netResp = await netPromise;
+            return netResp || new Response('Offline', { status: 503 });
           })
         );
       }

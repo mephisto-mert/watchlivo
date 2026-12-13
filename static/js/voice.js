@@ -95,6 +95,7 @@ export class Voice {
     this._screenProfileId = 'cinema';
     this._screenShareAudio = true;
     this._useSfu = false;
+    this._earlyIceMap = new Map();
     this.sfu = new SfuVoice({
       getRoomId: this.getRoomId,
       getClientId: this.getSelfId,
@@ -104,6 +105,9 @@ export class Voice {
       attachVideoBubble: (id, stream, label, isScreen) => this._attachVideoBubble(id, stream, label, isScreen),
       removeVideoBubble: (id) => this._removeVideoBubble(id),
       ensureAudioHost: () => this._ensureAudioHost(),
+      onDisconnected: () => {
+        this._useSfu = false;
+      },
     });
     this._loadIceServers();
     try {
@@ -1024,6 +1028,14 @@ export class Voice {
       st.audio.muted = true;
       st.audio.pause?.();
       st.audio.srcObject = null;
+      if (st.remoteAudios) {
+        for (const entry of st.remoteAudios.values()) {
+          if (entry?.el && entry.el !== st.audio) {
+            entry.el.muted = true;
+            entry.el.pause?.();
+          }
+        }
+      }
       return;
     }
     if (st.remoteAudioStream && st.audio.srcObject !== st.remoteAudioStream) {
@@ -1069,6 +1081,33 @@ export class Voice {
         });
       }
     }
+    if (st.remoteAudios) {
+      for (const entry of st.remoteAudios.values()) {
+        if (!entry?.el || entry.el === st.audio) continue;
+        entry.el.muted = Boolean(this.deafened) || effVol === 0;
+        entry.el.volume = Math.min(1.0, Math.max(0, effVol / 100));
+        if (entry.el.srcObject && !this.deafened && effVol > 0) {
+          entry.el.play?.().catch(() => {});
+        }
+      }
+    }
+  }
+
+  _cleanupPeerAudio(st) {
+    if (!st) return;
+    if (st.remoteAudios) {
+      for (const entry of st.remoteAudios.values()) {
+        if (entry?.el && entry.el !== st.audio) {
+          try { releaseStreamBoost(entry.el); } catch (_) {}
+          try { entry.el.pause?.(); entry.el.srcObject = null; entry.el.remove?.(); } catch (_) {}
+        }
+      }
+      st.remoteAudios.clear();
+    }
+    if (st.audio) {
+      try { releaseStreamBoost(st.audio); } catch (_) {}
+      try { st.audio.muted = true; st.audio.pause?.(); st.audio.srcObject = null; st.audio.remove?.(); } catch (_) {}
+    }
   }
 
   _orderedPeerTargets() {
@@ -1093,7 +1132,7 @@ export class Voice {
     audio.playsInline = true;
     audio.setAttribute('playsinline', '');
     this._ensureAudioHost().appendChild(audio);
-    const st = { pc, dc: null, makingOffer: false, ignoreOffer: false, needsNegotiation: false, iceRestartPending: false, _recovering: false, _applyingSignal: false, _createdAt: Date.now(), _stuckNewRetries: 0, iceQueue: [], sigChain: Promise.resolve(), audio, audioSender: null, videoSender: null, _screenAudioSender: null, audioTransceiver: null, videoTransceiver: null, remoteAudioStream: null, remoteVideoStream: null };
+    const st = { pc, dc: null, makingOffer: false, ignoreOffer: false, needsNegotiation: false, iceRestartPending: false, _recovering: false, _applyingSignal: false, _createdAt: Date.now(), _stuckNewRetries: 0, iceQueue: [], sigChain: Promise.resolve(), audio, remoteAudios: new Map(), audioSender: null, videoSender: null, _screenAudioSender: null, audioTransceiver: null, videoTransceiver: null, remoteAudioStream: null, remoteVideoStream: null };
     this.peers.set(id, st);
     const activeVid = this.screenStream || this.camStream;
     const isScreenVid = Boolean(this.screenStream && activeVid === this.screenStream);
@@ -1182,14 +1221,48 @@ export class Voice {
         };
       } else if (e.track.kind === 'audio') {
         const aStream = new MediaStream([e.track]);
-        const curATracks = st.remoteAudioStream?.getAudioTracks?.() || [];
-        const curAUnmuted = curATracks.some((t) => t.readyState === 'live' && !t.muted);
-        if (!st.remoteAudioStream || !e.track.muted || !curAUnmuted) {
+        st.remoteAudios = st.remoteAudios || new Map();
+        const existingEntry = st.remoteAudios.get(e.track.id);
+        const hasPrimary = Boolean(st.remoteAudioStream && [...st.remoteAudios.values()].some((x) => x?.isPrimary));
+        if (existingEntry) {
+          existingEntry.stream = aStream;
+          existingEntry.track = e.track;
+          if (existingEntry.isPrimary) {
+            st.remoteAudioStream = aStream;
+          } else if (existingEntry.el) {
+            existingEntry.el.srcObject = aStream;
+          }
+        } else if (!hasPrimary) {
           st.remoteAudioStream = aStream;
+          st.remoteAudios.set(e.track.id, { el: st.audio, stream: aStream, track: e.track, isPrimary: true });
+        } else {
+          const secEl = document.createElement('audio');
+          secEl.autoplay = true;
+          secEl.playsInline = true;
+          secEl.setAttribute('playsinline', '');
+          secEl.srcObject = aStream;
+          this._ensureAudioHost().appendChild(secEl);
+          st.remoteAudios.set(e.track.id, { el: secEl, stream: aStream, track: e.track, isPrimary: false });
         }
         this._applyPeerAudioState(id, st);
+        e.track.onended = () => {
+          const entry = st.remoteAudios?.get(e.track.id);
+          if (!entry) return;
+          st.remoteAudios.delete(e.track.id);
+          if (entry.el && entry.el !== st.audio) {
+            try { releaseStreamBoost(entry.el); } catch (_) {}
+            try { entry.el.pause?.(); entry.el.srcObject = null; entry.el.remove?.(); } catch (_) {}
+          } else if (entry.el === st.audio) {
+            if (st.remoteAudioStream === entry.stream) st.remoteAudioStream = null;
+            try { releaseStreamBoost(st.audio); } catch (_) {}
+            try { st.audio.pause?.(); st.audio.srcObject = null; } catch (_) {}
+          }
+        };
         e.track.onunmute = () => {
-          st.remoteAudioStream = aStream;
+          const entry = st.remoteAudios?.get(e.track.id);
+          if (!entry || entry.isPrimary) {
+            st.remoteAudioStream = aStream;
+          }
           if (this.inCall && !this.destroyed) {
             this._applyPeerAudioState(id, st);
           }
@@ -1268,9 +1341,21 @@ export class Voice {
   }
 
   async onSignal(data) {
-    if (this.destroyed) return;
+    if (this.destroyed || this._useSfu) return;
     const from = data.fromId;
     if (!from || from === this.getSelfId()) return;
+    if (data.type === 'webrtc_ice' && !this.peers.has(from)) {
+      if (data.candidate) {
+        this._earlyIceMap = this._earlyIceMap || new Map();
+        let q = this._earlyIceMap.get(from);
+        if (!q) {
+          q = [];
+          this._earlyIceMap.set(from, q);
+        }
+        if (q.length < 60) q.push(data.candidate);
+      }
+      return;
+    }
     const iAmActive = Boolean(this.inCall || this.micOn || this.camOn || this.screenOn);
     if (!iAmActive && !this.peers.has(from)) {
       const senderP = (this.participants || []).find((x) => x && x.id === from);
@@ -1314,6 +1399,16 @@ export class Voice {
     }
     const st = this.peer(from, { forOffer: data.type === 'webrtc_offer' });
     if (!st) return;
+    if (this._earlyIceMap?.has(from)) {
+      const early = this._earlyIceMap.get(from);
+      this._earlyIceMap.delete(from);
+      if (early?.length) {
+        st.iceQueue = st.iceQueue || [];
+        for (const c of early) {
+          if (st.iceQueue.length < 60) st.iceQueue.push(c);
+        }
+      }
+    }
     st.sigChain = (st.sigChain || Promise.resolve()).then(async () => {
       if (this.destroyed || this.peers.get(from) !== st) return;
       const { pc } = st;
@@ -1334,7 +1429,6 @@ export class Voice {
           st._applyingSignal = true;
           try {
             if (collision) {
-              st.iceQueue = [];
               // v309: Standard Perfect Negotiation rollback only — NEVER call transceiver.stop() here (stopping creates rejected port-0 m-lines that break remote BUNDLE/ICE!).
               try { await pc.setLocalDescription({ type: 'rollback' }); } catch (e) { /* ignore */ }
             }
@@ -1449,6 +1543,7 @@ export class Voice {
   }
 
   onPeerJoined(id) {
+    if (this._useSfu) return;
     if (!id || id === this.getSelfId()) return;
     if (!this.inCall && !this.micOn && !this.camOn && !this.screenOn) return;
     if (!this.peers.has(id) && this.peers.size >= 12) return;
@@ -1457,6 +1552,10 @@ export class Voice {
   }
 
   syncPeers(participants) {
+    if (this._useSfu) {
+      this.participants = participants || [];
+      return;
+    }
     const selfId = this.getSelfId();
     const list = participants || [];
     const ids = new Set(list.map((p) => p.id));
@@ -2380,7 +2479,7 @@ export class Voice {
       ensureIosPlaybackAudioSession(true);
     }
     this._playCallChime(true);
-    if (!micActivated) {
+    if (!micActivated && !this._useSfu) {
       await this._activateCallAudio();
     }
     if (withCam && !this.camOn && this._canActivateVoip('cam')) {
@@ -3019,11 +3118,10 @@ export class Voice {
     }
     for (const st of this.peers.values()) {
       try { st.pc.close(); } catch (e) { /* ignore */ }
-      releaseStreamBoost(st.audio);
-      st.audio.srcObject = null;
-      st.audio.remove();
+      this._cleanupPeerAudio(st);
     }
     this.peers.clear();
+    this._earlyIceMap?.clear();
     this.stream?.getTracks().forEach((t) => t.stop());
     this.camStream?.getTracks().forEach((t) => t.stop());
     this.screenStream?.getTracks().forEach((t) => t.stop());

@@ -345,7 +345,7 @@ export class PlayerHost {
     try {
       await ad.load(media, startAt, shouldPlay);
       if (this.adapter !== ad) {
-        try { ad.destroy?.(); } catch (_) {}
+        try { ad.destroy?.({ keepVideo: true, skipClearContainer: true }); } catch (_) {}
         return true;
       }
       ad.setVolume(this._effectiveVolume());

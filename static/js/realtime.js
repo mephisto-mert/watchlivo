@@ -160,15 +160,12 @@ export class MeshConnection {
     if (pkt._id) this._addBounded(this.seenP2pIds, pkt._id);
     if (pkt.event) {
       const ev = pkt.event;
+      const P2P_EPHEMERAL_ALLOWLIST = new Set(['reaction', 'typing', 'cursor']);
+      if (!ev || typeof ev.type !== 'string' || !P2P_EPHEMERAL_ALLOWLIST.has(ev.type)) return;
       if (ev.targetId && ev.targetId !== this.clientId) return;
       if (ev.id) {
-        if (['webrtc_offer', 'webrtc_answer', 'webrtc_ice'].includes(ev.type)) {
-          if (this.seenSignalIds.has(ev.id)) return;
-          this._addBounded(this.seenSignalIds, ev.id);
-        } else {
-          if (this.seenEventIds.has(ev.id)) return;
-          this._addBounded(this.seenEventIds, ev.id);
-        }
+        if (this.seenEventIds.has(ev.id)) return;
+        this._addBounded(this.seenEventIds, ev.id);
       }
       const safeEv = { ...ev, viaP2p: true };
       if (pkt.fromCid) safeEv.cid = pkt.fromCid;
@@ -839,44 +836,10 @@ export class MeshConnection {
       const actId = obj.actionId || ('ev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6));
       obj.actionId = actId;
       this._addBounded(this.seenEventIds, actId);
-      const m = { ...(this.lastRoom?.media || {}), ...obj, meshStateStatus: 'PLAYING', playing: true, meshStatePosition: Number(obj.currentTime || 0), meshStateTime: clock.now() };
-      delete m.type;
-      this._emitP2p({ event: { id: actId, type: 'sync', action: obj.type, cid: this.clientId, by: this.profile.name, media: m } });
     } else if (['play', 'pause', 'seek', 'rate', 'heartbeat'].includes(obj.type)) {
       const actId = obj.actionId || ('ev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6));
       obj.actionId = actId;
       this._addBounded(this.seenEventIds, actId);
-      const baseMedia = this.lastRoom?.media || state.mesh?.media || {};
-      const isPaused = obj.type === 'pause'
-        || (obj.type === 'heartbeat' && obj.playing === false)
-        || ((obj.type === 'seek' || obj.type === 'rate') && Boolean(baseMedia && !isRoomMediaPlaying(baseMedia)));
-      this._emitP2p({ event: { id: actId, type: 'sync', action: obj.type, cid: this.clientId, by: this.profile.name, media: { ...baseMedia, meshStateStatus: isPaused ? 'PAUSED' : 'PLAYING', meshStatePosition: Number(obj.currentTime || 0), meshStateTime: Number(obj.atTime || clock.now()), meshStatePlaybackSpeed: Number(obj.rate || baseMedia.meshStatePlaybackSpeed || 1), playing: !isPaused, currentTime: Number(obj.currentTime || 0) } } });
-    } else if (obj.type === 'chat' && (obj.text || obj.gif || obj.snapshot || obj.audioNote)) {
-      let hhmm = '';
-      try {
-        hhmm = new Intl.DateTimeFormat('tr-TR', { timeZone: 'Europe/Istanbul', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
-      } catch (e) {
-        const d = new Date();
-        hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-      }
-      const p2pMsg = {
-        id: obj.clientMsgId || `p2p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
-        cid: this.clientId || '',
-        uid: this.profile.uid || this.profile.id || '',
-        handle: this.profile.handle || '',
-        avatarUrl: this.profile.avatarUrl || this.profile.avatar || '',
-        user: this.profile.name,
-        color: this.profile.color,
-        text: String(obj.text || '').slice(0, 1000),
-        gif: obj.gif || '',
-        snapshot: obj.snapshot || '',
-        videoTime: obj.videoTime ?? null,
-        audioNote: obj.audioNote || null,
-        replyTo: obj.replyTo || null,
-        time: hhmm,
-        ts: Date.now() / 1000,
-      };
-      this._emitP2p({ event: { type: 'chat', cid: this.clientId, message: p2pMsg } });
     }
     if (!this.mode) {
       this.outQueue.push(obj);
@@ -907,9 +870,6 @@ export class MeshConnection {
     }
     if (explicitLeave) {
       const shouldCloseRoom = Boolean(closeRoomForAll);
-      if (shouldCloseRoom) {
-        try { this._emitP2p({ event: { type: 'room_closed', roomId: this.roomId } }); } catch (e) { /* ignore */ }
-      }
       try {
         if (shouldCloseRoom) {
           localStorage.removeItem(`vortex_st_${this.roomId}`);

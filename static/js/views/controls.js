@@ -935,11 +935,14 @@ export function buildControls(frame, ctx) {
   let nextEpBusy = false;
   const setNextEpBusy = (busy) => {
     nextEpBusy = Boolean(busy);
-    nextEpTopBtn.disabled = nextEpBusy;
-    nextEpTopBtn.classList.toggle('is-busy', nextEpBusy);
-    nextEpTopBtn.setAttribute('aria-busy', nextEpBusy ? 'true' : 'false');
-    nextEpTopBtn.style.opacity = nextEpBusy ? '0.55' : '';
-    nextEpTopBtn.style.pointerEvents = nextEpBusy ? 'none' : '';
+    for (const btn of [nextEpTopBtn, nfNextEpBtn, nfPrevEpBtn]) {
+      if (!btn) continue;
+      btn.disabled = nextEpBusy;
+      btn.classList.toggle('is-busy', nextEpBusy);
+      btn.setAttribute('aria-busy', nextEpBusy ? 'true' : 'false');
+      btn.style.opacity = nextEpBusy ? '0.55' : '';
+      btn.style.pointerEvents = nextEpBusy ? 'none' : '';
+    }
   };
   async function triggerPrevEpisode(manual = false) {
     const m = state.mesh?.media;
@@ -1486,11 +1489,11 @@ export function buildControls(frame, ctx) {
   const barRow = h('div', { class: 'ctl-bar-row' },
     h('div', { class: 'ctl-cluster-left' }, playBtn, back10Btn, fwd10Btn, volWrap, time),
     h('div', { class: 'ctl-spacer' }),
-    h('div', { class: 'ctl-cluster-right' }, fsReactions, nfStripPill, theaterBtn, fsBtn));
+    h('div', { class: 'ctl-cluster-right' }, fsReactions, nfStripPill, gearBtn, theaterBtn, fsBtn));
   const controls = h('div', { class: 'controls' },
     h('div', { class: 'ctl-top' },
       h('div', { class: 'ctl-top-left' }, h('div', { class: 'ctl-info' }, title)),
-      h('div', { class: 'ctl-top-right' })),
+      h('div', { class: 'ctl-top-right' }, qualityBadge, syncPill, pipBtn, fitBtn, castBtn, snapBtn, skipBtn, breakTopBtn)),
     mid,
     h('div', { class: 'ctl-bottom' }, timeline, barRow),
     menu);
@@ -3642,6 +3645,7 @@ export function buildControls(frame, ctx) {
     if (nativeFs) {
       clearTimeout(iosFsFallbackTimer);
       iosFsFallbackTimer = null;
+      frame.dataset.fsMode = 'native';
       frame.dataset.fsNativeActive = '1';
     } else if (frame.dataset.fsMode === 'native' && frame.dataset.fsNativeActive === '1') {
       frame.classList.remove('fullscreen');
@@ -3822,18 +3826,21 @@ export function buildControls(frame, ctx) {
       if (!isFullscreenActive()) return;
       const confirmedNative = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
       if (confirmedNative) {
+        frame.dataset.fsMode = 'native';
         frame.dataset.fsNativeActive = '1';
-        try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch (e) { /* ignore */ }
+        try { screen.orientation?.lock?.('landscape')?.catch?.(() => {}); } catch (e) { /* ignore */ }
       } else {
         setTimeout(() => {
           if (!isFullscreenActive()) return;
           if (document.fullscreenElement || document.webkitFullscreenElement) {
+            frame.dataset.fsMode = 'native';
             frame.dataset.fsNativeActive = '1';
+            try { screen.orientation?.lock?.('landscape')?.catch?.(() => {}); } catch (e) { /* ignore */ }
           } else {
             frame.dataset.fsMode = 'css';
             frame.dataset.fsNativeActive = '';
           }
-        }, 250);
+        }, 650);
       }
       window.__wlSyncViewport?.();
       onViewportChange();

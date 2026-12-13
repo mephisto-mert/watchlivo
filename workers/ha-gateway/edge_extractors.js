@@ -7,7 +7,7 @@ const UA_EDGE =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36";
 
 const BLOCKED_AD_BETTING_RE =
-  /(?:^|\.)(?:1xbet|onebahis|melbet|mostbet|pinup|betwinner|casibom|grandpashabet|stake|meritking|jojobet|betway|bets10|mobilbahis|bahis|casino|popads|adsterra|propellerads|exoclick|juicyads|hilltopads|trafficjunky|onclickalgo|doubleclick|acscdn|vidlink|vidsrc|2embed|multiembed|autoembed|smashystream|flixer|vidfast|vidora|rivestream|pstream|cinejoy|vidbinge|superembed|streamtape|uqload|sendvid|dood|filemoon)\b|(?:^|\.)(?:embed\.su|vidy\.st|nexa\.mov|moviesapi\.club|nontongo\.win|voe\.sx)$/i;
+  /(?:^|\.)(?:1xbet|onebahis|melbet|mostbet|pinup|betwinner|casibom|grandpashabet|stake|meritking|jojobet|betway|bets10|mobilbahis|bahis|casino|popads|adsterra|propellerads|exoclick|juicyads|hilltopads|trafficjunky|onclickalgo|doubleclick|acscdn|vidsrc|2embed|multiembed|autoembed|smashystream|flixer|vidfast|vidora|rivestream|pstream|cinejoy|vidbinge|superembed|streamtape|uqload|sendvid|dood)\b|(?:^|\.)(?:embed\.su|vidy\.st|nexa\.mov|moviesapi\.club|nontongo\.win|voe\.sx)$/i;
 
 const AD_SEGMENT_OR_URL_RE =
   /(?:preroll|midroll|\/ads?\/|reklam|promo|sponsor|bumper|1xbet|onebahis|melbet|mostbet|pinup|betwinner|casibom|grandpashabet|meritking|jojobet|betway)/i;
@@ -16,7 +16,55 @@ export function isBlockedAdHost(hostname) {
   const h = String(hostname || "").toLowerCase().replace(/\.$/, "");
   if (!h) return false;
   if (BLOCKED_AD_BETTING_RE.test(h)) return true;
-  return /(?:1xbet|onebahis|melbet|mostbet|casibom|grandpashabet|meritking|jojobet|vidlink\.pro)/.test(h);
+  return /(?:1xbet|onebahis|melbet|mostbet|casibom|grandpashabet|meritking|jojobet)/.test(h);
+}
+
+function isPublicHttpUrl(rawUrl) {
+  let u;
+  try {
+    u = new URL(String(rawUrl || "").trim());
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return false;
+  if (u.username || u.password) return false;
+  let host = u.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
+  if (!host || isBlockedAdHost(host)) return false;
+  if (
+    host === "localhost" ||
+    host === "localhost.localdomain" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host.endsWith(".arpa") ||
+    host.endsWith(".lan") ||
+    host.endsWith(".home") ||
+    host.includes("metadata")
+  ) {
+    return false;
+  }
+  const m = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (m) {
+    const a = Number(m[1]), b = Number(m[2]), c = Number(m[3]), d = Number(m[4]);
+    if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+    if (a === 0 || a === 10 || a === 127) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && b === 0 && c === 0) return false;
+    if (a === 192 && b === 168) return false;
+    if (a === 198 && (b === 18 || b === 19)) return false;
+    if (a >= 224) return false;
+    return true;
+  }
+  if (/^\d+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return false;
+  if (/^(0\d+|\d+|0x[0-9a-f]+)\./i.test(host) && !/[g-wyz]/i.test(host.replace(/x/gi, ""))) return false;
+  if (host.includes(":")) {
+    if (host === "::" || host === "::1" || host.startsWith("::ffff:")) return false;
+    const firstHex = parseInt(host.split(":")[0] || "0", 16);
+    if (!Number.isNaN(firstHex) && ((firstHex & 0xfe00) === 0xfc00 || (firstHex & 0xffc0) === 0xfe80)) return false;
+  }
+  return true;
 }
 
 export function isAdSegmentOrPlaylistUrl(rawUrl) {
@@ -423,34 +471,41 @@ async function extractFilemoonStream(embedUrl, u, _fetchPublicFn) {
   const code = mCode[1];
   const embRef = `${u.origin}/e/${code}`;
 
+  if (typeof _fetchPublicFn !== "function") return null;
+
   let targetOrigin = u.origin;
   let targetRef = embRef;
   let apiUrl = `${u.origin}/api/videos/${encodeURIComponent(code)}`;
   // Byse v2026 two-step embed_frame_url resolution (avoids 404 honeypot URL on main host)
   if (/byse/i.test(u.hostname)) {
     try {
-      const detResp = await fetch(`${u.origin}/api/videos/${encodeURIComponent(code)}/embed/details`, {
-        headers: { "User-Agent": UA_EDGE, Referer: embRef, Accept: "application/json, text/plain, */*" },
-        redirect: "manual",
-        signal: AbortSignal.timeout(4000),
-      });
-      if (detResp.ok) {
-        const detJson = await detResp.json().catch(() => null);
-        const frameUrl = String(detJson?.embed_frame_url || "").trim();
-        if (frameUrl.startsWith("https://")) {
-          const fu = new URL(frameUrl);
-          if (!isBlockedAdHost(fu.hostname)) {
-            targetOrigin = fu.origin;
-            targetRef = frameUrl;
-            apiUrl = `${fu.origin}/api/videos/${encodeURIComponent(code)}`;
+      const detailsUrl = `${u.origin}/api/videos/${encodeURIComponent(code)}/embed/details`;
+      if (isPublicHttpUrl(detailsUrl)) {
+        const { resp: detResp } = await _fetchPublicFn(
+          detailsUrl,
+          { "User-Agent": UA_EDGE, Referer: embRef, Accept: "application/json, text/plain, */*" },
+          0,
+          4000
+        );
+        if (detResp?.ok) {
+          const detJson = await detResp.json().catch(() => null);
+          const frameUrl = String(detJson?.embed_frame_url || "").trim();
+          if (frameUrl.startsWith("https://") && isPublicHttpUrl(frameUrl)) {
+            const fu = new URL(frameUrl);
+            if (!isBlockedAdHost(fu.hostname)) {
+              targetOrigin = fu.origin;
+              targetRef = frameUrl;
+              apiUrl = `${fu.origin}/api/videos/${encodeURIComponent(code)}`;
+            }
           }
+        } else {
+          detResp?.body?.cancel?.();
         }
-      } else {
-        detResp.body?.cancel?.();
       }
     } catch {}
   }
 
+  if (!isPublicHttpUrl(apiUrl)) return null;
   let rawJson = "";
   try {
     const reqHdrs = {
@@ -462,13 +517,9 @@ async function extractFilemoonStream(embedUrl, u, _fetchPublicFn) {
       reqHdrs.Origin = targetOrigin;
       reqHdrs["X-Embed-Parent"] = embRef;
     }
-    const resp = await fetch(apiUrl, {
-      headers: reqHdrs,
-      redirect: "manual",
-      signal: AbortSignal.timeout(5500),
-    });
-    if (resp.ok) rawJson = await resp.text();
-    else resp.body?.cancel?.();
+    const { resp } = await _fetchPublicFn(apiUrl, reqHdrs, 0, 5500);
+    if (resp?.ok) rawJson = await resp.text();
+    else resp?.body?.cancel?.();
   } catch {
     return null;
   }

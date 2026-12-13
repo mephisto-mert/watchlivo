@@ -424,6 +424,10 @@ export const isCreatorSelf = () => {
   if (!state.mesh || state.mesh.curated) return false;
   const myCid = state.clientId;
   if (!myCid) return false;
+  if (state.mesh.isHost === false) {
+    try { sessionStorage.removeItem(`vortex_creator_${state.mesh.id}`); } catch (e) { /* ignore */ }
+    return false;
+  }
   if (state.mesh.creatorCid && state.mesh.creatorCid !== myCid) return false;
   const meP = Array.isArray(state.mesh.participants) ? state.mesh.participants.find((p) => p.id === myCid) : null;
   if (meP?.isCreator) return true;
@@ -436,6 +440,10 @@ export const isCreatorSelf = () => {
 };
 export const isActiveTimeKeeper = () => {
   if (!state.mesh || state.mesh.curated) return false;
+  if (state.mesh.isHost === false) {
+    try { sessionStorage.removeItem(`vortex_creator_${state.mesh.id}`); } catch (e) { /* ignore */ }
+    return false;
+  }
   const myCid = state.clientId;
   const hostId = state.mesh.host_id;
   if (hostId && myCid && hostId === myCid) return true;

@@ -26,7 +26,7 @@ function loadLivekitClient() {
 }
 
 export class SfuVoice {
-  constructor({ getRoomId, getClientId, getClientToken, attachVideoBubble, removeVideoBubble, ensureAudioHost, onParticipantCountChange } = {}) {
+  constructor({ getRoomId, getClientId, getClientToken, attachVideoBubble, removeVideoBubble, ensureAudioHost, onParticipantCountChange, onDisconnected } = {}) {
     this.getRoomId = getRoomId || (() => '');
     this.getClientId = getClientId || (() => '');
     this.getClientToken = getClientToken || (() => '');
@@ -34,6 +34,7 @@ export class SfuVoice {
     this.removeVideoBubble = removeVideoBubble || (() => {});
     this.ensureAudioHost = ensureAudioHost || (() => document.body);
     this.onParticipantCountChange = onParticipantCountChange || (() => {});
+    this.onDisconnected = onDisconnected || (() => {});
     this.room = null;
     this._available = null; // null = unknown, true/false once probed
     this._remoteAudioEls = new Map(); // identity -> <audio>
@@ -120,7 +121,19 @@ export class SfuVoice {
       this.onParticipantCountChange(room.numParticipants);
     });
     room.on(LK.RoomEvent.ParticipantConnected, () => this.onParticipantCountChange(room.numParticipants));
-    room.on(LK.RoomEvent.Disconnected, () => { this.room = null; });
+    room.on(LK.RoomEvent.Disconnected, () => {
+      for (const identity of Array.from(this._remoteAudioEls.keys())) {
+        this._detachRemoteAudio(identity);
+        this.removeVideoBubble(identity);
+      }
+      if (room.remoteParticipants) {
+        for (const p of room.remoteParticipants.values()) {
+          this.removeVideoBubble(p.identity);
+        }
+      }
+      this.room = null;
+      this.onDisconnected?.();
+    });
     try {
       await room.connect(tokenData.url, tokenData.token);
     } catch (_) {

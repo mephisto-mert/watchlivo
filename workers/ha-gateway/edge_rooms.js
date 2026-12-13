@@ -236,7 +236,7 @@ async function signSyncToken(syncObj, env) {
   }
 }
 
-async function tryRestoreSyncToken(roomId, syncToken, env) {
+async function tryRestoreSyncToken(roomId, syncToken, env, currentRoom = null) {
   if (!syncToken || typeof syncToken !== "string" || !syncToken.includes(".")) return null;
   try {
     const dot = syncToken.lastIndexOf(".");
@@ -246,7 +246,12 @@ async function tryRestoreSyncToken(roomId, syncToken, env) {
     if (!timingSafeEqualStr(sig, expected)) return null;
     const obj = JSON.parse(b64DecodeUtf8(b64));
     if (obj && typeof obj === "object" && (!obj.id || obj.id === roomId)) {
+      const now = Math.floor(Date.now() / 1000);
+      if (!Number.isFinite(Number(obj.exp)) || Number(obj.exp) < now) return null;
+      if (!Number.isFinite(Number(obj.pv)) || Number(obj.pv) < 1) return null;
+      if (currentRoom && Number(obj.pv) !== Number(currentRoom.privacyVersion || 1)) return null;
       const rm = makeRoomSkeleton(roomId, obj);
+      rm.privacyVersion = Number(obj.pv);
       if (obj.media) rm.media = { ...rm.media, ...obj.media };
       if (!rm.curated) {
         if (obj.host_id) rm.host_id = obj.host_id;
@@ -344,6 +349,7 @@ function makeRoomSkeleton(roomId, opts = {}) {
     rawName: String(opts.rawName || rmName).slice(0, 64),
     customName: Boolean(opts.customName),
     privacy: isCur ? "public" : (["public", "friends", "private"].includes(opts.privacy) ? opts.privacy : "public"),
+    privacyVersion: Math.max(1, Number(opts.privacyVersion || 1) || 1),
     pwdSalt: "",
     passwordHash: "",
     playMode,
@@ -533,6 +539,8 @@ async function serializeEdgeRoom(rm, viewerCid = "", env = null) {
   if (env && mediaOut?.url && (mediaOut.url.startsWith("/api/rave/stream?") || mediaOut.url.startsWith("/api/rave/hls-proxy?"))) {
     mediaOut.url = await signStreamUrlIfNeeded(mediaOut.url, env);
   }
+  const isViewerCreator = Boolean(!isCur && viewerCid && viewerCid === rm.creatorCid);
+  const isViewerHost = Boolean(!isCur && viewerCid && viewerCid === rm.host_id);
   const syncObj = {
     id: rm.id,
     name: rm.name,
@@ -554,10 +562,10 @@ async function serializeEdgeRoom(rm, viewerCid = "", env = null) {
     co_hosts: isCur ? [] : (Array.isArray(rm.co_hosts) ? rm.co_hosts : []),
     rev: rm.rev,
     media: rm.media,
+    exp: Math.floor(Date.now() / 1000) + 1800,
+    pv: Number(rm.privacyVersion || 1),
   };
-  const syncToken = await signSyncToken(syncObj, env);
-  const isViewerCreator = Boolean(!isCur && viewerCid && viewerCid === rm.creatorCid);
-  const isViewerHost = Boolean(!isCur && viewerCid && viewerCid === rm.host_id);
+  const syncToken = (isViewerHost || isViewerCreator) ? await signSyncToken(syncObj, env) : "";
   const filteredSignals = (rm.signals || [])
     .filter((s) => s && (t - Number(s.ts || 0)) < 25 && viewerCid && (s.targetId === viewerCid || s.fromId === viewerCid))
     .slice(-220);
@@ -609,7 +617,7 @@ async function serializeEdgeRoom(rm, viewerCid = "", env = null) {
     events: (rm.events || []).slice(-80),
     signals: filteredSignals,
     serverNow: t,
-    syncToken,
+    ...(syncToken ? { syncToken } : {}),
   };
 }
 
@@ -979,12 +987,11 @@ function getKickBanStatus(rm, cid, uid = "") {
   return { banned, kicked, blocked: banned || kicked };
 }
 
-async function hasFriendsRoomAccess(rm, { cid, tokenVerified, verifiedUid, validSyncToken, env, isInfo = false }) {
+async function hasFriendsRoomAccess(rm, { cid, tokenVerified, verifiedUid, env, isInfo = false }) {
   if (!rm || rm.curated || rm.privacy !== "friends") return true;
   if (tokenVerified && (rm.participants?.[cid] || isHostOrCreator(rm, cid) || (rm.co_hosts || []).includes(cid))) {
     return true;
   }
-  if (validSyncToken) return true;
   const hasUidPolicy = Boolean(
     rm.creatorUid ||
     (Array.isArray(rm.friendsPreview) && rm.friendsPreview.length > 0) ||
@@ -1418,11 +1425,12 @@ function applyRoomAction(rm, cid, body, opts = {}) {
   };
 
   if (!rm.curated) {
+    const callerVerifiedUid = nextVerifiedUid ? String(nextVerifiedUid).trim().toLowerCase() : "";
+    const creatorVerifiedUid = rm.creatorUid ? String(rm.creatorUid).trim().toLowerCase() : "";
     const callerIsVerifiedCreator = Boolean(
-      !rm.hostTransferred &&
-      nextVerifiedUid &&
-      rm.creatorUid &&
-      nextVerifiedUid.toLowerCase() === String(rm.creatorUid).trim().toLowerCase()
+      callerVerifiedUid &&
+      creatorVerifiedUid &&
+      callerVerifiedUid === creatorVerifiedUid
     );
     if (cid === rm.creatorCid && !rm.hostTransferred && rm.host_id !== cid) {
       rm.host_id = cid;
@@ -1436,12 +1444,6 @@ function applyRoomAction(rm, cid, body, opts = {}) {
       dirty = true;
     }
   }
-  if (!rm.curated && body.activeMedia && !rm.media?.url && !rm.media?.videoId && (body.activeMedia.url || body.activeMedia.videoId || body.activeMedia.embedUrl)) {
-    rm.media = buildFreshMedia(body.activeMedia, uname, t);
-    rm.rev = (rm.rev || 1) + 1;
-    dirty = true;
-  }
-
   const pushEv = (ev, optsEv = {}) => {
     const evId = ev.id || `ev_${Date.now()}_${makeHexNonce(3)}`;
     const fullEv = { id: evId, cid, user: uname, username: uname, ts: t, ...ev };
@@ -1451,6 +1453,19 @@ function applyRoomAction(rm, cid, body, opts = {}) {
     dirty = true;
     return fullEv;
   };
+  if (
+    !rm.curated &&
+    body.activeMedia &&
+    !rm.media?.url &&
+    !rm.media?.videoId &&
+    !rm.media?.embedUrl &&
+    (isPrivilegedInRoom(rm, cid) || rm.playMode === "cohost") &&
+    (body.activeMedia.url || body.activeMedia.videoId || body.activeMedia.embedUrl)
+  ) {
+    rm.media = buildFreshMedia(body.activeMedia, uname, t);
+    rm._lastEndedKey = "";
+    pushEv({ type: "media_changed", action: "change_media", media: buildMediaOut(rm) }, { attachRoom: true });
+  }
 
   const advanceQueueItem = (targetIdx = -1, targetId = "") => {
     rm.queue = Array.isArray(rm.queue) ? rm.queue : [];
@@ -1474,6 +1489,7 @@ function applyRoomAction(rm, cid, body, opts = {}) {
     const [picked] = rm.queue.splice(idx, 1);
     if (!picked) return false;
     rm.media = buildFreshMedia({ ...picked, currentTime: 0, playing: true }, uname, t);
+    rm._lastEndedKey = "";
     rm.skip_votes = [];
     rm.voteEndsAt = 0;
     pushEv({ type: "queue_updated", queue: rm.queue, voteEndsAt: 0 });
@@ -1496,6 +1512,27 @@ function applyRoomAction(rm, cid, body, opts = {}) {
 
   if (act === "play" || act === "pause" || act === "seek" || act === "rate" || act === "video_ended") {
     if (act === "video_ended" && !rm.curated && Array.isArray(rm.queue) && rm.queue.length > 0 && ["autoplay", "vote", "quickplay", "cohost"].includes(rm.playMode || "")) {
+      const prevPlaying = Boolean(rm.media?.playing);
+      const prevElapsed = Math.max(0, t - (Number(rm.media?.updatedAt) || t));
+      const prevRate = Number(rm.media?.rate) || 1;
+      const expectedTime = prevPlaying
+        ? (Number(rm.media?.currentTime) || 0) + prevElapsed * prevRate
+        : (Number(rm.media?.currentTime) || 0);
+      const canEnd = isPrivilegedInRoom(rm, cid) || (
+        ["autoplay", "vote", "quickplay", "cohost"].includes(rm.playMode || "") &&
+        Number(rm.media?.duration || 0) > 0 &&
+        expectedTime >= Number(rm.media.duration) - 15
+      );
+      if (!canEnd) {
+        return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError: "Video henüz bitmedi.", rateLimitedError };
+      }
+      const endKey = rm.media?.url || rm.media?.videoId || rm.media?.embedUrl || "";
+      if (endKey && rm._lastEndedKey === endKey && (t - (rm._lastEndedAt || 0)) < 10) {
+        return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError, rateLimitedError };
+      }
+      rm._lastEndedKey = endKey;
+      rm._lastEndedAt = t;
+      dirty = true;
       if (rm.playMode === "vote") {
         if (!rm.voteEndsAt || Number(rm.voteEndsAt) <= 0) {
           rm.media.playing = false;
@@ -1529,6 +1566,7 @@ function applyRoomAction(rm, cid, body, opts = {}) {
       if (act === "play") rm.media.playing = true;
       if (act === "pause" || act === "video_ended") rm.media.playing = false;
       if (act === "video_ended") rm.media.currentTime = 0;
+      if (act === "seek") rm._lastEndedKey = "";
       if (body.rate !== undefined) {
         rm.media.rate = Math.min(4, Math.max(0.25, Number(body.rate) || 1));
         rm.media.meshStatePlaybackSpeed = rm.media.rate;
@@ -1657,6 +1695,7 @@ function applyRoomAction(rm, cid, body, opts = {}) {
         updatedAt: t,
       };
     }
+    rm._lastEndedKey = "";
     pushEv({ type: "media_changed", action: act, media: buildMediaOut(rm) }, { attachRoom: true });
   } else if (act === "chat") {
     const cleanText = String(body.text || "").trim().slice(0, 1000);
@@ -2035,6 +2074,7 @@ function applyRoomAction(rm, cid, body, opts = {}) {
         changed = true;
       }
       if (changed) {
+        rm.privacyVersion = Number(rm.privacyVersion || 1) + 1;
         pushEv({ type: "host_action", subAction: "set_privacy", privacy: rm.privacy, playMode: rm.playMode, voipMode: rm.voipMode, locked: Boolean(rm.locked), blockLinks: Boolean(rm.blockLinks), lobbyMode: Boolean(rm.lobbyMode), name: rm.name }, { attachRoom: true });
       }
     } else if ((subAct === "approve_knock" || subAct === "reject_knock") && targetCid && !rm.curated) {
@@ -2050,6 +2090,7 @@ function applyRoomAction(rm, cid, body, opts = {}) {
       pushEv({ type: "host_action", subAction: subAct, targetCid }, { attachRoom: true });
     } else if ((subAct === "toggle_lock" || subAct === "set_locked") && !rm.curated) {
       rm.locked = subAct === "toggle_lock" ? !Boolean(rm.locked) : Boolean(body.locked ?? true);
+      rm.privacyVersion = Number(rm.privacyVersion || 1) + 1;
       pushEv({ type: "host_action", subAction: subAct, locked: rm.locked }, { attachRoom: true });
     } else if (subAct === "toggle_stage_mode") {
       rm.voipMode = rm.voipMode === "stage" ? "all" : "stage";
@@ -2103,6 +2144,7 @@ function applyRoomAction(rm, cid, body, opts = {}) {
         if (kickedUid) kickedTargets.push(`uid:${kickedUid}`);
         rm.co_hosts = (rm.co_hosts || []).filter((x) => !dropCids.has(x));
         rm.stage_speakers = (rm.stage_speakers || []).filter((x) => !dropCids.has(x));
+        rm.privacyVersion = Number(rm.privacyVersion || 1) + 1;
         pushEv({ type: "host_action", subAction: "kick", targetCid }, { attachRoom: true });
       }
     } else if (subAct === "ban" && !rm.curated) {
@@ -2135,6 +2177,7 @@ function applyRoomAction(rm, cid, body, opts = {}) {
         if (targetUid) kickedTargets.push(`uid:${targetUid}`);
         rm.co_hosts = (rm.co_hosts || []).filter((x) => !dropCids.has(x));
         rm.stage_speakers = (rm.stage_speakers || []).filter((x) => !dropCids.has(x));
+        rm.privacyVersion = Number(rm.privacyVersion || 1) + 1;
         pushEv({ type: "host_action", subAction: "ban", targetCid, targetUid }, { attachRoom: true });
       }
     } else if (subAct === "unban" && !rm.curated) {
@@ -2149,6 +2192,7 @@ function applyRoomAction(rm, cid, body, opts = {}) {
           rm.kickedUids = (rm.kickedUids || []).filter((x) => x !== targetUid);
           rm.kicked = (rm.kicked || []).filter((x) => x !== `uid:${targetUid}`);
         }
+        rm.privacyVersion = Number(rm.privacyVersion || 1) + 1;
         pushEv({ type: "host_action", subAction: "unban", targetCid, targetUid }, { attachRoom: true });
       }
     } else if (subAct === "promote" && targetCid) {
@@ -2172,7 +2216,7 @@ function applyRoomAction(rm, cid, body, opts = {}) {
       rm.host_id = targetCid;
       rm.creatorCid = targetCid;
       rm.hostTransferred = true;
-      rm.creatorUid = (targetP?.verifiedUid || targetP?.uid) ? String(targetP.verifiedUid || targetP.uid).trim().slice(0, 64) : "";
+      rm.creatorUid = targetP?.verifiedUid ? String(targetP.verifiedUid).trim().slice(0, 64) : "";
       if (targetP?.name) rm.creator = targetP.name;
       rm.co_hosts = Array.from(new Set([
         ...(rm.co_hosts || []).filter((x) => x !== prevHostCid && x !== prevCreatorCid),

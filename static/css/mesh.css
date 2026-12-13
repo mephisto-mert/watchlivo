@@ -578,7 +578,7 @@ body.vortex-fs .video-frame .ctl-fs-reactions { display: inline-flex; }
   :root { --vvh: 100%; }
   .mesh { width: 100%; height: 100%; }
   .ctl-mid { touch-action: none; }
-  .timeline { height: 34px !important; padding: 12px 0 !important; cursor: pointer; }
+  .timeline { height: 30px !important; min-height: 30px !important; padding: 8px 0 !important; cursor: pointer; }
   .ctl-action, .ctl-btn { min-width: 38px !important; min-height: 38px !important; }
   .mesh-layout, .mesh-layout.has-left, .mesh-layout.has-right {
     display: flex; flex-direction: column; width: 100%; height: 100%; padding: 6px; gap: 6px;
@@ -7515,7 +7515,7 @@ body.vortex-fs #mesh-root .video-frame .ctl-bottom {
   backdrop-filter: blur(12px) !important;
   -webkit-backdrop-filter: blur(12px) !important;
 }
-#mesh-root #video-frame .ctl-bar-row .wl-nf-strip-pill .ctl-action.wl-nf-btn:not(#__wl_none) {
+#mesh-root #video-frame .ctl-bar-row .wl-nf-strip-pill .ctl-action.wl-nf-btn:not(.hidden):not(#__wl_none) {
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -7882,7 +7882,7 @@ body.vortex-fs .video-frame .ctl-fs-reactions {
   #mesh-root #video-frame .ctl-bar-row .wl-nf-strip-pill .ctl-action.wl-nf-btn:not(#__wl_none) .ctl-btn-lbl {
     display: none !important;
   }
-  #mesh-root #video-frame .ctl-bar-row .wl-nf-strip-pill .ctl-action.wl-nf-btn:not(#__wl_none) {
+  #mesh-root #video-frame .ctl-bar-row .wl-nf-strip-pill .ctl-action.wl-nf-btn:not(.hidden):not(#__wl_none) {
     padding: 0 7px !important;
     height: 28px !important;
     gap: 0 !important;
@@ -7911,8 +7911,9 @@ body.vortex-fs .video-frame .ctl-fs-reactions {
     gap: 4px !important;
   }
   #mesh-root #video-frame .timeline {
-    height: 18px !important;
-    min-height: 18px !important;
+    height: 30px !important;
+    min-height: 30px !important;
+    padding: 8px 0 !important;
     margin: 0 !important;
   }
   #mesh-root #video-frame .timeline .track {
@@ -7947,11 +7948,11 @@ body.vortex-fs .video-frame .ctl-fs-reactions {
   #mesh-root #video-frame .ctl-bar-row #ctl-play:not(#__wl_none),
   #mesh-root #video-frame .ctl-bar-row #ctl-vol:not(#__wl_none),
   #mesh-root #video-frame .ctl-bar-row #ctl-fs:not(#__wl_none) {
-    width: 28px !important;
-    height: 28px !important;
-    min-width: 28px !important;
-    min-height: 28px !important;
-    flex: 0 0 28px !important;
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+    min-height: 32px !important;
+    flex: 0 0 32px !important;
     padding: 0 !important;
   }
   #mesh-root #video-frame .ctl-time {
@@ -7968,14 +7969,14 @@ body.vortex-fs .video-frame .ctl-fs-reactions {
     background: rgba(13, 16, 26, 0.86) !important;
     border: 1px solid rgba(255, 255, 255, 0.16) !important;
   }
-  #mesh-root #video-frame .ctl-bar-row .wl-nf-strip-pill .ctl-action.wl-nf-btn:not(#__wl_none) {
-    width: 28px !important;
-    height: 26px !important;
-    min-width: 28px !important;
-    min-height: 26px !important;
+  #mesh-root #video-frame .ctl-bar-row .wl-nf-strip-pill .ctl-action.wl-nf-btn:not(.hidden):not(#__wl_none) {
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+    min-height: 32px !important;
     padding: 0 !important;
     gap: 0 !important;
-    flex: 0 0 28px !important;
+    flex: 0 0 32px !important;
   }
   #mesh-root #video-frame .ctl-bar-row .wl-nf-strip-pill .ctl-action.wl-nf-btn svg {
     width: 15px !important;

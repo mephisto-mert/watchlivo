@@ -159,8 +159,8 @@ export function buildHlsAbrConfig({ isMobileScreen = false, isAndroidWebView = f
     subtitleDisplay: false,
     enableWebVTT: false,
     startFragPrefetch: true,
-    // Start at lowest tier on slow/mobile networks for instant zero-stall start, then ramp up smoothly.
-    startLevel: startLow ? 0 : -1,
+    // Lowest tier is applied on MANIFEST_PARSED via abr.getLowestLevelIndex() so descending manifests don't start at 4K.
+    startLevel: -1,
     startPosition: startPosition >= 0.5 ? startPosition : -1,
     abrEwmaDefaultEstimate: initialEstimate,
     // Fast drop on signal dip (2.0s half-life), steady conservative rise (7.5s half-life) — YouTube ABR feel.
@@ -330,6 +330,15 @@ export class AdaptiveQualityController {
 
   isAscendingHlsOrder() {
     return this.ladder.every((lvl, i) => i === 0 || lvl.hlsIndex > this.ladder[i - 1].hlsIndex);
+  }
+
+  getLowestLevelIndex() {
+    return this.ladder[0]?.hlsIndex ?? 0;
+  }
+
+  getCappedLevelIndex() {
+    if (this.capPos < 0 || !this.ladder[this.capPos]) return -1;
+    return this.ladder[this.capPos].hlsIndex;
   }
 
   getAutoLevelCapping() {

@@ -1788,7 +1788,7 @@ export function buildChat(ctx) {
       return false;
     }
     const alreadyActive = Boolean(ctx.voice?.micOn || ctx.voice?.camOn || ctx.voice?.screenOn);
-    if (!alreadyActive && !hasVoipPriv) {
+    if (!alreadyActive && !hasVoipPriv && !ctx.voice?._useSfu) {
       const activeSpeakers = (state.mesh?.participants || []).filter((p) => p && p.id !== selfId && (!p.muted || p.cam || p.screen)).length;
       if (activeSpeakers >= 8) {
         toast('Odada aynı anda en fazla 8 aktif konuşmacı olabilir');
