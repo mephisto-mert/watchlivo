@@ -387,23 +387,34 @@ export class Voice {
       else if (this.inCall) this.relayPlayCtx.resume().catch(() => {});
     }
     for (const [id, st] of this.peers.entries()) {
+      const volPct = this.getPeerVolume(id);
+      const effVol = (!this.inCall || this.deafened) ? 0 : volPct;
       if (st?._waFallbackGain) {
-        const volPct = this.getPeerVolume(id);
-        st._waFallbackGain.gain.value = (!this.inCall || this.deafened || volPct === 0) ? 0 : Math.min(2.0, volPct / 100);
+        st._waFallbackGain.gain.value = effVol === 0 ? 0 : Math.min(2.0, effVol / 100);
       }
       if (st?.audio) {
-        const volPct = this.getPeerVolume(id);
-        const effVol = (!this.inCall || this.deafened) ? 0 : volPct;
         const boosted = effVol > 100
           ? Boolean(applyStreamBoost(st.audio, st.audio.srcObject, effVol))
           : (applyStreamBoost(st.audio, st.audio.srcObject, effVol), false);
         st.audio.muted = !this.inCall || this.deafened || effVol === 0 || boosted || Boolean(st._waFallbackSrc);
         if (!boosted) st.audio.volume = Math.min(1.0, Math.max(0, effVol / 100));
       }
+      if (st?.remoteAudios) {
+        for (const entry of st.remoteAudios.values()) {
+          if (!entry?.el || entry.el === st.audio) continue;
+          entry.el.muted = !this.inCall || this.deafened || effVol === 0;
+          entry.el.volume = Math.min(1.0, Math.max(0, effVol / 100));
+          if (entry.el.srcObject && this.inCall && !this.deafened && effVol > 0) {
+            entry.el.play?.().catch(() => {});
+          }
+        }
+      }
     }
     if (this.sfu?._remoteAudioEls) {
       for (const el of this.sfu._remoteAudioEls.values()) {
-        if (el) el.muted = Boolean(this.deafened);
+        if (!el) continue;
+        el.muted = Boolean(this.deafened);
+        if (!this.deafened) el.play?.().catch(() => {});
       }
     }
     this._updateDuckState();
@@ -559,6 +570,20 @@ export class Voice {
         st.audio.muted = val === 0 || boosted || Boolean(st._waFallbackSrc);
         if (!boosted) {
           st.audio.volume = Math.min(1.0, Math.max(0, val / 100));
+        }
+      }
+    }
+    if (st?.remoteAudios) {
+      for (const entry of st.remoteAudios.values()) {
+        if (!entry?.el || entry.el === st.audio) continue;
+        if (!this.inCall || this.deafened) {
+          entry.el.muted = true;
+        } else {
+          entry.el.muted = val === 0;
+          entry.el.volume = Math.min(1.0, Math.max(0, val / 100));
+          if (entry.el.srcObject && val > 0) {
+            entry.el.play?.().catch(() => {});
+          }
         }
       }
     }
@@ -1117,6 +1142,7 @@ export class Voice {
     const st = this.peers.get(id);
     if (!st) return;
     this.peers.delete(id);
+    this._earlyIceMap?.delete(id);
     if (st._disconnectTimer) {
       clearTimeout(st._disconnectTimer);
       st._disconnectTimer = null;
@@ -1129,6 +1155,11 @@ export class Voice {
       try { st._waFallbackGain.disconnect(); } catch (_) {}
       st._waFallbackGain = null;
     }
+    if (st.dc) {
+      try { st.dc.onmessage = null; st.dc.onopen = null; st.dc.onclose = null; st.dc.onerror = null; } catch (_) {}
+      try { st.dc.close?.(); } catch (_) {}
+      st.dc = null;
+    }
     try { st.audioSender?.replaceTrack?.(null)?.catch?.(() => {}); } catch (_) {}
     try {
       for (const tr of (st.pc?.getTransceivers?.() || [])) {
@@ -1136,6 +1167,17 @@ export class Voice {
         try { tr.stop?.(); } catch (_) {}
       }
     } catch (_) {}
+    if (st.pc) {
+      try {
+        st.pc.ontrack = null;
+        st.pc.onicecandidate = null;
+        st.pc.onnegotiationneeded = null;
+        st.pc.oniceconnectionstatechange = null;
+        st.pc.onconnectionstatechange = null;
+        st.pc.ondatachannel = null;
+        st.pc.onsignalingstatechange = null;
+      } catch (_) {}
+    }
     try { st.pc?.close?.(); } catch (_) {}
     this._cleanupPeerAudio(st);
     this._removeVideoBubble(id);
@@ -1222,6 +1264,7 @@ export class Voice {
       };
     } catch (e) { /* ignore */ }
     pc.ontrack = (e) => {
+      if (this.peers.get(id) !== st) return;
       if (e.track.kind === 'video') {
         const vStream = new MediaStream([e.track]);
         const curTracks = st.remoteVideoStream?.getVideoTracks?.() || [];
@@ -1245,6 +1288,7 @@ export class Voice {
           this._removeVideoBubble(id);
         };
         e.track.onunmute = () => {
+          if (this.peers.get(id) !== st) return;
           const curP = (this.participants || []).find((x) => x.id === id);
           if (curP && !curP.cam && !curP.screen && e.track.muted) return;
           st.remoteVideoStream = vStream;
@@ -1290,6 +1334,7 @@ export class Voice {
           }
         };
         e.track.onunmute = () => {
+          if (this.peers.get(id) !== st) return;
           const entry = st.remoteAudios?.get(e.track.id);
           if (!entry || entry.isPrimary) {
             st.remoteAudioStream = aStream;
@@ -2453,6 +2498,7 @@ export class Voice {
       }
     }
     if (this._useSfu) {
+      this._closeAllPeers();
       const connected = await this.sfu.connect({});
       if (!connected) this._useSfu = false; // SFU connect failed — fall back to mesh below.
     }

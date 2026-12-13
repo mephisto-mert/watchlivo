@@ -154,14 +154,16 @@ function _attachElementGraph(el, opts = {}, initialGain = 1.0) {
     return existing.ctx?.state === 'closed' ? null : existing;
   }
   if (!isCorsSafeMediaElement(el, opts)) return null;
+  el._wlDesiredGain = Math.max(0, Math.min(2.0, Number.isFinite(initialGain) ? initialGain : (el._wlDesiredGain ?? 1.0)));
   const ctx = getSharedAudioContext(true);
   if (!ctx) return null;
   if (ctx.state !== 'running') {
     if ((ctx.state === 'suspended' || ctx.state === 'interrupted') && !(typeof document !== 'undefined' && document.hidden)) {
       try {
         ctx.resume().then(() => {
-          if (ctx.state === 'running' && !_mediaNodes.has(el) && el.isConnected !== false) {
-            _attachElementGraph(el, opts, initialGain);
+          if (ctx.state === 'running' && !_mediaNodes.has(el) && el.isConnected !== false && !el.muted) {
+            const latestGain = Number.isFinite(el._wlDesiredGain) ? el._wlDesiredGain : initialGain;
+            _attachElementGraph(el, opts, latestGain);
           }
         }).catch(() => {});
       } catch (e) { /* ignore */ }
@@ -175,7 +177,8 @@ function _attachElementGraph(el, opts = {}, initialGain = 1.0) {
     eqLow.frequency.value = 180;
     eqLow.gain.value = 0;
     const gain = ctx.createGain();
-    gain.gain.value = Math.max(0, Math.min(2.0, Number.isFinite(initialGain) ? initialGain : 1.0));
+    const resolvedGain = el.muted ? 0 : (Number.isFinite(el._wlDesiredGain) ? el._wlDesiredGain : (Number.isFinite(initialGain) ? initialGain : 1.0));
+    gain.gain.value = Math.max(0, Math.min(2.0, resolvedGain));
     const limiter = ctx.createDynamicsCompressor();
     limiter.threshold.value = -2.5;
     limiter.knee.value = 10;
@@ -194,7 +197,9 @@ function _attachElementGraph(el, opts = {}, initialGain = 1.0) {
     };
     try { el.addEventListener?.('playing', onPlaying); } catch (_) {}
     _activeMediaEls.add(el);
-    try { el.volume = 1.0; } catch (e) { /* iOS read-only 1.0 */ }
+    if (!el.muted) {
+      try { el.volume = 1.0; } catch (e) { /* iOS read-only 1.0 */ }
+    }
     const entry = { ctx, source, eqLow, gain, limiter, onPlaying, _createGainRef: ctx.constructor?.prototype?.createGain };
     _mediaNodes.set(el, entry);
     return entry;
@@ -270,6 +275,7 @@ export function applyElementVolume(el, effectivePct, muted = false, opts = {}) {
   const pct = Math.max(0, Math.min(200, Number.isFinite(rawNum) ? rawNum : (isIosWebKit() ? 100 : 80)));
   const isMuted = Boolean(muted || pct <= 0);
   const targetGain = isMuted ? 0 : Math.max(0, Math.min(2.0, pct / 100));
+  el._wlDesiredGain = targetGain;
 
   if (typeof window !== 'undefined' && window.webkit?.messageHandlers?.watchlivoVolume?.postMessage) {
     el.muted = isMuted;

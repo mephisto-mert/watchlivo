@@ -3132,6 +3132,16 @@ public partial class MainWindow : Window
                     ClearRoomStateOnTermination("Oda kilitli.");
                     return;
                 }
+                if (errCode == "friends_only")
+                {
+                    ClearRoomStateOnTermination("Bu oda sadece arkadaşlara açık.");
+                    return;
+                }
+                if (errCode == "password_required")
+                {
+                    ClearRoomStateOnTermination("Bu oda için şifre gerekiyor.");
+                    return;
+                }
                 if (errCode == "lobby_rejected")
                 {
                     ClearRoomStateOnTermination("Giriş isteğiniz oda sahibi tarafından reddedildi.");

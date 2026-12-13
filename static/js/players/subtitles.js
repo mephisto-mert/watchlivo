@@ -202,13 +202,10 @@ export function parseVtt(vttText, opts = {}) {
     }
   }
   }
-  if (tsMap && rawCues.length) {
-    const tsShift = (tsMap.mpegts / 90000) - tsMap.localSec;
-    if (Math.abs(tsShift) > 0.2 && (rawCues[0].start + tsShift) >= -0.5) {
-      for (const rc of rawCues) {
-        rc.start = Math.max(0, rc.start + tsShift);
-        rc.end = Math.max(rc.start + 0.1, rc.end + tsShift);
-      }
+  if (tsMap && tsMap.localSec > 0.2 && rawCues.length && rawCues[0].start >= tsMap.localSec - 0.5) {
+    for (const rc of rawCues) {
+      rc.start = Math.max(0, rc.start - tsMap.localSec);
+      rc.end = Math.max(rc.start + 0.1, rc.end - tsMap.localSec);
     }
   }
   rawCues.sort((a, b) => (a.start - b.start) || (a.end - b.end));
@@ -1798,7 +1795,11 @@ export class SubtitleDubController {
       if ((c.end + off) <= 0) continue;
       const st = Math.max(0, (c.start + off) / scale);
       const en = Math.max(st + 0.15, (c.end + off) / scale);
-      const txt = String(c.text || '').trim();
+      const txt = String(c.text || '')
+        .trim()
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
       if (!txt) continue;
       parts.push(`${this._fmtVttTs(st)} --> ${this._fmtVttTs(en)}\n${txt}\n\n`);
     }

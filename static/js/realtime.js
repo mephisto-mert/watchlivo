@@ -406,9 +406,9 @@ export class MeshConnection {
     }
     this.mode = 'http';
     this.emitStatus('connecting');
-    if (this.everOpenedWs && !this.closed) {
+    if (this.everOpenedWs && !this.closed && !this.lobbyPending) {
       this.wsUpgradeTimer = setTimeout(() => {
-        if (this.closed || this.mode !== 'http') return;
+        if (this.closed || this.mode !== 'http' || this.lobbyPending) return;
         this.retry = 0;
         this.startWs();
       }, 45000);
@@ -843,11 +843,16 @@ export class MeshConnection {
           }
           if (!this.lobbyPending) {
             this.lobbyPending = true;
+            clearTimeout(this.wsUpgradeTimer);
             this.onMessage?.({ type: 'error', error: 'lobby_pending', message: String(e.data.message || errCode) });
           }
           return true;
         } else {
-          this.onMessage?.({ type: 'error', message: String(e.data.message || errCode) });
+          this.onMessage?.({
+            type: 'error',
+            clientMsgId: e?.data?.clientMsgId || '',
+            message: String(e.data?.message || errCode),
+          });
           return true;
         }
       } else if (e.status === 429) {

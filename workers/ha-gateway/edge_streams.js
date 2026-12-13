@@ -2555,11 +2555,11 @@ async function readNonEmptyHeadChunk(reader) {
     }
     if (done) return null;
   }
-  if (!first || first.length >= 512) return first;
-  // First chunk is small (< 512B); accumulate up to ~1216 bytes so cloaked PNG/CSS headers before 0x47 can be sniffed cleanly
+  if (!first || first.length >= 1408) return first;
+  // First chunk is small (< 1408B); accumulate up to ~1408 bytes so cloaked PNG/CSS headers and full 3-sync-byte TS scans work cleanly
   const chunks = [first];
   let total = first.length;
-  for (let i = 0; i < 8 && total < 1216; i++) {
+  for (let i = 0; i < 16 && total < 1408; i++) {
     const { done, value } = await reader.read();
     if (value && value.length > 0) {
       chunks.push(value);
@@ -3700,7 +3700,7 @@ export async function translateVttCues(vtt, targetLang, maxSubreqs = 42) {
 }
 
 const ALLOWED_SUBTITLE_HOST_RE =
-  /^(?:subs5\.strem\.io|(?:[a-z0-9-]+\.)*strem\.io|(?:[a-z0-9-]+\.)*opensubtitles\.(?:org|com)|(?:[a-z0-9-]+\.)*subdl\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*subsource\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*youtube\.com|(?:[a-z0-9-]+\.)*watchlivo\.online|(?:[a-z0-9-]+\.)*vidzee\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*hdfilmcehennemi\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*fullhdfilmizlesene\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*filmmodu\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*dizipal\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*sezonlukdizi\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*animecix\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*tranime\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*mntplayer\.com|(?:[a-z0-9-]+\.)*shegu\.net|(?:[a-z0-9-]+\.)*vidmoly\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*sibnet\.ru|(?:[a-z0-9-]+\.)*ok\.ru|(?:[a-z0-9-]+\.)*vk\.com|(?:[a-z0-9-]+\.)*bunny\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*b-cdn\.net|(?:[a-z0-9-]+\.)*cloudflare[a-z0-9-]*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*workers\.dev)$/i;
+  /^(?:subs5\.strem\.io|(?:[a-z0-9-]+\.)*strem\.io|(?:[a-z0-9-]+\.)*opensubtitles\.(?:org|com)|(?:[a-z0-9-]+\.)*subdl\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*subsource\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*subf2m\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*yifysubtitles\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*gestdown\.info|(?:[a-z0-9-]+\.)*wyzie\.(?:ru|io)|(?:[a-z0-9-]+\.)*youtube\.com|(?:[a-z0-9-]+\.)*watchlivo\.online|(?:[a-z0-9-]+\.)*vidzee\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*hdfilmcehennemi\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*fullhdfilmizlesene\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*filmmodu\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*dizipal\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*diziyou\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*dizilife\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*dizilla\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*yabancidizi\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*dizigom\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*cizgimax\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*ddizimag\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*webteizle\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*sezonlukdizi\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*animecix\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*tranime\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*rapidvid\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*rapidrame\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*molystream\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*tau-video\.xyz|(?:[a-z0-9-]+\.)*vixsrc\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*filemoon\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*byse[a-z0-9-]*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*mntplayer\.com|(?:[a-z0-9-]+\.)*shegu\.net|(?:[a-z0-9-]+\.)*vidmoly\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*sibnet\.ru|(?:[a-z0-9-]+\.)*ok\.ru|(?:[a-z0-9-]+\.)*vk\.com|(?:[a-z0-9-]+\.)*bunny\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*b-cdn\.net|(?:[a-z0-9-]+\.)*cloudflare[a-z0-9-]*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*workers\.dev|(?:[a-z0-9-]+\.)*r2\.dev|(?:[a-z0-9-]+\.)*cdnimg\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*sinema\.cc|(?:[a-z0-9-]+\.)*github(?:usercontent)?\.com|(?:[a-z0-9-]+\.)*jsdelivr\.net)$/i;
 
 function isAllowedSubtitleHost(rawUrl) {
   try {
@@ -3880,7 +3880,7 @@ function isSafeRasterImageType(ct) {
 }
 
 const ALLOWED_POSTER_HOST_RE =
-  /^(?:image\.tmdb\.org|(?:[a-z0-9-]+\.)*tmdb\.org|i\.ytimg\.com|yt3\.ggpht\.com|lh3\.googleusercontent\.com|(?:[a-z0-9-]+\.)*wp\.com|(?:[a-z0-9-]+\.)*imdb\.com|m\.media-amazon\.com|(?:[a-z0-9-]+\.)*cloudinary\.com|(?:[a-z0-9-]+\.)*imgur\.com|(?:[a-z0-9-]+\.)*hdfilmcehennemi\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*fullhdfilmizlesene\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*filmmodu\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*dizipal\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*sezonlukdizi\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*animecix\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*tranime\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*vidzee\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*watchlivo\.online)$/i;
+  /^(?:image\.tmdb\.org|(?:[a-z0-9-]+\.)*tmdb\.org|(?:[a-z0-9-]+\.)*ytimg\.com|(?:[a-z0-9-]+\.)*ggpht\.com|(?:[a-z0-9-]+\.)*googleusercontent\.com|(?:[a-z0-9-]+\.)*wp\.com|(?:[a-z0-9-]+\.)*imdb\.com|(?:[a-z0-9-]+\.)*media-amazon\.com|(?:[a-z0-9-]+\.)*cloudinary\.com|(?:[a-z0-9-]+\.)*imgur\.com|(?:[a-z0-9-]+\.)*b-cdn\.net|(?:[a-z0-9-]+\.)*bunny\.net|(?:[a-z0-9-]+\.)*diziyou\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*dizipal\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*filmmodu\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*jetfilmizle\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*yabancidizi\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*dizilla\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*dizigom\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*cdnimg\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*rapidvid\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*rapidrame\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*hdfilmizle\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*hdfilmcehennemi\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*fullhdfilmizlesene\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*webteizle\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*sinemalar\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*beyazperde\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*mntplayer\.com|(?:[a-z0-9-]+\.)*sezonlukdizi\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*animecix\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*tranime\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*vidzee\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*watchlivo\.online|(?:[a-z0-9-]+\.)*cizgimax\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*ddizimag\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*dizilife\d*\.[a-z0-9-]+|(?:[a-z0-9-]+\.)*sinema\.cc)$/i;
 
 function isAllowedPosterHost(rawUrl) {
   try {
@@ -3908,33 +3908,36 @@ export async function handleEdgePoster(url, env) {
     const sigOk = sig
       ? ((await verifyProxySig(rawTarget, ref, sig, env)) || (await verifyProxySig(rawTarget, "", sig, env)) || (target !== rawTarget && (await verifyProxySig(target, ref, sig, env))))
       : false;
-    if (!isAllowedPosterHost(target) && !sigOk) {
+    const targetAllowed = isAllowedPosterHost(target) || sigOk;
+    if (!targetAllowed && !tid && !title) {
       return new Response("Blocked poster URL", { status: 403, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
     }
-    try {
-      const hdrs = { "User-Agent": UA_CHROME, Accept: "image/avif,image/webp,image/png,image/jpeg,image/gif" };
-      if (ref) {
-        hdrs.Referer = ref;
-        if (target.includes("mntplayer.com")) {
-          try { hdrs.Origin = new URL(ref).origin; } catch {}
+    if (targetAllowed) {
+      try {
+        const hdrs = { "User-Agent": UA_CHROME, Accept: "image/avif,image/webp,image/png,image/jpeg,image/gif" };
+        if (ref) {
+          hdrs.Referer = ref;
+          if (target.includes("mntplayer.com")) {
+            try { hdrs.Origin = new URL(ref).origin; } catch {}
+          }
         }
-      }
-      const { resp: r } = await fetchPublicWithRedirects(target, hdrs, 4, 6000, { cacheTtl: 86400, cacheEverything: true });
-      const ct = r.headers.get("Content-Type") || "";
-      if (r.ok && ct.trim().toLowerCase().startsWith("image/") && isSafeRasterImageType(ct)) {
-        return new Response(r.body, {
-          status: r.status,
-          headers: {
-            "Content-Type": ct.split(";")[0].trim(),
-            "Access-Control-Allow-Origin": "*",
-            "Cache-Control": "public, max-age=86400",
-            "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "sandbox",
-          },
-        });
-      }
-      r.body?.cancel?.();
-    } catch {}
+        const { resp: r } = await fetchPublicWithRedirects(target, hdrs, 4, 6000, { cacheTtl: 86400, cacheEverything: true });
+        const ct = r.headers.get("Content-Type") || "";
+        if (r.ok && ct.trim().toLowerCase().startsWith("image/") && isSafeRasterImageType(ct)) {
+          return new Response(r.body, {
+            status: r.status,
+            headers: {
+              "Content-Type": ct.split(";")[0].trim(),
+              "Access-Control-Allow-Origin": "*",
+              "Cache-Control": "public, max-age=86400",
+              "X-Content-Type-Options": "nosniff",
+              "Content-Security-Policy": "sandbox",
+            },
+          });
+        }
+        r.body?.cancel?.();
+      } catch {}
+    }
   }
 
   // Fallback: resolve poster via TMDB ID or Title

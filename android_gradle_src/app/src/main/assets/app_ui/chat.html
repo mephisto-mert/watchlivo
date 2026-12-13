@@ -548,12 +548,23 @@ function isTrustedMediaSrc(src, allowData = true) {
   const s = String(src || '').trim();
   if (!s) return false;
   if (allowData && /^data:image\/(?:jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(s)) return true;
+  if (s.startsWith('/uploads/')) {
+    try {
+      const u = new URL(s, 'https://watchlivo.online');
+      return u.origin === 'https://watchlivo.online' && u.pathname.startsWith('/uploads/') && !u.pathname.includes('..');
+    } catch (_) { return false; }
+  }
   try {
     const u = new URL(s);
     if (u.protocol !== 'https:') return false;
     const h = u.hostname.toLowerCase();
     return TRUSTED_MEDIA_HOSTS.some(d => h === d || h.endsWith('.' + d));
   } catch (_) { return false; }
+}
+function resolveTrustedMediaSrc(src) {
+  const s = String(src || '').trim();
+  if (s.startsWith('/uploads/')) return 'https://watchlivo.online' + s;
+  return s;
 }
 
 function pushActivityEvent(icon, text, kind = 'info') {
@@ -1170,7 +1181,7 @@ function renderChatContent(m, msgKey) {
   if (text.startsWith('[IMG]')) {
     const src = text.slice(5).trim();
     if (isTrustedMediaSrc(src, true)) {
-      html += `<img class="chat-media-img" src="${esc(src)}" referrerpolicy="no-referrer" alt="Görsel">`;
+      html += `<img class="chat-media-img" src="${esc(resolveTrustedMediaSrc(src))}" referrerpolicy="no-referrer" alt="Görsel">`;
     }
   } else if (text) {
     html += `<div>${formatMessageTextHtml(text, msgKey)}</div>`;
@@ -1179,8 +1190,9 @@ function renderChatContent(m, msgKey) {
     html += `<img class="chat-media-img" src="${esc(m.gif)}" referrerpolicy="no-referrer" alt="GIF">`;
   }
   if (m.snapshot && isTrustedMediaSrc(m.snapshot, true)) {
-    const isStk = /^data:image\/(?:webp|png|gif);base64,/i.test(String(m.snapshot));
-    html += `<img class="chat-media-img${isStk ? ' is-sticker' : ''}" src="${esc(m.snapshot)}" referrerpolicy="no-referrer" alt="${isStk ? 'Sticker' : 'Görsel'}">`;
+    const snapSrc = resolveTrustedMediaSrc(m.snapshot);
+    const isStk = /^data:image\/(?:webp|png|gif);base64,/i.test(snapSrc);
+    html += `<img class="chat-media-img${isStk ? ' is-sticker' : ''}" src="${esc(snapSrc)}" referrerpolicy="no-referrer" alt="${isStk ? 'Sticker' : 'Görsel'}">`;
   }
   if (m.audioNote && typeof m.audioNote === 'object') {
     const audSrc = resolveAudioNoteSrc(m.audioNote);

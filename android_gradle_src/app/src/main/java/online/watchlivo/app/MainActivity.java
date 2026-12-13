@@ -214,6 +214,7 @@ public class MainActivity extends Activity {
     private volatile long lastHardSeekMs = 0;
     private volatile int roomRev = 0;
     private final AtomicLong roomEpoch = new AtomicLong(0);
+    private volatile boolean lobbyPendingNotified = false;
     private volatile boolean isSyncingRoom = false;
     private volatile long lastRemoteApplyMs = 0;
     private volatile long lastHeartbeatMs = 0;
@@ -2351,8 +2352,18 @@ public class MainActivity extends Activity {
                         double t = System.currentTimeMillis() / 1000.0;
                         JSONObject obj = new JSONObject(text);
                         String tp = obj.optString("type", "");
-                        if ("room_closed".equals(tp) || obj.optBoolean("roomClosed", false) || obj.optBoolean("roomNotFound", false) || obj.optBoolean("kicked", false)) {
-                            applyRoomSyncResponse(makeObj("ok", false, "status", 410, "data", obj), expectedEpoch, t, t);
+                        String errStr = obj.optString("error", "");
+                        boolean isRoomGone = "room_closed".equals(tp) || obj.optBoolean("roomClosed", false) || obj.optBoolean("roomNotFound", false);
+                        boolean isPasswordReq = "password_required".equals(tp) || obj.optBoolean("password_required", false) || obj.optBoolean("passwordRequired", false) || "password_required".equals(errStr);
+                        boolean isAccessErr = obj.optBoolean("kicked", false) || obj.optBoolean("banned", false)
+                            || isPasswordReq
+                            || "kicked".equals(errStr) || "banned".equals(errStr) || "room_locked".equals(errStr)
+                            || "friends_only".equals(errStr) || "lobby_rejected".equals(errStr);
+                        if (isRoomGone || isAccessErr) {
+                            if (isPasswordReq && errStr.isEmpty()) {
+                                obj.put("error", "password_required");
+                            }
+                            applyRoomSyncResponse(makeObj("ok", false, "status", isRoomGone ? 410 : 403, "data", obj), expectedEpoch, t, t);
                             return;
                         }
                         String nextCtok = obj.optString("clientToken", "");
@@ -2379,9 +2390,13 @@ public class MainActivity extends Activity {
                 public void onClosing(WebSocket ws, int code, String reason) {
                     if (ws == roomWs) roomWsConnected = false;
                     try { ws.close(1000, null); } catch (Throwable ignored) {}
-                    if (!destroyed && expectedEpoch == roomEpoch.get() && (code == 4010 || code == 4008)) {
+                    if (!destroyed && expectedEpoch == roomEpoch.get() && (code == 4010 || code == 4008 || code == 4003)) {
                         double t = System.currentTimeMillis() / 1000.0;
-                        applyRoomSyncResponse(makeObj("ok", false, "status", 410, "data", makeObj("roomClosed", code == 4010, "kicked", code == 4008)), expectedEpoch, t, t);
+                        if (code == 4003) {
+                            applyRoomSyncResponse(makeObj("ok", false, "status", 403, "data", makeObj("error", "password_required")), expectedEpoch, t, t);
+                        } else {
+                            applyRoomSyncResponse(makeObj("ok", false, "status", 410, "data", makeObj("roomClosed", code == 4010, "kicked", code == 4008)), expectedEpoch, t, t);
+                        }
                     }
                 }
 
@@ -2399,7 +2414,11 @@ public class MainActivity extends Activity {
                     if (ws == roomWs) {
                         roomWsConnected = false;
                         roomWs = null;
-                        Log.w("Watchlivo", "WS failure: " + (t != null ? t.getMessage() : "unknown"));
+                        int httpCode = response != null ? response.code() : 0;
+                        Log.w("Watchlivo", "WS failure (" + httpCode + "): " + (t != null ? t.getMessage() : "unknown"));
+                        if (httpCode == 403 || httpCode == 404 || httpCode == 410) {
+                            return;
+                        }
                         scheduleWsReconnect(targetRoomId, expectedEpoch, Math.min(12000, Math.max(1500, reconnectDelayMs * 2)));
                     }
                 }
@@ -2434,7 +2453,7 @@ public class MainActivity extends Activity {
         roomEpoch.incrementAndGet();
         stopRoomWebSocket();
         WatchlivoMediaService.stop(this);
-        roomId = ""; roomTitle = ""; roomClientId = ""; roomClientToken = ""; roomSyncToken = ""; roomRev = 0;
+        roomId = ""; roomTitle = ""; roomClientId = ""; roomClientToken = ""; roomSyncToken = ""; roomRev = 0; lobbyPendingNotified = false;
         roomIsHost = false; roomIsCoHost = false; roomPlayMode = "leader"; roomVoipMode = "all"; roomHostId = "";
         lastRoomSnapshot = null; lastRoomMedia = null;
         clockSamples = 0; clockOffsetSec = 0.0; bestClockRttSec = Double.POSITIVE_INFINITY; lastHardSeekMs = 0;
@@ -2494,13 +2513,29 @@ public class MainActivity extends Activity {
         if (res == null || expectedEpoch != roomEpoch.get()) return;
         JSONObject d = res.optJSONObject("data");
         int status = res.optInt("status", 0);
-        // Check roomClosed / roomNotFound / kicked BEFORE ok gate (410 / 404 / 403 have ok=false)
-        if ((d != null && (d.optBoolean("roomClosed", false) || d.optBoolean("roomNotFound", false) || d.optBoolean("kicked", false)))
-            || status == 410 || status == 404) {
-            boolean wasClosed = d != null && d.optBoolean("roomClosed", false) || status == 410;
-            boolean wasKicked = d != null && d.optBoolean("kicked", false);
+        String errCode = (d != null) ? d.optString("error", "") : "";
+        if (status == 403 && "lobby_pending".equals(errCode)) {
+            if (!lobbyPendingNotified) {
+                lobbyPendingNotified = true;
+                postToUi(makeObj("type", "toast", "text", "Oda sahibinin giriş onayı bekleniyor..."));
+            }
+            return;
+        }
+        boolean hasClosed = d != null && d.optBoolean("roomClosed", false);
+        boolean hasNotFound = d != null && d.optBoolean("roomNotFound", false);
+        boolean hasKicked = d != null && d.optBoolean("kicked", false);
+        boolean hasBanned = d != null && d.optBoolean("banned", false);
+        boolean is403Terminal = status == 403 && ("banned".equals(errCode) || "kicked".equals(errCode)
+            || "room_locked".equals(errCode) || "friends_only".equals(errCode)
+            || "lobby_rejected".equals(errCode) || "password_required".equals(errCode));
+        // Check roomClosed / roomNotFound / kicked / banned / 403 terminal BEFORE ok gate (410 / 404 / 403 have ok=false)
+        if (hasClosed || hasNotFound || hasKicked || hasBanned || is403Terminal || status == 410 || status == 404) {
+            boolean wasClosed = hasClosed || status == 410;
+            boolean wasKicked = hasKicked || "kicked".equals(errCode);
+            boolean wasBanned = hasBanned || "banned".equals(errCode);
             roomEpoch.incrementAndGet();
-            roomId = ""; roomClientId = ""; roomClientToken = ""; roomSyncToken = ""; roomRev = 0;
+            stopRoomWebSocket();
+            roomId = ""; roomClientId = ""; roomClientToken = ""; roomSyncToken = ""; roomRev = 0; lobbyPendingNotified = false;
             roomIsHost = false; roomIsCoHost = false; roomPlayMode = "leader"; roomVoipMode = "all"; roomHostId = "";
             lastRoomSnapshot = null; lastRoomMedia = null;
             camRelaySinceTs = 0.0; hasRemoteCamPeers = false;
@@ -2513,7 +2548,15 @@ public class MainActivity extends Activity {
                 updateLayoutState();
             });
             refreshPlayerPermissionState();
-            String msg = wasKicked ? "Odadan çıkarıldın." : (wasClosed ? "Oda lider tarafından kapatıldı." : "Oda bulunamadı veya kapandı.");
+            String msg;
+            if (wasBanned) msg = "Bu odadan yasaklandınız.";
+            else if (wasKicked) msg = "Odadan çıkarıldın.";
+            else if ("room_locked".equals(errCode)) msg = "Oda kilitli.";
+            else if ("friends_only".equals(errCode)) msg = "Bu oda sadece arkadaşlara açık.";
+            else if ("lobby_rejected".equals(errCode)) msg = "Giriş isteğiniz oda sahibi tarafından reddedildi.";
+            else if ("password_required".equals(errCode)) msg = "Bu oda için şifre gerekiyor.";
+            else if (wasClosed) msg = "Oda lider tarafından kapatıldı.";
+            else msg = "Oda bulunamadı veya kapandı.";
             postToUi(makeObj("type", "urlbar_state", "open", false));
             postToUi(makeObj("type", "chat_state", "open", false));
             postToUi(makeObj("type", "theater_state", "theater", false));
@@ -2524,6 +2567,12 @@ public class MainActivity extends Activity {
             return;
         }
         if (!res.optBoolean("ok", false) || d == null) return;
+        if (lobbyPendingNotified) {
+            lobbyPendingNotified = false;
+            if (!roomWsConnected && !roomId.isEmpty()) {
+                startRoomWebSocket(roomId, expectedEpoch, 1500);
+            }
+        }
 
         int prevRev = roomRev;
         JSONObject roomObj = d.optJSONObject("room") != null ? d.optJSONObject("room") : d;

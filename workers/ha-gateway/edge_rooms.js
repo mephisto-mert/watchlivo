@@ -952,7 +952,21 @@ async function resolveRoomCallerUid(request, env, body = null, url = null) {
   if (hasBackingStore) {
     const sessRes = await readRoomAuthKv(env, `session:${tok}`, true);
     if (!sessRes.storageError && sessRes.value && typeof sessRes.value === "object") {
-      return String(sessRes.value.uid || sessRes.value.id || "").trim().slice(0, 64);
+      const uid = String(sessRes.value.uid || sessRes.value.id || "").trim().slice(0, 64);
+      if (!uid) return "";
+      const email = String(sessRes.value.email || "").trim().toLowerCase();
+      if (!sessRes.value.isGuest && email) {
+        const [delRes, acctRes] = await Promise.all([
+          readRoomAuthKv(env, `deleted_acct:${email}`, false),
+          readRoomAuthKv(env, `acct:${email}`, true),
+        ]);
+        if (delRes.storageError || acctRes.storageError) return "";
+        if (delRes.value) return "";
+        if (!acctRes.value || typeof acctRes.value !== "object" || Number(acctRes.value.sv || 0) !== Number(sessRes.value._sv || 0)) {
+          return "";
+        }
+      }
+      return uid;
     }
   }
   return "";
@@ -1427,6 +1441,7 @@ function applyRoomAction(rm, cid, body, opts = {}) {
     hostMutedAt: nextHostMutedAt,
     lastSeen: t,
   };
+  delete rm.participants[cid].wsDisconnectedAt;
 
   if (!rm.curated) {
     const callerVerifiedUid = nextVerifiedUid ? String(nextVerifiedUid).trim().toLowerCase() : "";
@@ -2229,6 +2244,7 @@ function applyRoomAction(rm, cid, body, opts = {}) {
         ...(rm.co_hosts || []).filter((x) => x !== prevHostCid && x !== prevCreatorCid),
         targetCid,
       ]));
+      rm.privacyVersion = Number(rm.privacyVersion || 1) + 1;
       pushEv({ type: "host_action", subAction: "transfer_host", targetCid }, { attachRoom: true });
     } else if (subAct === "mute" && targetCid && rm.participants?.[targetCid]) {
       rm.participants[targetCid].muted = true;
@@ -2598,7 +2614,7 @@ export class WatchlivoRoomDO {
       if (this.room.privacy === "friends") {
         const verifiedUid = await resolveRoomCallerUid(request, this.env, null, u);
         const infoSyncTok = String(u.searchParams.get("syncToken") || u.searchParams.get("r_tok") || "").trim();
-        const validSyncTok = Boolean(infoSyncTok && (await tryRestoreSyncToken(roomId, infoSyncTok, this.env)));
+        const validSyncTok = Boolean(infoSyncTok && (await tryRestoreSyncToken(roomId, infoSyncTok, this.env, this.room)));
         const allowed = await hasFriendsRoomAccess(this.room, {
           cid,
           tokenVerified: tokVerified,
@@ -2740,7 +2756,7 @@ export class WatchlivoRoomDO {
       }
       if (!rm.curated && rm.privacy === "friends") {
         const wsSyncTok = String(u.searchParams.get("syncToken") || u.searchParams.get("r_tok") || "").trim();
-        const validSyncTok = Boolean(restoredSeed || (wsSyncTok && (await tryRestoreSyncToken(roomId, wsSyncTok, this.env))));
+        const validSyncTok = Boolean(restoredSeed || (wsSyncTok && (await tryRestoreSyncToken(roomId, wsSyncTok, this.env, rm))));
         const allowed = await hasFriendsRoomAccess(rm, {
           cid,
           tokenVerified: tokVerified,
@@ -2855,7 +2871,7 @@ export class WatchlivoRoomDO {
       }
       const { curated: _sCur, __curatedSeed: _sSeed, ...createBody } = rawBody;
       const verifiedUid = await resolveRoomCallerUid(request, this.env, createBody, u);
-      const creatorUid = verifiedUid || String(createBody.creatorUid || createBody.creatorId || createBody.uid || "").trim().slice(0, 64);
+      const creatorUid = verifiedUid || "";
       await this.state.storage.delete("closed");
       this.room = makeRoomSkeleton(roomId, { ...createBody, creatorUid, curated: false });
       await setRoomPassword(this.room, String(createBody.password || "").trim());
@@ -2929,7 +2945,7 @@ export class WatchlivoRoomDO {
     }
     if (!rm.curated && rm.privacy === "friends") {
       const syncTokStr = String(body.syncToken || body.r_tok || u.searchParams.get("syncToken") || u.searchParams.get("r_tok") || "").trim();
-      const validSyncTok = Boolean(restoredSeed || (syncTokStr && (await tryRestoreSyncToken(roomId, syncTokStr, this.env))));
+      const validSyncTok = Boolean(restoredSeed || (syncTokStr && (await tryRestoreSyncToken(roomId, syncTokStr, this.env, rm))));
       const allowed = await hasFriendsRoomAccess(rm, {
         cid,
         tokenVerified,
@@ -3478,7 +3494,7 @@ export async function handleEdgeRoomCreate(request, env, jsonResp) {
   const roomId = generateOpaqueRoomId();
   const cid = String(body.clientId || `h_${makeHexNonce(4)}`);
   const verifiedUid = await resolveRoomCallerUid(request, env, body, new URL(request.url));
-  const creatorUid = verifiedUid || String(body.creatorUid || body.creatorId || body.uid || "").trim().slice(0, 64);
+  const creatorUid = verifiedUid || "";
   const createPayload = { ...body, clientId: cid, creatorUid, createdFromApi: true };
   let out = null;
   if (canUseRoomDo(env)) {
@@ -3682,7 +3698,7 @@ export async function handleEdgeRoomSync(roomId, request, env, jsonResp, curated
   }
   if (!seed && !rm.curated && rm.privacy === "friends") {
     const syncTokStr = String(body.syncToken || body.r_tok || "").trim();
-    const validSyncTok = Boolean(restoredSeed || (syncTokStr && (await tryRestoreSyncToken(roomId, syncTokStr, env))));
+    const validSyncTok = Boolean(restoredSeed || (syncTokStr && (await tryRestoreSyncToken(roomId, syncTokStr, env, rm))));
     const allowed = await hasFriendsRoomAccess(rm, {
       cid,
       tokenVerified,
@@ -3873,7 +3889,7 @@ export async function handleEdgeRoomInfo(roomId, request, env, jsonResp, curated
   const tokVerified = Boolean(cid && ctok && (await verifyRoomClientToken(ctok, roomId, cid, env)));
   if (rm.privacy === "friends") {
     const infoSyncTok = String(url.searchParams.get("syncToken") || url.searchParams.get("r_tok") || "").trim();
-    const validSyncTok = Boolean(infoSyncTok && (await tryRestoreSyncToken(roomId, infoSyncTok, env)));
+    const validSyncTok = Boolean(infoSyncTok && (await tryRestoreSyncToken(roomId, infoSyncTok, env, rm)));
     const allowed = await hasFriendsRoomAccess(rm, {
       cid,
       tokenVerified: tokVerified,

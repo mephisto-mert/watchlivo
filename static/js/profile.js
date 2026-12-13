@@ -3191,12 +3191,15 @@ export async function openDmModal(initialPeerId = null) {
     }
   };
 
-  const refreshAll = async (peerId = activePeerId, forceScroll = false) => {
+  const refreshAll = async (peerId = activePeerId, forceScroll = false, { isPoll = false } = {}) => {
     if (dmInFlight) {
-      pendingRefreshArgs = {
-        peerId,
-        forceScroll: Boolean(forceScroll || pendingRefreshArgs?.forceScroll),
-      };
+      if (!isPoll || !pendingRefreshArgs) {
+        pendingRefreshArgs = {
+          peerId,
+          forceScroll: Boolean(forceScroll || pendingRefreshArgs?.forceScroll),
+          isPoll: Boolean(isPoll && !pendingRefreshArgs),
+        };
+      }
       return { nextDelay: 2800 };
     }
     dmInFlight = true;
@@ -3292,7 +3295,7 @@ export async function openDmModal(initialPeerId = null) {
         const nextArgs = pendingRefreshArgs;
         pendingRefreshArgs = null;
         queueMicrotask(() => {
-          if (root.isConnected) refreshAll(nextArgs.peerId, nextArgs.forceScroll);
+          if (root.isConnected) refreshAll(nextArgs.peerId, nextArgs.forceScroll, { isPoll: nextArgs.isPoll });
         });
       }
     }
@@ -3346,7 +3349,7 @@ export async function openDmModal(initialPeerId = null) {
         scheduleNextDmPoll(15000);
         return;
       }
-      const res = await refreshAll(activePeerId, false).catch(() => ({ nextDelay: 10000 }));
+      const res = await refreshAll(activePeerId, false, { isPoll: true }).catch(() => ({ nextDelay: 10000 }));
       scheduleNextDmPoll(res?.nextDelay || 2800);
     }, delayMs);
   };

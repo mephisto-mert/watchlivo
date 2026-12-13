@@ -1760,7 +1760,7 @@ async function handleEdgeTmdbDiscoverCatalog(boot, url, env) {
 const EDGE_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36";
 const DEFAULT_FB_API_KEY = "AIzaSyAeyDRstvjN8c_D08U8CrqopcFT0_fz9fo";
 const DEFAULT_GIPHY_KEY = "y66IkWFVC8eBWb4VWUgb8ad2RREu4v8T";
-const YT_EXTRACT_RE = /(?:youtube\.com\/(?:[^/\n\s]+\/\s*)?(?:v\/|u\/\w\/|live\/|embed\/|watch\?v=|&v=|shorts\/)|youtu\.be\/)([^"&?/\s]{11})/i;
+const YT_EXTRACT_RE = /(?:youtube\.com\/(?:[^/\n\s]+\/\s*)?(?:v\/|u\/\w\/|live\/|embed\/|watch\?(?:[^#\s]*&)?v=|&v=|shorts\/)|youtu\.be\/)([^"&?/\s]{11})/i;
 const _voiceRelayMem = new Map();
 const _voiceNoteMem = new Map();
 
@@ -6393,6 +6393,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     const caller = await resolveSocialCaller(request, env, b?.uid, b);
     if (caller.storageError) return edgeJson({ ok: false, error: "storage_unavailable", storageError: true }, 503);
     if (caller.invalidToken) return edgeJson({ ok: false, error: "invalid_session", invalidToken: true }, 401);
+    if (!caller.authenticated) return edgeJson({ ok: false, error: "auth_required" }, 401);
     const uid = caller.uid;
     const u = await ensureUserSocial(env, uid, {
       name: b?.name,
@@ -6987,6 +6988,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     const caller = await resolveSocialCaller(request, env, b?.uid, b);
     if (caller.storageError) return edgeJson({ ok: false, error: "storage_unavailable", storageError: true }, 503);
     if (caller.invalidToken) return edgeJson({ ok: false, error: "invalid_session", invalidToken: true }, 401);
+    if (!caller.authenticated) return edgeJson({ ok: false, error: "auth_required" }, 401);
     const uid = caller.uid;
     let peerId = cleanStr(b?.peerId || b?.peerUid || b?.targetUid, 64);
     if (peerId && (peerId.startsWith("@") || (!peerId.startsWith("u_") && !peerId.startsWith("guest_")))) {

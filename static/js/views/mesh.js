@@ -1278,6 +1278,11 @@ function onMessage(data) {
         ctx?.layout?.update?.();
       }
       toast(data.message || data.error || 'İşlem reddedildi');
+      if (data.error === 'room_locked' || data.error === 'friends_only' || data.error === 'lobby_rejected') {
+        ctx?.conn?.close?.(false);
+        leaveMeshView(true);
+        location.hash = '#/';
+      }
       break;
     }
     default: break;
