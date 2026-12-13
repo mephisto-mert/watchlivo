@@ -454,6 +454,7 @@ public class MainActivity extends Activity {
                 if (!roomId.isEmpty() && canControlPlayback()) {
                     emitHostVideoEvent("pause", 0, true);
                 }
+                postToUi(makeObj("type", "native_player_state", "active", false));
                 skipNativeNetflixUntilMs = System.currentTimeMillis() + 4000;
                 if ("watchlivo".equalsIgnoreCase(activePlatform)) {
                     stageVisible = false;
@@ -465,11 +466,13 @@ public class MainActivity extends Activity {
                 }
                 String[] spec = PLATFORM_HOME_LOGIN.get(activePlatform);
                 String fallbackBrowse = (spec != null && spec.length > 0) ? spec[0] : "https://www.netflix.com/browse";
-                String backTarget = (!lastPlatformBrowseUrl.isEmpty() && !isCatalogWatchUrl(lastPlatformBrowseUrl))
-                    ? lastPlatformBrowseUrl : fallbackBrowse;
+                boolean safeBrowse = lastPlatformBrowseUrl.startsWith("https://")
+                    && !lastPlatformBrowseUrl.contains("player.watchlivo.local")
+                    && !isCatalogWatchUrl(lastPlatformBrowseUrl);
+                String backTarget = safeBrowse ? lastPlatformBrowseUrl : fallbackBrowse;
                 if (platformWebView != null) {
                     String cur = platformWebView.getUrl();
-                    if (cur == null || cur.isEmpty() || "about:blank".equals(cur) || isCatalogWatchUrl(cur)) {
+                    if (cur == null || cur.isEmpty() || "about:blank".equals(cur) || cur.contains("player.watchlivo.local") || isCatalogWatchUrl(cur)) {
                         loadPlatformUrl(backTarget, activePlatform);
                     }
                 }
@@ -696,6 +699,7 @@ public class MainActivity extends Activity {
             if (!roomId.isEmpty() && canControlPlayback()) {
                 emitHostVideoEvent("pause", 0, true);
             }
+            postToUi(makeObj("type", "native_player_state", "active", false));
             skipNativeNetflixUntilMs = System.currentTimeMillis() + 4000;
             if ("watchlivo".equalsIgnoreCase(activePlatform)) {
                 stageVisible = false;
@@ -706,11 +710,13 @@ public class MainActivity extends Activity {
             } else {
                 String[] spec = PLATFORM_HOME_LOGIN.get(activePlatform);
                 String fallbackBrowse = (spec != null && spec.length > 0) ? spec[0] : "https://www.netflix.com/browse";
-                String backTarget = (!lastPlatformBrowseUrl.isEmpty() && !isCatalogWatchUrl(lastPlatformBrowseUrl))
-                    ? lastPlatformBrowseUrl : fallbackBrowse;
+                boolean safeBrowse = lastPlatformBrowseUrl.startsWith("https://")
+                    && !lastPlatformBrowseUrl.contains("player.watchlivo.local")
+                    && !isCatalogWatchUrl(lastPlatformBrowseUrl);
+                String backTarget = safeBrowse ? lastPlatformBrowseUrl : fallbackBrowse;
                 if (platformWebView != null) {
                     String cur = platformWebView.getUrl();
-                    if (cur == null || cur.isEmpty() || "about:blank".equals(cur) || isCatalogWatchUrl(cur)) {
+                    if (cur == null || cur.isEmpty() || "about:blank".equals(cur) || cur.contains("player.watchlivo.local") || isCatalogWatchUrl(cur)) {
                         loadPlatformUrl(backTarget, activePlatform);
                     }
                 }

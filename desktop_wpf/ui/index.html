@@ -1297,6 +1297,9 @@ function showMainApp() {
 function switchView(v) {
   stopMicTestCleanly();
   state.activeView = v;
+  if (!state.stageOpen) {
+    document.getElementById('main-content')?.classList.remove('hidden');
+  }
   ['home', 'catalog', 'friends', 'settings', 'likes', 'history', 'media', 'vault'].forEach(k => {
     document.getElementById('view-' + k)?.classList.toggle('hidden', k !== v);
   });
@@ -3717,9 +3720,15 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
   }
   if (m.type === 'return_to_catalog') {
     state.stageOpen = false;
+    state.theater = false;
+    state.urlBarOpen = false;
+    document.body.classList.remove('stage-active', 'native-player-active');
     document.getElementById('stage-topbar')?.classList.add('hidden');
-    document.getElementById('main-topbar')?.classList.remove('hidden');
     document.getElementById('stage-urlbar')?.classList.add('hidden');
+    document.getElementById('btn-st-urlbar')?.classList.remove('active');
+    document.getElementById('btn-st-theater')?.classList.remove('active');
+    document.getElementById('main-topbar')?.classList.remove('hidden');
+    document.getElementById('main-content')?.classList.remove('hidden');
     switchView(m.provider === 'watchlivo' ? 'catalog' : 'home');
     return;
   }

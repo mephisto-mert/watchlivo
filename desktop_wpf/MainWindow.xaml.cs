@@ -2514,7 +2514,17 @@ public partial class MainWindow : Window
                     var pw = PlatformWebView.CoreWebView2;
                     if (pw != null)
                     {
-                        if (dir == "back" && pw.CanGoBack) pw.GoBack();
+                        if (dir == "back")
+                        {
+                            _ = pw.ExecuteScriptAsync("document.querySelectorAll('video').forEach(v=>{try{v.pause();}catch(_){}})");
+                            if (pw.CanGoBack) pw.GoBack();
+                            else if (string.Equals(_activePlatform, "watchlivo", StringComparison.OrdinalIgnoreCase)) await CloseCatalogPlayerAsync();
+                            else
+                            {
+                                var spNav = PlatformSpecs.GetValueOrDefault(_activePlatform, PlatformSpecs["watchlivo"]);
+                                if (!string.IsNullOrEmpty(spNav.HomeUrl)) pw.Navigate(spNav.HomeUrl);
+                            }
+                        }
                         else if (dir == "forward" && pw.CanGoForward) pw.GoForward();
                         else if (dir == "reload") pw.Reload();
                     }
@@ -4190,6 +4200,7 @@ public partial class MainWindow : Window
         _activeCatalogRes = null;
         _activeCatalogUrl = "";
         PostToPlatform(new { type = "stop_playback" });
+        PostToUi(new { type = "native_player_state", active = false });
         if (!string.IsNullOrEmpty(_roomId) && CanControlPlayback())
         {
             _ = SendRoomSyncActionAsync(new Dictionary<string, object?> { ["type"] = "pause" });
@@ -4204,8 +4215,11 @@ public partial class MainWindow : Window
             PostToUi(new { type = "return_to_catalog", provider = "watchlivo" });
             return Task.CompletedTask;
         }
-        var target = (!string.IsNullOrEmpty(_lastPlatformBrowseUrl) && !IsCatalogWatchUrl(_lastPlatformBrowseUrl))
-            ? _lastPlatformBrowseUrl : spec.HomeUrl;
+        bool safeBrowse = !string.IsNullOrEmpty(_lastPlatformBrowseUrl)
+            && _lastPlatformBrowseUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            && !_lastPlatformBrowseUrl.Contains("player.watchlivo.local", StringComparison.OrdinalIgnoreCase)
+            && !IsCatalogWatchUrl(_lastPlatformBrowseUrl);
+        var target = safeBrowse ? _lastPlatformBrowseUrl : spec.HomeUrl;
         _skipCatalogInterceptUntilUtc = DateTime.UtcNow.AddSeconds(4);
         PlatformWebView.CoreWebView2?.Navigate(target);
         return Task.CompletedTask;
