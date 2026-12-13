@@ -66,6 +66,15 @@ public class WatchlivoSheets {
         void onPick(int subIndex);
     }
 
+    public interface SubOffsetListener {
+        double onNudge(double deltaSec);
+    }
+
+    public interface QualityServerPickListener {
+        void onPickQuality(int qualityIndex);
+        void onPickServer(int serverIndex);
+    }
+
     public interface EpisodePickListener {
         void onPick(int seasonNum, int episodeNum);
     }
@@ -165,6 +174,20 @@ public class WatchlivoSheets {
         final AudioPickListener onAudioPicked,
         final SubPickListener onSubPicked
     ) {
+        showNetflixAudioSubSheet(ctx, audioTracks, selectedAudioIdx, subtitleTracks, selectedSubIdx, 0.0, onAudioPicked, onSubPicked, null);
+    }
+
+    public static void showNetflixAudioSubSheet(
+        Context ctx,
+        List<WatchlivoCatalogResolver.AudioOption> audioTracks,
+        int selectedAudioIdx,
+        List<WatchlivoCatalogResolver.SubtitleOption> subtitleTracks,
+        int selectedSubIdx,
+        double currentSubOffsetSec,
+        final AudioPickListener onAudioPicked,
+        final SubPickListener onSubPicked,
+        final SubOffsetListener onSubOffsetNudge
+    ) {
         final Dialog dlg = createSheetDialog(ctx);
         LinearLayout root = buildSheetContainer(ctx, "Ses ve Altyazılar", null, dlg);
 
@@ -236,7 +259,136 @@ public class WatchlivoSheets {
         cols.addView(subCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         root.addView(cols);
-        int maxH = Math.round(ctx.getResources().getDisplayMetrics().heightPixels * 0.62f);
+
+        if (onSubOffsetNudge != null) {
+            LinearLayout syncBar = new LinearLayout(ctx);
+            syncBar.setOrientation(LinearLayout.HORIZONTAL);
+            syncBar.setGravity(Gravity.CENTER_VERTICAL);
+            syncBar.setPadding(dp(ctx, 16), dp(ctx, 8), dp(ctx, 16), dp(ctx, 14));
+
+            final TextView offLbl = new TextView(ctx);
+            offLbl.setTextColor(Color.parseColor("#CBD5E1"));
+            offLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            offLbl.setTypeface(Typeface.DEFAULT_BOLD);
+            offLbl.setText(formatOffsetLabel(currentSubOffsetSec));
+            syncBar.addView(offLbl, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView decBtn = makeTimingPill(ctx, "-0.5s");
+            decBtn.setOnClickListener(v -> {
+                double next = onSubOffsetNudge.onNudge(-0.5);
+                offLbl.setText(formatOffsetLabel(next));
+            });
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            dlp.setMarginEnd(dp(ctx, 8));
+            syncBar.addView(decBtn, dlp);
+
+            TextView incBtn = makeTimingPill(ctx, "+0.5s");
+            incBtn.setOnClickListener(v -> {
+                double next = onSubOffsetNudge.onNudge(0.5);
+                offLbl.setText(formatOffsetLabel(next));
+            });
+            syncBar.addView(incBtn);
+            root.addView(syncBar);
+        }
+
+        int maxH = Math.round(ctx.getResources().getDisplayMetrics().heightPixels * 0.68f);
+        showSheetDialog(ctx, dlg, wrapMaxHeight(ctx, root, maxH));
+    }
+
+    private static String formatOffsetLabel(double sec) {
+        if (Math.abs(sec) < 0.05) return "Zamanlama: 0.0s";
+        return String.format(java.util.Locale.US, "Zamanlama: %s%.1fs", sec > 0 ? "+" : "", sec);
+    }
+
+    private static TextView makeTimingPill(Context ctx, String text) {
+        TextView tv = new TextView(ctx);
+        tv.setText(text);
+        tv.setTextColor(Color.WHITE);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setPadding(dp(ctx, 12), dp(ctx, 6), dp(ctx, 12), dp(ctx, 6));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#182032"));
+        bg.setCornerRadius(dp(ctx, 99));
+        bg.setStroke(dp(ctx, 1), Color.parseColor("#33FFFFFF"));
+        tv.setBackground(bg);
+        return tv;
+    }
+
+    public static void showNetflixQualityServerSheet(
+        Context ctx,
+        List<String> qualityLabels,
+        int selectedQualityIdx,
+        List<WatchlivoCatalogResolver.StreamServer> servers,
+        int selectedServerIdx,
+        final QualityServerPickListener listener
+    ) {
+        final Dialog dlg = createSheetDialog(ctx);
+        LinearLayout root = buildSheetContainer(ctx, "Görüntü Kalitesi ve Sunucu", null, dlg);
+
+        LinearLayout cols = new LinearLayout(ctx);
+        cols.setOrientation(LinearLayout.HORIZONTAL);
+        cols.setPadding(dp(ctx, 14), dp(ctx, 6), dp(ctx, 14), dp(ctx, 20));
+
+        LinearLayout qCol = new LinearLayout(ctx);
+        qCol.setOrientation(LinearLayout.VERTICAL);
+        qCol.addView(makeColumnHeader(ctx, "Çözünürlük"));
+
+        ScrollView qSv = new ScrollView(ctx);
+        qSv.setVerticalScrollBarEnabled(false);
+        LinearLayout qList = new LinearLayout(ctx);
+        qList.setOrientation(LinearLayout.VERTICAL);
+        qList.addView(makeTrackChoiceRow(ctx, "Otomatik (En Yüksek HD)", selectedQualityIdx < 0, () -> {
+            dlg.dismiss();
+            if (listener != null) listener.onPickQuality(-1);
+        }));
+        if (qualityLabels != null) {
+            for (int i = 0; i < qualityLabels.size(); i++) {
+                final int idx = i;
+                qList.addView(makeTrackChoiceRow(ctx, qualityLabels.get(i), i == selectedQualityIdx, () -> {
+                    dlg.dismiss();
+                    if (listener != null) listener.onPickQuality(idx);
+                }));
+            }
+        }
+        qSv.addView(qList);
+        qCol.addView(qSv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        cols.addView(qCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        View vDiv = new View(ctx);
+        vDiv.setBackgroundColor(Color.parseColor("#1AFFFFFF"));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(ctx, 1), ViewGroup.LayoutParams.MATCH_PARENT);
+        dlp.setMarginStart(dp(ctx, 8));
+        dlp.setMarginEnd(dp(ctx, 8));
+        cols.addView(vDiv, dlp);
+
+        LinearLayout sCol = new LinearLayout(ctx);
+        sCol.setOrientation(LinearLayout.VERTICAL);
+        sCol.addView(makeColumnHeader(ctx, "Yayın Sunucusu"));
+
+        ScrollView sSv = new ScrollView(ctx);
+        sSv.setVerticalScrollBarEnabled(false);
+        LinearLayout sList = new LinearLayout(ctx);
+        sList.setOrientation(LinearLayout.VERTICAL);
+        if (servers == null || servers.isEmpty()) {
+            sList.addView(makeTrackChoiceRow(ctx, "Varsayılan Sunucu", true, dlg::dismiss));
+        } else {
+            for (int i = 0; i < servers.size(); i++) {
+                final int idx = i;
+                WatchlivoCatalogResolver.StreamServer srv = servers.get(i);
+                String lbl = (srv.sourceLabel != null && !srv.sourceLabel.isEmpty()) ? srv.sourceLabel : srv.label;
+                sList.addView(makeTrackChoiceRow(ctx, lbl, i == selectedServerIdx, () -> {
+                    dlg.dismiss();
+                    if (listener != null) listener.onPickServer(idx);
+                }));
+            }
+        }
+        sSv.addView(sList);
+        sCol.addView(sSv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        cols.addView(sCol, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        root.addView(cols);
+        int maxH = Math.round(ctx.getResources().getDisplayMetrics().heightPixels * 0.65f);
         showSheetDialog(ctx, dlg, wrapMaxHeight(ctx, root, maxH));
     }
 

@@ -22,6 +22,7 @@ import android.widget.TextView;
 
 import androidx.annotation.OptIn;
 import androidx.media3.common.C;
+import androidx.media3.common.Format;
 import androidx.media3.common.ForwardingPlayer;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
@@ -35,16 +36,35 @@ import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter;
+import androidx.media3.ui.CaptionStyleCompat;
 import androidx.media3.ui.PlayerView;
+import androidx.media3.ui.SubtitleView;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Native Media3 ExoPlayer host with Netflix-style in-player controls (Episodes, Next Episode,
@@ -87,8 +107,11 @@ public class NativeNetflixPlayerView extends FrameLayout {
     private final LinearLayout roomToolsBtn;
     private final LinearLayout netflixBar;
     private final LinearLayout episodesBarBtn;
+    private final LinearLayout prevEpBarBtn;
     private final LinearLayout nextEpBarBtn;
     private final LinearLayout audioSubBarBtn;
+    private final LinearLayout qualityBarBtn;
+    private final TextView qualityBarLabel;
     private final LinearLayout speedBarBtn;
     private final LinearLayout statusOverlay;
     private final ProgressBar spinner;
@@ -117,6 +140,12 @@ public class NativeNetflixPlayerView extends FrameLayout {
     private volatile long lastLockToastMs = 0;
     private volatile int selectedAudioIdx = 0;
     private volatile int selectedSubIdx = -1;
+    private volatile int selectedQualityIdx = -1;
+    private volatile double subOffsetSec = 0.0;
+    private volatile int subLoadSeq = 0;
+    private volatile File activeVerifiedSubFile = null;
+    private volatile String activeVerifiedSubLabel = "";
+    private volatile String activeVerifiedSubLang = "tr";
 
     private volatile WatchlivoCatalogResolver.CatalogRequest lastCatalogRequest;
     private volatile WatchlivoCatalogResolver.CatalogResolution currentResolution;
@@ -230,6 +259,21 @@ public class NativeNetflixPlayerView extends FrameLayout {
         playerView.setUseController(true);
         playerView.setControllerShowTimeoutMs(5000);
         playerView.setShowSubtitleButton(false);
+        SubtitleView subView = playerView.getSubtitleView();
+        if (subView != null) {
+            subView.setApplyEmbeddedStyles(false);
+            subView.setApplyEmbeddedFontSizes(false);
+            subView.setStyle(new CaptionStyleCompat(
+                Color.WHITE,
+                Color.argb(195, 6, 8, 14),
+                Color.TRANSPARENT,
+                CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW,
+                Color.BLACK,
+                Typeface.DEFAULT_BOLD
+            ));
+            subView.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * 0.92f);
+            subView.setBottomPaddingFraction(0.11f);
+        }
         addView(playerView, new LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         reactionLayer = new FrameLayout(ctx);
@@ -294,6 +338,17 @@ public class NativeNetflixPlayerView extends FrameLayout {
         episodesBarBtn.setOnClickListener(v -> openNetflixEpisodesSheet());
         netflixBar.addView(episodesBarBtn);
 
+        prevEpBarBtn = makeNetflixStripBtn(ctx, R.drawable.ic_wl_back, "Önceki");
+        prevEpBarBtn.setOnClickListener(v -> {
+            WatchlivoCatalogResolver.CatalogResolution res = currentResolution;
+            if (res != null && "tv".equals(res.mediaType)) {
+                int prevS = res.episode > 1 ? res.season : Math.max(1, res.season - 1);
+                int prevE = res.episode > 1 ? res.episode - 1 : 1;
+                if (res.season > 1 || res.episode > 1) switchEpisode(res, prevS, prevE);
+            }
+        });
+        netflixBar.addView(prevEpBarBtn);
+
         nextEpBarBtn = makeNetflixStripBtn(ctx, R.drawable.ic_wl_next_ep, "Sonraki");
         nextEpBarBtn.setOnClickListener(v -> {
             WatchlivoCatalogResolver.CatalogResolution res = currentResolution;
@@ -306,6 +361,11 @@ public class NativeNetflixPlayerView extends FrameLayout {
         audioSubBarBtn = makeNetflixStripBtn(ctx, R.drawable.ic_wl_audio_sub, "Ses ve Altyazı");
         audioSubBarBtn.setOnClickListener(v -> openNetflixAudioSubSheet());
         netflixBar.addView(audioSubBarBtn);
+
+        qualityBarBtn = makeNetflixStripBtn(ctx, R.drawable.ic_wl_room, "HD");
+        qualityBarLabel = (TextView) qualityBarBtn.getChildAt(1);
+        qualityBarBtn.setOnClickListener(v -> openNetflixQualityServerSheet());
+        netflixBar.addView(qualityBarBtn);
 
         speedBarBtn = makeNetflixStripBtn(ctx, R.drawable.ic_wl_speed, "Hız");
         speedBarBtn.setOnClickListener(v -> openNetflixSpeedSheet());
@@ -374,7 +434,12 @@ public class NativeNetflixPlayerView extends FrameLayout {
 
     private void syncBarsVisibility() {
         boolean noOverlay = statusOverlay.getVisibility() != View.VISIBLE;
-        netflixBar.setVisibility((noOverlay && currentResolution != null && controllerVisible) ? View.VISIBLE : View.GONE);
+        boolean showBar = (noOverlay && currentResolution != null && controllerVisible);
+        netflixBar.setVisibility(showBar ? View.VISIBLE : View.GONE);
+        SubtitleView subView = playerView.getSubtitleView();
+        if (subView != null) {
+            subView.setBottomPaddingFraction(controllerVisible ? 0.27f : 0.11f);
+        }
     }
 
     public void setSyncListener(SyncListener listener) {
@@ -746,6 +811,9 @@ public class NativeNetflixPlayerView extends FrameLayout {
         currentServerIdx = serverIdx;
         currentExplicitUrl = explicitUrl;
         currentIsRemoteSync = isRemoteSync;
+        selectedQualityIdx = -1;
+        activeVerifiedSubFile = null;
+        subOffsetSec = 0.0;
 
         final String lowerUrl = playUrl.toLowerCase(Locale.ROOT);
         final boolean isMp4 = forceProgressive
@@ -783,37 +851,26 @@ public class NativeNetflixPlayerView extends FrameLayout {
             mb.setMimeType(MimeTypes.APPLICATION_M3U8);
         }
 
-        if (!res.subtitleTracks.isEmpty()) {
-            List<MediaItem.SubtitleConfiguration> subConfigs = new ArrayList<>();
-            boolean defaultSet = false;
-            for (WatchlivoCatalogResolver.SubtitleOption sub : res.subtitleTracks) {
-                if (sub.url == null || sub.url.isEmpty()) continue;
-                String lang = (sub.lang != null && !sub.lang.isEmpty()) ? sub.lang : "tr";
-                MediaItem.SubtitleConfiguration.Builder sb = new MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
-                    .setMimeType(MimeTypes.TEXT_VTT)
-                    .setLanguage(lang)
-                    .setLabel(sub.label != null && !sub.label.isEmpty() ? sub.label : lang.toUpperCase(Locale.ROOT));
-                if (!defaultSet && "tr".equalsIgnoreCase(lang)) {
-                    sb.setSelectionFlags(C.SELECTION_FLAG_DEFAULT);
-                    defaultSet = true;
-                }
-                subConfigs.add(sb.build());
-            }
-            if (!subConfigs.isEmpty()) {
-                mb.setSubtitleConfigurations(subConfigs);
-            }
-        }
+        DefaultBandwidthMeter bwMeter = new DefaultBandwidthMeter.Builder(getContext())
+            .setInitialBitrateEstimate(15_000_000L)
+            .build();
 
         exoPlayer = new ExoPlayer.Builder(getContext())
             .setMediaSourceFactory(new DefaultMediaSourceFactory(httpFactory))
+            .setBandwidthMeter(bwMeter)
             .build();
         exoPlayer.setTrackSelectionParameters(
             new TrackSelectionParameters.Builder(getContext())
+                .setMaxVideoSize(1920, 1080)
                 .setPreferredAudioLanguages("tr", "en")
-                .setPreferredTextLanguages("tr", "en")
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                 .build()
         );
         exoPlayer.setVolume(muted ? 0f : savedVolume);
+
+        if (selectedSubIdx >= 0 && !res.subtitleTracks.isEmpty()) {
+            fetchAndVerifySubtitleAsync(res, selectedSubIdx, 0.0, seq, false);
+        }
 
         exoPlayer.addListener(new Player.Listener() {
             @Override
@@ -822,7 +879,7 @@ public class NativeNetflixPlayerView extends FrameLayout {
                 if (playbackState == Player.STATE_READY) {
                     Log.i(TAG, "ExoPlayer STATE_READY! dur=" + (exoPlayer != null ? exoPlayer.getDuration() : -1) + "ms");
                     hideOverlay();
-                    applySubtitleSelection(selectedSubIdx);
+                    updateQualityLabel();
                     if (notifiedInitialSyncSeq != seq) {
                         notifiedInitialSyncSeq = seq;
                         if (syncListener != null) syncListener.onPlayerReadyForInitialSync();
@@ -845,6 +902,12 @@ public class NativeNetflixPlayerView extends FrameLayout {
                 if (syncListener != null && exoPlayer != null && exoPlayer.getPlaybackState() == Player.STATE_READY) {
                     syncListener.onPlaybackEvent(isPlaying ? "play" : "pause", getCurrentTimeSec(), !isPlaying);
                 }
+            }
+
+            @Override
+            public void onTracksChanged(Tracks tracks) {
+                if (seq != loadSeq || !active) return;
+                updateQualityLabel();
             }
 
             @Override
@@ -928,9 +991,12 @@ public class NativeNetflixPlayerView extends FrameLayout {
         roomToolsBtn.setVisibility(inRoom ? View.VISIBLE : View.GONE);
 
         boolean isTv = (res != null && "tv".equals(res.mediaType));
+        boolean canPrev = isTv && canControlPlayback && (res.season > 1 || res.episode > 1);
         episodesBarBtn.setVisibility((isTv && canControlPlayback) ? View.VISIBLE : View.GONE);
+        prevEpBarBtn.setVisibility(canPrev ? View.VISIBLE : View.GONE);
         nextEpBarBtn.setVisibility((isTv && canControlPlayback) ? View.VISIBLE : View.GONE);
         audioSubBarBtn.setVisibility(res != null ? View.VISIBLE : View.GONE);
+        qualityBarBtn.setVisibility(res != null ? View.VISIBLE : View.GONE);
         speedBarBtn.setVisibility(canControlPlayback ? View.VISIBLE : View.GONE);
         syncBarsVisibility();
     }
@@ -971,6 +1037,7 @@ public class NativeNetflixPlayerView extends FrameLayout {
             selectedAudioIdx,
             res.subtitleTracks,
             selectedSubIdx,
+            subOffsetSec,
             audioIdx -> {
                 if (audioIdx < 0 || audioIdx >= res.audioTracks.size()) return;
                 selectedAudioIdx = audioIdx;
@@ -982,9 +1049,378 @@ public class NativeNetflixPlayerView extends FrameLayout {
             },
             subIdx -> {
                 selectedSubIdx = subIdx;
-                applySubtitleSelection(subIdx);
+                if (subIdx < 0) {
+                    activeVerifiedSubFile = null;
+                    applySubtitleSelection(-1);
+                } else {
+                    fetchAndVerifySubtitleAsync(res, subIdx, subOffsetSec, loadSeq, true);
+                }
+            },
+            delta -> {
+                subOffsetSec = Math.round((subOffsetSec + delta) * 10.0) / 10.0;
+                if (selectedSubIdx >= 0) {
+                    fetchAndVerifySubtitleAsync(res, selectedSubIdx, subOffsetSec, loadSeq, true);
+                }
+                return subOffsetSec;
             }
         );
+    }
+
+    private void updateQualityLabel() {
+        if (qualityBarLabel == null || exoPlayer == null) return;
+        int bestH = 0;
+        for (Tracks.Group g : exoPlayer.getCurrentTracks().getGroups()) {
+            if (g.getType() != C.TRACK_TYPE_VIDEO) continue;
+            for (int i = 0; i < g.length; i++) {
+                if (g.isTrackSelected(i)) {
+                    int h = g.getTrackFormat(i).height;
+                    if (h > bestH) bestH = h;
+                }
+            }
+        }
+        qualityBarLabel.setText(bestH >= 2000 ? "4K" : (bestH > 0 ? (bestH + "p") : "HD"));
+    }
+
+    private static class VideoTrackEntry {
+        final Tracks.Group group;
+        final int trackIdx;
+        final int height;
+        final int bitrate;
+        final String label;
+        VideoTrackEntry(Tracks.Group g, int ti, int h, int bw, String lbl) {
+            group = g; trackIdx = ti; height = h; bitrate = bw; label = lbl;
+        }
+    }
+
+    private void openNetflixQualityServerSheet() {
+        final WatchlivoCatalogResolver.CatalogResolution res = currentResolution;
+        if (res == null) return;
+        final List<VideoTrackEntry> entries = new ArrayList<>();
+        if (exoPlayer != null) {
+            for (Tracks.Group g : exoPlayer.getCurrentTracks().getGroups()) {
+                if (g.getType() != C.TRACK_TYPE_VIDEO) continue;
+                for (int i = 0; i < g.length; i++) {
+                    if (!g.isTrackSupported(i)) continue;
+                    Format fmt = g.getTrackFormat(i);
+                    int h = Math.max(0, fmt.height);
+                    int bw = Math.max(0, fmt.bitrate);
+                    String tag = h >= 2000 ? "4K Ultra HD" : (h >= 1000 ? "1080p Full HD" : (h >= 680 ? "720p HD" : (h > 0 ? (h + "p") : "Standart")));
+                    String mbps = bw >= 500_000 ? String.format(Locale.US, " · %.1f Mbps", bw / 1_000_000.0) : "";
+                    entries.add(new VideoTrackEntry(g, i, h, bw, tag + mbps));
+                }
+            }
+            Collections.sort(entries, (a, b) -> {
+                int c = Integer.compare(b.height, a.height);
+                return c != 0 ? c : Integer.compare(b.bitrate, a.bitrate);
+            });
+        }
+        List<String> qLabels = new ArrayList<>();
+        for (VideoTrackEntry e : entries) qLabels.add(e.label);
+        WatchlivoSheets.showNetflixQualityServerSheet(
+            getContext(),
+            qLabels,
+            selectedQualityIdx,
+            res.servers,
+            currentServerIdx,
+            new WatchlivoSheets.QualityServerPickListener() {
+                @Override
+                public void onPickQuality(int qIdx) {
+                    if (exoPlayer == null) return;
+                    selectedQualityIdx = qIdx;
+                    TrackSelectionParameters.Builder pb = exoPlayer.getTrackSelectionParameters().buildUpon();
+                    pb.clearOverridesOfType(C.TRACK_TYPE_VIDEO);
+                    if (qIdx >= 0 && qIdx < entries.size()) {
+                        VideoTrackEntry picked = entries.get(qIdx);
+                        pb.setOverrideForType(new TrackSelectionOverride(picked.group.getMediaTrackGroup(), picked.trackIdx));
+                    } else {
+                        pb.setMaxVideoSize(1920, 1080);
+                    }
+                    exoPlayer.setTrackSelectionParameters(pb.build());
+                    updateQualityLabel();
+                }
+
+                @Override
+                public void onPickServer(int srvIdx) {
+                    if (srvIdx < 0 || srvIdx >= res.servers.size() || srvIdx == currentServerIdx) return;
+                    long pos = exoPlayer != null ? Math.max(0L, exoPlayer.getCurrentPosition()) : 0L;
+                    final int seq = ++loadSeq;
+                    notifiedResolveSeq = seq;
+                    startExoPlayerWithCatalog(res, srvIdx, null, pos, seq, currentIsRemoteSync, false);
+                }
+            }
+        );
+    }
+
+    private void fetchAndVerifySubtitleAsync(
+        final WatchlivoCatalogResolver.CatalogResolution res,
+        final int subIdx,
+        final double userOffsetSec,
+        final int expectedSeq,
+        final boolean userPicked
+    ) {
+        if (res == null || subIdx < 0 || subIdx >= res.subtitleTracks.size()) return;
+        final int mySubSeq = ++subLoadSeq;
+        final WatchlivoCatalogResolver.SubtitleOption chosen = res.subtitleTracks.get(subIdx);
+        final boolean wantTr = chosen.lang != null && chosen.lang.toLowerCase(Locale.ROOT).startsWith("tr");
+        final List<Integer> candidates = new ArrayList<>();
+        candidates.add(subIdx);
+        if (wantTr) {
+            for (int i = 0; i < res.subtitleTracks.size(); i++) {
+                if (i != subIdx) {
+                    String l = res.subtitleTracks.get(i).lang;
+                    if (l != null && l.toLowerCase(Locale.ROOT).startsWith("tr")) candidates.add(i);
+                }
+            }
+        }
+
+        netPool.execute(() -> {
+            int pickedIdx = -1;
+            String pickedVtt = null;
+            String fbLabel = null;
+            String fbVtt = null;
+            int fbIdx = -1;
+
+            for (int cIdx : candidates) {
+                if (mySubSeq != subLoadSeq || expectedSeq != loadSeq) return;
+                WatchlivoCatalogResolver.SubtitleOption cand = res.subtitleTracks.get(cIdx);
+                SubFetchResult fetched = downloadAndDecodeSub(cand.url);
+                if (fetched == null || fetched.text.isEmpty()) continue;
+                String detLang = detectVttLang(fetched.text);
+                boolean isActuallyEn = wantTr && ("en".equals(detLang) || "en".equalsIgnoreCase(fetched.serverLang));
+                if (isActuallyEn) {
+                    if (fbIdx < 0) {
+                        fbIdx = cIdx;
+                        fbVtt = normalizeAndShiftVtt(fetched.text, fetched.serverOffsetSec + userOffsetSec);
+                        fbLabel = (cand.label != null ? cand.label : "Altyazı") + " [İngilizce İçerik]";
+                    }
+                    continue;
+                }
+                pickedIdx = cIdx;
+                pickedVtt = normalizeAndShiftVtt(fetched.text, fetched.serverOffsetSec + userOffsetSec);
+                break;
+            }
+
+            if (pickedVtt == null && userPicked && fbVtt != null) {
+                pickedIdx = fbIdx;
+                pickedVtt = fbVtt;
+                res.subtitleTracks.get(pickedIdx).label = fbLabel;
+            }
+
+            if (mySubSeq != subLoadSeq || expectedSeq != loadSeq) return;
+
+            if (pickedVtt == null) {
+                mainHandler.post(() -> {
+                    if (mySubSeq != subLoadSeq || expectedSeq != loadSeq) return;
+                    selectedSubIdx = -1;
+                    activeVerifiedSubFile = null;
+                    applySubtitleSelection(-1);
+                });
+                return;
+            }
+
+            try {
+                File outFile = new File(getContext().getCacheDir(), "wl_active_sub_" + mySubSeq + ".vtt");
+                try (FileOutputStream fos = new FileOutputStream(outFile)) {
+                    fos.write(pickedVtt.getBytes(StandardCharsets.UTF_8));
+                }
+                final int finalIdx = pickedIdx;
+                final WatchlivoCatalogResolver.SubtitleOption finalOpt = res.subtitleTracks.get(finalIdx);
+                mainHandler.post(() -> {
+                    if (mySubSeq != subLoadSeq || expectedSeq != loadSeq || exoPlayer == null) return;
+                    selectedSubIdx = finalIdx;
+                    activeVerifiedSubFile = outFile;
+                    activeVerifiedSubLabel = finalOpt.label != null ? finalOpt.label : "Türkçe";
+                    activeVerifiedSubLang = finalOpt.lang != null ? finalOpt.lang : "tr";
+                    attachVerifiedSubtitleToPlayer();
+                });
+            } catch (Exception e) {
+                Log.w(TAG, "Failed writing verified subtitle", e);
+            }
+        });
+    }
+
+    private void attachVerifiedSubtitleToPlayer() {
+        if (exoPlayer == null || activeVerifiedSubFile == null || !activeVerifiedSubFile.exists()) return;
+        MediaItem curItem = exoPlayer.getCurrentMediaItem();
+        if (curItem == null) return;
+        long pos = Math.max(0L, exoPlayer.getCurrentPosition());
+        boolean wasPlaying = exoPlayer.getPlayWhenReady();
+        MediaItem.SubtitleConfiguration subCfg = new MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(activeVerifiedSubFile))
+            .setId("wl-verified-sub")
+            .setMimeType(MimeTypes.TEXT_VTT)
+            .setLanguage(activeVerifiedSubLang)
+            .setLabel(activeVerifiedSubLabel)
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build();
+        MediaItem updated = curItem.buildUpon()
+            .setSubtitleConfigurations(Collections.singletonList(subCfg))
+            .build();
+        suppressEventUntilMs = System.currentTimeMillis() + 1200L;
+        exoPlayer.setMediaItem(updated, pos);
+        exoPlayer.prepare();
+        exoPlayer.setPlayWhenReady(wasPlaying);
+        TrackSelectionParameters.Builder pb = exoPlayer.getTrackSelectionParameters().buildUpon();
+        pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+          .setPreferredTextLanguages(activeVerifiedSubLang, "tr");
+        exoPlayer.setTrackSelectionParameters(pb.build());
+    }
+
+    private static class SubFetchResult {
+        final String text;
+        final String serverLang;
+        final double serverOffsetSec;
+        SubFetchResult(String t, String sl, double off) { text = t; serverLang = sl; serverOffsetSec = off; }
+    }
+
+    private SubFetchResult downloadAndDecodeSub(String rawUrl) {
+        if (rawUrl == null || rawUrl.isEmpty()) return null;
+        String url = WatchlivoCatalogResolver.normalizeWatchlivoUrl(rawUrl);
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(7000);
+            conn.setRequestProperty("User-Agent", ANDROID_UA);
+            conn.setRequestProperty("Origin", WatchlivoCatalogResolver.WATCHLIVO_ORIGIN);
+            conn.setRequestProperty("Referer", WatchlivoCatalogResolver.WATCHLIVO_ORIGIN + "/");
+            if (authProvider != null && url.contains("watchlivo.online")) {
+                String tok = authProvider.getEdgeToken(false);
+                if (tok != null && !tok.isEmpty()) conn.setRequestProperty("X-Watchlivo-Token", tok);
+            }
+            if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
+            String srvLang = conn.getHeaderField("X-Watchlivo-Sub-Lang");
+            String offHdr = conn.getHeaderField("X-Watchlivo-Sub-Offset");
+            double srvOff = 0.0;
+            if (offHdr != null) {
+                try { srvOff = Double.parseDouble(offHdr.trim()); } catch (Exception ignored) {}
+            }
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            try (InputStream is = conn.getInputStream()) {
+                int n;
+                while ((n = is.read(buf)) > 0 && bos.size() < 2_500_000) bos.write(buf, 0, n);
+            }
+            String decoded = decodeSubtitleBytes(bos.toByteArray());
+            return new SubFetchResult(decoded, srvLang != null ? srvLang.trim() : "", srvOff);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String decodeSubtitleBytes(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) return "";
+        if (bytes.length >= 2 && bytes[0] == (byte) 0xFF && bytes[1] == (byte) 0xFE)
+            return new String(bytes, StandardCharsets.UTF_16LE);
+        if (bytes.length >= 2 && bytes[0] == (byte) 0xFE && bytes[1] == (byte) 0xFF)
+            return new String(bytes, StandardCharsets.UTF_16BE);
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes)).toString();
+        } catch (CharacterCodingException ex) {
+            StringBuilder sb = new StringBuilder(bytes.length);
+            for (byte b : bytes) {
+                int v = b & 0xFF;
+                char ch;
+                switch (v) {
+                    case 0xD0: ch = '\u011E'; break;
+                    case 0xDD: ch = '\u0130'; break;
+                    case 0xDE: ch = '\u015E'; break;
+                    case 0xF0: ch = '\u011F'; break;
+                    case 0xFD: ch = '\u0131'; break;
+                    case 0xFE: ch = '\u015F'; break;
+                    default: ch = (char) v; break;
+                }
+                sb.append(ch);
+            }
+            return sb.toString();
+        }
+    }
+
+    private static final Set<String> TR_WORDS = new HashSet<>(Arrays.asList(
+        "bir","bu","ve","de","da","ne","ben","sen","biz","ama","için","değil","var","yok",
+        "evet","hayır","gibi","daha","çok","neden","burada","şimdi","tamam","şey","beni",
+        "seni","onu","bana","sana","olan","olarak","nasıl","kadar","sonra","önce","bunu"
+    ));
+    private static final Set<String> EN_WORDS = new HashSet<>(Arrays.asList(
+        "the","and","you","that","this","with","what","have","they","from","are","was",
+        "for","not","but","your","just","know","here","there","she","him","her","about",
+        "don","can","will","all","one","out","get","who","how","why","now","come","back"
+    ));
+
+    private static String detectVttLang(String text) {
+        if (text == null || text.length() < 40) return "";
+        String body = text.replaceAll("(?is)^WEBVTT[^\\n]*\\n?", "")
+            .replaceAll("(?im)^X-TIMESTAMP-MAP[^\\n]*\\n?", "")
+            .replaceAll("\\d{1,2}:\\d{2}:\\d{2}[.,]\\d{1,3}\\s*-->[^\\n]*", " ")
+            .replaceAll("<[^>]*>", " ");
+        String sample = body.length() > 6500 ? body.substring(0, 6500) : body;
+        Matcher m = Pattern.compile("[a-zçğıöşüA-ZÇĞİÖŞÜ]+").matcher(sample);
+        int trW = 0, enW = 0, total = 0;
+        while (m.find() && total < 500) {
+            String w = m.group().toLowerCase(new Locale("tr"));
+            total++;
+            if (TR_WORDS.contains(w)) trW++;
+            if (EN_WORDS.contains(w)) enW++;
+        }
+        int trChars = 0;
+        for (int i = 0; i < sample.length(); i++) {
+            char c = sample.charAt(i);
+            if ("çğıöşüÇĞİÖŞÜ".indexOf(c) >= 0) trChars++;
+        }
+        if (trW >= 8 && trChars >= 10 && trW >= enW * 2) return "tr";
+        if (enW >= 14 && trChars <= 3 && enW >= trW * 2.5) return "en";
+        return "";
+    }
+
+    private static String normalizeAndShiftVtt(String raw, double offsetSec) {
+        if (raw == null) return "WEBVTT\n\n";
+        String clean = raw.replace("\uFEFF", "").replace("\r\n", "\n").replace("\r", "\n");
+        if (!clean.trim().startsWith("WEBVTT")) {
+            clean = "WEBVTT\n\n" + clean.replaceAll("(\\d{2}:\\d{2}:\\d{2}),(\\d{3})", "$1.$2");
+        }
+        double tsLocal = 0.0;
+        Matcher tsM = Pattern.compile("(?im)^X-TIMESTAMP-MAP\\s*=.*LOCAL\\s*:\\s*(?:(\\d{1,2}):)?(\\d{2}):(\\d{2})[.,](\\d{1,3})").matcher(clean);
+        if (tsM.find()) {
+            tsLocal = parseSec(tsM.group(1), tsM.group(2), tsM.group(3), tsM.group(4));
+            clean = tsM.replaceAll("");
+        }
+        double totalDelta = offsetSec - tsLocal;
+        if (Math.abs(totalDelta) < 0.05) return clean;
+        Matcher cueM = Pattern.compile("((?:\\d{1,2}:)?\\d{2}:\\d{2}[.,]\\d{1,3})\\s*-->\\s*((?:\\d{1,2}:)?\\d{2}:\\d{2}[.,]\\d{1,3})").matcher(clean);
+        StringBuffer sb = new StringBuffer();
+        while (cueM.find()) {
+            double s = Math.max(0.0, parseTimeStr(cueM.group(1)) + totalDelta);
+            double e = Math.max(s + 0.1, parseTimeStr(cueM.group(2)) + totalDelta);
+            cueM.appendReplacement(sb, Matcher.quoteReplacement(fmtVttSec(s) + " --> " + fmtVttSec(e)));
+        }
+        cueM.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static double parseTimeStr(String ts) {
+        String[] p = ts.trim().replace(',', '.').split(":");
+        if (p.length == 3) return Double.parseDouble(p[0]) * 3600 + Double.parseDouble(p[1]) * 60 + Double.parseDouble(p[2]);
+        if (p.length == 2) return Double.parseDouble(p[0]) * 60 + Double.parseDouble(p[1]);
+        return 0.0;
+    }
+
+    private static double parseSec(String h, String m, String s, String ms) {
+        double hv = (h != null && !h.isEmpty()) ? Double.parseDouble(h) : 0.0;
+        String msPad = (ms + "000").substring(0, 3);
+        return hv * 3600 + Double.parseDouble(m) * 60 + Double.parseDouble(s) + Double.parseDouble(msPad) / 1000.0;
+    }
+
+    private static String fmtVttSec(double sec) {
+        long msTotal = Math.max(0L, Math.round(sec * 1000.0));
+        long h = msTotal / 3_600_000L;
+        long m = (msTotal % 3_600_000L) / 60_000L;
+        long s = (msTotal % 60_000L) / 1000L;
+        long ms = msTotal % 1000L;
+        return String.format(Locale.US, "%02d:%02d:%02d.%03d", h, m, s, ms);
     }
 
     private void applySubtitleSelection(int subIdx) {

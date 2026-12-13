@@ -49,7 +49,7 @@ ANDROID_BRIDGE_SHIM = """<script>
   };
   // Hide desktop-only window controls (-, [], x, pin) on Android mobile
   const st = document.createElement('style');
-  st.textContent = '[data-winctrl], #btn-pin-top { display: none !important; } .topbar { padding: 0 8px !important; } .plat-strip { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; } .rooms-grid, .set-cols { grid-template-columns: 1fr !important; }';
+  st.textContent = '[data-winctrl], #btn-pin-top { display: none !important; } .topbar { padding: 0 8px !important; } .plat-strip { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; } .rooms-grid, .set-cols { grid-template-columns: 1fr !important; } .cat-shelf-row .catalog-card { flex: 0 0 124px !important; } .catalog-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: 8px !important; } .cat-hero-head { padding-bottom: 10px !important; }';
   document.head.appendChild(st);
 })();
 </script>
@@ -91,8 +91,10 @@ def sync_ui_assets():
     if ASSETS_UI.exists():
         shutil.rmtree(ASSETS_UI)
     shutil.copytree(DESKTOP_UI, ASSETS_UI)
-    for html_name in ('index.html', 'chat.html'):
+    for html_name in ('index.html', 'chat.html', 'player/local_player.html'):
         p = ASSETS_UI / html_name
+        if not p.exists():
+            continue
         txt = p.read_text(encoding='utf-8')
         txt = txt.replace('<head>', '<head>\n' + ANDROID_BRIDGE_SHIM, 1)
         p.write_text(txt, encoding='utf-8')
@@ -122,6 +124,11 @@ def main():
     env = os.environ.copy()
     env['JAVA_HOME'] = str(JDK_HOME)
     env['ANDROID_HOME'] = str(SDK_DIR)
+    if KEYSTORE.exists():
+        env.setdefault('WATCHLIVO_RELEASE_KEYSTORE_PATH', str(KEYSTORE))
+        env.setdefault('WATCHLIVO_RELEASE_KEYSTORE_PASS', 'watchlivo2026')
+        env.setdefault('WATCHLIVO_RELEASE_KEY_ALIAS', 'watchlivo')
+        env.setdefault('WATCHLIVO_RELEASE_KEY_PASS', 'watchlivo2026')
     run([str(GRADLEW), 'assembleRelease', '--no-daemon'], cwd=str(ANDROID_SRC), env=env)
 
     signed_apk = ANDROID_SRC / 'app' / 'build' / 'outputs' / 'apk' / 'release' / 'app-release.apk'

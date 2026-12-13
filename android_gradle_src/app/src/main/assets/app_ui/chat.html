@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="tr">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <script>
-(function(){
+// Watchlivo Android Native Bridge -> exact window.chrome.webview compatibility shim!
+(() => {
+  if (window.chrome && window.chrome.webview) return;
   const listeners = [];
   window.__wlNativeDispatch = (data) => {
     const ev = { data };
@@ -19,8 +19,15 @@
       if (type === 'message' && typeof fn === 'function') listeners.push(fn);
     }
   };
+  // Hide desktop-only window controls (-, [], x, pin) on Android mobile
+  const st = document.createElement('style');
+  st.textContent = '[data-winctrl], #btn-pin-top { display: none !important; } .topbar { padding: 0 8px !important; } .plat-strip { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; } .rooms-grid, .set-cols { grid-template-columns: 1fr !important; } .cat-shelf-row .catalog-card { flex: 0 0 124px !important; } .catalog-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: 8px !important; } .cat-hero-head { padding-bottom: 10px !important; }';
+  document.head.appendChild(st);
 })();
 </script>
+
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Watchlivo Room Dock</title>
 <style>
 :root {
@@ -1763,12 +1770,17 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
     return;
   }
   if (m.type === 'room_sync_meta') {
-    const sw = m.roomId && m.roomId !== st.roomCode;
-    if (sw) {
+    const nextRoomId = m.roomId || '';
+    const sw = Boolean(nextRoomId && nextRoomId !== st.roomCode);
+    const leaving = Boolean(st.roomCode && (!m.connected || !nextRoomId));
+    if (sw || leaving) {
+      stopMicCleanly();
       stopVoiceRelayPoller();
-      st.msgs = []; st.renderedMsgKeys = []; st.events = []; st.participants = [];
-      st.replyTo = null; st.inviteResults = []; st.invStatus = ''; st.revealedSpoilers.clear();
-      setOpenPopover('');
+      if (sw) {
+        st.msgs = []; st.renderedMsgKeys = []; st.events = []; st.participants = [];
+        st.replyTo = null; st.inviteResults = []; st.invStatus = ''; st.revealedSpoilers.clear();
+        setOpenPopover('');
+      }
     }
     st.connected = Boolean(m.connected && m.roomId);
     st.roomCode = m.roomId || '';

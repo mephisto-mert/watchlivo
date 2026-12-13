@@ -12,6 +12,7 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -52,8 +53,10 @@ public class WatchlivoCatalogResolver {
     public static class StreamServer {
         public String id = "";
         public String label = "";
+        public String sourceLabel = "";
         public String url = "";
         public String streamType = "hls";
+        public final List<String> audioLangs = new ArrayList<>();
     }
 
     public static class AudioOption {
@@ -68,6 +71,8 @@ public class WatchlivoCatalogResolver {
         public String label = "";
         public String lang = "tr";
         public String url = "";
+        public String source = "";
+        public boolean synced = false;
     }
 
     public static class CatalogResolution {
@@ -112,7 +117,7 @@ public class WatchlivoCatalogResolver {
                 for (StreamServer s : servers) {
                     srvArr.put(new JSONObject()
                         .put("id", s.id)
-                        .put("label", s.label)
+                        .put("label", !s.sourceLabel.isEmpty() ? s.sourceLabel : s.label)
                         .put("url", s.url)
                         .put("streamType", s.streamType));
                 }
@@ -132,7 +137,9 @@ public class WatchlivoCatalogResolver {
                         .put("id", sub.id)
                         .put("label", sub.label)
                         .put("lang", sub.lang)
-                        .put("url", sub.url));
+                        .put("url", sub.url)
+                        .put("source", sub.source)
+                        .put("synced", sub.synced));
                 }
                 media.put("subtitleTracks", subArr);
             } catch (Exception ignored) {}
@@ -445,9 +452,17 @@ public class WatchlivoCatalogResolver {
                 if ("youtube".equals(rawSt)) continue;
                 StreamServer item = new StreamServer();
                 item.id = s.optString("id", "srv-" + (i + 1));
-                item.label = "Kaynak " + (res.servers.size() + 1);
+                item.sourceLabel = safeStr(s.optString("sourceLabel", s.optString("label", "")));
+                item.label = !item.sourceLabel.isEmpty() ? item.sourceLabel : ("Kaynak " + (res.servers.size() + 1));
                 item.url = su;
                 item.streamType = detectStreamType(rawSt, su);
+                JSONArray alArr = s.optJSONArray("audioLangs");
+                if (alArr != null) {
+                    for (int ai = 0; ai < alArr.length(); ai++) {
+                        String al = safeStr(alArr.optString(ai, "")).toLowerCase(Locale.ROOT);
+                        if (!al.isEmpty()) item.audioLangs.add(al);
+                    }
+                }
                 res.servers.add(item);
             }
         }
@@ -458,6 +473,10 @@ public class WatchlivoCatalogResolver {
             primary.url = res.primaryUrl;
             primary.streamType = res.streamType;
             res.servers.add(primary);
+        } else if (res.servers.size() > 1) {
+            rankServersPreferHdAndTurkish(res.servers);
+            res.primaryUrl = res.servers.get(0).url;
+            res.streamType = res.servers.get(0).streamType;
         }
 
         JSONArray audArr = json.optJSONArray("audioTracks");
@@ -491,11 +510,53 @@ public class WatchlivoCatalogResolver {
                 if (item.lang.isEmpty()) item.lang = "tr";
                 item.label = sanitizeSubtitleLabel(sub.optString("label", ""), item.lang, langCounters);
                 item.url = subUrl;
+                item.source = safeStr(sub.optString("source", ""));
+                item.synced = sub.optBoolean("synced", false);
                 res.subtitleTracks.add(item);
+            }
+            if (res.subtitleTracks.size() > 1) {
+                Collections.sort(res.subtitleTracks, (a, b) -> {
+                    int ra = subLangRank(a.lang), rb = subLangRank(b.lang);
+                    if (ra != rb) return Integer.compare(ra, rb);
+                    int sa = a.synced ? 0 : 1, sb = b.synced ? 0 : 1;
+                    if (sa != sb) return Integer.compare(sa, sb);
+                    int aa = "auto-translate".equalsIgnoreCase(a.source) ? 1 : 0;
+                    int ab = "auto-translate".equalsIgnoreCase(b.source) ? 1 : 0;
+                    if (aa != ab) return Integer.compare(aa, ab);
+                    return safeStr(a.label).compareToIgnoreCase(safeStr(b.label));
+                });
             }
         }
 
         return res;
+    }
+
+    private static int subLangRank(String lang) {
+        String l = safeStr(lang).toLowerCase(Locale.ROOT);
+        if (l.startsWith("tr")) return 0;
+        if (l.startsWith("en")) return 1;
+        return 2;
+    }
+
+    private static void rankServersPreferHdAndTurkish(List<StreamServer> servers) {
+        if (servers == null || servers.size() <= 1) return;
+        Collections.sort(servers, (a, b) -> Integer.compare(serverScore(b), serverScore(a)));
+    }
+
+    private static int serverScore(StreamServer s) {
+        String txt = (safeStr(s.sourceLabel) + " " + safeStr(s.label)).toLowerCase(Locale.ROOT);
+        boolean hasTr = false;
+        for (String l : s.audioLangs) {
+            if (l.startsWith("tr")) { hasTr = true; break; }
+        }
+        if (!hasTr && s.audioLangs.isEmpty()) {
+            hasTr = txt.contains("türkçe") || txt.contains("dublaj") || txt.contains("dizilife") || txt.contains("diziyou");
+        }
+        int q = 1;
+        if (txt.contains("2160p") || txt.contains("4k")) q = 4;
+        else if (txt.contains("1080p") || txt.contains("full hd") || txt.contains("fhd") || txt.contains("dizilife")) q = 3;
+        else if (txt.contains("720p") || txt.contains("hd")) q = 2;
+        return (hasTr ? 10 : 0) + q;
     }
 
     private static String sanitizeSubtitleLabel(String rawLabel, String lang, Map<String, Integer> langCounters) {
