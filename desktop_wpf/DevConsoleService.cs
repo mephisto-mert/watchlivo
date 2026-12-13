@@ -204,31 +204,36 @@ public sealed class DevConsoleService
         {
             CancellationTokenSource cts;
             CancellationTokenSource? prevCts;
+            CancellationToken ct;
             lock (_lock)
             {
                 prevCts = _autoDebounceCts;
                 cts = new CancellationTokenSource();
                 _autoDebounceCts = cts;
+                ct = cts.Token;
             }
             if (prevCts != null)
             {
                 try { prevCts.Cancel(); } catch { }
-                try { prevCts.Dispose(); } catch { }
             }
             _ = Task.Run(async () =>
             {
                 try
                 {
-                    await Task.Delay(6000, cts.Token);
-                    if (cts.IsCancellationRequested) return;
+                    await Task.Delay(6000, ct);
+                    if (ct.IsCancellationRequested) return;
                     lock (_lock)
                     {
                         if ((DateTime.UtcNow - _lastAutoAnalyzeAt).TotalSeconds < 8) return;
                         _lastAutoAnalyzeAt = DateTime.UtcNow;
                     }
-                    await AnalyzeWithAiAsync(null, isAuto: true, cts.Token);
+                    await AnalyzeWithAiAsync(null, isAuto: true, ct);
                 }
                 catch { }
+                finally
+                {
+                    try { cts.Dispose(); } catch { }
+                }
             });
         }
         catch { }
@@ -282,6 +287,9 @@ public sealed class DevConsoleService
                 aiText = await CallOllamaAsync(ollamaBase.Trim(), prompt, ct);
                 if (!string.IsNullOrWhiteSpace(aiText)) usedProvider = "Ollama Yerel";
             }
+
+            if (ct.IsCancellationRequested)
+                return LastReport ?? new AiDiagnosticReport();
 
             if (string.IsNullOrWhiteSpace(aiText))
             {

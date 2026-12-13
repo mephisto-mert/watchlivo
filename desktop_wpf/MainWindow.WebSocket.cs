@@ -23,6 +23,7 @@ public partial class MainWindow
         _ = Task.Run(async () =>
         {
             int delayMs = 1500;
+            bool edgeTokenRetried = false;
             while (!token.IsCancellationRequested && epoch == _roomEpoch && string.Equals(_roomId, roomId, StringComparison.Ordinal))
             {
                 var edgeTok = await EnsureWatchlivoEdgeTokenAsync(false);
@@ -50,6 +51,7 @@ public partial class MainWindow
                     await ws.ConnectAsync(wsUri, connTimeout.Token);
 
                     _roomWsConnected = true;
+                    edgeTokenRetried = false;
                     delayMs = 1500;
                     _ = Dispatcher.InvokeAsync(() =>
                     {
@@ -177,16 +179,28 @@ public partial class MainWindow
                 }
                 catch (OperationCanceledException)
                 {
-                    break;
+                    if (token.IsCancellationRequested)
+                        break;
                 }
                 catch (WebSocketException wex)
                 {
                     App.LogError("RoomWebSocket", wex);
-                    if (wex.Message.Contains("403", StringComparison.Ordinal)
-                        || wex.Message.Contains("410", StringComparison.Ordinal)
-                        || string.IsNullOrEmpty(_roomId))
+                    if (string.IsNullOrEmpty(_roomId)
+                        || wex.Message.Contains("410", StringComparison.Ordinal))
                     {
                         break;
+                    }
+                    if (wex.Message.Contains("403", StringComparison.Ordinal))
+                    {
+                        if (!edgeTokenRetried)
+                        {
+                            edgeTokenRetried = true;
+                            _ = await EnsureWatchlivoEdgeTokenAsync(true);
+                        }
+                        else
+                        {
+                            break;
+                        }
                     }
                 }
                 catch (Exception ex)

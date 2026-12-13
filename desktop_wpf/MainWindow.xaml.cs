@@ -2322,6 +2322,7 @@ public partial class MainWindow : Window
                         if (actType is "play" or "pause" or "seek" or "rate" or "change_media" && !CanControlPlayback())
                         {
                             NotifyViewerLocked();
+                            if (reqId != null) PostToUi(new { type = "rpc_reply", reqId, data = new { ok = false, status = 403, error = "viewer_locked" } });
                             break;
                         }
                         var sResp = await SendRoomSyncActionAsync(dict);
@@ -2572,6 +2573,7 @@ public partial class MainWindow : Window
                     _roomSyncToken = root.TryGetProperty("syncToken", out var rstEl) ? (rstEl.GetString() ?? "") : "";
                     _roomIsHost = root.TryGetProperty("isHost", out var rihEl) && rihEl.GetBoolean();
                     _roomIsCoHost = false;
+                    _chatMicActive = false;
                     _roomPlayMode = _roomIsHost ? "leader" : "leader";
                     _roomVoipMode = "all";
                     _roomHostId = _roomIsHost ? _roomClientId : "";
@@ -2902,6 +2904,7 @@ public partial class MainWindow : Window
         var uname = _wlUserName;
         _roomId = ""; _roomTitle = ""; _roomClientId = ""; _roomClientToken = ""; _roomSyncToken = ""; _roomRev = 0;
         _roomIsHost = false; _roomIsCoHost = false; _roomPlayMode = "leader"; _roomVoipMode = "all"; _roomHostId = "";
+        _chatMicActive = false;
         _lastRoomSnapshot = null;
         _lastParticipantCount = -1;
         _clockSamples = 0; _clockOffsetSec = 0; _bestClockRttSec = double.PositiveInfinity; _lastHardSeekUtc = DateTime.MinValue;
@@ -3010,6 +3013,7 @@ public partial class MainWindow : Window
         _lobbyPendingNotified = false;
         _roomId = ""; _roomTitle = ""; _roomClientId = ""; _roomClientToken = ""; _roomSyncToken = ""; _roomRev = 0;
         _roomIsHost = false; _roomIsCoHost = false; _roomPlayMode = "leader"; _roomVoipMode = "all"; _roomHostId = "";
+        _chatMicActive = false;
         _lastRoomSnapshot = null;
         _lastParticipantCount = -1;
         _clockSamples = 0; _clockOffsetSec = 0; _bestClockRttSec = double.PositiveInfinity;
@@ -3029,7 +3033,6 @@ public partial class MainWindow : Window
         _lastReportedTitle = "";
         _lastSyncedRoomMediaUrl = "";
         _stageVisible = false;
-        _chatVisible = false;
         _urlBarExpanded = false;
         _modalOverlayActive = false;
         if (_camActive)
@@ -3039,12 +3042,12 @@ public partial class MainWindow : Window
             PostToUi(new { type = "cam_set_enabled", enabled = false });
             PostToPlatform(new { type = "cam_state", active = false });
         }
-        SetTheaterMode(false);
+        if (_theaterMode) SetTheaterMode(false);
+        _chatVisible = false;
         try { PlatformWebView.CoreWebView2?.ExecuteScriptAsync("window.__wlSyncCamPeers && window.__wlSyncCamPeers([]); window.__wlRemoveCamBubble && window.__wlRemoveCamBubble('__self__');"); } catch { }
         try { PlatformWebView.CoreWebView2?.Navigate("about:blank"); } catch { }
         RefreshControlPermissionUi();
         PostToUi(new { type = "room_closed", message = toastMsg });
-        PostToUi(new { type = "toast", text = toastMsg });
         PostToChat(new { type = "room_reset" });
     }
 
@@ -3100,7 +3103,12 @@ public partial class MainWindow : Window
             return;
         }
         if (!res.Ok || res.Data.ValueKind != JsonValueKind.Object) return;
-        _lobbyPendingNotified = false;
+        if (_lobbyPendingNotified)
+        {
+            _lobbyPendingNotified = false;
+            if (!_roomWsConnected && !string.IsNullOrEmpty(_roomId))
+                StartRoomWebSocket(_roomId, _roomEpoch);
+        }
         var d = res.Data;
         double srvT = 0;
         if (d.TryGetProperty("serverTime", out var srvEl) && srvEl.TryGetDouble(out var srvT1) && srvT1 > 0) srvT = srvT1;

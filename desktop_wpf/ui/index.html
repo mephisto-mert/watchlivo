@@ -1750,6 +1750,8 @@ function openJoinCodeModal(prefill = '', askPassword = false) {
   setTimeout(() => (askPassword ? document.getElementById('jc-pw') : document.getElementById('jc-inp'))?.focus(), 40);
 }
 
+const pendingLobbyCids = {};
+
 async function submitJoinCode(explicitCode = null) {
   if (state._roomJoinBusy) return;
   let code = String(explicitCode ?? document.getElementById('jc-inp')?.value ?? '').trim();
@@ -1767,7 +1769,12 @@ async function submitJoinCode(explicitCode = null) {
   if (btn) { btn.disabled = true; btn.textContent = 'Bağlanıyor…'; }
   if (errEl) errEl.textContent = 'Odaya bağlanılıyor…';
   try {
-    const syncBody = { type: 'init', username: state.user?.name || 'İzleyici', uid: state.user?.uid || '' };
+    const syncBody = {
+      type: 'init',
+      username: state.user?.name || 'İzleyici',
+      uid: state.user?.uid || '',
+      clientId: pendingLobbyCids[code] || undefined
+    };
     if (pw) syncBody.password = pw;
     const res = await wlApi('/api/rooms/' + encodeURIComponent(code) + '/sync', {
       method: 'POST',
@@ -1783,10 +1790,14 @@ async function submitJoinCode(explicitCode = null) {
       return;
     }
     if (d.pendingApproval || d.error === 'lobby_pending') {
+      if (d.clientId) pendingLobbyCids[code] = d.clientId;
       const waitMsg = d.message || 'Oda sahibinin giriş onayı bekleniyor…';
       if (errEl) errEl.textContent = waitMsg;
       else showToast(waitMsg);
       return;
+    }
+    if (d.error === 'lobby_rejected') {
+      delete pendingLobbyCids[code];
     }
     if (!res?.ok || d.ok === false || !r?.id) {
       const msg = d.message || d.error || res?.error || 'Bu oda bulunamadı veya kapatılmış.';
@@ -1794,6 +1805,7 @@ async function submitJoinCode(explicitCode = null) {
       else showToast('Hata: ' + msg);
       return;
     }
+    delete pendingLobbyCids[code];
     closeModal();
     joinRoomByObject(r, { clientId: d.clientId || '', clientToken: d.clientToken || '', syncToken: r.syncToken || d.syncToken || '', isHost: Boolean(r.isHost) });
     showToast(`"${r.name || r.id}" odasına katıldın`);

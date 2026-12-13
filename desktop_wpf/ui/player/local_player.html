@@ -1092,6 +1092,10 @@ function shiftSubtitles(deltaSec) {
 
 async function applySubtitleFile(file) {
   if (!file) return;
+  subLoadSeq += 1;
+  currentSubIdx = -1;
+  if (activeHls && activeHls.subtitleTrack >= 0) { activeHls.subtitleTrack = -1; }
+  currentHlsSubIdx = -1;
   const decoded = await decodeSubtitleBytes(file);
   const vtt = file.name.toLowerCase().endsWith('.srt') ? srtToWebVtt(decoded) : decoded.replace(/^\uFEFF/, '');
   applyVttText(vtt, file.name, 'tr');
@@ -1634,8 +1638,14 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
   }
   if (m.type === 'catalog_tracks_updated') {
     if (!catalogRes) catalogRes = { title: document.title || 'Watchlivo', audioTracks: [], subtitleTracks: [], servers: [] };
+    const prevSubUrl = (currentSubIdx >= 0 && catalogRes?.subtitleTracks?.[currentSubIdx]?.url) || '';
     if (Array.isArray(m.audioTracks) && m.audioTracks.length) catalogRes.audioTracks = m.audioTracks;
-    if (Array.isArray(m.subtitleTracks) && m.subtitleTracks.length) catalogRes.subtitleTracks = m.subtitleTracks;
+    if (Array.isArray(m.subtitleTracks) && m.subtitleTracks.length) {
+      catalogRes.subtitleTracks = m.subtitleTracks;
+      if (prevSubUrl) {
+        currentSubIdx = m.subtitleTracks.findIndex(s => s && s.url === prevSubUrl);
+      }
+    }
     if (Array.isArray(m.servers) && m.servers.length) catalogRes.servers = m.servers;
     const subs = Array.isArray(catalogRes.subtitleTracks) ? catalogRes.subtitleTracks : [];
     if (currentSubIdx < 0 && !userPickedSub && subs.length) {

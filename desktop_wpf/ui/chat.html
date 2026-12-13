@@ -1745,12 +1745,17 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
     return;
   }
   if (m.type === 'room_sync_meta') {
-    const sw = m.roomId && m.roomId !== st.roomCode;
-    if (sw) {
+    const nextRoomId = m.roomId || '';
+    const sw = Boolean(nextRoomId && nextRoomId !== st.roomCode);
+    const leaving = Boolean(st.roomCode && (!m.connected || !nextRoomId));
+    if (sw || leaving) {
+      stopMicCleanly();
       stopVoiceRelayPoller();
-      st.msgs = []; st.renderedMsgKeys = []; st.events = []; st.participants = [];
-      st.replyTo = null; st.inviteResults = []; st.invStatus = ''; st.revealedSpoilers.clear();
-      setOpenPopover('');
+      if (sw) {
+        st.msgs = []; st.renderedMsgKeys = []; st.events = []; st.participants = [];
+        st.replyTo = null; st.inviteResults = []; st.invStatus = ''; st.revealedSpoilers.clear();
+        setOpenPopover('');
+      }
     }
     st.connected = Boolean(m.connected && m.roomId);
     st.roomCode = m.roomId || '';
