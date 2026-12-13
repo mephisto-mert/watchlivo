@@ -8045,3 +8045,15 @@ body.vortex-fs .video-frame .ctl-fs-reactions {
     max-height: 58dvh !important;
   }
 }
+.chat-snapshot-card.is-sticker {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  max-width: 176px !important;
+  padding: 2px !important;
+}
+.chat-snapshot-card.is-sticker .chat-snapshot-img {
+  max-height: 176px !important;
+  object-fit: contain !important;
+  background: transparent !important;
+}

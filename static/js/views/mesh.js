@@ -9,7 +9,7 @@ import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261213_v368'
 import { buildLayout } from './mesh-layout.js?v=20261213_v368';
 import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261213_v368';
 import { Voice } from '../voice.js?v=20261213_v368';
-import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261213_v368';
+import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261213_v374';
 import { ensureHlsJs } from '../players/hls-loader.js?v=20261213_v368';
 import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261213_v368';
 

@@ -197,6 +197,7 @@ img.ic.dark { filter: invert(1); }
 .gif-item img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .gif-item:hover { border-color: #fff; }
 .gif-loading { grid-column: 1 / -1; text-align: center; padding: 16px 0; font-size: 12px; color: var(--text-3); }
+.chat-media-img.is-sticker { background: transparent !important; border: none !important; box-shadow: none !important; max-width: 168px !important; max-height: 168px !important; object-fit: contain !important; }
 
 .mention-list { display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow-y: auto; }
 .mention-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 9px; border: 0; background: rgba(255,255,255,0.04); cursor: pointer; text-align: left; font-size: 12.5px; }
@@ -264,7 +265,8 @@ img.ic.dark { filter: invert(1); }
       <input id="minp" class="chat-inp" placeholder="Sohbet" autocomplete="off">
       <button type="button" class="comp-ic" id="btn-at" data-act="toggle-pop" data-val="mention" title="Katılımcı Etiketle (@)"><img class="ic" src="icons/at.png" alt=""></button>
       <button type="button" class="comp-ic" id="btn-em" data-act="toggle-pop" data-val="emoji" title="Tepki Gönder"><img class="ic" src="icons/smile.png" alt=""></button>
-      <button type="button" class="comp-ic" id="btn-md" data-act="toggle-pop" data-val="media" title="GIF / Görsel Gönder"><img class="ic" src="icons/image.png" alt=""></button>
+      <button type="button" class="comp-ic" id="btn-attach-img" data-act="attach-img" title="Bilgisayardan Görsel / Sticker Gönder"><img class="ic" src="icons/image.png" alt=""></button>
+      <button type="button" class="comp-ic" id="btn-md" data-act="toggle-pop" data-val="media" title="GIF Ara ve Gönder"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M9.5 10.2A2.2 2.2 0 0 0 6 12a2.2 2.2 0 0 0 3.7 1.6V12H8"/><line x1="12.5" y1="9.8" x2="12.5" y2="14.2"/><path d="M15.5 14.2V9.8h3M15.5 12h2.2"/></svg></button>
       <button type="button" class="comp-ic vnote-rec-btn" id="btn-vnote" data-act="toggle-vnote" title="Sesli Mesaj Kaydet"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2"/><path d="M12 19v3M8 22h8"/><circle cx="19" cy="5" r="2.2" fill="currentColor" stroke="none"/></svg></button>
       <button type="button" class="comp-ic" id="btn-snap" data-act="capture-scene" title="Sahne Görüntüsü Paylaş"><img class="ic" src="icons/cam.png" alt=""></button>
       <button type="button" class="comp-ic" data-act="copy-link" title="Oda Davet Bağlantısını Kopyala"><img class="ic" src="icons/share.png" alt=""></button>
@@ -1152,7 +1154,8 @@ function renderChatContent(m, msgKey) {
     html += `<img class="chat-media-img" src="${esc(m.gif)}" referrerpolicy="no-referrer" alt="GIF">`;
   }
   if (m.snapshot && isTrustedMediaSrc(m.snapshot, true)) {
-    html += `<img class="chat-media-img" src="${esc(m.snapshot)}" referrerpolicy="no-referrer" alt="Görsel">`;
+    const isStk = /^data:image\/(?:webp|png|gif);base64,/i.test(String(m.snapshot));
+    html += `<img class="chat-media-img${isStk ? ' is-sticker' : ''}" src="${esc(m.snapshot)}" referrerpolicy="no-referrer" alt="${isStk ? 'Sticker' : 'Görsel'}">`;
   }
   if (m.audioNote && typeof m.audioNote === 'object') {
     const audSrc = resolveAudioNoteSrc(m.audioNote);
@@ -1401,14 +1404,27 @@ async function runGifSearch(q) {
   if (grid2) grid2.innerHTML = buildGifGridHtml();
 }
 
-document.getElementById('chat-img-file').addEventListener('change', (ev) => {
-  const f = ev.target.files?.[0];
-  ev.target.value = '';
-  if (!f) return;
-  if (f.size > 10 * 1024 * 1024) {
-    pushActivityEvent('icons/image.png', 'Görsel en fazla 10 MB olabilir');
-    return;
+function handleChatImageOrStickerFile(f) {
+  if (!f) return false;
+  const fType = String(f.type || '').toLowerCase();
+  const fName = String(f.name || '').toLowerCase();
+  const looksImg = fType.startsWith('image/') || /\.(?:jpe?g|png|webp|gif|bmp|avif|heic|heif)$/i.test(fName);
+  if (!looksImg) return false;
+  if (f.size > 12 * 1024 * 1024) {
+    pushActivityEvent('icons/image.png', 'Görsel en fazla 12 MB olabilir');
+    return true;
   }
+  const isGif = fType === 'image/gif' || fName.endsWith('.gif');
+  if (isGif && f.size <= 200 * 1024) {
+    const rdGif = new FileReader();
+    rdGif.onload = () => {
+      setOpenPopover('');
+      sendMsg('', { snapshot: String(rdGif.result || '') });
+    };
+    rdGif.readAsDataURL(f);
+    return true;
+  }
+  const keepAlpha = fType === 'image/webp' || fType === 'image/png' || fName.endsWith('.webp') || fName.endsWith('.png');
   const rd = new FileReader();
   rd.onerror = () => pushActivityEvent('icons/image.png', 'Görsel dosyası okunamadı');
   rd.onload = () => {
@@ -1418,17 +1434,29 @@ document.getElementById('chat-img-file').addEventListener('change', (ev) => {
       const cv = document.createElement('canvas');
       const ctx = cv.getContext('2d');
       let dataUrl = '';
-      for (const [maxDim, q] of [[560, 0.72], [440, 0.56], [340, 0.42], [280, 0.30]]) {
+      const steps = keepAlpha
+        ? [[360, 0.82], [280, 0.72], [220, 0.62], [180, 0.52]]
+        : [[560, 0.72], [440, 0.56], [340, 0.42], [280, 0.30]];
+      for (const [maxDim, q] of steps) {
         const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
         cv.width = Math.max(1, Math.round(img.width * scale));
         cv.height = Math.max(1, Math.round(img.height * scale));
-        ctx.fillStyle = '#111114';
-        ctx.fillRect(0, 0, cv.width, cv.height);
+        if (keepAlpha) {
+          ctx.clearRect(0, 0, cv.width, cv.height);
+        } else {
+          ctx.fillStyle = '#111114';
+          ctx.fillRect(0, 0, cv.width, cv.height);
+        }
         ctx.drawImage(img, 0, 0, cv.width, cv.height);
-        dataUrl = cv.toDataURL('image/jpeg', q);
-        if (dataUrl.length <= 135000) break;
+        if (keepAlpha) {
+          const wUrl = cv.toDataURL('image/webp', q);
+          dataUrl = (wUrl && wUrl.startsWith('data:image/webp')) ? wUrl : cv.toDataURL('image/png');
+        } else {
+          dataUrl = cv.toDataURL('image/jpeg', q);
+        }
+        if (dataUrl.length <= 145000) break;
       }
-      if (dataUrl.length > 225000) {
+      if (!dataUrl || dataUrl.length > 225000) {
         pushActivityEvent('icons/image.png', 'Görsel çok büyük, daha küçük bir dosya seçin');
         return;
       }
@@ -1438,6 +1466,64 @@ document.getElementById('chat-img-file').addEventListener('change', (ev) => {
     img.src = rd.result;
   };
   rd.readAsDataURL(f);
+  return true;
+}
+
+window.__wlReceiveNativeSticker = (dataUrl) => {
+  if (dataUrl && isTrustedMediaSrc(dataUrl, true)) {
+    setOpenPopover('');
+    sendMsg('', { snapshot: dataUrl });
+  }
+};
+
+document.getElementById('chat-img-file').addEventListener('change', (ev) => {
+  const f = ev.target.files?.[0];
+  ev.target.value = '';
+  if (f) handleChatImageOrStickerFile(f);
+});
+
+const minpEl = document.getElementById('minp');
+if (minpEl) {
+  minpEl.addEventListener('paste', (e) => {
+    const dt = e.clipboardData;
+    if (!dt) return;
+    let imgFile = null;
+    if (dt.items && dt.items.length) {
+      for (const item of dt.items) {
+        if (item.kind === 'file' && String(item.type || '').startsWith('image/')) {
+          imgFile = item.getAsFile();
+          if (imgFile) break;
+        }
+      }
+    }
+    if (!imgFile && dt.files && dt.files.length) {
+      imgFile = Array.from(dt.files).find(f => f && String(f.type || '').startsWith('image/')) || null;
+    }
+    if (imgFile) {
+      e.preventDefault();
+      handleChatImageOrStickerFile(imgFile);
+    }
+  });
+  minpEl.addEventListener('beforeinput', (e) => {
+    if (e.inputType === 'insertFromPaste' && e.dataTransfer?.files?.length) {
+      const imgFile = Array.from(e.dataTransfer.files).find(f => f && String(f.type || '').startsWith('image/'));
+      if (imgFile) {
+        e.preventDefault();
+        handleChatImageOrStickerFile(imgFile);
+      }
+    }
+  });
+}
+const chatShellEl = document.querySelector('.chat-shell') || document.body;
+chatShellEl.addEventListener('dragover', (e) => {
+  if (e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault();
+});
+chatShellEl.addEventListener('drop', (e) => {
+  const imgFile = Array.from(e.dataTransfer?.files || []).find(f => f && String(f.type || '').startsWith('image/'));
+  if (imgFile) {
+    e.preventDefault();
+    handleChatImageOrStickerFile(imgFile);
+  }
 });
 
 /* ========== EVENT DELEGATION ========== */

@@ -2156,8 +2156,19 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
     cb(m.data);
     return;
   }
+  if (m.type === 'stop_playback') {
+    studioActive = false;
+    try { vid.pause(); } catch (_) {}
+    if (activeHls) { try { activeHls.destroy(); } catch (_) {} activeHls = null; }
+    try { vid.removeAttribute('src'); vid.load(); } catch (_) {}
+    clearSubtitles();
+    hideStatus();
+    nfHud.classList.add('hidden');
+    return;
+  }
   if (m.type === 'catalog_loading') {
     studioActive = true;
+    try { vid.pause(); } catch (_) {}
     vid.controls = false;
     hud.classList.add('hidden');
     nfHud.classList.remove('hidden');

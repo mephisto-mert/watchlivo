@@ -4189,15 +4189,24 @@ public partial class MainWindow : Window
         _catalogLoadSeq++;
         _activeCatalogRes = null;
         _activeCatalogUrl = "";
-        if (!string.IsNullOrEmpty(_roomId))
+        PostToPlatform(new { type = "stop_playback" });
+        if (!string.IsNullOrEmpty(_roomId) && CanControlPlayback())
         {
-            PostToPlatform(new { type = "catalog_loading", title = _roomTitle, message = "Oda içeriği bekleniyor...", inRoom = true, canControl = CanControlPlayback() });
-            return Task.CompletedTask;
+            _ = SendRoomSyncActionAsync(new Dictionary<string, object?> { ["type"] = "pause" });
         }
         var spec = PlatformSpecs.GetValueOrDefault(_activePlatform, PlatformSpecs["watchlivo"]);
+        if (string.Equals(_activePlatform, "watchlivo", StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(spec.HomeUrl))
+        {
+            _stageVisible = false;
+            if (_theaterMode) SetTheaterMode(false);
+            else UpdateLayoutState();
+            PlatformWebView.CoreWebView2?.Navigate("about:blank");
+            PostToUi(new { type = "return_to_catalog", provider = "watchlivo" });
+            return Task.CompletedTask;
+        }
         var target = (!string.IsNullOrEmpty(_lastPlatformBrowseUrl) && !IsCatalogWatchUrl(_lastPlatformBrowseUrl))
             ? _lastPlatformBrowseUrl : spec.HomeUrl;
-        _skipCatalogInterceptUntilUtc = DateTime.UtcNow.AddSeconds(2);
+        _skipCatalogInterceptUntilUtc = DateTime.UtcNow.AddSeconds(4);
         PlatformWebView.CoreWebView2?.Navigate(target);
         return Task.CompletedTask;
     }

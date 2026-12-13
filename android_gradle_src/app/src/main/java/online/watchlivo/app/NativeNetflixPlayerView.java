@@ -1208,6 +1208,28 @@ public class NativeNetflixPlayerView extends FrameLayout {
 
             if (mySubSeq != subLoadSeq || expectedSeq != loadSeq) return;
 
+            // Speech-activity cross-correlation sync against stream-embedded reference track
+            if (pickedVtt != null && pickedIdx >= 0 && !isStreamSyncedSubOption(res.subtitleTracks.get(pickedIdx)) && Math.abs(userOffsetSec) < 0.01) {
+                WatchlivoCatalogResolver.SubtitleOption refOpt = null;
+                for (WatchlivoCatalogResolver.SubtitleOption opt : res.subtitleTracks) {
+                    if (opt != null && opt.url != null && !opt.url.equals(res.subtitleTracks.get(pickedIdx).url) && isStreamSyncedSubOption(opt)) {
+                        refOpt = opt;
+                        break;
+                    }
+                }
+                if (refOpt != null) {
+                    SubFetchResult refRes = downloadAndDecodeSub(refOpt.url);
+                    if (mySubSeq != subLoadSeq || expectedSeq != loadSeq) return;
+                    if (refRes != null && !refRes.text.isEmpty()) {
+                        String refVtt = normalizeAndShiftVtt(refRes.text, refRes.serverOffsetSec);
+                        double[] align = alignVttCuesToReference(pickedVtt, refVtt);
+                        if (align[2] > 0.5) {
+                            pickedVtt = rewriteVttWithScaleAndOffset(pickedVtt, align[0], align[1]);
+                        }
+                    }
+                }
+            }
+
             if (pickedVtt == null) {
                 mainHandler.post(() -> {
                     if (mySubSeq != subLoadSeq || expectedSeq != loadSeq) return;
@@ -1374,6 +1396,118 @@ public class NativeNetflixPlayerView extends FrameLayout {
         if (trW >= 8 && trChars >= 10 && trW >= enW * 2) return "tr";
         if (enW >= 14 && trChars <= 3 && enW >= trW * 2.5) return "en";
         return "";
+    }
+
+    private static boolean isStreamSyncedSubOption(WatchlivoCatalogResolver.SubtitleOption opt) {
+        if (opt == null) return false;
+        String src = opt.source != null ? opt.source.toLowerCase(Locale.ROOT) : "";
+        String lbl = opt.label != null ? opt.label.toLowerCase(Locale.ROOT) : "";
+        return src.equals("stream") || src.equals("fansub") || src.equals("dl_embed") || src.equals("sinemacc")
+            || src.equals("fhd_embed") || src.equals("hfnl_embed") || src.equals("diziyou_net") || src.equals("diziyou_love")
+            || src.equals("dylove") || src.equals("filmmodu") || src.equals("ddizimag") || src.equals("hls_filemoon")
+            || src.equals("vidzee") || src.equals("vidmody") || src.equals("vidlink") || src.equals("cizgimax")
+            || src.equals("sezonlukdizi") || src.equals("dizipal_rest") || src.equals("animecix") || lbl.contains("kaynak");
+    }
+
+    private static List<double[]> extractVttCueIntervals(String vtt) {
+        List<double[]> out = new ArrayList<>();
+        if (vtt == null || vtt.isEmpty()) return out;
+        Matcher m = Pattern.compile("((?:\\d{1,2}:)?\\d{2}:\\d{2}[.,]\\d{1,3})\\s*-->\\s*((?:\\d{1,2}:)?\\d{2}:\\d{2}[.,]\\d{1,3})").matcher(vtt);
+        while (m.find()) {
+            double s = parseTimeStr(m.group(1));
+            double e = Math.min(parseTimeStr(m.group(2)), s + 22.0);
+            if (e > s) out.add(new double[]{s, e});
+        }
+        return out;
+    }
+
+    private static double[] alignVttCuesToReference(String subVtt, String refVtt) {
+        List<double[]> subCues = extractVttCueIntervals(subVtt);
+        List<double[]> refCues = extractVttCueIntervals(refVtt);
+        if (subCues.size() < 20 || refCues.size() < 20) return new double[]{1.0, 0.0, 0.0};
+        double subMaxEnd = Math.min(18000.0, subCues.get(subCues.size() - 1)[1]);
+        double refMaxEnd = Math.min(18000.0, refCues.get(refCues.size() - 1)[1]);
+        if (subMaxEnd < 30.0 || refMaxEnd < 30.0) return new double[]{1.0, 0.0, 0.0};
+        int mapLen = Math.min(200000, (int) Math.ceil((subMaxEnd + 65.0) * 10.0) + 10);
+        byte[] subMap = new byte[mapLen];
+        for (double[] c : subCues) {
+            int si = Math.max(0, (int) Math.floor((c[0] - 0.15) * 10.0));
+            int ei = Math.min(mapLen - 1, (int) Math.ceil((c[1] + 0.15) * 10.0));
+            for (int k = si; k <= ei; k++) subMap[k] = 1;
+        }
+        List<Double> anchors = new ArrayList<>();
+        int step = Math.max(1, refCues.size() / 200);
+        for (int i = 0; i < refCues.size() && anchors.size() < 600; i += step) {
+            double[] c = refCues.get(i);
+            if (refMaxEnd >= 120.0 && c[0] < 2.0) continue;
+            anchors.add(c[0]);
+            anchors.add((c[0] + c[1]) * 0.5);
+            anchors.add(c[1]);
+        }
+        if (anchors.size() < 15) return new double[]{1.0, 0.0, 0.0};
+        double zeroScore = scoreVttAnchors(anchors, subMap, 1.0, 0.0);
+        double[] scales = new double[]{1.0, 25.0 / 23.976, 23.976 / 25.0, 24.0 / 23.976, 23.976 / 24.0};
+        double bestScale = 1.0, bestDelta = 0.0, bestScore = zeroScore;
+        for (double sc : scales) {
+            double p1D = 0.0, p1S = -1.0, p2D = 0.0, p2S = -1.0;
+            for (double d = -60.0; d <= 60.001; d += 0.5) {
+                double s = scoreVttAnchors(anchors, subMap, sc, d);
+                if (s > p1S) {
+                    if (Math.abs(d - p1D) >= 2.0) { p2S = p1S; p2D = p1D; }
+                    p1S = s; p1D = d;
+                } else if (s > p2S && Math.abs(d - p1D) >= 2.0) {
+                    p2S = s; p2D = d;
+                }
+            }
+            double[] peaks = p2S >= 0.0 ? new double[]{p1D, p2D} : new double[]{p1D};
+            for (double center : peaks) {
+                double pkMax = -1.0;
+                List<double[]> fine = new ArrayList<>();
+                for (double d = Math.max(-60.0, center - 1.5); d <= Math.min(60.0, center + 1.5) + 0.001; d += 0.1) {
+                    double s = scoreVttAnchors(anchors, subMap, sc, d);
+                    fine.add(new double[]{d, s});
+                    if (s > pkMax) pkMax = s;
+                }
+                double sumD = 0.0; int cntD = 0;
+                for (double[] f : fine) {
+                    if (f[1] >= pkMax - 0.002) { sumD += f[0]; cntD++; }
+                }
+                double cD = cntD > 0 ? (sumD / cntD) : center;
+                double sC = scoreVttAnchors(anchors, subMap, sc, cD);
+                double adj = sc == 1.0 ? sC : (sC - 0.004);
+                double curAdj = bestScale == 1.0 ? bestScore : (bestScore - 0.004);
+                if (adj > curAdj || (Math.abs(adj - curAdj) < 1e-6 && Math.abs(cD) < Math.abs(bestDelta))) {
+                    bestScore = sC; bestScale = sc; bestDelta = cD;
+                }
+            }
+        }
+        double rDelta = Math.round(bestDelta * 10.0) / 10.0;
+        double rScale = bestScale == 1.0 ? 1.0 : Math.round(bestScale * 1000000.0) / 1000000.0;
+        double minGain = rScale != 1.0 ? 0.025 : 0.05;
+        boolean improved = bestScore >= 0.45 && bestScore >= zeroScore + minGain && (Math.abs(rDelta) >= 0.3 || rScale != 1.0);
+        return improved ? new double[]{rScale, rDelta, 1.0} : new double[]{1.0, 0.0, 0.0};
+    }
+
+    private static double scoreVttAnchors(List<Double> anchors, byte[] subMap, double scale, double delta) {
+        int hits = 0;
+        for (int i = 0; i < anchors.size(); i++) {
+            int idx = (int) Math.round(((anchors.get(i) * scale) - delta) * 10.0);
+            if (idx >= 0 && idx < subMap.length && subMap[idx] == 1) hits++;
+        }
+        return (double) hits / anchors.size();
+    }
+
+    private static String rewriteVttWithScaleAndOffset(String vtt, double scale, double offsetSec) {
+        if (vtt == null || (Math.abs(scale - 1.0) < 1e-6 && Math.abs(offsetSec) < 0.05)) return vtt;
+        Matcher cueM = Pattern.compile("((?:\\d{1,2}:)?\\d{2}:\\d{2}[.,]\\d{1,3})\\s*-->\\s*((?:\\d{1,2}:)?\\d{2}:\\d{2}[.,]\\d{1,3})").matcher(vtt);
+        StringBuffer sb = new StringBuffer();
+        while (cueM.find()) {
+            double s = Math.max(0.0, (parseTimeStr(cueM.group(1)) + offsetSec) / scale);
+            double e = Math.max(s + 0.1, (parseTimeStr(cueM.group(2)) + offsetSec) / scale);
+            cueM.appendReplacement(sb, Matcher.quoteReplacement(fmtVttSec(s) + " --> " + fmtVttSec(e)));
+        }
+        cueM.appendTail(sb);
+        return sb.toString();
     }
 
     private static String normalizeAndShiftVtt(String raw, double offsetSec) {

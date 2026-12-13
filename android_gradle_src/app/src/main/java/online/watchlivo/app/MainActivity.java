@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Insets;
@@ -34,6 +35,8 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
@@ -49,6 +52,8 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.core.view.inputmethod.EditorInfoCompat;
+import androidx.core.view.inputmethod.InputConnectionCompat;
 import androidx.credentials.Credential;
 import androidx.credentials.CredentialManager;
 import androidx.credentials.CredentialManagerCallback;
@@ -362,7 +367,7 @@ public class MainActivity extends Activity {
 
         uiWebView = new WebView(this);
         platformWebView = new WebView(this);
-        chatWebView = new WebView(this);
+        chatWebView = createStickerAwareChatWebView();
         nativeNetflixPlayer = new NativeNetflixPlayerView(this, netPool);
         nativeNetflixPlayer.setApiAuthProvider(new WatchlivoCatalogResolver.ApiAuthProvider() {
             @Override
@@ -446,6 +451,18 @@ public class MainActivity extends Activity {
             }
             @Override
             public void onCloseRequested() {
+                if (!roomId.isEmpty() && canControlPlayback()) {
+                    emitHostVideoEvent("pause", 0, true);
+                }
+                skipNativeNetflixUntilMs = System.currentTimeMillis() + 4000;
+                if ("watchlivo".equalsIgnoreCase(activePlatform)) {
+                    stageVisible = false;
+                    if (theaterMode) theaterMode = false;
+                    updateLayoutState();
+                    if (platformWebView != null) platformWebView.loadUrl("about:blank");
+                    postToUi(makeObj("type", "return_to_catalog", "provider", "watchlivo"));
+                    return;
+                }
                 String[] spec = PLATFORM_HOME_LOGIN.get(activePlatform);
                 String fallbackBrowse = (spec != null && spec.length > 0) ? spec[0] : "https://www.netflix.com/browse";
                 String backTarget = (!lastPlatformBrowseUrl.isEmpty() && !isCatalogWatchUrl(lastPlatformBrowseUrl))
@@ -676,6 +693,28 @@ public class MainActivity extends Activity {
         }
         if (nativeNetflixPlayer != null && nativeNetflixPlayer.isActive()) {
             nativeNetflixPlayer.stopAndHide();
+            if (!roomId.isEmpty() && canControlPlayback()) {
+                emitHostVideoEvent("pause", 0, true);
+            }
+            skipNativeNetflixUntilMs = System.currentTimeMillis() + 4000;
+            if ("watchlivo".equalsIgnoreCase(activePlatform)) {
+                stageVisible = false;
+                if (theaterMode) theaterMode = false;
+                updateLayoutState();
+                if (platformWebView != null) platformWebView.loadUrl("about:blank");
+                postToUi(makeObj("type", "return_to_catalog", "provider", "watchlivo"));
+            } else {
+                String[] spec = PLATFORM_HOME_LOGIN.get(activePlatform);
+                String fallbackBrowse = (spec != null && spec.length > 0) ? spec[0] : "https://www.netflix.com/browse";
+                String backTarget = (!lastPlatformBrowseUrl.isEmpty() && !isCatalogWatchUrl(lastPlatformBrowseUrl))
+                    ? lastPlatformBrowseUrl : fallbackBrowse;
+                if (platformWebView != null) {
+                    String cur = platformWebView.getUrl();
+                    if (cur == null || cur.isEmpty() || "about:blank".equals(cur) || isCatalogWatchUrl(cur)) {
+                        loadPlatformUrl(backTarget, activePlatform);
+                    }
+                }
+            }
             return;
         }
         if (stageVisible) {
@@ -3542,13 +3581,108 @@ public class MainActivity extends Activity {
             || isWatchlivoCatalogUrl(u);
     }
 
+    private WebView createStickerAwareChatWebView() {
+        return new WebView(this) {
+            @Override
+            public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+                InputConnection ic = super.onCreateInputConnection(outAttrs);
+                if (ic == null) return null;
+                EditorInfoCompat.setContentMimeTypes(outAttrs, new String[]{"image/png", "image/webp", "image/gif", "image/jpeg"});
+                return InputConnectionCompat.createWrapper(ic, outAttrs, (inputContentInfo, flags, opts) -> {
+                    if (Build.VERSION.SDK_INT >= 25 && (flags & InputConnectionCompat.INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0) {
+                        try { inputContentInfo.requestPermission(); } catch (Exception e) { return false; }
+                    }
+                    final Uri contentUri = inputContentInfo.getContentUri();
+                    final String mimeHint = inputContentInfo.getDescription().getMimeTypeCount() > 0
+                        ? inputContentInfo.getDescription().getMimeType(0) : "image/png";
+                    netPool.execute(() -> {
+                        try {
+                            String dataUrl = readAndCompressStickerUri(contentUri, mimeHint);
+                            if (dataUrl != null && !dataUrl.isEmpty()) {
+                                mainHandler.post(() -> {
+                                    if (!destroyed && chatWebView != null) {
+                                        chatWebView.evaluateJavascript("window.__wlReceiveNativeSticker && window.__wlReceiveNativeSticker(" + JSONObject.quote(dataUrl) + ")", null);
+                                    }
+                                });
+                            }
+                        } catch (Exception ignored) {
+                        } finally {
+                            try { inputContentInfo.releasePermission(); } catch (Exception ignored2) {}
+                        }
+                    });
+                    return true;
+                });
+            }
+        };
+    }
+
+    private String readAndCompressStickerUri(Uri uri, String mimeHint) throws Exception {
+        if (uri == null) return null;
+        byte[] rawBytes;
+        try (InputStream is = getContentResolver().openInputStream(uri)) {
+            if (is == null) return null;
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n, total = 0;
+            while ((n = is.read(buf)) > 0) {
+                total += n;
+                if (total > 8 * 1024 * 1024) return null;
+                baos.write(buf, 0, n);
+            }
+            rawBytes = baos.toByteArray();
+        }
+        String mime = mimeHint != null ? mimeHint.toLowerCase(Locale.ROOT) : "image/png";
+        if (mime.contains("gif") && rawBytes.length <= 200 * 1024) {
+            return "data:image/gif;base64," + Base64.encodeToString(rawBytes, Base64.NO_WRAP);
+        }
+        BitmapFactory.Options opts = new BitmapFactory.Options();
+        opts.inJustDecodeBounds = true;
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.length, opts);
+        int sample = 1;
+        while ((opts.outWidth / sample) > 720 || (opts.outHeight / sample) > 720) sample *= 2;
+        BitmapFactory.Options decOpts = new BitmapFactory.Options();
+        decOpts.inSampleSize = sample;
+        Bitmap bmp = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.length, decOpts);
+        if (bmp == null) return null;
+        try {
+            boolean keepAlpha = mime.contains("webp") || mime.contains("png");
+            Bitmap.CompressFormat fmt = keepAlpha
+                ? (Build.VERSION.SDK_INT >= 30 ? Bitmap.CompressFormat.WEBP_LOSSY : Bitmap.CompressFormat.WEBP)
+                : Bitmap.CompressFormat.JPEG;
+            String outMime = keepAlpha ? "image/webp" : "image/jpeg";
+            int[] maxDims = keepAlpha ? new int[]{360, 280, 220, 180} : new int[]{560, 440, 340, 280};
+            int[] quals = keepAlpha ? new int[]{82, 72, 60, 48} : new int[]{74, 58, 44, 32};
+            for (int i = 0; i < maxDims.length; i++) {
+                double sc = Math.min(1.0, (double) maxDims[i] / Math.max(1, Math.max(bmp.getWidth(), bmp.getHeight())));
+                int tw = Math.max(1, (int) Math.round(bmp.getWidth() * sc));
+                int th = Math.max(1, (int) Math.round(bmp.getHeight() * sc));
+                Bitmap scaled = (tw == bmp.getWidth() && th == bmp.getHeight()) ? bmp : Bitmap.createScaledBitmap(bmp, tw, th, true);
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                scaled.compress(fmt, quals[i], out);
+                if (scaled != bmp) scaled.recycle();
+                byte[] encoded = out.toByteArray();
+                String b64 = "data:" + outMime + ";base64," + Base64.encodeToString(encoded, Base64.NO_WRAP);
+                if (b64.length() <= 160000 || i == maxDims.length - 1) return b64;
+            }
+            return null;
+        } finally {
+            bmp.recycle();
+        }
+    }
+
     private static String guessMime(String path) {
-        if (path.endsWith(".html")) return "text/html";
-        if (path.endsWith(".js")) return "application/javascript";
-        if (path.endsWith(".css")) return "text/css";
-        if (path.endsWith(".png")) return "image/png";
-        if (path.endsWith(".svg")) return "image/svg+xml";
-        if (path.endsWith(".json")) return "application/json";
+        String p = path != null ? path.toLowerCase(Locale.ROOT) : "";
+        if (p.endsWith(".html")) return "text/html";
+        if (p.endsWith(".js")) return "application/javascript";
+        if (p.endsWith(".css")) return "text/css";
+        if (p.endsWith(".png")) return "image/png";
+        if (p.endsWith(".jpg") || p.endsWith(".jpeg")) return "image/jpeg";
+        if (p.endsWith(".webp")) return "image/webp";
+        if (p.endsWith(".gif")) return "image/gif";
+        if (p.endsWith(".mp4")) return "video/mp4";
+        if (p.endsWith(".webm")) return "video/webm";
+        if (p.endsWith(".svg")) return "image/svg+xml";
+        if (p.endsWith(".json")) return "application/json";
         return "application/octet-stream";
     }
 

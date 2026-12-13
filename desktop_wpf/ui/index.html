@@ -234,12 +234,10 @@ button:hover > img.ic, .active > img.ic { opacity: 1; }
 }
 .plat-tile:hover img.plat-ic { filter: none; transform: scale(1.08); }
 .plat-tile.keep-mono:hover img.plat-ic { filter: brightness(0) invert(1); }
-.plat-tile.wl-featured { background: rgba(0,245,212,0.06); border: 1px solid rgba(0,245,212,0.18); }
-.plat-tile.wl-featured:hover { background: rgba(0,245,212,0.13); border-color: rgba(0,245,212,0.45); }
-.plat-tile.wl-featured img.wl-ic { width: 30px; height: 30px; object-fit: contain; border-radius: 7px; filter: drop-shadow(0 0 8px rgba(0,245,212,0.35)); transition: transform 0.16s; }
-.plat-tile.wl-featured:hover img.wl-ic { transform: scale(1.08); }
-.plat-tile.wl-featured span { color: #99f6e4; }
-.plat-tile.wl-featured:hover span { color: #fff; }
+.plat-tile.wl-featured { background: transparent; border: none; }
+.plat-tile.wl-featured:hover { background: rgba(255,255,255,0.07); transform: translateY(-1px); }
+.plat-tile.wl-featured svg.wl-ic { width: 30px; height: 30px; display: block; color: rgba(255,255,255,0.92); transition: transform 0.16s, color 0.16s; }
+.plat-tile.wl-featured:hover svg.wl-ic { transform: scale(1.08); color: #ffffff; }
 .plat-tile img.util-ic { width: 28px; height: 28px; object-fit: contain; opacity: 0.92; transition: transform 0.16s, opacity 0.16s; }
 .plat-tile:hover img.util-ic { opacity: 1; transform: scale(1.08); }
 .plat-tile span { font-size: 11px; font-weight: 700; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
@@ -1330,7 +1328,7 @@ function renderHomePlatforms() {
 
   if (!q || 'watchlivo+ sinema dizi film anime canli tv katalog'.includes(q)) {
     tiles.push(`<button type="button" class="plat-tile wl-featured" data-act="goto-view" data-val="catalog" title="Watchlivo+ — Film, Dizi, Anime &amp; Canlı TV">
-      <img class="wl-ic" src="__WL_LOGO__" alt="Watchlivo+">
+      <svg class="wl-ic" viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M5.5 9.5L11.8 26.5L18 14L24.2 26.5L30.5 9.5" stroke="currentColor" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span>Watchlivo+</span>
     </button>`);
   }
@@ -3715,6 +3713,14 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
       }
       await submitJoinCode(m.roomId);
     })();
+    return;
+  }
+  if (m.type === 'return_to_catalog') {
+    state.stageOpen = false;
+    document.getElementById('stage-topbar')?.classList.add('hidden');
+    document.getElementById('main-topbar')?.classList.remove('hidden');
+    document.getElementById('stage-urlbar')?.classList.add('hidden');
+    switchView(m.provider === 'watchlivo' ? 'catalog' : 'home');
     return;
   }
   if (m.type === 'host_state_sync') {

@@ -633,6 +633,18 @@ export function buildChat(ctx) {
     onclick: (e) => { e.stopPropagation(); toggleGif(); },
   }, h('span', { html: icons.gif, style: { display: 'inline-flex', width: '13px', height: '13px', marginRight: '3px' } }), 'GIF');
   const compressGalleryImage = async (file) => {
+    const fType = String(file?.type || '').toLowerCase();
+    const fName = String(file?.name || '').toLowerCase();
+    const isGif = fType === 'image/gif' || fName.endsWith('.gif');
+    if (isGif && file.size <= 200 * 1024) {
+      return await new Promise((resolve, reject) => {
+        const rd = new FileReader();
+        rd.onload = () => resolve(String(rd.result || ''));
+        rd.onerror = () => reject(new Error('GIF_READ_FAILED'));
+        rd.readAsDataURL(file);
+      });
+    }
+    const keepAlpha = fType === 'image/webp' || fType === 'image/png' || fName.endsWith('.webp') || fName.endsWith('.png');
     const encodeSource = (src, srcW, srcH, maxW, quality) => {
       const scale = srcW > maxW ? (maxW / srcW) : 1;
       const w = Math.max(1, Math.round(srcW * scale));
@@ -643,9 +655,18 @@ export function buildChat(ctx) {
       try {
         const c2d = cv.getContext('2d');
         if (!c2d) throw new Error('NO_CANVAS');
-        c2d.fillStyle = '#000000';
-        c2d.fillRect(0, 0, w, hPx);
+        if (keepAlpha) {
+          c2d.clearRect(0, 0, w, hPx);
+        } else {
+          c2d.fillStyle = '#000000';
+          c2d.fillRect(0, 0, w, hPx);
+        }
         c2d.drawImage(src, 0, 0, w, hPx);
+        if (keepAlpha) {
+          const webpUrl = cv.toDataURL('image/webp', quality);
+          if (webpUrl && webpUrl.startsWith('data:image/webp')) return webpUrl;
+          return cv.toDataURL('image/png');
+        }
         return cv.toDataURL('image/jpeg', quality);
       } finally {
         cv.width = 0;
@@ -653,11 +674,13 @@ export function buildChat(ctx) {
       }
     };
     const encodeMultiStep = (srcEl, natW, natH) => {
-      const steps = [[720, 0.74], [560, 0.58], [440, 0.46], [340, 0.36]];
+      const steps = keepAlpha
+        ? [[360, 0.82], [280, 0.72], [220, 0.62], [180, 0.52]]
+        : [[720, 0.74], [560, 0.58], [440, 0.46], [340, 0.36]];
       let outUrl = '';
       for (const [maxW, q] of steps) {
         outUrl = encodeSource(srcEl, natW, natH, maxW, q);
-        if (outUrl && outUrl.length <= 140000) break;
+        if (outUrl && outUrl.length <= 145000) break;
       }
       return outUrl;
     };
@@ -693,6 +716,28 @@ export function buildChat(ctx) {
       };
       img.src = objUrl;
     });
+  };
+  const sendImageOrStickerFile = async (file) => {
+    if (!file) return false;
+    const looksImage = (file.type && file.type.startsWith('image/'))
+      || /\.(?:jpe?g|png|webp|gif|heic|heif|avif|bmp)$/i.test(String(file.name || ''));
+    if (!looksImage) return false;
+    if (file.size > 25 * 1024 * 1024) {
+      toast('⚠️ Görsel 25 MB sınırını aşıyor');
+      return false;
+    }
+    try {
+      const dataUrl = await compressGalleryImage(file);
+      if (!dataUrl || dataUrl.length > 225000) {
+        toast('⚠️ Görsel çok büyük — lütfen daha küçük bir dosya seçin');
+        return false;
+      }
+      actions.sendChat('', { snapshot: dataUrl });
+      return true;
+    } catch (_) {
+      toast('⚠️ Görsel işlenemedi — farklı bir dosya deneyin');
+      return false;
+    }
   };
   let _pickerWasPlaying = false;
   let _pickerCancelTimer = null;
@@ -1434,6 +1479,44 @@ export function buildChat(ctx) {
   input.addEventListener('beforeinput', (e) => {
     if (e.inputType === 'insertLineBreak' && !shiftDown) {
       e.preventDefault();
+      return;
+    }
+    if (e.inputType === 'insertFromPaste' && e.dataTransfer?.files?.length) {
+      const imgFile = Array.from(e.dataTransfer.files).find((f) => f && String(f.type || '').startsWith('image/'));
+      if (imgFile) {
+        e.preventDefault();
+        sendImageOrStickerFile(imgFile);
+      }
+    }
+  });
+  input.addEventListener('paste', (e) => {
+    const dt = e.clipboardData;
+    if (!dt) return;
+    let imgFile = null;
+    if (dt.items && dt.items.length) {
+      for (const item of dt.items) {
+        if (item.kind === 'file' && String(item.type || '').startsWith('image/')) {
+          imgFile = item.getAsFile();
+          if (imgFile) break;
+        }
+      }
+    }
+    if (!imgFile && dt.files && dt.files.length) {
+      imgFile = Array.from(dt.files).find((f) => f && String(f.type || '').startsWith('image/')) || null;
+    }
+    if (imgFile) {
+      e.preventDefault();
+      sendImageOrStickerFile(imgFile);
+    }
+  });
+  input.addEventListener('dragover', (e) => {
+    if (e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files')) e.preventDefault();
+  });
+  input.addEventListener('drop', (e) => {
+    const imgFile = Array.from(e.dataTransfer?.files || []).find((f) => f && String(f.type || '').startsWith('image/'));
+    if (imgFile) {
+      e.preventDefault();
+      sendImageOrStickerFile(imgFile);
     }
   });
   input.addEventListener('keydown', (e) => {
@@ -2288,18 +2371,19 @@ export function buildChat(ctx) {
   function buildSnapshotWidget(m) {
     const snapSrc = String(m?.snapshot || '').trim();
     if (!snapSrc || (!/^data:image\/(?:jpeg|jpg|png|gif|webp);base64,/i.test(snapSrc) && !/^https:\/\//i.test(snapSrc))) return null;
+    const isSticker = /^data:image\/(?:webp|png|gif);base64,/i.test(snapSrc);
     const hasTime = m.videoTime !== null && m.videoTime !== undefined && m.videoTime !== '' && Number.isFinite(Number(m.videoTime)) && Number(m.videoTime) >= 0;
     const sec = hasTime ? Math.round(Number(m.videoTime)) : null;
     const cap = m?.author ? `${m.author}${sec !== null ? ` · ${fmtTime(sec)}` : ''}` : '';
     return h('div', {
-      class: 'chat-snapshot-card is-zoomable',
+      class: `chat-snapshot-card is-zoomable${isSticker ? ' is-sticker' : ''}`,
       onclick: (e) => {
         e.stopPropagation();
         openChatImageLightbox(snapSrc, cap);
       },
     },
-      h('img', { class: 'chat-snapshot-img', src: snapSrc, alt: 'Sohbet fotoğrafı', loading: 'lazy', onload: pinBottomOnMediaLoad }),
-      h('span', { class: 'chat-snapshot-zoom-badge', 'aria-hidden': 'true' }, '⤢ Büyüt'),
+      h('img', { class: 'chat-snapshot-img', src: snapSrc, alt: isSticker ? 'Sticker' : 'Sohbet fotoğrafı', loading: 'lazy', onload: pinBottomOnMediaLoad }),
+      isSticker ? null : h('span', { class: 'chat-snapshot-zoom-badge', 'aria-hidden': 'true' }, '⤢ Büyüt'),
       sec !== null
         ? h('button', {
             type: 'button',
