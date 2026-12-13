@@ -3944,6 +3944,45 @@ public partial class MainWindow : Window
         return r.Data.Clone();
     }
 
+    private static string DecodeSubtitleBytes(byte[] bytes)
+    {
+        if (bytes == null || bytes.Length == 0) return "";
+        if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) return Encoding.Unicode.GetString(bytes);
+        if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) return Encoding.BigEndianUnicode.GetString(bytes);
+        try
+        {
+            var utf8Strict = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+            return utf8Strict.GetString(bytes);
+        }
+        catch
+        {
+            // Windows-1254 (Turkish) single-byte fallback without external CodePages package dependency
+            var sb = new StringBuilder(bytes.Length);
+            foreach (byte b in bytes)
+            {
+                char ch = b switch
+                {
+                    0xD0 => '\u011E', // Ğ
+                    0xDD => '\u0130', // İ
+                    0xDE => '\u015E', // Ş
+                    0xF0 => '\u011F', // ğ
+                    0xFD => '\u0131', // ı
+                    0xFE => '\u015F', // ş
+                    0x80 => '\u20AC',
+                    0x91 => '\u2018',
+                    0x92 => '\u2019',
+                    0x93 => '\u201C',
+                    0x94 => '\u201D',
+                    0x96 => '\u2013',
+                    0x97 => '\u2014',
+                    _ => (char)b
+                };
+                sb.Append(ch);
+            }
+            return sb.ToString();
+        }
+    }
+
     private async Task<object> FetchSubtitleTextAsync(string url)
     {
         if (!IsSafeExternalHttpUrl(url)) return new { ok = false };
@@ -3951,12 +3990,24 @@ public partial class MainWindow : Window
         {
             using var req = new HttpRequestMessage(HttpMethod.Get, url);
             req.Headers.TryAddWithoutValidation("User-Agent", $"WatchlivoDesktop/{UpdateChecker.CurrentVersion}");
+            req.Headers.TryAddWithoutValidation("Origin", WatchlivoOrigin);
             req.Headers.Referrer = new Uri(WatchlivoOrigin + "/");
+            if (Uri.TryCreate(url, UriKind.Absolute, out var uObj) && uObj.Host.EndsWith("watchlivo.online", StringComparison.OrdinalIgnoreCase))
+            {
+                var edgeTok = await EnsureWatchlivoEdgeTokenAsync();
+                if (!string.IsNullOrEmpty(edgeTok)) req.Headers.TryAddWithoutValidation("X-Watchlivo-Token", edgeTok);
+            }
             using var resp = await _cdnHttp.SendAsync(req);
-            if (!resp.IsSuccessStatusCode) return new { ok = false };
+            if (!resp.IsSuccessStatusCode) return new { ok = false, status = (int)resp.StatusCode };
             var bytes = await resp.Content.ReadAsByteArrayAsync();
-            var text = Encoding.UTF8.GetString(bytes);
-            return new { ok = true, text };
+            var text = DecodeSubtitleBytes(bytes);
+            double subOffset = 0;
+            if (resp.Headers.TryGetValues("X-Watchlivo-Sub-Offset", out var offVals))
+                double.TryParse(offVals.FirstOrDefault(), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out subOffset);
+            string subLang = "";
+            if (resp.Headers.TryGetValues("X-Watchlivo-Sub-Lang", out var langVals))
+                subLang = (langVals.FirstOrDefault() ?? "").Trim().ToLowerInvariant();
+            return new { ok = true, text, subOffset, subLang };
         }
         catch { return new { ok = false }; }
     }

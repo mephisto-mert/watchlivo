@@ -50,6 +50,8 @@ public sealed class SubtitleOption
     [JsonPropertyName("label")] public string Label { get; set; } = "";
     [JsonPropertyName("lang")] public string Lang { get; set; } = "tr";
     [JsonPropertyName("url")] public string Url { get; set; } = "";
+    [JsonPropertyName("source")] public string Source { get; set; } = "";
+    [JsonPropertyName("synced")] public bool Synced { get; set; }
 }
 
 public sealed class DrmSystemConfig
@@ -597,7 +599,9 @@ public static class WatchlivoCatalogResolver
                     Id = GetStr(sub, "id", $"sub-{idx}"),
                     Lang = lang,
                     Label = SanitizeSubtitleLabel(GetStr(sub, "label"), lang, subCounters),
-                    Url = subUrl
+                    Url = subUrl,
+                    Source = SafeStr(GetStr(sub, "source")),
+                    Synced = sub.TryGetProperty("synced", out var syEl) && syEl.ValueKind == JsonValueKind.True
                 });
             }
         }
@@ -1040,6 +1044,8 @@ public static class WatchlivoCatalogResolver
                         Lang = lang,
                         Label = SanitizeSubtitleLabel(GetStr(sub, "label"), lang, subCounters),
                         Url = u,
+                        Source = SafeStr(GetStr(sub, "source")),
+                        Synced = sub.TryGetProperty("synced", out var syEl2) && syEl2.ValueKind == JsonValueKind.True
                     });
                     changed = true;
                 }
@@ -1060,6 +1066,8 @@ public static class WatchlivoCatalogResolver
             }
             res.SubtitleTracks = res.SubtitleTracks
                 .OrderBy(SubRank)
+                .ThenBy(sOpt => sOpt.Synced ? 0 : 1)
+                .ThenBy(sOpt => string.Equals(sOpt.Source, "auto-translate", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
                 .ThenBy(sOpt => sOpt.Label, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
