@@ -1,12 +1,12 @@
 // Mesh layout: NavBar (Taverns/Hyperbeam Studio Header) + MeshLayout grid + side-panel switching.
-import { h, icons, popup, confirmPopup, openThemeModal } from '../ui.js?v=20261213_v359';
-import { state, set, subscribe, setView, canSelectVideo, isHostOnly } from '../store.js?v=20261213_v359';
-import { profileSetup } from '../profile.js?v=20261213_v359';
-import { navIcon, logo } from './home.js?v=20261213_v359';
-import { createSelection } from './selection.js?v=20261213_v359';
-import { buildControls } from './controls.js?v=20261213_v359';
-import { buildChat } from './chat.js?v=20261213_v359';
-import { PANELS } from './panels.js?v=20261213_v359';
+import { h, icons, popup, confirmPopup, openThemeModal } from '../ui.js?v=20261213_v360';
+import { state, set, subscribe, setView, canSelectVideo, isHostOnly } from '../store.js?v=20261213_v360';
+import { profileSetup } from '../profile.js?v=20261213_v360';
+import { navIcon, logo } from './home.js?v=20261213_v360';
+import { createSelection } from './selection.js?v=20261213_v360';
+import { buildControls } from './controls.js?v=20261213_v360';
+import { buildChat } from './chat.js?v=20261213_v360';
+import { PANELS } from './panels.js?v=20261213_v360';
 
 const PRIVACY_META = {
   public: ['🌐', 'Herkese Açık'],

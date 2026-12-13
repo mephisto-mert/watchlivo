@@ -3407,8 +3407,10 @@ export async function translateVttCues(vtt, targetLang) {
       if (parts.length !== batch.indices.length) {
         if (batch.indices.length > 6) {
           const mid = Math.ceil(batch.indices.length / 2);
-          await runBatch({ texts: batch.texts.slice(0, mid), indices: batch.indices.slice(0, mid) });
-          await runBatch({ texts: batch.texts.slice(mid), indices: batch.indices.slice(mid) });
+          await Promise.all([
+            runBatch({ texts: batch.texts.slice(0, mid), indices: batch.indices.slice(0, mid) }),
+            runBatch({ texts: batch.texts.slice(mid), indices: batch.indices.slice(mid) }),
+          ]);
           return;
         }
         // Small sub-batch fallback: translate line-by-line sequentially/parallel so delimiters never drop cues
@@ -3447,8 +3449,8 @@ export async function translateVttCues(vtt, targetLang) {
     }
   };
 
-  for (let i = 0; i < batches.length; i += 4) {
-    const wave = batches.slice(i, i + 4);
+  for (let i = 0; i < batches.length; i += 8) {
+    const wave = batches.slice(i, i + 8);
     await Promise.allSettled(wave.map((b) => runBatch(b)));
   }
 

@@ -1,5 +1,5 @@
 // Rave VideoPlayerControlsFC Subtitle (selectTextTrack / VTTCue) & Studio Multi-Audio HLS (audioTracks) Engine.
-import { applyElementVolume, isIosWebKit, releaseMediaBoost } from './audio-gain.js?v=20261213_v359';
+import { applyElementVolume, isIosWebKit, releaseMediaBoost } from './audio-gain.js?v=20261213_v360';
 
 const DEFAULT_PREFS = {
   color: 'white',       // 'white' | 'yellow' | 'cyan' | 'green' | 'pink'
@@ -1029,6 +1029,13 @@ export class SubtitleDubController {
     await this.setAudioTrack(this.selectedAudioId, true);
     if (this._destroyed || this._mediaSeq !== seq) return;
     this.adapter.events.onTracksChanged?.();
+    const autoTrWarm = this.subtitleTracks.find((t) => t && (t.id === 'auto-tr' || (normalizeClientSubLang(t.lang, t.label) === 'tr' && t.id !== this.selectedSubId)));
+    if (autoTrWarm && typeof setTimeout === 'function') {
+      setTimeout(() => {
+        if (this._destroyed || this._mediaSeq !== seq) return;
+        this._loadCuesForTrack(autoTrWarm, false).catch(() => {});
+      }, 1500);
+    }
   }
 
   mergeHlsAudioTracks(hlsTracks) {
@@ -1156,6 +1163,13 @@ export class SubtitleDubController {
     }
     this._applyHlsAudioSelection(false);
     this.adapter.events.onTracksChanged?.();
+    const autoTrWarm = this.subtitleTracks.find((t) => t && (t.id === 'auto-tr' || (normalizeClientSubLang(t.lang, t.label) === 'tr' && t.id !== this.selectedSubId)));
+    if (autoTrWarm && typeof setTimeout === 'function') {
+      setTimeout(() => {
+        if (this._destroyed || this._mediaSeq !== seq) return;
+        this._loadCuesForTrack(autoTrWarm, false).catch(() => {});
+      }, 1500);
+    }
   }
 
   mergeNativeAudioTracks(nativeTracks) {
@@ -1213,6 +1227,13 @@ export class SubtitleDubController {
     }
     this._applyNativeAudioSelection();
     this.adapter.events.onTracksChanged?.();
+    const autoTrWarm = this.subtitleTracks.find((t) => t && (t.id === 'auto-tr' || (normalizeClientSubLang(t.lang, t.label) === 'tr' && t.id !== this.selectedSubId)));
+    if (autoTrWarm && typeof setTimeout === 'function') {
+      setTimeout(() => {
+        if (this._destroyed || this._mediaSeq !== seq) return;
+        this._loadCuesForTrack(autoTrWarm, false).catch(() => {});
+      }, 1500);
+    }
   }
 
   _applyNativeAudioSelection() {
@@ -2016,12 +2037,12 @@ export class SubtitleDubController {
     this.ttsDubActive = false;
     this.stopDubAudio();
 
+    let deferredSubRestoreId = '';
     if (!isInit && (track.id === 'tr-dub' || ((track.lang || track.audioLang) === 'tr' && track.mode !== 'tts' && /dublaj/i.test(track.label || '')))) {
       const savedSub = readSavedSubLang();
       if (savedSub !== 'off' && this.selectedSubId && this.selectedSubId !== 'off' && this._isTrSubId(this.selectedSubId)) {
         this._prevSubBeforeDub = this.selectedSubId;
-        await this.setSubtitleTrack('off', true);
-        if (this._destroyed || this._mediaSeq !== seq || this._audioTrackSeq !== myAudSeq) return null;
+        this.setSubtitleTrack('off', true).catch(() => {});
       }
     } else if (!isInit && this.media?.origLang !== 'tr' && (track.id === 'orig' || (track.lang !== 'tr' && track.audioLang !== 'tr'))) {
       const savedSub = readSavedSubLang();
@@ -2029,10 +2050,7 @@ export class SubtitleDubController {
         const trFallback = this.subtitleTracks.find((t) => normalizeClientSubLang(t.lang, t.label) === 'tr' || String(t.lang || t.id || '').toLowerCase().startsWith('tr'));
         const restoreId = this._prevSubBeforeDub || trFallback?.id || '';
         this._prevSubBeforeDub = null;
-        if (restoreId) {
-          await this.setSubtitleTrack(restoreId, true);
-          if (this._destroyed || this._mediaSeq !== seq || this._audioTrackSeq !== myAudSeq) return null;
-        }
+        if (restoreId) deferredSubRestoreId = restoreId;
       }
     }
 
@@ -2110,6 +2128,9 @@ export class SubtitleDubController {
       }
       this._applyHlsAudioSelection(!isInit);
       this._applyNativeAudioSelection();
+    }
+    if (deferredSubRestoreId && !this._destroyed && this._mediaSeq === seq && this._audioTrackSeq === myAudSeq) {
+      this.setSubtitleTrack(deferredSubRestoreId, true).catch(() => {});
     }
     this.syncVideoVolume();
     this.adapter.events.onTracksChanged?.();

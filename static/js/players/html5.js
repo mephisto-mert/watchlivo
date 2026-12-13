@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
-import { SubtitleDubController } from './subtitles.js?v=20261213_v359';
-import { api } from '../api.js?v=20261213_v359';
-import { expectedPosition } from '../sync.js?v=20261213_v359';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261213_v359';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261213_v359';
-import { ensureHlsJs } from './hls-loader.js?v=20261213_v359';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261213_v359';
+import { SubtitleDubController } from './subtitles.js?v=20261213_v360';
+import { api } from '../api.js?v=20261213_v360';
+import { expectedPosition } from '../sync.js?v=20261213_v360';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261213_v360';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261213_v360';
+import { ensureHlsJs } from './hls-loader.js?v=20261213_v360';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261213_v360';
 
 function isAutoPipEnabledForDevice() {
   try {
@@ -1146,6 +1146,7 @@ export class Html5Adapter {
         clearInitSeekListeners();
         return;
       }
+      if (this.hls && !this.useNativeHls && v.readyState < 2) return;
       if (v.seeking || v.readyState < 1) return;
       if (this.useNativeHls && v.seekable && v.seekable.length === 0) return;
       const targetPos = this.initialSeekPending;
@@ -1184,7 +1185,7 @@ export class Html5Adapter {
     this._clearInitSeekListeners = clearInitSeekListeners;
     this.clearPrimaryInitSeek = clearInitSeekListeners;
 
-    const loadCandidateUrl = (nextUrl, doneCb, overrideResumePos = null) => {
+    const loadCandidateUrl = (nextUrl, doneCb, overrideResumePos = null, opts = null) => {
       if (!nextUrl || this._destroyed || this.video !== v) return;
       if (!String(nextUrl).includes('proxy_segs=1')) this._switchedToProxySegs = false;
       const expT = expectedPosition(state.mesh?.media);
@@ -1238,7 +1239,7 @@ export class Html5Adapter {
       this._hlsQuotaFlushes = 0;
       this._seekingSinceMs = 0;
       this.subs?.onStreamFallbackUrl?.(nextUrl);
-      if (prevCandUrl && nextUrl && canonStreamUrl(prevCandUrl) !== canonStreamUrl(nextUrl)) {
+      if (!opts?.isUserSwitch && prevCandUrl && nextUrl && canonStreamUrl(prevCandUrl) !== canonStreamUrl(nextUrl)) {
         this.events?.onStreamFallback?.({ url: nextUrl, prevUrl: prevCandUrl });
       }
       const effNativeHls = Boolean(useNativeHls || this.useNativeHls);
@@ -1350,6 +1351,13 @@ export class Html5Adapter {
       this.hls.on(window.Hls.Events.MANIFEST_PARSED, (_e, data) => {
         markHlsActivity();
         const initCap = this.abr?.setLevels(data?.levels || [], { now: Date.now(), netSnap }) ?? -1;
+        if (this._fastSwitchOnce) {
+          this._fastSwitchOnce = false;
+          if (data?.levels?.length > 1 && !this.abr?.manualLocked) {
+            this.hls.startLevel = 0;
+            this.hls.nextLevel = -1;
+          }
+        }
         if (data?.levels?.length > 1) {
           if (this.abr?.manualLocked && this.abr.manualHlsIndex >= 0 && this.abr.manualHlsIndex < data.levels.length) {
             this.hls.autoLevelCapping = -1;
@@ -1801,8 +1809,12 @@ export class Html5Adapter {
           }
         }
       });
-      this.hls.loadSource(srcUrl);
-      this.hls.attachMedia(v);
+      const hlsInst = this.hls;
+      hlsInst.on(window.Hls.Events.MEDIA_ATTACHED, () => {
+        if (this._destroyed || this.hls !== hlsInst) return;
+        try { hlsInst.loadSource(srcUrl); } catch (_) {}
+      });
+      hlsInst.attachMedia(v);
     };
     this._attachHlsJsInline = attachHlsJs;
 
@@ -3019,6 +3031,7 @@ export class Html5Adapter {
     }
     this.subs?.resetStreamAudioBindings?.();
     if (typeof this._loadCandidateUrl === 'function') {
+      this._fastSwitchOnce = true;
       this._loadCandidateUrl(newUrl, () => {
         if (this.subs?.selectedSubId && this.subs.selectedSubId !== 'off') {
           const trk = this.subs.subtitleTracks.find((t) => t.id === this.subs.selectedSubId);
@@ -3028,7 +3041,7 @@ export class Html5Adapter {
         if (this.wantPlaying && this.video && this.video.paused && !this.video.ended) {
           this.tryPlay();
         }
-      });
+      }, null, { isUserSwitch: true });
     }
   }
   _getBufferAheadSec() {

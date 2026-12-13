@@ -1,19 +1,19 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261213_v359';
-import { api, qs as buildQs } from '../api.js?v=20261213_v359';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261213_v359';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261213_v359';
-import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261213_v359';
-import { getProvider } from '../providers.js?v=20261213_v359';
-import { expectedPosition } from '../sync.js?v=20261213_v359';
-import { thumbFor } from './lobby.js?v=20261213_v359';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261213_v359';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261213_v359';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261213_v359';
-import { avatar } from '../profile.js?v=20261213_v359';
-import { unlockSfxAudio } from './chat.js?v=20261213_v359';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261213_v360';
+import { api, qs as buildQs } from '../api.js?v=20261213_v360';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261213_v360';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261213_v360';
+import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261213_v360';
+import { getProvider } from '../providers.js?v=20261213_v360';
+import { expectedPosition } from '../sync.js?v=20261213_v360';
+import { thumbFor } from './lobby.js?v=20261213_v360';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261213_v360';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261213_v360';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261213_v360';
+import { avatar } from '../profile.js?v=20261213_v360';
+import { unlockSfxAudio } from './chat.js?v=20261213_v360';
 
-import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261213_v359';
+import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261213_v360';
 
 const SN_ICONS = {
   fit: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M7 9h3M7 9v3M17 15h-3M17 15v-3"/></svg>',
@@ -410,6 +410,16 @@ export function buildControls(frame, ctx) {
     'aria-label': 'Bölümler',
     ...tapProps(() => openNfEpisodesModal()),
   }, ico('episodes'), h('span', { class: 'ctl-btn-lbl' }, 'Bölümler'));
+  const nfPrevEpBtn = h('button', {
+    type: 'button',
+    class: 'ctl-action wl-nf-btn hidden',
+    id: 'ctl-nf-prev-ep',
+    'aria-label': 'Önceki Bölüm',
+    ...tapProps(() => triggerPrevEpisode(true)),
+  }, h('span', {
+    style: { display: 'contents' },
+    html: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>',
+  }), h('span', { class: 'ctl-btn-lbl' }, 'Önceki'));
   const nfNextEpBtn = h('button', {
     type: 'button',
     class: 'ctl-action wl-nf-btn hidden',
@@ -419,7 +429,7 @@ export function buildControls(frame, ctx) {
   }, ico('skip'), h('span', { class: 'ctl-btn-lbl' }, 'Sonraki'));
   const speedBtn = h('button', { class: 'ctl-action wl-nf-btn', id: 'ctl-speed-btn', 'data-tip': 'Oynatma Hızı', 'aria-label': 'Oynatma Hızı', ...tapProps(() => openNfSpeedModal()) }, ico('speed'), h('span', { class: 'ctl-btn-lbl' }, 'Hız'));
   const subBtn = h('button', { class: 'ctl-action wl-nf-btn', id: 'ctl-sub-btn', 'data-tip': 'Ses ve Altyazı', 'aria-label': 'Ses ve Altyazı', ...tapProps(() => openNfAudioSubModal()) }, ico('subtitles'), h('span', { class: 'ctl-btn-lbl' }, 'Ses ve Altyazı'));
-  const nfStripPill = h('div', { class: 'wl-nf-strip-pill', id: 'ctl-nf-strip-pill' }, nfEpisodesBtn, nfNextEpBtn, subBtn, speedBtn);
+  const nfStripPill = h('div', { class: 'wl-nf-strip-pill', id: 'ctl-nf-strip-pill' }, nfEpisodesBtn, nfPrevEpBtn, nfNextEpBtn, subBtn, speedBtn);
   const nfModalRoot = h('div', { class: 'wl-nf-modal-root', id: 'wl-nf-modal-root' });
   const snapBtn = h('button', { class: 'ctl-action', id: 'ctl-snap', 'data-tip': 'Anlık Kare Yakala (PNG)', 'aria-label': 'Ekran Görüntüsü', ...tapProps(() => takeVideoSnapshot()) }, ico('snapshot'));
   const gearBtn = h('button', { class: 'ctl-action', id: 'ctl-gear', 'data-tip': 'Oynatıcı Ayarları', 'aria-label': 'Ayarlar', ...tapProps(() => toggleMenu('list')) }, ico('settings'));
@@ -1191,7 +1201,7 @@ export function buildControls(frame, ctx) {
   const onDocMenuOutside = (e) => {
     if (menu.classList.contains('hidden')) return;
     const t = e.target;
-    if (t && (menu.contains(t) || menuBackdrop.contains(t) || t.closest?.('#ctl-sub-btn, #ctl-gear, #ctl-speed-btn, #ctl-quality-badge, #ctl-sub-pill, #ctl-nf-episodes'))) {
+    if (t && (menu.contains(t) || menuBackdrop.contains(t) || t.closest?.('#ctl-sub-btn, #ctl-gear, #ctl-speed-btn, #ctl-quality-badge, #ctl-sub-pill, #ctl-nf-episodes, #ctl-nf-prev-ep'))) {
       return;
     }
     closeMenu();
@@ -2184,11 +2194,12 @@ export function buildControls(frame, ctx) {
         class: `wl-nf-track-row ${curAudioId === t.id ? 'active' : ''}`,
         onclick: async (e) => {
           e.stopPropagation();
+          closeNfModal();
+          showOverlay(`🎙️ ${t.label} hazırlanıyor…`, 2400);
           if (host.autoplayBlocked || (isActuallyMuted() && !host.userMuted)) doUnlockAudio();
           await host.adapter?.setAudioTrack?.(t.id);
           ctx.sync?.kick();
-          showOverlay(`🎙️ Ses: ${t.label}`, 2000);
-          closeNfModal();
+          showOverlay(`🎙️ Ses: ${t.label}`, 1800);
           update();
         },
       }, chkSvg(), h('span', {}, t.label))),
@@ -2198,13 +2209,13 @@ export function buildControls(frame, ctx) {
         class: `wl-nf-track-row ${curSubId === 'off' ? 'active' : ''}`,
         onclick: async (e) => {
           e.stopPropagation();
+          closeNfModal();
           subCue.textContent = '';
           dualCue.textContent = '';
           subOverlay.classList.add('hidden');
           await host.adapter?.setSubtitleTrack?.('off');
           ctx.sync?.kick();
           showOverlay('💬 Altyazı: Kapalı', 1800);
-          closeNfModal();
           update();
         },
       }, chkSvg(), h('span', {}, 'Kapalı')),
@@ -2212,6 +2223,8 @@ export function buildControls(frame, ctx) {
         class: `wl-nf-track-row ${curSubId === t.id ? 'active' : ''}`,
         onclick: async (e) => {
           e.stopPropagation();
+          closeNfModal();
+          showOverlay(`💬 ${t.label} yükleniyor…`, 2400);
           const picked = await host.adapter?.setSubtitleTrack?.(t.id);
           ctx.sync?.kick();
           const cueCount = host.adapter?.subs?.subCues?.length || 0;
@@ -2220,11 +2233,14 @@ export function buildControls(frame, ctx) {
           } else {
             toast('Bu altyazı kaynağı yüklenemedi, lütfen başka bir altyazı deneyin.');
           }
-          closeNfModal();
           update();
         },
       }, chkSvg(), h('span', {}, t.label))),
     );
+    const autoTrWarmModal = subTracks.find((t) => t && (t.id === 'auto-tr' || (t.lang === 'tr' && t.id !== curSubId)));
+    if (autoTrWarmModal && host.adapter?.subs?._loadCuesForTrack) {
+      host.adapter.subs._loadCuesForTrack(autoTrWarmModal, false).catch(() => {});
+    }
     const offLbl = h('strong', { style: { color: '#fff' } }, (() => {
       const o = host.adapter?.subs?.offsetSec || 0;
       return o ? `${o > 0 ? '+' : ''}${o}s` : '0.0s';
@@ -4181,6 +4197,7 @@ export function buildControls(frame, ctx) {
     prevEpTopBtn.classList.toggle('hidden', !isSeries || Boolean(prevSpecTop?.isPremiere) || !canSwitchEpNow);
     nextEpTopBtn.classList.toggle('hidden', !isSeries || Boolean(nextSpecTop?.isFinale) || !canSwitchEpNow);
     nfEpisodesBtn.classList.toggle('hidden', !isSeries || !canSwitchEpNow);
+    nfPrevEpBtn.classList.toggle('hidden', !isSeries || Boolean(prevSpecTop?.isPremiere) || !canSwitchEpNow);
     nfNextEpBtn.classList.toggle('hidden', !isSeries || Boolean(nextSpecTop?.isFinale) || !canSwitchEpNow);
     if (isSeries) {
       const prevSig = prevSpecTop?.shortSig || (eNum > 1 ? `B${eNum - 1}` : `S${Math.max(1, sNum - 1)}`);
