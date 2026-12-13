@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
-import { SubtitleDubController } from './subtitles.js?v=20261213_v363';
-import { api } from '../api.js?v=20261213_v363';
-import { expectedPosition } from '../sync.js?v=20261213_v363';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261213_v363';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261213_v363';
-import { ensureHlsJs } from './hls-loader.js?v=20261213_v363';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261213_v363';
+import { SubtitleDubController } from './subtitles.js?v=20261213_v364';
+import { api } from '../api.js?v=20261213_v364';
+import { expectedPosition } from '../sync.js?v=20261213_v364';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261213_v364';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261213_v364';
+import { ensureHlsJs } from './hls-loader.js?v=20261213_v364';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261213_v364';
 
 function isAutoPipEnabledForDevice() {
   try {
@@ -1024,7 +1024,13 @@ export class Html5Adapter {
           const stripEpSuffix = (s) => String(s || '').replace(/\s*(?:[—–-]\s*)?(?:S\d+\s*:\s*B\d+|\d+\.\s*Sezon\s*\d+\.\s*Bölüm).*$/i, '').trim();
           const cleanDisp = stripEpSuffix(media.seriesTitle || media.title || '');
           const cleanOrig = stripEpSuffix(media.originalTitle || cleanDisp || media.title || '');
-          const qs = new URLSearchParams({
+      let audPrefExhausted = '';
+      try {
+        const rawAudP = String(this.subs?.userAudioPref || localStorage.getItem('vortex_audio_lang') || localStorage.getItem('vortex_audio_proxy_pref') || '').trim().toLowerCase();
+        if (rawAudP === 'orig' || rawAudP.startsWith('orig-')) audPrefExhausted = 'orig';
+        else if (rawAudP === 'tr' || rawAudP === 'tr-dub' || rawAudP.startsWith('tr-dub-')) audPrefExhausted = 'tr';
+      } catch (_) {}
+      const qs = new URLSearchParams({
             id: String(media.id || ''),
             provider: String(media.catalogProvider || media.provider || 'cinema'),
             title: cleanOrig || cleanDisp,
@@ -1034,6 +1040,7 @@ export class Html5Adapter {
             tmdbId: String(media.tmdbId || ''),
             imdbId: String(media.imdbId || ''),
             origLang: String(media.origLang || ''),
+            aud: audPrefExhausted,
             sourceUrl: String(media.officialUrl || media.sourceUrl || ''),
             mediaType: String(media.mediaType || 'movie'),
             season: String(media.season || 1),
@@ -1270,6 +1277,9 @@ export class Html5Adapter {
       this._lastAudioRecoverAt = 0;
       this._hlsQuotaFlushes = 0;
       this._seekingSinceMs = 0;
+      if (prevCandUrl && nextUrl && canonStreamUrl(prevCandUrl) !== canonStreamUrl(nextUrl)) {
+        this.subs?.resetStreamAudioBindings?.();
+      }
       this.subs?.onStreamFallbackUrl?.(nextUrl);
       if (!opts?.isUserSwitch && prevCandUrl && nextUrl && canonStreamUrl(prevCandUrl) !== canonStreamUrl(nextUrl)) {
         this.events?.onStreamFallback?.({ url: nextUrl, prevUrl: prevCandUrl });
@@ -1416,7 +1426,10 @@ export class Html5Adapter {
         }
         const getHlsAudioSig = (tracks) => {
           if (!Array.isArray(tracks) || !tracks.length) return '';
-          return `${tracks.length}:${tracks.map((t, i) => `${t?.id ?? i}|${t?.groupId || ''}|${t?.lang || ''}|${t?.name || ''}`).join(',')}`;
+          const lvls = this.hls?.levels;
+          const li = (Array.isArray(lvls) && lvls.length) ? (this.hls.currentLevel >= 0 ? this.hls.currentLevel : 0) : -1;
+          const grp = li >= 0 ? (lvls[li]?.audioGroupId || '') : '';
+          return `${grp}@${tracks.length}:${tracks.map((t, i) => `${t?.id ?? i}|${t?.groupId || ''}|${t?.lang || ''}|${t?.name || ''}`).join(',')}`;
         };
         const liveHlsAuds = Array.isArray(this.hls.audioTracks) && this.hls.audioTracks.length
           ? this.hls.audioTracks
@@ -1478,7 +1491,10 @@ export class Html5Adapter {
       });
       const getHlsAudioTracksSig = (tracks) => {
         if (!Array.isArray(tracks) || !tracks.length) return '';
-        return `${tracks.length}:${tracks.map((t, i) => `${t?.id ?? i}|${t?.groupId || ''}|${t?.lang || ''}|${t?.name || ''}`).join(',')}`;
+        const lvls = this.hls?.levels;
+        const li = (Array.isArray(lvls) && lvls.length) ? (this.hls.currentLevel >= 0 ? this.hls.currentLevel : 0) : -1;
+        const grp = li >= 0 ? (lvls[li]?.audioGroupId || '') : '';
+        return `${grp}@${tracks.length}:${tracks.map((t, i) => `${t?.id ?? i}|${t?.groupId || ''}|${t?.lang || ''}|${t?.name || ''}`).join(',')}`;
       };
       this._lastLevelSwitchedAt = 0;
       this.hls.on(window.Hls.Events.LEVEL_SWITCHED, () => {
@@ -1595,17 +1611,29 @@ export class Html5Adapter {
             const altIdx = shouldFailAudioNow ? hlsTracks.findIndex((_t, idx) => idx !== curAudIdx && !failedAudioTrackIndices.has(idx)) : -1;
             if (altIdx >= 0) {
               try {
+                const prevAudId = this.subs?.selectedAudioId;
                 this.hls.audioTrack = altIdx;
-                const matchedSubAud = this.subs?.audioTracks?.find?.((t) => t.hlsIndex === altIdx);
+                const altHt = hlsTracks[altIdx];
+                const altInfo = `${altHt?.lang || ''} ${altHt?.name || ''}`.replace(/İ/g, 'i').replace(/I/g, 'i').toLowerCase();
+                const altIsTr = /(?:^|[^a-zçğıöşü])(tr|tur|türk|turkish|türkçe|dublaj)(?:$|[^a-zçğıöşü])/i.test(altInfo) && !/altyaz/i.test(altInfo);
+                const matchedSubAud = this.subs?.audioTracks?.find?.((t) => t.hlsIndex === altIdx)
+                  || this.subs?.audioTracks?.find?.((t) => altIsTr ? (t.id === 'tr-dub' || t.audioLang === 'tr') : (t.id === 'orig' || String(t.id || '').startsWith('orig-')));
                 if (matchedSubAud) this.subs.selectedAudioId = matchedSubAud.id;
+                if (prevAudId === 'tr-dub' && !altIsTr && this.subs && this.media?.origLang !== 'tr') {
+                  const trSub = this.subs.subtitleTracks?.find?.((t) => String(t.lang || t.id || '').toLowerCase().startsWith('tr'));
+                  if (trSub && (!this.subs.selectedSubId || this.subs.selectedSubId === 'off')) {
+                    this.subs.setSubtitleTrack(trSub.id, true).catch(() => {});
+                  }
+                }
                 this.events.onTracksChanged?.();
                 return;
               } catch (_) {}
             }
             if (shouldFailAudioNow && (isPermUpstreamDead || failedAudioTrackIndices.size >= Math.max(1, hlsTracks.length))) {
               this._reportStreamHealth?.(srcUrl, false, { stalled: false, status: errCode || 502 });
-              if (nativeAltIdx < alts.length) {
-                loadCandidateUrl(alts[nativeAltIdx++], doneCb);
+              const nextAlt = popNextFallbackAlt();
+              if (nextAlt) {
+                loadCandidateUrl(nextAlt, doneCb);
                 return;
               }
               handleExhaustedCandidates(srcUrl, doneCb);
@@ -1645,8 +1673,9 @@ export class Html5Adapter {
           }
           if (isHardUpstreamDead && (data?.details === 'levelLoadError' || data?.details === 'manifestLoadError')) {
             this._reportStreamHealth?.(srcUrl, false, { stalled: false, status: errCode });
-            if (nativeAltIdx < alts.length) {
-              loadCandidateUrl(alts[nativeAltIdx++], doneCb);
+            const nextAlt = popNextFallbackAlt();
+            if (nextAlt) {
+              loadCandidateUrl(nextAlt, doneCb);
               return;
             }
             handleExhaustedCandidates(srcUrl, doneCb);
@@ -1689,9 +1718,12 @@ export class Html5Adapter {
               return;
             }
           }
-          if ((data?.details === 'decryptError' || data?.details === 'keyLoadError') && nativeAltIdx < alts.length) {
-            loadCandidateUrl(alts[nativeAltIdx++], doneCb);
-            return;
+          if ((data?.details === 'decryptError' || data?.details === 'keyLoadError')) {
+            const nextAlt = popNextFallbackAlt();
+            if (nextAlt) {
+              loadCandidateUrl(nextAlt, doneCb);
+              return;
+            }
           }
           if (data?.details === 'fragLoadTimeOut') {
             consecutiveFragTimeouts += 1;
@@ -1766,9 +1798,12 @@ export class Html5Adapter {
                   }
                   if (singleLevelStalls >= 3) {
                     singleLevelStalls = 0;
-                    this._reportStreamHealth?.(srcUrl, false, { stalled: true });
-                    loadCandidateUrl(alts[nativeAltIdx++], doneCb);
-                    return;
+                    const nextAlt = popNextFallbackAlt();
+                    if (nextAlt) {
+                      this._reportStreamHealth?.(srcUrl, false, { stalled: true });
+                      loadCandidateUrl(nextAlt, doneCb);
+                      return;
+                    }
                   }
                 }
               }
@@ -1808,27 +1843,30 @@ export class Html5Adapter {
                 try { this.hls?.startLoad(curResume >= 5 ? curResume : -1); } catch (err) { /* ignore */ }
                 if (this.wantPlaying && v.paused) this.tryPlay();
               }, delayMs);
-            } else if (nativeAltIdx < alts.length) {
-              netRetries = 0;
-              this._reportStreamHealth?.(srcUrl, false, { stalled: false, status: errCode || undefined });
-              loadCandidateUrl(alts[nativeAltIdx++], doneCb);
-            } else if (canNativeHls && !triedHlsFallback) {
-              triedHlsFallback = true;
-              useNativeHls = true;
-              this.useNativeHls = true;
-              syncVideoCors(srcUrl, true);
-              try { this.hls.destroy(); } catch (err) { /* ignore */ }
-              this.hls = null;
-              v.src = withProxySegs(srcUrl);
-              v.load();
-              v.addEventListener('loadedmetadata', () => this.subs.mergeNativeAudioTracks?.(v.audioTracks), { once: true });
-              if (curResume >= 5) {
-                this.initialSeekPending = curResume;
-                this._bindInitSeekIfNeeded?.();
-              }
-              if (this.wantPlaying) this.tryPlay();
             } else {
-              handleExhaustedCandidates(srcUrl, doneCb);
+              const nextNetAlt = !allowTransientRetry ? popNextFallbackAlt() : '';
+              if (nextNetAlt) {
+                netRetries = 0;
+                this._reportStreamHealth?.(srcUrl, false, { stalled: false, status: errCode || undefined });
+                loadCandidateUrl(nextNetAlt, doneCb);
+              } else if (canNativeHls && !triedHlsFallback) {
+                triedHlsFallback = true;
+                useNativeHls = true;
+                this.useNativeHls = true;
+                syncVideoCors(srcUrl, true);
+                try { this.hls.destroy(); } catch (err) { /* ignore */ }
+                this.hls = null;
+                v.src = withProxySegs(srcUrl);
+                v.load();
+                v.addEventListener('loadedmetadata', () => this.subs.mergeNativeAudioTracks?.(v.audioTracks), { once: true });
+                if (curResume >= 5) {
+                  this.initialSeekPending = curResume;
+                  this._bindInitSeekIfNeeded?.();
+                }
+                if (this.wantPlaying) this.tryPlay();
+              } else {
+                handleExhaustedCandidates(srcUrl, doneCb);
+              }
             }
           } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
             mediaRetries += 1;
@@ -1853,15 +1891,21 @@ export class Html5Adapter {
                 this._bindInitSeekIfNeeded?.();
               }
               if (this.wantPlaying) this.tryPlay();
-            } else if (nativeAltIdx < alts.length) {
-              loadCandidateUrl(alts[nativeAltIdx++], doneCb);
+            } else {
+              const nextMediaAlt = popNextFallbackAlt();
+              if (nextMediaAlt) {
+                loadCandidateUrl(nextMediaAlt, doneCb);
+              } else {
+                handleExhaustedCandidates(srcUrl, doneCb);
+              }
+            }
+          } else {
+            const nextOtherAlt = popNextFallbackAlt();
+            if (nextOtherAlt) {
+              loadCandidateUrl(nextOtherAlt, doneCb);
             } else {
               handleExhaustedCandidates(srcUrl, doneCb);
             }
-          } else if (nativeAltIdx < alts.length) {
-            loadCandidateUrl(alts[nativeAltIdx++], doneCb);
-          } else {
-            handleExhaustedCandidates(srcUrl, doneCb);
           }
         }
       });
@@ -1917,9 +1961,10 @@ export class Html5Adapter {
           return;
         }
       }
-      if (nativeAltIdx < alts.length) {
+      const nextErrAlt = popNextFallbackAlt();
+      if (nextErrAlt) {
         this._reportStreamHealth?.(this.currentUrl, false, { stalled: false });
-        loadCandidateUrl(alts[nativeAltIdx++]);
+        loadCandidateUrl(nextErrAlt);
         return;
       }
       if (isUrlHls(this.currentUrl) && canHlsJsNow() && !triedHlsFallback) {
@@ -2070,9 +2115,10 @@ export class Html5Adapter {
         }
         if (nowMs - lastZeroDimSwitchAt > 1500) {
           lastZeroDimSwitchAt = nowMs;
-          if (nativeAltIdx < alts.length) {
+          const nextZdAlt = popNextFallbackAlt();
+          if (nextZdAlt) {
             zeroDimDowngraded = false;
-            loadCandidateUrl(alts[nativeAltIdx++]);
+            loadCandidateUrl(nextZdAlt);
           } else if (isHls && canNativeHls && this.hls && !triedHlsFallback) {
             triedHlsFallback = true;
             useNativeHls = true;
@@ -2112,8 +2158,9 @@ export class Html5Adapter {
       }
       if (!v.paused && v.readyState >= 2 && (v.currentTime > 0.25 || v.readyState >= 3)) {
         if (!this.isMusic && !isAudioOnlyUrl(this.currentUrl) && v.videoWidth === 0 && (v.currentTime || 0) > 2.2) {
-          if (nativeAltIdx < alts.length) {
-            loadCandidateUrl(alts[nativeAltIdx++]);
+          const nextStallAlt = popNextFallbackAlt();
+          if (nextStallAlt) {
+            loadCandidateUrl(nextStallAlt);
             this.watchdogTimer = setTimeout(checkUniversalStall, stallWindowMs);
           } else {
             handleExhaustedCandidates(this.currentUrl);
@@ -2152,11 +2199,13 @@ export class Html5Adapter {
             if (v.readyState >= 2 && this.wantPlaying && v.paused) this.tryPlay();
           } catch (e) { /* ignore */ }
           this.watchdogTimer = setTimeout(checkUniversalStall, stallWindowMs);
-        } else if (nativeAltIdx < alts.length) {
-          stallChecks = 0;
-          loadCandidateUrl(alts[nativeAltIdx++]);
-          this.watchdogTimer = setTimeout(checkUniversalStall, stallWindowMs);
-        } else if (isHls && canHlsJsNow() && !this.hls && !triedHlsFallback) {
+        } else {
+          const nextStuckAlt = popNextFallbackAlt();
+          if (nextStuckAlt) {
+            stallChecks = 0;
+            loadCandidateUrl(nextStuckAlt);
+            this.watchdogTimer = setTimeout(checkUniversalStall, stallWindowMs);
+          } else if (isHls && canHlsJsNow() && !this.hls && !triedHlsFallback) {
           triedHlsFallback = true;
           v.removeAttribute('src');
           attachHlsJs(this.currentUrl || url);

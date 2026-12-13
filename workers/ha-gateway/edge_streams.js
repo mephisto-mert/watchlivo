@@ -722,7 +722,7 @@ export function buildEdgeAudioTracks(servers, primaryUrl = "", reqOrigLang = "")
   const isDualSrv = (s) => {
     const langs = Array.isArray(s.audioLangs) ? s.audioLangs : [];
     if (langs.includes("tr") && langs.some((l) => l && l !== "tr")) return true;
-    return /dublaj\s*\+\s*orijinal|çoklu\s*ses/i.test(String(s.label || ""));
+    return /dublaj\s*\+\s*orijinal/i.test(String(s.label || ""));
   };
   const isTrOnlySrv = (s) => {
     const langs = Array.isArray(s.audioLangs) ? s.audioLangs : [];
@@ -735,9 +735,13 @@ export function buildEdgeAudioTracks(servers, primaryUrl = "", reqOrigLang = "")
     return /altyaz|orijinal/i.test(String(s.label || "")) && !/dublaj/i.test(String(s.label || ""));
   };
 
-  const dualIdx = list.findIndex(isDualSrv);
-  const trOnlyIdx = list.findIndex(isTrOnlySrv);
-  const origOnlyIdx = list.findIndex(isOrigOnlySrv);
+  const findBestIdx = (pred) => {
+    const healthy = list.findIndex((s) => !s.broken && pred(s));
+    return healthy >= 0 ? healthy : list.findIndex(pred);
+  };
+  const dualIdx = findBestIdx(isDualSrv);
+  const trOnlyIdx = findBestIdx(isTrOnlySrv);
+  const origOnlyIdx = findBestIdx(isOrigOnlySrv);
   const dualSrv = dualIdx >= 0 ? list[dualIdx] : null;
   const trOnlySrv = trOnlyIdx >= 0 ? list[trOnlyIdx] : null;
   const origOnlySrv = origOnlyIdx >= 0 ? list[origOnlyIdx] : null;
@@ -761,7 +765,7 @@ export function buildEdgeAudioTracks(servers, primaryUrl = "", reqOrigLang = "")
         label: "🇹🇷 Türkçe (Stüdyo Dublaj · 1080p)",
         mode: "stream",
         source: trOnlySrv.source || "",
-        url: trOnlySrv.url,
+        url: appendStreamAudParam(trOnlySrv.url, "tr"),
       },
       {
         id: "orig",
@@ -816,7 +820,7 @@ export function buildEdgeAudioTracks(servers, primaryUrl = "", reqOrigLang = "")
         label: "🇹🇷 Türkçe (Stüdyo Dublaj · 1080p)",
         mode: "stream",
         source: trOnlySrv.source || "",
-        url: trOnlySrv.url,
+        url: appendStreamAudParam(trOnlySrv.url, "tr"),
       },
       {
         id: "orig",
@@ -842,7 +846,7 @@ export function buildEdgeAudioTracks(servers, primaryUrl = "", reqOrigLang = "")
         label: isNativeTr ? "🇹🇷 Türkçe (Orijinal Ses · 1080p)" : "🇹🇷 Türkçe (Stüdyo Dublaj · 1080p)",
         mode: "stream",
         source: trOnlySrv.source || "",
-        url: trOnlySrv.url,
+        url: appendStreamAudParam(trOnlySrv.url, "tr"),
       },
     ];
   }
@@ -1297,6 +1301,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
             streamType: cIsMp4 ? "mp4" : "hls",
             source: cItem.source || "",
             audioLangs: Array.isArray(cItem.audioLangs) ? cItem.audioLangs : [],
+            broken: isBrokenCand(cItem),
           });
         }
       }
@@ -1304,6 +1309,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       const reqAud = (url.searchParams.get("aud") || "").trim().toLowerCase();
       const effOrigLang = String(origLangOverride || reqOrigLang || "").trim().toLowerCase();
       const trAudioTracks = buildEdgeAudioTracks(trServers, trUrls[0], effOrigLang);
+      for (const sv of trServers) delete sv.broken;
       let chosenUrl = trUrls[0];
       let chosenStreamType = trServers[0].streamType;
       if (reqAud === "tr" || reqAud === "tr-dub" || reqAud === "dub") {
@@ -1316,7 +1322,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
         const trTrack = trAudioTracks.find((t) => t.id === "tr-dub" && t.url);
         if (trTrack) chosenUrl = trTrack.url;
       }
-      const stripAudQ = (u) => String(u || "").replace(/([?&])aud=[^&]*/gi, "$1").replace(/\?&/, "?").replace(/[?&]$/, "");
+      const stripAudQ = (u) => String(u || "").replace(/([?&])aud=[^&]*/gi, (_, sep) => (sep === "?" ? "?" : "")).replace(/\?&/, "?").replace(/[?&]$/, "");
       const matchedChosenSrv = trServers.find((sv) => sv.url === chosenUrl || stripAudQ(sv.url) === stripAudQ(chosenUrl));
       if (matchedChosenSrv) chosenStreamType = matchedChosenSrv.streamType;
       const primarySubSource = matchedChosenSrv?.source || trServers[0]?.source || trRes.source || "";
@@ -1567,7 +1573,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
     if (oTrk) chosenVaultUrl = oTrk.url;
   } else {
     const trTrk = vaultAudioTracks.find((t) => t.id === "tr-dub" && t.url);
-    if (trTrk && trTrk.url.includes("aud=tr")) chosenVaultUrl = trTrk.url;
+    if (trTrk && trTrk.url) chosenVaultUrl = trTrk.url;
   }
   return jsonResp({
     id: tmdbId || id,
@@ -1885,7 +1891,7 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
   const cacheOrigin = getOnZoneCacheOrigin(url);
   const manCacheKey = (!isDirectEmbed && edgeCache)
     ? new Request(
-        `${cacheOrigin}/__wl_edge_cache__/v308/man?u=${encodeURIComponent(target)}&r=${encodeURIComponent(ref)}&a=${encodeURIComponent(audParam)}&mh=${maxHeightParam}&ls=${abrLowStart ? 1 : 0}&ns=${noSubParam ? 1 : 0}&eb=${expBucket}`,
+        `${cacheOrigin}/__wl_edge_cache__/v364/man?u=${encodeURIComponent(target)}&r=${encodeURIComponent(ref)}&a=${encodeURIComponent(audParam)}&mh=${maxHeightParam}&ls=${abrLowStart ? 1 : 0}&ns=${noSubParam ? 1 : 0}&eb=${expBucket}`,
         { method: "GET" }
       )
     : null;
@@ -2002,8 +2008,8 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
       continue;
     }
     if (trimmed.startsWith("#")) {
-      if (trimmed.includes('URI="')) {
-        const rewLine = await replaceAsyncUri(line, finalBase, ref, env, trimmed.startsWith("#EXT-X-MEDIA"), signCtx);
+      if (/\bURI=["']/i.test(trimmed)) {
+        const rewLine = await replaceAsyncUri(line, finalBase, ref, env, trimmed.startsWith("#EXT-X-MEDIA"), signCtx, audParam);
         if (rewLine !== null) out.push(rewLine);
       } else {
         out.push(line);
@@ -2015,7 +2021,9 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
     if (!isPublicHttpUrl(abs)) { out.push("# blocked-non-public-uri"); continue; }
     if (isAdSegmentOrPlaylistUrl(abs)) { out.push("# filtered-ad-uri"); continue; }
     if (isMaster || /\.m3u8(\?|$)/i.test(abs)) {
-      out.push(await buildSignedStreamPath(abs, ref, { proxy_segs: "1", ext: ".m3u8" }, env, signCtx));
+      const childExtra = { proxy_segs: "1", ext: ".m3u8" };
+      if (audParam) childExtra.aud = audParam;
+      out.push(await buildSignedStreamPath(abs, ref, childExtra, env, signCtx));
       continue;
     }
     const ext = /\.m4s(\?|$)/i.test(abs)
@@ -2092,23 +2100,42 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
 }
 
 function setHlsMediaAttr(line, attr, value) {
-  const re = new RegExp(`\\b${attr}=(?:YES|NO)`, "i");
+  const re = new RegExp(`\\b${attr}=(?:"?(?:YES|NO)"?)`, "i");
   if (re.test(line)) return line.replace(re, `${attr}=${value}`);
-  return `${line},${attr}=${value}`;
+  return `${String(line || "").replace(/[,\s]+$/, "")},${attr}=${value}`;
+}
+
+function extractAudioMediaInfo(line) {
+  const langM = line.match(/LANGUAGE=["']([^"']+)["']/i);
+  const nameM = line.match(/NAME=["']([^"']+)["']/i);
+  const assocM = line.match(/ASSOC-LANGUAGE=["']([^"']+)["']/i);
+  const grpM = line.match(/GROUP-ID=["']([^"']+)["']/i);
+  const uriM = line.match(/\bURI=["']([^"']+)["']/i);
+  let uriHint = uriM?.[1] || "";
+  const sidM = uriHint.match(/[?&]sid=([^&#]+)/i);
+  if (sidM?.[1]) {
+    try {
+      const b64 = sidM[1].replace(/-/g, "+").replace(/_/g, "/");
+      uriHint = atob(b64);
+    } catch {}
+  }
+  const rawName = String(nameM?.[1] || "").replace(/İ/g, "i").replace(/I/g, "i").toLowerCase();
+  const info = `${langM?.[1] || ""} ${assocM?.[1] || ""} ${rawName} ${grpM?.[1] || ""} ${uriHint}`
+    .replace(/İ/g, "i").replace(/I/g, "i").toLowerCase();
+  return { rawName, info };
 }
 
 function isTrAudioMediaLine(line) {
-  const langM = line.match(/LANGUAGE=["']([^"']+)["']/i);
-  const nameM = line.match(/NAME=["']([^"']+)["']/i);
-  const info = `${langM?.[1] || ""} ${nameM?.[1] || ""}`.replace(/İ/g, "i").replace(/I/g, "i").toLowerCase();
-  return /(?:^|[^a-zçğıöşü])(?:tr|tur|turk|türk|turkish|türkçe|turkce|dublaj)(?:$|[^a-zçğıöşü])/i.test(info);
+  const { rawName, info } = extractAudioMediaInfo(line);
+  if (/altyaz|sub(?:title)?/i.test(rawName || info) && !/dublaj/i.test(info)) return false;
+  return /(?:^|[^a-zçğıöşü])(?:tr|tur|turk|türk|turkish|türkçe|turkce|dublaj)(?:$|[^a-zçğıöşü])/i.test(info)
+    || /(?:turkcedublaj|türkçedublaj|trdub|audiotr|tracktr|turkishdub|audio[_-]?tr)/i.test(info);
 }
 
 function isEnAudioMediaLine(line) {
-  const langM = line.match(/LANGUAGE=["']([^"']+)["']/i);
-  const nameM = line.match(/NAME=["']([^"']+)["']/i);
-  const info = `${langM?.[1] || ""} ${nameM?.[1] || ""}`.replace(/İ/g, "i").replace(/I/g, "i").toLowerCase();
-  return /(?:^|[^a-zçğıöşü])(?:en|eng|english|ingilizce)(?:$|[^a-zçğıöşü])/i.test(info);
+  const { info } = extractAudioMediaInfo(line);
+  return /(?:^|[^a-zçğıöşü])(?:en|eng|english|ingilizce)(?:$|[^a-zçğıöşü])/i.test(info)
+    || /(?:audio[_-]?en|engdub)/i.test(info);
 }
 
 export function applyMasterAudioPreference(lines, audParam = "") {
@@ -2122,40 +2149,43 @@ export function applyMasterAudioPreference(lines, audParam = "") {
     const gm = t.match(/GROUP-ID=["']([^"']+)["']/i);
     const gid = gm?.[1] || "__default__";
     if (!groups.has(gid)) groups.set(gid, []);
-    groups.get(gid).push({ idx, line: ln, isTr: isTrAudioMediaLine(t), isEn: isEnAudioMediaLine(t), isDefault: /\bDEFAULT=YES\b/i.test(t) });
+    groups.get(gid).push({ idx, line: ln, isTr: isTrAudioMediaLine(t), isEn: isEnAudioMediaLine(t), isDefault: /\bDEFAULT=(?:"?YES"?)\b/i.test(t) });
   });
   if (!groups.size) return lines;
   const out = [...lines];
   for (const entries of groups.values()) {
     if (entries.length === 0) continue;
     if (entries.length === 1) {
-      if (!entries[0].isDefault) {
-        let nextLn = setHlsMediaAttr(entries[0].line, "DEFAULT", "YES");
-        nextLn = setHlsMediaAttr(nextLn, "AUTOSELECT", "YES");
-        out[entries[0].idx] = nextLn;
-      }
+      let nextLn = entries[0].line;
+      if (!entries[0].isDefault) nextLn = setHlsMediaAttr(nextLn, "DEFAULT", "YES");
+      if (!/\bAUTOSELECT=(?:"?YES"?)\b/i.test(nextLn)) nextLn = setHlsMediaAttr(nextLn, "AUTOSELECT", "YES");
+      out[entries[0].idx] = nextLn;
       continue;
     }
     let targetEntry = null;
+    const defCount = entries.filter((e) => e.isDefault).length;
     if (wantTr) {
       targetEntry = entries.find((e) => e.isTr) || null;
     } else if (wantOrig) {
       targetEntry = entries.find((e) => !e.isTr && e.isEn) || entries.find((e) => !e.isTr) || null;
     } else {
+      const trEntry = entries.find((e) => e.isTr);
       const curDef = entries.find((e) => e.isDefault);
-      if (!curDef) {
-        // Upstream left every audio rendition DEFAULT=NO — set a deterministic default (prefer TR, else EN)
-        targetEntry = entries.find((e) => e.isTr) || entries.find((e) => e.isEn) || entries[0];
+      if (trEntry) {
+        // Prefer Turkish audio when no explicit aud=orig is requested, and normalize duplicate/missing DEFAULT=YES
+        targetEntry = trEntry;
+      } else if (!curDef || defCount !== 1) {
+        targetEntry = entries.find((e) => e.isEn) || entries[0];
       } else if (!curDef.isTr && !curDef.isEn) {
-        // Never leave a foreign dub (e.g. German `de` Almanca) as default when TR or EN is available
-        targetEntry = entries.find((e) => e.isTr) || entries.find((e) => e.isEn) || null;
+        // Never leave a foreign dub (e.g. German `de` Almanca) as default when EN is available
+        targetEntry = entries.find((e) => e.isEn) || null;
       }
     }
     if (!targetEntry) continue;
     for (const e of entries) {
       const isWinner = e.idx === targetEntry.idx;
       let nextLn = setHlsMediaAttr(e.line, "DEFAULT", isWinner ? "YES" : "NO");
-      nextLn = setHlsMediaAttr(nextLn, "AUTOSELECT", "YES");
+      nextLn = setHlsMediaAttr(nextLn, "AUTOSELECT", isWinner ? "YES" : "NO");
       out[e.idx] = nextLn;
     }
   }
@@ -2205,12 +2235,15 @@ export function adaptMasterM3u8Variants(rewrittenLines, { maxHeight = 0, lowStar
     else tail.push(ln);
   }
 
-  // Deduplicate fake ABR variants whose URI/sid points to the exact same upstream playlist (e.g. Diziyou 480p/720p aliasing 1080p.m3u8)
+  // Deduplicate fake ABR variants whose URI/sid+AUDIO group points to the exact same upstream playlist
   const dedupedByTarget = new Map();
   for (const v of variants) {
     const uriLine = String(v.lines?.[v.lines.length - 1] || "").trim();
     const sidM = uriLine.match(/[?&]sid=([^&#]+)/);
-    const targetKey = sidM ? `sid:${sidM[1]}` : uriLine;
+    const infAudM = String(v.lines?.[0] || "").match(/\bAUDIO=["']([^"']+)["']/i);
+    const audGrpKey = infAudM?.[1] || "";
+    const baseKey = sidM ? `sid:${sidM[1]}` : uriLine;
+    const targetKey = baseKey ? `${baseKey}|aud:${audGrpKey}` : "";
     const prev = targetKey ? dedupedByTarget.get(targetKey) : null;
     if (!prev) {
       dedupedByTarget.set(targetKey || `idx:${v.order}`, v);
@@ -2303,20 +2336,49 @@ export function adaptMasterM3u8Variants(rewrittenLines, { maxHeight = 0, lowStar
   });
 
   const styledPrefix = applyMasterAudioPreference(filteredPrefix, aud);
+  const audNorm = String(aud || "").trim().toLowerCase();
+  const wantTrVar = audNorm === "tr" || audNorm === "tr-dub" || audNorm === "dub" || audNorm === "tur";
+  const wantOrigVar = audNorm === "orig" || audNorm === "en" || audNorm === "eng" || audNorm === "original";
+  let finalSelected = cleanedSelected;
+  if ((wantTrVar || wantOrigVar) && survivingAudioGroups.size > 1) {
+    const trGrpIds = new Set();
+    const origGrpIds = new Set();
+    for (const ln of styledPrefix) {
+      const t = String(ln || "").trim();
+      if (!t.startsWith("#EXT-X-MEDIA") || !/TYPE=AUDIO/i.test(t)) continue;
+      const gm = t.match(/GROUP-ID=["']([^"']+)["']/i);
+      const gid = gm?.[1] || "";
+      if (!gid) continue;
+      if (isTrAudioMediaLine(t)) trGrpIds.add(gid);
+      else origGrpIds.add(gid);
+    }
+    const targetGrpSet = wantTrVar ? trGrpIds : origGrpIds;
+    if (targetGrpSet.size > 0 && targetGrpSet.size < survivingAudioGroups.size) {
+      const filteredVars = cleanedSelected.filter((v) => {
+        const am = String(v.lines?.[0] || "").match(/\bAUDIO=["']([^"']+)["']/i);
+        return am?.[1] && targetGrpSet.has(am[1]);
+      });
+      if (filteredVars.length > 0) finalSelected = filteredVars;
+    }
+  }
   const rebuilt = [
     ...styledPrefix,
-    ...cleanedSelected.flatMap((v) => v.lines),
+    ...finalSelected.flatMap((v) => v.lines),
     ...tail,
   ];
   return { body: rebuilt.join("\n"), heights };
 }
 
-async function replaceAsyncUri(line, base, ref, env, isMediaPlaylist, signCtx = null) {
-  const m = line.match(/URI="([^"]+)"/);
+async function replaceAsyncUri(line, base, ref, env, isMediaPlaylist, signCtx = null, audParam = "") {
+  const m = line.match(/\bURI=["']([^"']+)["']/i);
   if (!m) return line;
+  const rawUriVal = String(m[1] || "").trim();
   const isMediaTag = line.trim().startsWith("#EXT-X-MEDIA");
+  if (!rawUriVal || /^(?:undefined|null)$/i.test(rawUriVal)) {
+    return isMediaTag ? null : line;
+  }
   let abs = "";
-  try { abs = new URL(m[1], base).toString(); } catch { return isMediaTag ? null : line.replace(m[0], 'URI="#blocked"'); }
+  try { abs = new URL(rawUriVal, base).toString(); } catch { return isMediaTag ? null : line.replace(m[0], 'URI="#blocked"'); }
   if (!isPublicHttpUrl(abs)) return isMediaTag ? null : line.replace(m[0], 'URI="#blocked"');
   const isDirectSubFile = /\.(?:vtt|srt|ttml|dfxp)(\?|$)/i.test(abs);
   if (isMediaTag && /TYPE=SUBTITLES/i.test(line) && isDirectSubFile) {
@@ -2324,8 +2386,10 @@ async function replaceAsyncUri(line, base, ref, env, isMediaPlaylist, signCtx = 
     return line.replace(m[0], `URI="${subRew}"`);
   }
   const isKeyLine = line.includes("#EXT-X-KEY") || line.includes("#EXT-X-SESSION-KEY");
+  const childExtra = { proxy_segs: "1", ext: ".m3u8" };
+  if (audParam) childExtra.aud = audParam;
   const rew = (!isKeyLine && (isMediaPlaylist || /\.m3u8(\?|$)/i.test(abs)))
-    ? await buildSignedStreamPath(abs, ref, { proxy_segs: "1", ext: ".m3u8" }, env, signCtx)
+    ? await buildSignedStreamPath(abs, ref, childExtra, env, signCtx)
     : await buildSignedProxyPath(abs, ref, isKeyLine ? ".key" : ".mp4", env, signCtx);
   return line.replace(m[0], `URI="${rew}"`);
 }

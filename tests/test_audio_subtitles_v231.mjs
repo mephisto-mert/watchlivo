@@ -670,7 +670,7 @@ test("v233 dub audio silence fixes: text/css MPEG-TS cloak sniff, AUTOSELECT=YES
   const trLine = trMaster.find((l) => l.includes('LANGUAGE="tur"'));
   const enLine = trMaster.find((l) => l.includes('LANGUAGE="eng"'));
   assert.ok(trLine.includes("DEFAULT=YES") && trLine.includes("AUTOSELECT=YES"), "Winner must have DEFAULT=YES,AUTOSELECT=YES");
-  assert.ok(enLine.includes("DEFAULT=NO") && enLine.includes("AUTOSELECT=YES"), "Alternate must keep AUTOSELECT=YES");
+  assert.ok(enLine.includes("DEFAULT=NO") && enLine.includes("AUTOSELECT=NO"), "Alternate must set AUTOSELECT=NO so AVPlayer locale never overrides DEFAULT=YES");
 
   // 3. _applyHlsAudioSelection MUST NOT trigger BUFFER_FLUSHING, must honor active audioGroupId, and must recover via switchStreamSource on MSE audio error
   const prevWin = globalThis.window;

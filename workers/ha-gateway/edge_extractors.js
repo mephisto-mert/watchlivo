@@ -481,7 +481,9 @@ async function extractFilemoonStream(embedUrl, u, _fetchPublicFn) {
   }
   const decoded = await decryptFilemoonPlayback(data?.playback).catch(() => null);
   const sources = Array.isArray(decoded?.sources) ? decoded.sources : [];
-  const hlsSrc = sources.find((s) => /mpegurl|\.m3u8/i.test(String(s?.mime_type || s?.url || ""))) || sources[0];
+  const hlsSrc = sources.find((s) => /master/i.test(String(s?.url || "")) && /mpegurl|\.m3u8/i.test(String(s?.mime_type || s?.url || "")))
+    || sources.find((s) => /mpegurl|\.m3u8/i.test(String(s?.mime_type || s?.url || "")))
+    || sources[0];
   if (!hlsSrc?.url) return null;
   try {
     if (isBlockedAdHost(new URL(hlsSrc.url).hostname)) return null;
@@ -523,22 +525,28 @@ export async function resolveEmbedHtmlToHls(embedUrl, fetchPublicFn) {
       fetchPublicFn,
       5000
     );
-    let m = html ? html.match(/https?:\/\/[^\s'"<>]+\.m3u8[^\s'"<>]*/i) : null;
-    if (!m && vmUrl !== raw) {
+    const pickBestM3u8 = (srcHtml) => {
+      if (!srcHtml) return null;
+      const all = [...srcHtml.matchAll(/https?:\/\/[^\s'"<>]+\.m3u8[^\s'"<>]*/gi)]
+        .map((x) => x[0])
+        .filter((uStr) => {
+          try { return !isBlockedAdHost(new URL(uStr).hostname); } catch { return false; }
+        });
+      if (!all.length) return null;
+      return all.find((uStr) => /master/i.test(uStr)) || all[0];
+    };
+    let bestM3 = pickBestM3u8(html);
+    if (!bestM3 && vmUrl !== raw) {
       html = await fetchTextSafe(
         vmUrl,
         { "User-Agent": UA_EDGE, Referer: refHdr, "Accept-Language": "tr-TR,tr;q=0.9" },
         fetchPublicFn,
         4500
       );
-      m = html ? html.match(/https?:\/\/[^\s'"<>]+\.m3u8[^\s'"<>]*/i) : null;
+      bestM3 = pickBestM3u8(html);
     }
-    if (m) {
-      try {
-        if (!isBlockedAdHost(new URL(m[0]).hostname)) {
-          return { url: m[0], referer: `${u.origin}/`, subs: [], tag: "hls" };
-        }
-      } catch {}
+    if (bestM3) {
+      return { url: bestM3, referer: `${u.origin}/`, subs: [], tag: "hls" };
     }
     return null;
   }
@@ -647,9 +655,23 @@ async function extractFullhdMoviePage(pageUrl, fetchPublicFn) {
   for (const vodU of vodCandidates.slice(0, 3)) {
     const out = await resolveEmbedHtmlToHls(vodU, fetchPublicFn);
     if (out?.url) {
+      const fhdRef = out.referer || "https://rapidvid.org/";
+      const m3Txt = await fetchTextSafe(
+        out.url,
+        { "User-Agent": UA_EDGE, Referer: fhdRef, Accept: "*/*" },
+        fetchPublicFn,
+        2500
+      );
+      const fhdAud = detectM3u8AudioLangs(m3Txt);
+      const audioLangs = fhdAud.langs.length ? fhdAud.langs : ["orig"];
+      const label = fhdAud.hasTr && fhdAud.hasOrig
+        ? "📡 FullHDFilm · Türkçe Dublaj + Orijinal (1080p HLS)"
+        : fhdAud.hasTr
+        ? "📡 FullHDFilm · Türkçe Dublaj (1080p HLS)"
+        : "📡 FullHDFilm · Orijinal / Altyazılı (1080p HLS)";
       return {
         ...out,
-        streams: [{ url: out.url, referer: out.referer || "https://rapidvid.org/", label: "📡 FullHDFilm · Dual HD (1080p HLS)" }],
+        streams: [{ url: out.url, referer: fhdRef, label, audioLangs }],
       };
     }
   }
@@ -1000,8 +1022,11 @@ async function extractWebteizleMovie({ title, displayTitle, originalTitle, year 
   for (const m of hakkindaHtml.matchAll(/href="(\/izle\/(?:altyazi|dublaj)\/[a-z0-9-]+)"/gi)) {
     if (!allWatchLinks.includes(m[1])) allWatchLinks.push(m[1]);
   }
-  const ownLinks = slug ? allWatchLinks.filter((u) => u.endsWith(`/${slug}`) || u.includes(`/${slug}-`)) : [];
-  const candPool = ownLinks.length ? ownLinks : allWatchLinks;
+  const slugWords = slug.split("-").filter((w) => w.length >= 3);
+  const ownLinks = slug
+    ? allWatchLinks.filter((u) => u.endsWith(`/${slug}`) || u.includes(`/${slug}-`) || (slugWords.length >= 2 && slugWords.every((w) => u.includes(w))))
+    : [];
+  const candPool = ownLinks;
   const dubLink = candPool.find((u) => u.includes("/dublaj/"));
   const subLink = candPool.find((u) => u.includes("/altyazi/"));
   const watchLinks = [dubLink, subLink, ...candPool].filter((u, idx, arr) => Boolean(u) && arr.indexOf(u) === idx).slice(0, 2);
@@ -1038,10 +1063,12 @@ async function extractWebteizleMovie({ title, displayTitle, originalTitle, year 
           embRaw.match(/(?:vidmoly|vmbox|vmnow|vmpx|vmget)\.[a-z]+\/(?:embed-|w\/)([a-z0-9_-]+)/i)?.[1];
         if (vmId) embedTarget = `https://vidmoly.biz/embed-${vmId}.html`;
       } else {
+        const fmFullM = embRaw.match(/https?:\/\/(?:filemoon|byse[a-z0-9-]*)\.[a-z0-9-]+\/(?:e|d)\/[a-z0-9_-]+/i);
         const fmId =
           embRaw.match(/filemoon\(\s*['"]([a-z0-9_-]+)['"]/i)?.[1] ||
-          embRaw.match(/(?:filemoon|byse)\.[a-z0-9-]+\/(?:e|d)\/([a-z0-9_-]+)/i)?.[1];
-        if (fmId) embedTarget = `https://filemoon.sx/e/${fmId}`;
+          embRaw.match(/(?:filemoon|byse[a-z0-9-]*)\.[a-z0-9-]+\/(?:e|d)\/([a-z0-9_-]+)/i)?.[1];
+        if (fmFullM?.[0]) embedTarget = fmFullM[0];
+        else if (fmId) embedTarget = `https://filemoon.sx/e/${fmId}`;
       }
       if (!embedTarget) continue;
       const res = await resolveEmbedHtmlToHls(embedTarget, fetchPublicFn);
@@ -1053,11 +1080,26 @@ async function extractWebteizleMovie({ title, displayTitle, originalTitle, year 
       if (res?.url && !resolvedStreams.some((x) => x.url === res.url) && !seenStreamPaths.has(pathKey)) {
         seenStreamPaths.add(pathKey);
         const srvTag = cand.kind === "filemoon" ? "FileMoon" : "VidMoly";
+        const refOut = res.referer || (cand.kind === "vidmoly" ? "https://vidmoly.biz/" : "https://filemoon.sx/");
+        const m3Txt = await fetchTextSafe(res.url, { "User-Agent": UA_EDGE, Referer: refOut, Accept: "*/*" }, fetchPublicFn, 2500);
+        const wtAud = detectM3u8AudioLangs(m3Txt);
+        let audioLangs = isDub ? ["tr"] : ["orig"];
+        let label = isDub ? `📡 Webteizle · Türkçe Dublaj · ${srvTag}` : `📡 Webteizle · Türkçe Altyazılı · ${srvTag}`;
+        if (wtAud.hasTr && wtAud.hasOrig) {
+          audioLangs = wtAud.langs;
+          label = `📡 Webteizle · Türkçe Dublaj + Orijinal · ${srvTag}`;
+        } else if (!wtAud.hasTr && wtAud.hasOrig) {
+          audioLangs = wtAud.langs;
+          label = `📡 Webteizle · Türkçe Altyazılı · ${srvTag}`;
+        } else if (wtAud.hasTr) {
+          audioLangs = ["tr"];
+          label = `📡 Webteizle · Türkçe Dublaj · ${srvTag}`;
+        }
         resolvedStreams.push({
           url: res.url,
-          referer: res.referer || (cand.kind === "vidmoly" ? "https://vidmoly.biz/" : "https://filemoon.sx/"),
-          label: isDub ? `📡 Webteizle · Türkçe Dublaj · ${srvTag}` : `📡 Webteizle · Türkçe Altyazılı · ${srvTag}`,
-          audioLangs: isDub ? ["tr"] : ["orig"],
+          referer: refOut,
+          label,
+          audioLangs,
         });
         if (!primarySubs.length && res.subs?.length) primarySubs = res.subs;
       }
@@ -1781,13 +1823,25 @@ export function detectM3u8AudioLangs(m3Txt) {
     if (!ln.startsWith("#EXT-X-MEDIA") || !/TYPE=AUDIO/i.test(ln)) continue;
     const langM = ln.match(/LANGUAGE=["']([^"']+)["']/i);
     const nameM = ln.match(/NAME=["']([^"']+)["']/i);
-    const rawLang = String(langM?.[1] || "").replace(/İ/g, "i").replace(/I/g, "i").trim().toLowerCase();
+    const assocM = ln.match(/ASSOC-LANGUAGE=["']([^"']+)["']/i);
+    const grpM = ln.match(/GROUP-ID=["']([^"']+)["']/i);
+    const uriM = ln.match(/URI=["']([^"']+)["']/i);
+    const rawLang = String(langM?.[1] || assocM?.[1] || "").replace(/İ/g, "i").replace(/I/g, "i").trim().toLowerCase();
     const rawName = String(nameM?.[1] || "").replace(/İ/g, "i").replace(/I/g, "i").trim().toLowerCase();
-    const info = `${rawLang} ${rawName}`.trim();
-    if (/(?:^|[^a-zçğıöşü])(?:tr|tur|turk|türk|turkish|türkçe|turkce|dublaj)(?:$|[^a-zçğıöşü])/i.test(info)) {
+    let uriHint = "";
+    if (uriM?.[1]) {
+      try { uriHint = decodeURIComponent(uriM[1]).replace(/İ/g, "i").replace(/I/g, "i").toLowerCase(); } catch { uriHint = String(uriM[1]).toLowerCase(); }
+    }
+    const info = `${rawLang} ${rawName} ${grpM?.[1] || ""} ${uriHint}`.replace(/İ/g, "i").replace(/I/g, "i").trim().toLowerCase();
+    const isSubName = /altyaz|sub(?:title)?/i.test(rawName || info) && !/dublaj/i.test(info);
+    const isTrAudio = !isSubName && (
+      /(?:^|[^a-zçğıöşü])(?:tr|tur|turk|türk|turkish|türkçe|turkce|dublaj)(?:$|[^a-zçğıöşü])/i.test(info)
+      || /(?:turkcedublaj|türkçedublaj|trdub|audiotr|tracktr|turkishdub|audio[_-]?tr)/i.test(info)
+    );
+    if (isTrAudio) {
       hasTr = true;
       pushLang("tr");
-    } else if (/(?:^|[^a-zçğıöşü])(?:en|eng|english|ingilizce)(?:$|[^a-zçğıöşü])/i.test(info)) {
+    } else if (/(?:^|[^a-zçğıöşü])(?:en|eng|english|ingilizce)(?:$|[^a-zçğıöşü])/i.test(info) || /(?:audio[_-]?en|engdub)/i.test(info)) {
       hasOrig = true;
       pushLang("en");
     } else if (info) {
@@ -1818,7 +1872,7 @@ function getStreamAudioCoverage(streams) {
     if (arr.some((l) => l && l !== "tr")) hasOrig = true;
     if (!arr.length) {
       const lbl = String(st?.label || "").toLowerCase();
-      if (/dublaj\s*\+\s*orijinal|çoklu\s*ses|dual\s*hd/i.test(lbl)) {
+      if (/dublaj\s*\+\s*orijinal/i.test(lbl)) {
         hasTr = true;
         hasOrig = true;
       } else if (/dublaj/i.test(lbl)) {
@@ -2109,7 +2163,15 @@ async function extractFilmmoduMovie({ title, displayTitle, originalTitle, year }
       });
     }
   };
-  collectFromData(trRes, "hls_fm_tr");
+  const pickBestSrcUrl = (data) => {
+    const srcs = Array.isArray(data?.sources) ? [...data.sources] : [];
+    srcs.sort((a, b) => Number(b?.res || 0) - Number(a?.res || 0));
+    return srcs.find((s) => typeof s?.src === "string" && s.src.startsWith("http"))?.src || "";
+  };
+  const trBestUrl = pickBestSrcUrl(trRes);
+  const enBestUrl = pickBestSrcUrl(enRes);
+  const sameFallbackUrl = Boolean(trBestUrl && enBestUrl && trBestUrl === enBestUrl);
+  if (!sameFallbackUrl) collectFromData(trRes, "hls_fm_tr");
   collectFromData(enRes, "hls_fm_en");
   if (!rawCands.length) return null;
 
@@ -2124,6 +2186,17 @@ async function extractFilmmoduMovie({ title, displayTitle, originalTitle, year }
         3000
       );
       if (!m3Txt || !m3Txt.includes("#EXTM3U")) return null;
+      const fmAud = detectM3u8AudioLangs(m3Txt);
+      if (fmAud.hasTr && fmAud.hasOrig) {
+        cand.audioLangs = fmAud.langs;
+        cand.label = "📡 FilmModu · Türkçe Dublaj + Orijinal (1080p HLS)";
+      } else if (!fmAud.hasTr && fmAud.hasOrig) {
+        cand.audioLangs = fmAud.langs;
+        cand.label = "📡 FilmModu · Türkçe Altyazılı / Orijinal (1080p HLS)";
+      } else if (fmAud.hasTr) {
+        cand.audioLangs = ["tr"];
+        cand.label = "📡 FilmModu · Türkçe Dublaj (1080p HLS)";
+      }
       const firstLine = m3Txt.split(/\r?\n/).find((l) => l.trim() && !l.trim().startsWith("#"));
       if (!firstLine) return null;
       const firstSeg = new URL(firstLine.trim(), cand.url).toString();
@@ -2407,7 +2480,8 @@ async function extractAnimecix({ title, displayTitle, originalTitle, tmdbId = ""
   for (const v of vids) {
     const mTau = String(v?.url || "").match(/tau-video\.xyz\/embed\/([a-zA-Z0-9_-]+)/);
     if (!mTau) continue;
-    const isDub = String(v?.extra || "").toLowerCase().includes("dublaj");
+    const extraLow = String(v?.extra || "").toLowerCase();
+    const isDub = extraLow.includes("dublaj") && !/altyaz/i.test(extraLow);
     if (!tauCands.some((c) => c.id === mTau[1])) tauCands.push({ id: mTau[1], isDub });
   }
   tauCands.sort((a, b) => (a.isDub === b.isDub ? 0 : a.isDub ? -1 : 1));
@@ -2640,10 +2714,9 @@ export async function extractSinemaccMovie({ title, displayTitle, originalTitle,
       }
 
       const scAudio = detectM3u8AudioLangs(m3Txt);
-      const pageLooksDub = !cand.isSub && /icon_flag_tr|icon_dublaj|türkçe\s+dublaj/i.test(pageHtml.slice(0, 12000));
       let audioLangs = scAudio.langs;
       if (!audioLangs.length) {
-        audioLangs = (cand.isDub || pageLooksDub) ? ["tr"] : ["orig"];
+        audioLangs = cand.isDub ? ["tr"] : ["orig"];
       }
       const label = scAudio.hasTr && scAudio.hasOrig
         ? "📡 SinemaCC · Türkçe Dublaj + Orijinal (Dual 1080p HLS)"
@@ -2651,7 +2724,7 @@ export async function extractSinemaccMovie({ title, displayTitle, originalTitle,
         ? "📡 SinemaCC · Türkçe Dublaj (1080p HLS)"
         : scAudio.hasOrig
         ? "📡 SinemaCC · Orijinal / Altyazılı (1080p HLS)"
-        : (cand.isDub || pageLooksDub)
+        : cand.isDub
         ? "📡 SinemaCC · Türkçe Dublaj (1080p HLS)"
         : "📡 SinemaCC · Orijinal / Altyazılı (1080p HLS)";
       return {
@@ -2975,9 +3048,7 @@ export async function extractDiziyouNet({ title, displayTitle, originalTitle, ye
           ? "📡 DiziyouNet · Türkçe Dublaj + Orijinal (HD HLS)"
           : dnAudio.hasTr
           ? "📡 DiziyouNet · Türkçe Dublaj (HD HLS)"
-          : dnAudio.hasOrig
-          ? "📡 DiziyouNet · Orijinal / Altyazılı (HD HLS)"
-          : "📡 DiziyouNet · Çoklu Ses (HD HLS)";
+          : "📡 DiziyouNet · Orijinal / Altyazılı (HD HLS)";
 
         const subs = [];
         const seenSubs = new Set();
@@ -2996,7 +3067,7 @@ export async function extractDiziyouNet({ title, displayTitle, originalTitle, ye
           url: masterUrl,
           referer: ksdRef,
           subs,
-          streams: [{ url: masterUrl, referer: ksdRef, label: dnLabel, audioLangs: dnAudio.langs }],
+          streams: [{ url: masterUrl, referer: ksdRef, label: dnLabel, audioLangs: dnAudio.langs.length ? dnAudio.langs : ["orig"] }],
           tag: "hls_dynet",
         };
       }
@@ -3024,11 +3095,17 @@ export async function extractDiziyouNet({ title, displayTitle, originalTitle, ye
         if (streamRef) hdrs.Referer = streamRef;
         const m3Txt = await fetchTextSafe(masterUrl, hdrs, fetchPublicFn, 3200);
         if (!m3Txt || !m3Txt.includes("#EXTM3U")) continue;
+        const yzAudio = detectM3u8AudioLangs(m3Txt);
+        const yzLabel = yzAudio.hasTr && yzAudio.hasOrig
+          ? "📡 DiziyouNet · Türkçe Dublaj + Orijinal (HLS)"
+          : yzAudio.hasTr
+          ? "📡 DiziyouNet · Türkçe Dublaj (HLS)"
+          : "📡 DiziyouNet · Orijinal / Altyazılı (HLS)";
         return {
           url: masterUrl,
           referer: streamRef,
           subs: [],
-          streams: [{ url: masterUrl, referer: streamRef, label: "📡 DiziyouNet · Doğrudan HD (HLS)" }],
+          streams: [{ url: masterUrl, referer: streamRef, label: yzLabel, audioLangs: yzAudio.langs.length ? yzAudio.langs : ["orig"] }],
           tag: "hls_dynet",
         };
       }
@@ -3113,7 +3190,26 @@ export async function extractSezonlukDizi({ title, displayTitle, originalTitle, 
       html.match(/data-id=["'](\d+)["'][^>]*id=["']dilsec["']/i);
     const bid = bidM?.[1] || bidM?.[2] || "";
     if (!bid) return null;
-    return { epUrl, bid };
+    const dilSecBlock = html.match(/<div[^>]*id=["']dilsec["'][^>]*>([\s\S]*?)<\/div>/i)?.[1] || "";
+    let dubDil = "";
+    let subDil = "";
+    for (const am of dilSecBlock.matchAll(/<a[^>]*data-dil=["'](\d+)["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+      const dVal = am[1];
+      const txt = am[2].replace(/<[^>]+>/g, " ").replace(/İ/g, "i").replace(/I/g, "i").toLowerCase();
+      if (/dublaj/i.test(txt) && !/altyaz/i.test(txt)) {
+        if (!dubDil) dubDil = dVal;
+      } else if (/altyaz|orijinal/i.test(txt)) {
+        if (!subDil) subDil = dVal;
+      }
+    }
+    const parsedTabs = Boolean(dubDil || subDil);
+    const hasDubTab = parsedTabs ? Boolean(dubDil) : true;
+    const hasSubTab = parsedTabs ? Boolean(subDil) : true;
+    if (!parsedTabs) {
+      dubDil = "0";
+      subDil = "1";
+    }
+    return { epUrl, bid, dubDil, subDil, hasDubTab, hasSubTab };
   };
 
   // 1. Direct slug fast-path (including well-known SezonlukDizi cartoon slug aliases)
@@ -3201,7 +3297,7 @@ export async function extractSezonlukDizi({ title, displayTitle, originalTitle, 
   }
   if (!epInfo?.bid) return null;
 
-  // 3. Query non-CAPTCHA Filemoon/Byse alternatives for both TR Dub (dil=1) and TR Sub (dil=0)
+  // 3. Query non-CAPTCHA Filemoon/Byse alternatives for TR Dub and TR Sub using parsed #dilsec tabs (default: 0=Dublaj, 1=Altyazı)
   const fetchAlts = async (dil) => {
     try {
       const r = await fetch(`${SZ}/ajax/dataAlternatif22.asp`, {
@@ -3230,10 +3326,17 @@ export async function extractSezonlukDizi({ title, displayTitle, originalTitle, 
     }
   };
 
-  const [dubFm, subFm] = await Promise.all([fetchAlts("1"), fetchAlts("0")]);
+  const [dubFm, subFm] = await Promise.all([
+    epInfo.hasDubTab && epInfo.dubDil ? fetchAlts(epInfo.dubDil) : Promise.resolve(null),
+    epInfo.hasSubTab && epInfo.subDil ? fetchAlts(epInfo.subDil) : Promise.resolve(null),
+  ]);
   const targets = [];
-  if (dubFm?.id) targets.push({ id: dubFm.id, isDub: true });
-  if (subFm?.id && String(subFm.id) !== String(dubFm?.id || "")) targets.push({ id: subFm.id, isDub: false });
+  if (dubFm?.id && subFm?.id && String(dubFm.id) === String(subFm.id)) {
+    targets.push({ id: subFm.id, isDub: Boolean(epInfo.hasDubTab && !epInfo.hasSubTab) });
+  } else {
+    if (dubFm?.id) targets.push({ id: dubFm.id, isDub: true });
+    if (subFm?.id) targets.push({ id: subFm.id, isDub: false });
+  }
   if (!targets.length) return null;
 
   const streams = [];
@@ -3272,11 +3375,24 @@ export async function extractSezonlukDizi({ title, displayTitle, originalTitle, 
         2800
       );
       if (!m3Txt || !m3Txt.includes("#EXTM3U")) continue;
+      const m3Aud = detectM3u8AudioLangs(m3Txt);
+      let audioLangs = t.isDub ? ["tr"] : ["orig"];
+      let label = t.isDub ? "📡 SezonlukDizi · Türkçe Dublaj (HD HLS)" : "📡 SezonlukDizi · Türkçe Altyazılı / Orijinal (HD HLS)";
+      if (m3Aud.hasTr && m3Aud.hasOrig) {
+        audioLangs = m3Aud.langs;
+        label = "📡 SezonlukDizi · Türkçe Dublaj + Orijinal (HD HLS)";
+      } else if (!m3Aud.hasTr && m3Aud.hasOrig) {
+        audioLangs = m3Aud.langs;
+        label = "📡 SezonlukDizi · Türkçe Altyazılı / Orijinal (HD HLS)";
+      } else if (m3Aud.hasTr) {
+        audioLangs = ["tr"];
+        label = "📡 SezonlukDizi · Türkçe Dublaj (HD HLS)";
+      }
       streams.push({
         url: fmRes.url,
         referer: fmRes.referer || `${embU.origin}/`,
-        label: t.isDub ? "📡 SezonlukDizi · Türkçe Dublaj (HD HLS)" : "📡 SezonlukDizi · Türkçe Altyazılı / Orijinal (HD HLS)",
-        audioLangs: t.isDub ? ["tr"] : ["orig"],
+        label,
+        audioLangs,
         source: "sezonlukdizi",
         tag: "hls_sezonluk",
       });
@@ -3626,15 +3742,15 @@ export async function extractDizipalRest({ title, displayTitle, originalTitle, y
   if (!mntAudio.hasTr && !hasEn && mntAudio.langs.some((l) => l && l !== "orig")) {
     return null;
   }
-  const audioLangs = mntAudio.hasTr && hasEn
-    ? ["tr", "en"]
+  const audioLangs = mntAudio.hasTr && mntAudio.hasOrig
+    ? mntAudio.langs
     : mntAudio.hasTr
     ? ["tr"]
     : hasEn
     ? ["en"]
     : (mntAudio.langs.length ? mntAudio.langs : ["orig"]);
 
-  const label = mntAudio.hasTr && hasEn
+  const label = mntAudio.hasTr && mntAudio.hasOrig
     ? "📡 Dizipal · Türkçe Dublaj + Orijinal (Dual 1080p HLS)"
     : mntAudio.hasTr
     ? "📡 Dizipal · Türkçe Dublaj (1080p HLS)"
@@ -3887,42 +4003,43 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
   };
 
   const rawSrvs = [];
-  const m1 = epHtml.match(/var\s+servers\s*=\s*JSON\.parse\(atob\((["'])(.*?)\1\)\)/);
-  if (m1?.[2]) {
-    const arr = parseB64Json(m1[2]);
-    if (Array.isArray(arr)) rawSrvs.push(...arr);
-  }
   const m2 = epHtml.match(/var\s+serversByLang\s*=\s*JSON\.parse\(atob\((["'])(.*?)\1\)\)/);
   if (m2?.[2]) {
     const mp = parseB64Json(m2[2]);
     if (mp && typeof mp === "object") {
       for (const [k, v] of Object.entries(mp)) {
         if (Array.isArray(v)) {
-          for (const it of v) rawSrvs.push({ ...it, lang: it?.lang || k });
+          for (const it of v) rawSrvs.push({ ...it, lang: k });
         }
       }
     }
+  }
+  const m1 = epHtml.match(/var\s+servers\s*=\s*JSON\.parse\(atob\((["'])(.*?)\1\)\)/);
+  if (m1?.[2]) {
+    const arr = parseB64Json(m1[2]);
+    if (Array.isArray(arr)) rawSrvs.push(...arr);
   }
   if (!rawSrvs.length) return null;
 
   const seenKey = new Set();
   const dedupSrvs = [];
   for (const srv of rawSrvs) {
-    const k = String(srv?.fallbackSrc || srv?.src || srv?.metaUrl || srv?.resolveUrl || srv?.streamUrl || "").trim();
+    const k = String(srv?.src || srv?.fallbackSrc || srv?.metaUrl || srv?.resolveUrl || srv?.streamUrl || "").trim();
     if (!k || seenKey.has(k)) continue;
     seenKey.add(k);
     dedupSrvs.push(srv);
   }
 
-  const isDubSrv = (srv) => {
-    const l = String(srv?.lang || "").toLowerCase();
-    const lbl = String(srv?.label || "").toLowerCase();
-    return l === "dub" || (/dublaj/i.test(lbl) && !/altyaz/i.test(lbl));
-  };
   const isSubSrv = (srv) => {
     const l = String(srv?.lang || "").toLowerCase();
     const lbl = String(srv?.label || "").toLowerCase();
-    return l === "sub" || /altyaz/i.test(lbl);
+    return /^(?:sub|altyaz|orig|en)/i.test(l) || /altyaz/i.test(lbl);
+  };
+  const isDubSrv = (srv) => {
+    if (isSubSrv(srv)) return false;
+    const l = String(srv?.lang || "").toLowerCase();
+    const lbl = String(srv?.label || "").toLowerCase();
+    return /^(?:dub|dublaj|tr)/i.test(l) || (/dublaj/i.test(lbl) && !/altyaz/i.test(lbl));
   };
   const srvPriority = (srv) => {
     const lbl = String(srv?.label || "").toLowerCase();
@@ -3960,34 +4077,50 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
 
   const resolveOneSrv = async (srv) => {
     const dub = isDubSrv(srv);
-    const targetPath = String(srv?.fallbackSrc || srv?.src || "").trim();
-    if (!targetPath) return null;
-    const loc = await resolveOynatLocation(targetPath);
-    if (!loc || !loc.startsWith("https://")) return null;
-    let lu;
-    try {
-      lu = new URL(loc);
-      if (isBlockedAdHost(lu.hostname)) return null;
-    } catch {
-      return null;
-    }
+    const candPaths = [srv?.src, srv?.fallbackSrc].map((x) => String(x || "").trim()).filter((x, i, a) => x && a.indexOf(x) === i);
+    if (!candPaths.length) return null;
+    const resolveTargetPath = async (targetPath) => {
+      const loc = await resolveOynatLocation(targetPath);
+      if (!loc || !loc.startsWith("https://")) return null;
+      let lu;
+      try {
+        lu = new URL(loc);
+        if (isBlockedAdHost(lu.hostname)) return null;
+      } catch {
+        return null;
+      }
 
-    // 1. Byse / FileMoon (e.g. bysejikuar.com -> embed_frame_url -> sprintcdn 1080p HLS)
-    if (/(?:filemoon|byse[a-z0-9-]*)\.[a-z0-9-]+/i.test(lu.hostname)) {
-      const fm = await extractFilemoonStream(loc, lu, fetchPublicFn);
-      if (!fm?.url) return null;
-      return {
-        stream: {
-          url: fm.url,
-          referer: fm.referer || `${lu.origin}/`,
-          label: dub ? "📡 ÇizgiMax · Türkçe Dublaj (1080p HLS)" : "📡 ÇizgiMax · Orijinal / Altyazılı (1080p HLS)",
-          audioLangs: dub ? ["tr"] : ["orig"],
-          source: "cizgimax",
-          tag: "hls_cizgimax",
-        },
-        subs: (fm.subs || []).map((sb) => ({ ...sb, source: "cizgimax" })),
-      };
-    }
+      // 1. Byse / FileMoon (e.g. bysejikuar.com -> embed_frame_url -> sprintcdn 1080p HLS)
+      if (/(?:filemoon|byse[a-z0-9-]*)\.[a-z0-9-]+/i.test(lu.hostname)) {
+        const fm = await extractFilemoonStream(loc, lu, fetchPublicFn);
+        if (!fm?.url) return null;
+        const fmRef = fm.referer || `${lu.origin}/`;
+        const m3Txt = await fetchTextSafe(fm.url, { "User-Agent": UA_EDGE, Referer: fmRef, Accept: "*/*" }, fetchPublicFn, 2500);
+        const cmAud = detectM3u8AudioLangs(m3Txt);
+        let audioLangs = dub ? ["tr"] : ["orig"];
+        let label = dub ? "📡 ÇizgiMax · Türkçe Dublaj (1080p HLS)" : "📡 ÇizgiMax · Orijinal / Altyazılı (1080p HLS)";
+        if (cmAud.hasTr && cmAud.hasOrig) {
+          audioLangs = cmAud.langs;
+          label = "📡 ÇizgiMax · Türkçe Dublaj + Orijinal (1080p HLS)";
+        } else if (!cmAud.hasTr && cmAud.hasOrig) {
+          audioLangs = cmAud.langs;
+          label = "📡 ÇizgiMax · Orijinal / Altyazılı (1080p HLS)";
+        } else if (cmAud.hasTr) {
+          audioLangs = ["tr"];
+          label = "📡 ÇizgiMax · Türkçe Dublaj (1080p HLS)";
+        }
+        return {
+          stream: {
+            url: fm.url,
+            referer: fmRef,
+            label,
+            audioLangs,
+            source: "cizgimax",
+            tag: "hls_cizgimax",
+          },
+          subs: (fm.subs || []).map((sb) => ({ ...sb, source: "cizgimax" })),
+        };
+      }
 
     // 2. Dzen.ru -> okcdn.ru direct multi-ABR HLS (Ben 10, Sürekli Dizi, Teen Titans, etc.)
     if (/(?:^|\.)dzen\.ru$/i.test(lu.hostname)) {
@@ -4165,12 +4298,27 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
     if (/(?:^|\.)vidmoly\./i.test(lu.hostname)) {
       const vm = await resolveEmbedHtmlToHls(loc, fetchPublicFn).catch(() => null);
       if (!vm?.url) return null;
+      const vmRef = vm.referer || `${lu.origin}/`;
+      const m3Txt = await fetchTextSafe(vm.url, { "User-Agent": UA_EDGE, Referer: vmRef, Accept: "*/*" }, fetchPublicFn, 2500);
+      const vmAud = detectM3u8AudioLangs(m3Txt);
+      let audioLangs = dub ? ["tr"] : ["orig"];
+      let label = dub ? "📡 ÇizgiMax · Türkçe Dublaj (VidMoly HD)" : "📡 ÇizgiMax · Orijinal (VidMoly HD)";
+      if (vmAud.hasTr && vmAud.hasOrig) {
+        audioLangs = vmAud.langs;
+        label = "📡 ÇizgiMax · Türkçe Dublaj + Orijinal (VidMoly HD)";
+      } else if (!vmAud.hasTr && vmAud.hasOrig) {
+        audioLangs = vmAud.langs;
+        label = "📡 ÇizgiMax · Orijinal (VidMoly HD)";
+      } else if (vmAud.hasTr) {
+        audioLangs = ["tr"];
+        label = "📡 ÇizgiMax · Türkçe Dublaj (VidMoly HD)";
+      }
       return {
         stream: {
           url: vm.url,
-          referer: vm.referer || `${lu.origin}/`,
-          label: dub ? "📡 ÇizgiMax · Türkçe Dublaj (VidMoly HD)" : "📡 ÇizgiMax · Orijinal (VidMoly HD)",
-          audioLangs: dub ? ["tr"] : ["orig"],
+          referer: vmRef,
+          label,
+          audioLangs,
           source: "cizgimax",
           tag: "hls_cizgimax",
         },
@@ -4178,6 +4326,12 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
       };
     }
 
+    return null;
+    };
+    for (const targetPath of candPaths) {
+      const out = await resolveTargetPath(targetPath);
+      if (out) return out;
+    }
     return null;
   };
 

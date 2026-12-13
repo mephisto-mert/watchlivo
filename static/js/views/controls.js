@@ -1,19 +1,19 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261213_v363';
-import { api, qs as buildQs } from '../api.js?v=20261213_v363';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261213_v363';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261213_v363';
-import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261213_v363';
-import { getProvider } from '../providers.js?v=20261213_v363';
-import { expectedPosition } from '../sync.js?v=20261213_v363';
-import { thumbFor } from './lobby.js?v=20261213_v363';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261213_v363';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261213_v363';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261213_v363';
-import { avatar } from '../profile.js?v=20261213_v363';
-import { unlockSfxAudio } from './chat.js?v=20261213_v363';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261213_v364';
+import { api, qs as buildQs } from '../api.js?v=20261213_v364';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261213_v364';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261213_v364';
+import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261213_v364';
+import { getProvider } from '../providers.js?v=20261213_v364';
+import { expectedPosition } from '../sync.js?v=20261213_v364';
+import { thumbFor } from './lobby.js?v=20261213_v364';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261213_v364';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261213_v364';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261213_v364';
+import { avatar } from '../profile.js?v=20261213_v364';
+import { unlockSfxAudio } from './chat.js?v=20261213_v364';
 
-import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261213_v363';
+import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261213_v364';
 
 const SN_ICONS = {
   fit: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M7 9h3M7 9v3M17 15h-3M17 15v-3"/></svg>',
@@ -1002,7 +1002,7 @@ export function buildControls(frame, ctx) {
       const safeSrcUrl = (/youtube\.com|youtu\.be|\/search\?|[-/]bolum|episode-|sezon-\d+/i.test(rawSrcUrl)) ? '' : rawSrcUrl;
       const cleanOrigTitle = String(m.originalTitle || cleanTitle).replace(/\s*(?:[—–-]\s*)?(?:S\d+\s*:\s*B\d+|\d+\.\s*Sezon\s*\d+\.\s*Bölüm).*$/i, '').trim() || cleanTitle;
       const prevMedia = await resolveCatalogItem(
-        { id: m.id || '', tmdbId: /^\d+$/.test(String(m.tmdbId || '')) ? String(m.tmdbId) : '', imdbId: m.imdbId || '', title: cleanTitle, seriesTitle: cleanTitle, originalTitle: cleanOrigTitle, year: m.year || '', mediaType: 'tv', sourceUrl: safeSrcUrl, backdrop: m.thumbnail, poster: m.thumbnail },
+        { id: m.id || '', tmdbId: /^\d+$/.test(String(m.tmdbId || '')) ? String(m.tmdbId) : '', imdbId: m.imdbId || '', origLang: m.origLang || '', title: cleanTitle, seriesTitle: cleanTitle, originalTitle: cleanOrigTitle, year: m.year || '', mediaType: 'tv', sourceUrl: safeSrcUrl, backdrop: m.thumbnail, poster: m.thumbnail },
         prov,
         targetSeason,
         targetEp,
@@ -1135,6 +1135,7 @@ export function buildControls(frame, ctx) {
           id: m.id || '',
           tmdbId: /^\d+$/.test(String(m.tmdbId || '')) ? String(m.tmdbId) : '',
           imdbId: m.imdbId || '',
+        origLang: m.origLang || '',
           title: cleanTitle,
           seriesTitle: cleanTitle,
           originalTitle: cleanOrigTitle,
@@ -2012,6 +2013,7 @@ export function buildControls(frame, ctx) {
             id: m.id || '',
             tmdbId: /^\d+$/.test(String(m.tmdbId || '')) ? String(m.tmdbId) : '',
             imdbId: m.imdbId || '',
+        origLang: m.origLang || '',
             title: nextSpecBanner.cleanSeries,
             seriesTitle: nextSpecBanner.cleanSeries,
             originalTitle: cleanOrigTitle,
@@ -2424,7 +2426,7 @@ export function buildControls(frame, ctx) {
             showOverlay(`📺 S${activeSeason}:B${epN} yükleniyor…`, 3500);
             try {
               const nextMedia = await resolveCatalogItem(
-                { id: m.id || '', tmdbId: /^\d+$/.test(String(m.tmdbId || '')) ? String(m.tmdbId) : '', imdbId: m.imdbId || '', title: cleanTitle, seriesTitle: cleanTitle, originalTitle: cleanOrigTitle, year: m.year || '', mediaType: 'tv', sourceUrl: safeSrcUrl, backdrop: m.thumbnail, poster: m.thumbnail },
+                { id: m.id || '', tmdbId: /^\d+$/.test(String(m.tmdbId || '')) ? String(m.tmdbId) : '', imdbId: m.imdbId || '', origLang: m.origLang || '', title: cleanTitle, seriesTitle: cleanTitle, originalTitle: cleanOrigTitle, year: m.year || '', mediaType: 'tv', sourceUrl: safeSrcUrl, backdrop: m.thumbnail, poster: m.thumbnail },
                 prov,
                 activeSeason,
                 epN,
@@ -2492,6 +2494,7 @@ export function buildControls(frame, ctx) {
         id: m.id || '',
         tmdbId: /^\d+$/.test(String(m.tmdbId || '')) ? String(m.tmdbId) : '',
         imdbId: m.imdbId || '',
+        origLang: m.origLang || '',
         title: cleanTitle,
         seriesTitle: cleanTitle,
         originalTitle: cleanOrigTitle,
@@ -2992,7 +2995,8 @@ export function buildControls(frame, ctx) {
               || stickyPref.startsWith('tr-dub-')
               || (!stickyPref && m?.origLang && m.origLang !== 'tr')
             );
-            const isDualSrv = /dual|dublaj.*altyaz|tr dublaj.*orijinal|fullhd|ref=fhd/i.test(`${srv.label || ''} ${nextSrvUrl}`);
+            const isDualSrv = (Array.isArray(srv.audioLangs) && srv.audioLangs.includes('tr') && srv.audioLangs.some((l) => l && l !== 'tr'))
+              || /dual|dublaj.*altyaz|tr dublaj.*orijinal|fullhd|ref=fhd/i.test(`${srv.label || ''} ${nextSrvUrl}`);
             if (nextSrvUrl.includes('/api/rave/stream?') && !/[?&]aud=/.test(nextSrvUrl) && isDualSrv) {
               const audVal = isExplicitOrig ? 'orig' : (wantTrAud ? 'tr' : '');
               if (audVal) {

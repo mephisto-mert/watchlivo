@@ -1,5 +1,5 @@
 // Rave VideoPlayerControlsFC Subtitle (selectTextTrack / VTTCue) & Studio Multi-Audio HLS (audioTracks) Engine.
-import { applyElementVolume, isIosWebKit, releaseMediaBoost } from './audio-gain.js?v=20261213_v363';
+import { applyElementVolume, isIosWebKit, releaseMediaBoost } from './audio-gain.js?v=20261213_v364';
 
 const DEFAULT_PREFS = {
   color: 'white',       // 'white' | 'yellow' | 'cyan' | 'green' | 'pink'
@@ -668,6 +668,24 @@ export class SubtitleDubController {
     return fallback || null;
   }
 
+  _canonAudioUrl(u) {
+    const s = String(u || '').trim();
+    if (!s) return '';
+    try {
+      const uo = new URL(s, typeof location !== 'undefined' ? location.origin : 'https://watchlivo.online');
+      for (const k of ['proxy_segs', 'max_h', 'abr_low', 'low_start', 'no_sub', 'rc', 'start']) uo.searchParams.delete(k);
+      return `${uo.pathname}${uo.search}`;
+    } catch (_) {
+      return s.replace(/([?&])(proxy_segs|max_h|abr_low|low_start|no_sub|rc|start)=[^&#]*(&?)/gi, (_m, p1, _k, p3) => (p1 === '?' && p3 ? '?' : (p3 ? p1 : ''))).replace(/[?&]+$/, '').replace(/\?&/, '?');
+    }
+  }
+
+  _canonAudioUrlNoAud(u) {
+    const s = this._canonAudioUrl(u);
+    if (!s) return '';
+    return s.replace(/([?&])aud=[^&#]*(&?)/gi, (_m, p1, p2) => (p1 === '?' && p2 ? '?' : (p2 ? p1 : ''))).replace(/[?&]+$/, '').replace(/\?&/, '?');
+  }
+
   onStreamFallbackUrl(nextUrl) {
     const u = String(nextUrl || '');
     if (!u) return;
@@ -687,35 +705,31 @@ export class SubtitleDubController {
       }
     }
     if (!Array.isArray(this.audioTracks) || !this.audioTracks.length) return;
-    const norm = (s) => {
-      const str = String(s || '').trim();
-      if (!str) return '';
-      try {
-        const uo = new URL(str, typeof location !== 'undefined' ? location.origin : 'https://watchlivo.online');
-        uo.searchParams.delete('proxy_segs');
-        uo.searchParams.delete('max_h');
-        uo.searchParams.delete('abr_low');
-        return `${uo.pathname}${uo.search}`;
-      } catch (_) {
-        return str.replace(/([?&])(proxy_segs|max_h|abr_low)=[^&]*/g, '$1').replace(/[?&]+$/, '').replace(/\?&/, '?');
-      }
-    };
-    const uClean = norm(u);
+    const uClean = this._canonAudioUrl(u);
+    const uNoAud = this._canonAudioUrlNoAud(uClean);
     const nextAudParam = (uClean.match(/[?&]aud=([^&]+)/i)?.[1] || '').toLowerCase();
     const curTrack = this.audioTracks.find((t) => t.id === this.selectedAudioId);
+    const prevTrackNoAud = curTrack?.url ? this._canonAudioUrlNoAud(curTrack.url) : '';
+    const sameBaseManifest = Boolean(prevTrackNoAud && uNoAud && prevTrackNoAud === uNoAud);
     const wasTrStudio = Boolean(curTrack && curTrack.mode !== 'tts' && (curTrack.id === 'tr-dub' || String(curTrack.id || '').startsWith('tr-dub-') || curTrack.audioLang === 'tr' || curTrack.lang === 'tr'));
-    const cleanAud = (s) => norm(s).replace(/([?&])aud=[^&]*/g, '$1').replace(/[?&]+$/, '').replace(/\?&/, '?');
-    const matchedTrack = this.audioTracks.find((t) => t.mode === 'stream' && t.url && norm(t.url) === uClean)
+    const enableTrSubIfNeeded = () => {
+      const savedSub = readSavedSubLang();
+      if (savedSub !== 'off' && this.media?.origLang !== 'tr' && (!this.selectedSubId || this.selectedSubId === 'off')) {
+        const trSub = this.subtitleTracks.find((t) => normalizeClientSubLang(t.lang, t.label) === 'tr' || String(t.lang || t.id || '').toLowerCase().startsWith('tr'));
+        if (trSub) this.setSubtitleTrack(trSub.id, true).catch(() => {});
+      }
+    };
+    const matchedTrack = this.audioTracks.find((t) => t.mode === 'stream' && t.url && this._canonAudioUrl(t.url) === uClean)
       || this.audioTracks.find((t) => {
-        if (t.mode !== 'stream' || !t.url || cleanAud(t.url) !== cleanAud(uClean)) return false;
-        const tAud = (norm(t.url).match(/[?&]aud=([^&]+)/i)?.[1] || '').toLowerCase();
+        if (t.mode !== 'stream' || !t.url || this._canonAudioUrlNoAud(t.url) !== uNoAud) return false;
+        const tAud = (this._canonAudioUrl(t.url).match(/[?&]aud=([^&]+)/i)?.[1] || '').toLowerCase();
         if (nextAudParam && tAud && tAud !== nextAudParam) return false;
         if (nextAudParam === 'tr') return t.id === 'tr-dub' || String(t.id || '').startsWith('tr-dub-') || t.audioLang === 'tr' || t.lang === 'tr';
         if (nextAudParam === 'orig') return t.id === 'orig' || String(t.id || '').startsWith('orig-') || (t.audioLang && t.audioLang !== 'tr');
         return true;
       });
     if (matchedTrack && matchedTrack.id !== this.selectedAudioId && this.selectedAudioId !== 'tr-ai-dub') {
-      if (wasTrStudio && (matchedTrack.id === 'orig' || String(matchedTrack.id || '').startsWith('orig-'))) {
+      if (sameBaseManifest && wasTrStudio && (matchedTrack.id === 'orig' || String(matchedTrack.id || '').startsWith('orig-'))) {
         const studioTr = this.audioTracks.find((t) => (t.id === 'tr-dub' || String(t.id || '').startsWith('tr-dub-') || t.audioLang === 'tr') && (typeof t.hlsIndex === 'number' || typeof t.nativeIndex === 'number'));
         if (studioTr) {
           this.selectedAudioId = studioTr.id;
@@ -726,11 +740,7 @@ export class SubtitleDubController {
       }
       this.selectedAudioId = matchedTrack.id;
       const nowOrig = matchedTrack.id === 'orig' || String(matchedTrack.id || '').startsWith('orig-') || (matchedTrack.audioLang && matchedTrack.audioLang !== 'tr');
-      const savedSub = readSavedSubLang();
-      if (wasTrStudio && nowOrig && savedSub !== 'off' && this.media?.origLang !== 'tr' && (!this.selectedSubId || this.selectedSubId === 'off')) {
-        const trSub = this.subtitleTracks.find((t) => normalizeClientSubLang(t.lang, t.label) === 'tr' || String(t.lang || t.id || '').toLowerCase().startsWith('tr'));
-        if (trSub) this.setSubtitleTrack(trSub.id, true).catch(() => {});
-      }
+      if (wasTrStudio && nowOrig) enableTrSubIfNeeded();
       this.adapter?.events?.onTracksChanged?.();
       return;
     }
@@ -748,14 +758,40 @@ export class SubtitleDubController {
         return;
       }
     }
-    if (wasTrStudio && !/[?&]aud=tr\b/i.test(uClean) && (/[?&]aud=orig\b/i.test(uClean) || /hakunaymatata\.com|dragonballzfans\.xyz|vidy\.st|lightspeed\.st/i.test(uClean))) {
-      const origT = this.audioTracks.find((t) => t.id === 'orig' || String(t.id || '').startsWith('orig-'));
-      if (origT) this.selectedAudioId = origT.id;
-      const savedSub = readSavedSubLang();
-      if (savedSub !== 'off' && this.media?.origLang !== 'tr' && (!this.selectedSubId || this.selectedSubId === 'off')) {
-        const trSub = this.subtitleTracks.find((t) => normalizeClientSubLang(t.lang, t.label) === 'tr' || String(t.lang || t.id || '').toLowerCase().startsWith('tr'));
-        if (trSub) this.setSubtitleTrack(trSub.id, true).catch(() => {});
+    const matchedSrv = Array.isArray(this.media?.servers)
+      ? this.media.servers.find((sv) => sv?.url && this._canonAudioUrlNoAud(sv.url) === uNoAud)
+      : null;
+    const srvLangs = Array.isArray(matchedSrv?.audioLangs) ? matchedSrv.audioLangs : [];
+    const srvHasTr = srvLangs.includes('tr');
+    const srvLooksNonTr = Boolean(
+      matchedSrv && (
+        (srvLangs.length && !srvHasTr)
+        || (!srvLangs.length && /altyaz|orijinal/i.test(String(matchedSrv.label || '')) && !/dublaj/i.test(String(matchedSrv.label || '')))
+      )
+    );
+    const urlLooksNonTr = Boolean(
+      /[?&]aud=orig\b/i.test(uClean)
+      || /hakunaymatata\.com|dragonballzfans\.xyz|vidy\.st|lightspeed\.st/i.test(uClean)
+      || srvLooksNonTr
+      || (prevTrackNoAud && !sameBaseManifest && !/[?&]aud=tr\b/i.test(uClean) && (!matchedSrv || !srvHasTr))
+    );
+    if (wasTrStudio && !/[?&]aud=tr\b/i.test(uClean) && urlLooksNonTr) {
+      let origT = this.audioTracks.find((t) => t.id === 'orig' || String(t.id || '').startsWith('orig-'));
+      if (!origT) {
+        const origCode = String(this.media?.origLang || 'orig').trim().toLowerCase() || 'orig';
+        origT = {
+          id: 'orig',
+          lang: 'orig',
+          targetLang: 'orig',
+          audioLang: origCode,
+          label: origCode === 'en' ? '🇬🇧 İngilizce (Orijinal Ses · 1080p)' : '🎬 Orijinal Ses (1080p HD)',
+          mode: 'stream',
+          url: u,
+        };
+        this.audioTracks.push(origT);
       }
+      this.selectedAudioId = origT.id;
+      enableTrSubIfNeeded();
       this.adapter?.events?.onTracksChanged?.();
     }
   }
@@ -845,7 +881,7 @@ export class SubtitleDubController {
     const origCode = String(media?.origLang || 'orig').trim().toLowerCase() || 'orig';
     const isDual = (s) => {
       const langs = Array.isArray(s.audioLangs) ? s.audioLangs : [];
-      return (langs.includes('tr') && langs.some((l) => l && l !== 'tr')) || /dublaj\s*\+\s*orijinal|çoklu\s*ses/i.test(String(s.label || ''));
+      return (langs.includes('tr') && langs.some((l) => l && l !== 'tr')) || /dublaj\s*\+\s*orijinal/i.test(String(s.label || ''));
     };
     const isTrOnly = (s) => {
       const langs = Array.isArray(s.audioLangs) ? s.audioLangs : [];
@@ -927,7 +963,12 @@ export class SubtitleDubController {
     const baseUrl = media.url || '';
     const rawAudio = Array.isArray(media.audioTracks) ? media.audioTracks.filter(Boolean) : [];
     this.audioTracks = rawAudio.length
-      ? [...rawAudio]
+      ? rawAudio.map((t) => {
+          const copy = { ...t };
+          delete copy.hlsIndex;
+          delete copy.nativeIndex;
+          return copy;
+        })
       : this._deriveAudioTracksFromServers(media, baseUrl);
     if (this.media && !rawAudio.length && this.audioTracks.length) {
       this.media.audioTracks = this.audioTracks;
@@ -999,11 +1040,29 @@ export class SubtitleDubController {
       this.selectedSubId = 'off';
     }
     this.resolveInitialAudioTrack({ ...(media || {}), audioTracks: this.audioTracks });
+    const activeCurClean = this._canonAudioUrl(this.adapter?.currentUrl || '');
+    const activeCurNoAud = this._canonAudioUrlNoAud(this.adapter?.currentUrl || '');
+    if (this._skipInitStreamSwitch && activeCurClean) {
+      const exactLoaded = this.audioTracks.find((t) => t.mode === 'stream' && t.url && this._canonAudioUrl(t.url) === activeCurClean);
+      const trTrack = this.audioTracks.find((t) => t.id === 'tr-dub' || String(t.id || '').startsWith('tr-dub-'));
+      const trTrackClean = trTrack?.url ? this._canonAudioUrl(trTrack.url) : '';
+      if (exactLoaded && exactLoaded.id !== this.selectedAudioId) {
+        this.selectedAudioId = exactLoaded.id;
+      } else if (trTrack && trTrackClean && trTrackClean !== activeCurClean && !/[?&]aud=tr\b/i.test(activeCurClean)) {
+        const matchedSrv = Array.isArray(this.media?.servers)
+          ? this.media.servers.find((sv) => sv?.url && this._canonAudioUrlNoAud(sv.url) === activeCurNoAud)
+          : null;
+        const srvHasTr = Array.isArray(matchedSrv?.audioLangs) && matchedSrv.audioLangs.includes('tr');
+        if (!srvHasTr) {
+          const origTrack = this.audioTracks.find((t) => t.id === 'orig' || String(t.id || '').startsWith('orig-'));
+          if (origTrack) this.selectedAudioId = origTrack.id;
+        }
+      }
+    }
     const initAudTrack = this.audioTracks.find((t) => t.id === this.selectedAudioId)
       || this.audioTracks.find((t) => (t.targetLang || t.lang) === this.selectedAudioId)
       || this.audioTracks[0];
-    const cleanU = (u) => String(u || '').replace(/&proxy_segs=1/g, '').replace(/[?&](?:max_h|abr_low)=[^&]*/g, '');
-    const initUrlMatchesActive = !initAudTrack?.url || !this.adapter?.currentUrl || cleanU(initAudTrack.url) === cleanU(this.adapter.currentUrl);
+    const initUrlMatchesActive = !initAudTrack?.url || !this.adapter?.currentUrl || this._canonAudioUrl(initAudTrack.url) === activeCurClean;
     const hasVerifiedTrStream = Boolean(
       initAudTrack && (
         initAudTrack.id === 'tr-orig'
@@ -1039,16 +1098,12 @@ export class SubtitleDubController {
   }
 
   mergeHlsAudioTracks(hlsTracks) {
-    if (!Array.isArray(hlsTracks) || hlsTracks.length <= 1) return;
-    const hls = this.adapter?.hls;
-    const lvlIdx = (hls && Array.isArray(hls.levels) && hls.levels.length)
-      ? (hls.currentLevel >= 0 ? hls.currentLevel : (hls.loadLevel >= 0 ? hls.loadLevel : (hls.nextLevel >= 0 ? hls.nextLevel : 0)))
-      : -1;
-    const curLevelObj = (hls && Array.isArray(hls.levels) && lvlIdx >= 0) ? hls.levels[lvlIdx] : null;
-    const activeGroupId = curLevelObj?.audioGroupId || hlsTracks[0]?.groupId || '';
+    const seq = this._mediaSeq;
+    if (!Array.isArray(hlsTracks) || hlsTracks.length === 0) return;
     const normAudKey = (rawLang, rawName) => {
       const info = `${rawLang || ''} ${rawName || ''}`.replace(/İ/g, 'i').replace(/I/g, 'i').trim().toLowerCase();
-      if (/(?:^|[^\p{L}\p{N}])(tr|tur|türk|turkish|türkçe|dublaj)(?=$|[^\p{L}\p{N}])/iu.test(info)) return 'tr';
+      const isSub = /altyaz|sub(?:title)?/i.test(info) && !/dublaj/i.test(info);
+      if (!isSub && /(?:^|[^\p{L}\p{N}])(tr|tur|türk|turkish|türkçe|dublaj)(?=$|[^\p{L}\p{N}])/iu.test(info)) return 'tr';
       if (/(?:^|[^\p{L}\p{N}])(en|eng|english|ingilizce)(?=$|[^\p{L}\p{N}])/iu.test(info)) return 'en';
       if (/(?:^|[^\p{L}\p{N}])(de|deu|ger|german|almanca)(?=$|[^\p{L}\p{N}])/iu.test(info)) return 'de';
       if (/(?:^|[^\p{L}\p{N}])(fr|fra|fre|french|fransızca)(?=$|[^\p{L}\p{N}])/iu.test(info)) return 'fr';
@@ -1059,6 +1114,33 @@ export class SubtitleDubController {
       const base = String(rawLang || '').replace(/İ/g, 'i').replace(/I/g, 'i').trim().toLowerCase().split(/[-_]/)[0];
       return (base && base !== 'und') ? base : 'orig';
     };
+    if (hlsTracks.length === 1) {
+      const ht0 = hlsTracks[0];
+      const code0 = normAudKey(ht0?.lang, ht0?.name);
+      if (code0 !== 'tr' && code0 !== 'orig' && this.selectedAudioId === 'tr-dub') {
+        const curTrTrack = this.audioTracks.find((t) => t.id === 'tr-dub');
+        const activeClean = this._canonAudioUrl(this.adapter?.currentUrl || '');
+        const trClean = curTrTrack?.url ? this._canonAudioUrl(curTrTrack.url) : '';
+        const isDistinctTrStream = Boolean(trClean && activeClean && trClean !== activeClean);
+        if (!isDistinctTrStream) {
+          const origTrack = this.audioTracks.find((t) => t.id === 'orig' || String(t.id || '').startsWith('orig-'));
+          if (origTrack) this.selectedAudioId = origTrack.id;
+          const savedSub = readSavedSubLang();
+          if (savedSub !== 'off' && this.media?.origLang !== 'tr' && (!this.selectedSubId || this.selectedSubId === 'off')) {
+            const trSub = this.subtitleTracks.find((t) => normalizeClientSubLang(t.lang, t.label) === 'tr' || String(t.lang || t.id || '').toLowerCase().startsWith('tr'));
+            if (trSub) this.setSubtitleTrack(trSub.id, true).catch(() => {});
+          }
+          this.adapter?.events?.onTracksChanged?.();
+        }
+      }
+      return;
+    }
+    const hls = this.adapter?.hls;
+    const lvlIdx = (hls && Array.isArray(hls.levels) && hls.levels.length)
+      ? (hls.currentLevel >= 0 ? hls.currentLevel : (hls.loadLevel >= 0 ? hls.loadLevel : (hls.nextLevel >= 0 ? hls.nextLevel : 0)))
+      : -1;
+    const curLevelObj = (hls && Array.isArray(hls.levels) && lvlIdx >= 0) ? hls.levels[lvlIdx] : null;
+    const activeGroupId = curLevelObj?.audioGroupId || hlsTracks[0]?.groupId || '';
     const AUD_LABELS = {
       en: '🇬🇧 İngilizce (Orijinal Ses · 1080p)',
       de: '🇩🇪 Almanca (Orijinal Ses)',
@@ -1071,13 +1153,17 @@ export class SubtitleDubController {
     };
 
     // Deduplicate across multi-group HLS manifests (e.g. Game of Thrones 'audio' + 'audio-lo')
+    // Preserve distinct unlabeled tracks (e.g. Audio 1 / Audio 2) under unique keys so users can still switch.
     const pickedByLang = new Map();
     hlsTracks.forEach((ht, idx) => {
       const code = normAudKey(ht?.lang, ht?.name);
       const inActiveGroup = Boolean(activeGroupId && ht?.groupId === activeGroupId);
-      const existing = pickedByLang.get(code);
+      const mapKey = (code === 'orig' && pickedByLang.has('orig'))
+        ? `orig-${idx}`
+        : code;
+      const existing = pickedByLang.get(mapKey);
       if (!existing || (inActiveGroup && !existing.inActiveGroup)) {
-        pickedByLang.set(code, { ht, idx, code, inActiveGroup });
+        pickedByLang.set(mapKey, { ht, idx, code, inActiveGroup });
       }
     });
 
@@ -1160,6 +1246,20 @@ export class SubtitleDubController {
           this.setSubtitleTrack('off', true).catch(() => {});
         }
       }
+    } else if (!trEntry && this.selectedAudioId === 'tr-dub') {
+      const curTrTrack = this.audioTracks.find((t) => t.id === 'tr-dub');
+      const activeClean = this._canonAudioUrl(this.adapter?.currentUrl || '');
+      const trClean = curTrTrack?.url ? this._canonAudioUrl(curTrTrack.url) : '';
+      const hasSeparateTrUrl = Boolean(trClean && activeClean && trClean !== activeClean);
+      if (!hasSeparateTrUrl) {
+        const origTrack = this.audioTracks.find((t) => t.id === 'orig' || String(t.id || '').startsWith('orig-'));
+        if (origTrack) this.selectedAudioId = origTrack.id;
+        const savedSub = readSavedSubLang();
+        if (savedSub !== 'off' && this.media?.origLang !== 'tr' && (!this.selectedSubId || this.selectedSubId === 'off')) {
+          const trSub = this.subtitleTracks.find((t) => normalizeClientSubLang(t.lang, t.label) === 'tr' || String(t.lang || t.id || '').toLowerCase().startsWith('tr'));
+          if (trSub) this.setSubtitleTrack(trSub.id, true).catch(() => {});
+        }
+      }
     }
     this._applyHlsAudioSelection(false);
     this.adapter.events.onTracksChanged?.();
@@ -1173,6 +1273,7 @@ export class SubtitleDubController {
   }
 
   mergeNativeAudioTracks(nativeTracks) {
+    const seq = this._mediaSeq;
     if (!nativeTracks || nativeTracks.length <= 1) return;
     const normAudKey = (rawLang, rawName) => {
       const info = `${rawLang || ''} ${rawName || ''}`.replace(/İ/g, 'i').replace(/I/g, 'i').trim().toLowerCase();
@@ -2094,22 +2195,9 @@ export class SubtitleDubController {
       return track;
     }
 
-    const cleanUrl = (u) => {
-      const s = String(u || '').trim();
-      if (!s) return '';
-      try {
-        const uo = new URL(s, typeof location !== 'undefined' ? location.origin : 'https://watchlivo.online');
-        uo.searchParams.delete('proxy_segs');
-        uo.searchParams.delete('max_h');
-        uo.searchParams.delete('abr_low');
-        return `${uo.pathname}${uo.search}`;
-      } catch (_) {
-        return s.replace(/([?&])(proxy_segs|max_h|abr_low)=[^&]*/g, '$1').replace(/[?&]+$/, '').replace(/\?&/, '?');
-      }
-    };
     const hlsHasMulti = Array.isArray(this.adapter?.hls?.audioTracks) && this.adapter.hls.audioTracks.length > 1;
     const nativeHasMulti = Boolean(this.adapter?.video?.audioTracks && this.adapter.video.audioTracks.length > 1);
-    const urlsDiffer = Boolean(track.url && this.adapter.currentUrl && cleanUrl(track.url) !== cleanUrl(this.adapter.currentUrl));
+    const urlsDiffer = Boolean(track.url && this.adapter.currentUrl && this._canonAudioUrl(track.url) !== this._canonAudioUrl(this.adapter.currentUrl));
     if (typeof track.hlsIndex === 'number' && hlsHasMulti) {
       this._applyHlsAudioSelection(!isInit);
     } else if (typeof track.nativeIndex === 'number' && nativeHasMulti) {
@@ -2120,8 +2208,8 @@ export class SubtitleDubController {
     } else {
       if (isInit && this._skipInitStreamSwitch && track.mode === 'stream' && track.url && urlsDiffer) {
         this.adapter?._pushFallbackAlt?.(track.url);
-        const activeClean = cleanUrl(this.adapter.currentUrl);
-        const loadedTrack = this.audioTracks.find((t) => t.mode === 'stream' && t.url && cleanUrl(t.url) === activeClean);
+        const activeClean = this._canonAudioUrl(this.adapter.currentUrl);
+        const loadedTrack = this.audioTracks.find((t) => t.mode === 'stream' && t.url && this._canonAudioUrl(t.url) === activeClean);
         if (loadedTrack && loadedTrack.id !== this.selectedAudioId) {
           this.selectedAudioId = loadedTrack.id;
         }

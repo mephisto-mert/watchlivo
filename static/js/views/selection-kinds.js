@@ -1,16 +1,16 @@
 // Provider selection views by kind (Rave YouTubeSelection / WebSelection / Catalog / upload).
-import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261213_v363';
-import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261213_v363';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261213_v363';
-import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261213_v363';
-import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261213_v363';
-import { profileSetup } from '../profile.js?v=20261213_v363';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261213_v363';
+import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261213_v364';
+import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261213_v364';
+import { parseVideoUrl, getProvider } from '../providers.js?v=20261213_v364';
+import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261213_v364';
+import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261213_v364';
+import { profileSetup } from '../profile.js?v=20261213_v364';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261213_v364';
 import {
   getFavorites, isFavoriteMedia, toggleFavoriteMedia, getMusicHistory, saveMusicHistory, clearMusicHistory,
   getWatchHistory, clearWatchHistory, saveWatchProgress, findSavedProgress,
   getYtPrefs, recordYtSearchQuery, fetchPersonalizedYtFeed, subscribe, state,
-} from '../store.js?v=20261213_v363';
+} from '../store.js?v=20261213_v364';
 
 const _resolveMemCache = new Map();
 const _resolveInflight = new Map();
@@ -39,7 +39,16 @@ export async function resolveCatalogItem(it, prov, season = 1, episode = 1, epNa
   if (!opts?.forceRefresh && _resolveMemCache.has(cacheKey)) {
     const cachedHit = _resolveMemCache.get(cacheKey);
     if (cachedHit && (Date.now() - cachedHit.ts < 900000) && cachedHit.data) {
-      return { ...cachedHit.data };
+      const cloned = { ...cachedHit.data };
+      if (Array.isArray(cloned.audioTracks)) {
+        cloned.audioTracks = cloned.audioTracks.map((t) => {
+          const copy = { ...t };
+          delete copy.hlsIndex;
+          delete copy.nativeIndex;
+          return copy;
+        });
+      }
+      return cloned;
     }
   }
   const applySavedResume = (resolved) => {
@@ -124,7 +133,16 @@ export async function resolveCatalogItem(it, prov, season = 1, episode = 1, epNa
           }
           res.catalogProvider = prov?.id || it.catalogProvider || it.provider || 'cinema';
           if (it.streamUrl && !res.streamUrl) res.streamUrl = it.streamUrl;
-          _resolveMemCache.set(cacheKey, { ts: Date.now(), data: { ...res } });
+          const cachedCopy = { ...res };
+          if (Array.isArray(cachedCopy.audioTracks)) {
+            cachedCopy.audioTracks = cachedCopy.audioTracks.map((t) => {
+              const copy = { ...t };
+              delete copy.hlsIndex;
+              delete copy.nativeIndex;
+              return copy;
+            });
+          }
+          _resolveMemCache.set(cacheKey, { ts: Date.now(), data: cachedCopy });
           if (opts?.prefetchWarmStream && res.url && /^\/api\/rave\/stream\?/i.test(String(res.url))) {
             try { fetch(res.url, { credentials: 'same-origin' }).catch(() => {}); } catch (_) {}
           }
