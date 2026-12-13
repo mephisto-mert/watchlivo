@@ -103,6 +103,8 @@ export function inferStreamReferer(u) {
   if (u.includes("ensonhaber.com")) return "https://www.ensonhaber.com/";
   if (u.includes("powerapp.com.tr")) return "https://www.powerapp.com.tr/";
   if (u.includes("cdnvideo11.") || u.includes("streamingcdn5.") || u.includes("kisskh.")) return "https://kisskh.co/";
+  if (u.includes("vixolity.com") || u.includes("storagegridlink.top")) return "https://pl.vixolity.com/";
+  if (u.includes("vidlink.pro")) return "https://vidlink.pro/";
   if (["vidmoly.", "vmbox.", "vmnow.", "vmpx.", "vmget."].some((d) => u.includes(d))) return "https://vidmoly.biz/";
   return "";
 }
@@ -1451,6 +1453,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       s,
       e,
       tmdbId,
+      imdbId: (url.searchParams.get("imdbId") || url.searchParams.get("imdb_id") || "").trim(),
       origLang: effOrigLangPre,
       seasonCounts: preTmdbMeta?.seasonCounts || [],
       fetchPublicFn: fetchPublicWithRedirects,
@@ -1891,7 +1894,7 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
   const cacheOrigin = getOnZoneCacheOrigin(url);
   const manCacheKey = (!isDirectEmbed && edgeCache)
     ? new Request(
-        `${cacheOrigin}/__wl_edge_cache__/v364/man?u=${encodeURIComponent(target)}&r=${encodeURIComponent(ref)}&a=${encodeURIComponent(audParam)}&mh=${maxHeightParam}&ls=${abrLowStart ? 1 : 0}&ns=${noSubParam ? 1 : 0}&eb=${expBucket}`,
+        `${cacheOrigin}/__wl_edge_cache__/v365/man?u=${encodeURIComponent(target)}&r=${encodeURIComponent(ref)}&a=${encodeURIComponent(audParam)}&mh=${maxHeightParam}&ls=${abrLowStart ? 1 : 0}&ns=${noSubParam ? 1 : 0}&eb=${expBucket}`,
         { method: "GET" }
       )
     : null;
@@ -2020,7 +2023,7 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
     try { abs = new URL(trimmed, finalBase).toString(); } catch { out.push("# blocked-invalid-uri"); continue; }
     if (!isPublicHttpUrl(abs)) { out.push("# blocked-non-public-uri"); continue; }
     if (isAdSegmentOrPlaylistUrl(abs)) { out.push("# filtered-ad-uri"); continue; }
-    if (isMaster || /\.m3u8(\?|$)/i.test(abs)) {
+    if (isMaster || /\.m3u8(\?|$)/i.test(abs) || (/vixolity\.com/i.test(abs) && /\.gif(\?|$)/i.test(abs))) {
       const childExtra = { proxy_segs: "1", ext: ".m3u8" };
       if (audParam) childExtra.aud = audParam;
       out.push(await buildSignedStreamPath(abs, ref, childExtra, env, signCtx));
@@ -2388,7 +2391,7 @@ async function replaceAsyncUri(line, base, ref, env, isMediaPlaylist, signCtx = 
   const isKeyLine = line.includes("#EXT-X-KEY") || line.includes("#EXT-X-SESSION-KEY");
   const childExtra = { proxy_segs: "1", ext: ".m3u8" };
   if (audParam) childExtra.aud = audParam;
-  const rew = (!isKeyLine && (isMediaPlaylist || /\.m3u8(\?|$)/i.test(abs)))
+  const rew = (!isKeyLine && (isMediaPlaylist || /\.m3u8(\?|$)/i.test(abs) || (/vixolity\.com/i.test(abs) && /\.gif(\?|$)/i.test(abs))))
     ? await buildSignedStreamPath(abs, ref, childExtra, env, signCtx)
     : await buildSignedProxyPath(abs, ref, isKeyLine ? ".key" : ".mp4", env, signCtx);
   return line.replace(m[0], `URI="${rew}"`);

@@ -3290,22 +3290,109 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
   if (safePath === "/api/rave/catalog") {
     const prov = (url.searchParams.get("provider") || "").trim().toLowerCase();
     if (prov === "livetv" || prov === "radio") {
-      const liveItems = (await Promise.all((boot.curatedRooms || DEFAULT_CURATED_LIVE_ROOMS).map(async (rm) => ({
-        id: rm.id,
-        roomId: rm.id,
-        title: rm.media?.title || rm.name,
-        poster: rm.media?.thumbnail || "/static/watchlivo-poster.svg",
-        url: await signStreamUrlIfNeeded(rm.media?.url || "", env),
-        altUrls: rm.media?.altUrls || [],
-        streamType: rm.media?.streamType || "hls",
-        mediaType: rm.media?.mediaType || "live",
-        provider: rm.media?.isMusic ? "radio" : "livetv",
-        live: true,
-        curated: true,
-        categories: [rm.media?.isMusic ? "radio" : "livetv"],
-      })))).filter((it) => prov === "livetv" || it.provider === "radio");
-      if (liveItems.length) {
-        return edgeJson({ provider: prov, query: "", page: 1, total: liveItems.length, totalAvailable: liveItems.length, items: liveItems, hasMore: false });
+      const curatedRaw = (boot.curatedRooms || DEFAULT_CURATED_LIVE_ROOMS)
+        .map((rm) => ({
+          id: rm.id,
+          roomId: rm.id,
+          title: rm.media?.title || rm.name,
+          poster: rm.media?.thumbnail || "/static/watchlivo-poster.svg",
+          rawUrl: rm.media?.url || "",
+          altUrls: rm.media?.altUrls || [],
+          streamType: rm.media?.streamType || "hls",
+          mediaType: rm.media?.mediaType || "live",
+          provider: rm.media?.isMusic ? "radio" : "livetv",
+          live: true,
+          curated: true,
+          categories: [rm.media?.isMusic ? "radio" : "livetv"],
+        }))
+        .filter((it) => prov === "livetv" || it.provider === "radio");
+      let allLiveRaw = [...curatedRaw];
+      if (prov === "livetv") {
+        try {
+          const m3uCache = getEdgeCacheDefault();
+          const m3uCacheReq = new Request("https://watchlivo.online/__wl_edge_cache__/v365/canli_m3u", { method: "GET" });
+          let m3uTxt = "";
+          if (m3uCache) {
+            const hitM3u = await m3uCache.match(m3uCacheReq).catch(() => null);
+            if (hitM3u && hitM3u.ok) m3uTxt = await hitM3u.text();
+          }
+          if (!m3uTxt) {
+            const mr = await fetch("https://raw.githubusercontent.com/falsisdev/anthology/main/providers/M3U/Liste/canli.m3u", {
+              headers: { "User-Agent": "Watchlivo/1.0" },
+              signal: AbortSignal.timeout(3000),
+            });
+            if (mr.ok) {
+              m3uTxt = await mr.text();
+              if (m3uCache && m3uTxt.includes("#EXTINF")) {
+                const putM = m3uCache.put(m3uCacheReq, new Response(m3uTxt, { status: 200, headers: { "Cache-Control": "public, max-age=900" } })).catch(() => {});
+                if (ctx?.waitUntil) ctx.waitUntil(putM);
+              }
+            }
+          }
+          if (m3uTxt && m3uTxt.includes("#EXTINF")) {
+            const seenNorm = new Set(curatedRaw.map((x) => String(x.title || "").toLowerCase().replace(/[^a-z0-9]/g, "")));
+            const lines = m3uTxt.split(/\r?\n/);
+            let curMeta = null;
+            for (const rawLn of lines) {
+              const ln = rawLn.trim();
+              if (!ln) continue;
+              if (ln.startsWith("#EXTINF:")) {
+                const logoM = ln.match(/tvg-logo=["']([^"']+)["']/i);
+                const grpM = ln.match(/group-title=["']([^"']+)["']/i);
+                const commaIdx = ln.lastIndexOf(",");
+                const chName = (commaIdx >= 0 ? ln.slice(commaIdx + 1) : "").trim();
+                curMeta = { chName, logo: logoM?.[1] || "", group: grpM?.[1] || "" };
+              } else if (curMeta && /^https?:\/\//i.test(ln)) {
+                const chName = curMeta.chName;
+                const key = chName.toLowerCase().replace(/[^a-z0-9]/g, "");
+                if (chName && key && !seenNorm.has(key)) {
+                  seenNorm.add(key);
+                  const idSlug = `m3u-${key.slice(0, 32)}-${allLiveRaw.length}`;
+                  allLiveRaw.push({
+                    id: idSlug,
+                    roomId: idSlug,
+                    title: chName,
+                    poster: curMeta.logo || "/static/watchlivo-poster.svg",
+                    rawUrl: ln,
+                    altUrls: [],
+                    streamType: "hls",
+                    mediaType: "live",
+                    provider: "livetv",
+                    live: true,
+                    curated: false,
+                    categories: ["livetv", ...(curMeta.group ? [curMeta.group] : [])],
+                  });
+                }
+                curMeta = null;
+              } else if (!ln.startsWith("#")) {
+                curMeta = null;
+              }
+            }
+          }
+        } catch {}
+      }
+      const qLive = (url.searchParams.get("q") || url.searchParams.get("query") || "").trim().toLowerCase();
+      const filteredLive = qLive
+        ? allLiveRaw.filter((it) => String(it.title || "").toLowerCase().includes(qLive) || (it.categories || []).some((c) => String(c).toLowerCase().includes(qLive)))
+        : allLiveRaw;
+      const pageLive = Math.max(1, Number(url.searchParams.get("page") || 1) || 1);
+      const limitLive = Math.min(120, Math.max(1, Number(url.searchParams.get("limit") || 60) || 60));
+      const startLive = (pageLive - 1) * limitLive;
+      const sliceLive = filteredLive.slice(startLive, startLive + limitLive);
+      const liveItems = await Promise.all(sliceLive.map(async ({ rawUrl, ...rest }) => ({
+        ...rest,
+        url: await signStreamUrlIfNeeded(rawUrl, env),
+      })));
+      if (liveItems.length || filteredLive.length === 0) {
+        return edgeJson({
+          provider: prov,
+          query: qLive,
+          page: pageLive,
+          total: liveItems.length,
+          totalAvailable: filteredLive.length,
+          items: liveItems,
+          hasMore: startLive + sliceLive.length < filteredLive.length,
+        });
       }
     }
     const edgeCache = request.method === "GET" ? getEdgeCacheDefault() : null;
@@ -3987,7 +4074,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     const resCacheAud = (url.searchParams.get("aud") || "").trim().toLowerCase();
     const resCacheOrigin = (url.hostname === "watchlivo.online" || url.hostname === "www.watchlivo.online") ? "https://watchlivo.online" : `${url.protocol}//${url.host}`;
     const resCacheKey = (resEdgeCache && resCacheId)
-      ? new Request(`${resCacheOrigin}/__wl_edge_cache__/v364/res?mt=${reqMt}&id=${encodeURIComponent(resCacheId)}&s=${resCacheS}&e=${resCacheE}&a=${encodeURIComponent(resCacheAud)}`, { method: "GET" })
+      ? new Request(`${resCacheOrigin}/__wl_edge_cache__/v365/res?mt=${reqMt}&id=${encodeURIComponent(resCacheId)}&s=${resCacheS}&e=${resCacheE}&a=${encodeURIComponent(resCacheAud)}`, { method: "GET" })
       : null;
     if (resCacheKey) {
       try {

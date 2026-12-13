@@ -105,7 +105,7 @@ test('v364 edge_extractors.js & edge_autonomous.js invariants for SezonlukDizi, 
   assert.ok(extSrc.indexOf('serversByLang') < extSrc.indexOf('var\\s+servers\\s*='), 'ÇizgiMax must parse serversByLang before var servers');
 
   const autoSrc = fs.readFileSync(path.join(ROOT, 'workers/ha-gateway/edge_autonomous.js'), 'utf8');
-  assert.ok(autoSrc.includes('/__wl_edge_cache__/v364/res?'), 'resolve-catalog edge cache key must be bumped to v364');
+  assert.match(autoSrc, /\/__wl_edge_cache__\/v36[4-9]\/res\?/, 'resolve-catalog edge cache key must be bumped >= v364');
 });
 
 test('v364 client audio selector invariants in subtitles.js, html5.js, selection-kinds.js, and mesh.js', () => {
