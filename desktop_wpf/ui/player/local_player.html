@@ -1484,6 +1484,16 @@ async function applyCatalogSubtitle(subIdx) {
     break;
   }
 
+  if (!pickedData && !fallbackEnglishCandidate) {
+    await new Promise(r => setTimeout(r, 600));
+    if (mySeq !== subLoadSeq) return;
+    const retryData = await fetchParsedSubForTrack(chosen);
+    if (mySeq !== subLoadSeq) return;
+    if (retryData && !(wantTr && (retryData.detectedLang === 'en' || retryData.serverLang === 'en'))) {
+      pickedIdx = subIdx;
+      pickedData = retryData;
+    }
+  }
   if (!pickedData && !userPickedSub && wantTr && fallbackEnglishCandidate) {
     // Do NOT show English subtitles while claiming "Türkçe" is selected
     emitDevTelemetry('UYARI', 'Altyazı/Dil', 'Gerçek Türkçe altyazı bulunamadı; İngilizce parça Türkçe diye açılmadı', chosen.url || '');
@@ -1500,8 +1510,12 @@ async function applyCatalogSubtitle(subIdx) {
     subs[pickedIdx].label = `${subs[pickedIdx].label || 'Altyazı'} [İngilizce İçerik]`;
   }
   if (!pickedData) {
+    emitDevTelemetry('HATA', 'Altyazı', `${chosen.label || 'Altyazı'} yüklenemedi`, chosen.url || '');
+    currentSubIdx = -1;
     activeSubCues = [];
     renderActiveSubCue(true);
+    updateStudioButtons();
+    if (audioSubModalOpen) openAudioSubModal();
     return;
   }
 

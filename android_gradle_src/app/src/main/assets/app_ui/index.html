@@ -86,23 +86,40 @@ img.ic.xl { width: 32px; height: 32px; }
 img.ic.dark { filter: invert(1); opacity: 1; }
 button:hover > img.ic, .active > img.ic { opacity: 1; }
 
-/* ========== SPLASH (PURE BLACK) ========== */
+/* ========== SPLASH (PURE BLACK 3D SHEEN) ========== */
 #wl-splash {
   position: fixed; inset: 0; z-index: 9999; background: #000;
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
-  transition: opacity 0.35s ease, visibility 0.35s ease;
+  display: flex; align-items: center; justify-content: center;
+  overflow: hidden; cursor: pointer;
+  transition: opacity 0.48s ease, visibility 0.48s ease;
 }
 #wl-splash.fade-out { opacity: 0; visibility: hidden; pointer-events: none; }
-.sp-brand { display: flex; align-items: center; gap: 14px; }
-.sp-brand img { width: 56px; height: 56px; filter: drop-shadow(0 0 24px rgba(0,245,212,0.35)); }
-.sp-brand span { font-size: 38px; font-weight: 900; letter-spacing: 3px; color: #fff; }
-.sp-pct { font-size: 34px; font-weight: 300; color: #fff; font-variant-numeric: tabular-nums; margin-top: 6px; }
-.sp-bar { width: 210px; height: 2px; background: rgba(255,255,255,0.16); border-radius: 99px; overflow: hidden; }
-.sp-bar-fill { width: 0%; height: 100%; background: #fff; transition: width 0.25s ease; }
-.sp-sub { font-size: 11px; letter-spacing: 1.6px; color: var(--text-2); text-transform: uppercase; }
-.sp-skip { margin-top: 6px; padding: 7px 22px; border-radius: 99px; border: 1px solid rgba(255,255,255,0.24); background: transparent; color: #fff; font-size: 12px; font-weight: 600; cursor: pointer; }
-.sp-skip:hover { background: rgba(255,255,255,0.1); }
-.sp-ver { position: absolute; bottom: 18px; font-size: 11px; color: var(--text-3); font-family: var(--mono); }
+.wl-splash-stage {
+  position: relative; width: 100%; height: 100%; max-width: 1280px; max-height: 720px;
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+.wl-splash-poster, .wl-splash-video {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  object-fit: contain; pointer-events: none; user-select: none;
+}
+.wl-splash-poster { opacity: 1; transition: opacity 0.18s ease; }
+.wl-splash-sheen {
+  position: absolute; inset: -40%;
+  background: linear-gradient(125deg, transparent 36%, rgba(255, 248, 240, 0.16) 50%, transparent 64%);
+  transform: translateX(-60%) translateY(-60%); opacity: 0; pointer-events: none;
+}
+#wl-splash.is-fallback .wl-splash-sheen {
+  opacity: 1; animation: wlDeskSplashSheen 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+#wl-splash.is-video-playing .wl-splash-poster,
+#wl-splash.is-video-playing .wl-splash-sheen { opacity: 0; }
+@keyframes wlDeskSplashSheen {
+  0% { transform: translateX(-55%) translateY(-55%); opacity: 0; }
+  20% { opacity: 1; }
+  80% { opacity: 1; }
+  100% { transform: translateX(55%) translateY(55%); opacity: 0; }
+}
+.sp-ver { position: absolute; bottom: 18px; right: 22px; font-size: 11px; color: rgba(255,255,255,0.28); font-family: var(--mono); pointer-events: none; }
 
 /* ========== LOGIN OVERLAY ========== */
 #wl-login {
@@ -242,12 +259,10 @@ button:hover > img.ic, .active > img.ic { opacity: 1; }
 }
 .plat-tile:hover img.plat-ic { filter: none; transform: scale(1.08); }
 .plat-tile.keep-mono:hover img.plat-ic { filter: brightness(0) invert(1); }
-.plat-tile.wl-featured { background: rgba(0,245,212,0.06); border: 1px solid rgba(0,245,212,0.18); }
-.plat-tile.wl-featured:hover { background: rgba(0,245,212,0.13); border-color: rgba(0,245,212,0.45); }
-.plat-tile.wl-featured img.wl-ic { width: 30px; height: 30px; object-fit: contain; border-radius: 7px; filter: drop-shadow(0 0 8px rgba(0,245,212,0.35)); transition: transform 0.16s; }
-.plat-tile.wl-featured:hover img.wl-ic { transform: scale(1.08); }
-.plat-tile.wl-featured span { color: #99f6e4; }
-.plat-tile.wl-featured:hover span { color: #fff; }
+.plat-tile.wl-featured { background: transparent; border: none; }
+.plat-tile.wl-featured:hover { background: rgba(255,255,255,0.07); transform: translateY(-1px); }
+.plat-tile.wl-featured svg.wl-ic { width: 30px; height: 30px; display: block; color: rgba(255,255,255,0.92); transition: transform 0.16s, color 0.16s; }
+.plat-tile.wl-featured:hover svg.wl-ic { transform: scale(1.08); color: #ffffff; }
 .plat-tile img.util-ic { width: 28px; height: 28px; object-fit: contain; opacity: 0.92; transition: transform 0.16s, opacity 0.16s; }
 .plat-tile:hover img.util-ic { opacity: 1; transform: scale(1.08); }
 .plat-tile span { font-size: 11px; font-weight: 700; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
@@ -606,13 +621,16 @@ body.native-player-active .hide-in-native-player { display: none !important; }
 </head>
 <body>
 
-<!-- PURE BLACK SPLASH -->
+<!-- PURE BLACK 3D SPLASH -->
 <div id="wl-splash">
-  <div class="sp-brand"><img src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIiB3aWR0aD0iMTIwIiBoZWlnaHQ9IjEyMCIgZmlsbD0ibm9uZSI+DQogIDxyZWN0IHg9IjYiIHk9IjYiIHdpZHRoPSIxMDgiIGhlaWdodD0iMTA4IiByeD0iMjQiIGZpbGw9IiMxMjE1MjEiIHN0cm9rZT0iI2U4ZWFlZiIgc3Ryb2tlLXdpZHRoPSI0IiAvPg0KICA8cGF0aCBkPSJNMjggMzhMNDMgODJMNjAgNTBMNzcgODJMOTIgMzgiIHN0cm9rZT0iI2RmMzMzMyIgc3Ryb2tlLXdpZHRoPSIxMSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiAvPg0KPC9zdmc+DQo=" alt="W"><span>WATCHLIVO</span></div>
-  <div class="sp-pct" id="sp-pct">18%</div>
-  <div class="sp-bar"><div class="sp-bar-fill" id="sp-bar-fill"></div></div>
-  <div class="sp-sub" id="sp-sub">DRM VE STÜDYO HAZIRLANIYOR</div>
-  <button type="button" class="sp-skip" id="btn-sp-skip">Atla</button>
+  <div class="wl-splash-stage">
+    <img class="wl-splash-poster" src="watchlivo-splash-poster.png" alt="">
+    <div class="wl-splash-sheen"></div>
+    <video id="wl-splash-video" class="wl-splash-video" autoplay muted playsinline preload="auto" poster="watchlivo-splash-poster.png">
+      <source src="watchlivo-splash.mp4" type="video/mp4">
+      <source src="watchlivo-splash.webm" type="video/webm">
+    </video>
+  </div>
   <div class="sp-ver">v4.5.5</div>
 </div>
 
@@ -1304,6 +1322,9 @@ function showMainApp() {
 function switchView(v) {
   stopMicTestCleanly();
   state.activeView = v;
+  if (!state.stageOpen) {
+    document.getElementById('main-content')?.classList.remove('hidden');
+  }
   ['home', 'catalog', 'friends', 'settings', 'likes', 'history', 'media', 'vault'].forEach(k => {
     document.getElementById('view-' + k)?.classList.toggle('hidden', k !== v);
   });
@@ -1335,7 +1356,7 @@ function renderHomePlatforms() {
 
   if (!q || 'watchlivo+ sinema dizi film anime canli tv katalog'.includes(q)) {
     tiles.push(`<button type="button" class="plat-tile wl-featured" data-act="goto-view" data-val="catalog" title="Watchlivo+ — Film, Dizi, Anime &amp; Canlı TV">
-      <img class="wl-ic" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjAgMTIwIiB3aWR0aD0iMTIwIiBoZWlnaHQ9IjEyMCIgZmlsbD0ibm9uZSI+DQogIDxyZWN0IHg9IjYiIHk9IjYiIHdpZHRoPSIxMDgiIGhlaWdodD0iMTA4IiByeD0iMjQiIGZpbGw9IiMxMjE1MjEiIHN0cm9rZT0iI2U4ZWFlZiIgc3Ryb2tlLXdpZHRoPSI0IiAvPg0KICA8cGF0aCBkPSJNMjggMzhMNDMgODJMNjAgNTBMNzcgODJMOTIgMzgiIHN0cm9rZT0iI2RmMzMzMyIgc3Ryb2tlLXdpZHRoPSIxMSIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIiBzdHJva2UtbGluZWpvaW49InJvdW5kIiAvPg0KPC9zdmc+DQo=" alt="Watchlivo+">
+      <svg class="wl-ic" viewBox="0 0 36 36" fill="none" aria-hidden="true"><path d="M5.5 9.5L11.8 26.5L18 14L24.2 26.5L30.5 9.5" stroke="currentColor" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span>Watchlivo+</span>
     </button>`);
   }
@@ -3722,6 +3743,20 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
     })();
     return;
   }
+  if (m.type === 'return_to_catalog') {
+    state.stageOpen = false;
+    state.theater = false;
+    state.urlBarOpen = false;
+    document.body.classList.remove('stage-active', 'native-player-active');
+    document.getElementById('stage-topbar')?.classList.add('hidden');
+    document.getElementById('stage-urlbar')?.classList.add('hidden');
+    document.getElementById('btn-st-urlbar')?.classList.remove('active');
+    document.getElementById('btn-st-theater')?.classList.remove('active');
+    document.getElementById('main-topbar')?.classList.remove('hidden');
+    document.getElementById('main-content')?.classList.remove('hidden');
+    switchView(m.provider === 'watchlivo' ? 'catalog' : 'home');
+    return;
+  }
   if (m.type === 'host_state_sync') {
     state.hasHostToken = Boolean(m.hasAuthToken);
     state.pinned = Boolean(m.pinned);
@@ -4265,28 +4300,71 @@ function openCloseRoomConfirmModal() {
   });
 }
 
-/* ========== SMOOTH SPLASH ========== */
+/* ========== SMOOTH 3D SPLASH ========== */
+let _splashDone = false;
+let _splashMaxTimer = 0;
+let _splashFallbackProbe = 0;
+let _splashFallbackHold = 0;
 function dismissSplash() {
+  if (_splashDone) return;
+  _splashDone = true;
+  if (_splashMaxTimer) clearTimeout(_splashMaxTimer);
+  if (_splashFallbackProbe) clearTimeout(_splashFallbackProbe);
+  if (_splashFallbackHold) clearTimeout(_splashFallbackHold);
   const sp = document.getElementById('wl-splash');
-  if (sp.classList.contains('fade-out')) return;
-  sp.classList.add('fade-out');
+  if (sp && !sp.classList.contains('fade-out')) sp.classList.add('fade-out');
   if (state.user) showMainApp();
   else document.getElementById('wl-login').classList.remove('hidden');
 }
-document.getElementById('btn-sp-skip').addEventListener('click', dismissSplash);
 
 (async function init() {
   if (window.WatchlivoAndroid) document.body.classList.add('is-android');
   loadSavedState();
-  const pctEl = document.getElementById('sp-pct');
-  const barEl = document.getElementById('sp-bar-fill');
-  pctEl.textContent = '55%'; barEl.style.width = '55%';
   refreshAccounts(false);
-  pctEl.textContent = '100%'; barEl.style.width = '100%';
-  setTimeout(() => {
+  nativeSend({ cmd: 'ui_ready' });
+
+  const sp = document.getElementById('wl-splash');
+  const vid = document.getElementById('wl-splash-video');
+  const startedAt = Date.now();
+  const skipNow = () => {
+    if (Date.now() - startedAt < 350) return;
     dismissSplash();
-    nativeSend({ cmd: 'ui_ready' });
-  }, 240);
+  };
+  if (sp) sp.addEventListener('click', skipNow);
+  window.addEventListener('keydown', (ev) => {
+    if (ev && ev.key === 'Escape' && !_splashDone) skipNow();
+  });
+
+  const startFallback = () => {
+    if (_splashDone || !sp || sp.classList.contains('is-video-playing')) return;
+    sp.classList.add('is-fallback');
+    _splashFallbackHold = setTimeout(dismissSplash, 2500);
+  };
+
+  _splashMaxTimer = setTimeout(dismissSplash, 4200);
+
+  if (!vid || !sp) {
+    startFallback();
+    return;
+  }
+  vid.muted = true;
+  vid.defaultMuted = true;
+  vid.playsInline = true;
+  vid.addEventListener('playing', () => {
+    if (_splashFallbackProbe) clearTimeout(_splashFallbackProbe);
+    sp.classList.remove('is-fallback');
+    sp.classList.add('is-video-playing');
+  }, { once: true });
+  vid.addEventListener('ended', () => {
+    setTimeout(dismissSplash, 350);
+  }, { once: true });
+  _splashFallbackProbe = setTimeout(startFallback, 700);
+  try {
+    const p = vid.play();
+    if (p && typeof p.catch === 'function') p.catch(startFallback);
+  } catch (_) {
+    startFallback();
+  }
 })();
 window.addEventListener('keydown', (ev) => {
   if ((ev.ctrlKey && ev.shiftKey && ev.altKey && (ev.key === 'D' || ev.key === 'd')) || (ev.ctrlKey && ev.shiftKey && ev.key === 'F12')) {

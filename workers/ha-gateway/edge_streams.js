@@ -3378,14 +3378,32 @@ async function fetchAndNormalizeSubtitle(subUrl, ref, timeoutMs = 10000) {
       try { hdrs.Origin = new URL(ref).origin; } catch {}
     }
   }
-  let { resp: r } = await fetchPublicWithRedirects(subUrl, hdrs, 4, timeoutMs);
-  if (!r.ok && ref) {
-    r.body?.cancel?.();
-    ({ resp: r } = await fetchPublicWithRedirects(subUrl, { "User-Agent": subUa, Accept: "*/*" }, 4, Math.min(timeoutMs, 8000)));
+  const osIdM = subUrl.match(/opensubtitles\.org\/[^?#]*\/file(?:ad)?\/(\d+)/i);
+  let r = null;
+  // dl.opensubtitles.org often blocks Worker IPs with 403/502; try Stremio UTF-8 mirror first for dl.opensubtitles.org
+  if (osIdM && /dl\.opensubtitles\.org/i.test(subUrl)) {
+    try {
+      ({ resp: r } = await fetchPublicWithRedirects(
+        `https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/${osIdM[1]}`,
+        { "User-Agent": UA_CHROME, Accept: "*/*" },
+        4,
+        Math.min(timeoutMs, 5500)
+      ));
+      if (!r?.ok) {
+        r?.body?.cancel?.();
+        r = null;
+      }
+    } catch {
+      r = null;
+    }
   }
-  if (!r.ok) {
-    const osIdM = subUrl.match(/opensubtitles\.org\/[^?#]*\/file\/(\d+)/i);
-    if (osIdM) {
+  if (!r) {
+    ({ resp: r } = await fetchPublicWithRedirects(subUrl, hdrs, 4, timeoutMs));
+    if (!r.ok && ref) {
+      r.body?.cancel?.();
+      ({ resp: r } = await fetchPublicWithRedirects(subUrl, { "User-Agent": subUa, Accept: "*/*" }, 4, Math.min(timeoutMs, 8000)));
+    }
+    if (!r.ok && osIdM) {
       r.body?.cancel?.();
       ({ resp: r } = await fetchPublicWithRedirects(`https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/${osIdM[1]}`, { "User-Agent": UA_CHROME, Accept: "*/*" }, 4, Math.min(timeoutMs, 8000)));
     }
@@ -3438,7 +3456,7 @@ export async function translateVttCues(vtt, targetLang) {
   let curLen = 0;
   let truncated = false;
   for (const cm of cueMeta) {
-    if (curTexts.length > 0 && (curLen + cm.queryText.length > 1700 || curTexts.length >= 30)) {
+    if (curTexts.length > 0 && (curLen + cm.queryText.length > 3800 || curTexts.length >= 65)) {
       batches.push({ texts: curTexts, indices: curIndices });
       if (batches.length >= 90) {
         truncated = true;
@@ -3465,7 +3483,7 @@ export async function translateVttCues(vtt, targetLang) {
   let translatedCount = 0;
   let failedBatches = 0;
   let subreqCount = 0;
-  const SUBREQ_CAP = 28;
+  const SUBREQ_CAP = 42;
   const runBatch = async (batch) => {
     if (subreqCount >= SUBREQ_CAP) {
       failedBatches += 1;
@@ -3474,10 +3492,16 @@ export async function translateVttCues(vtt, targetLang) {
     subreqCount += 1;
     try {
       const q = batch.texts.join("\n ||| \n");
-      const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(tlCode)}&dt=t&q=${encodeURIComponent(q)}`;
+      const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(tlCode)}&dt=t`;
       const resp = await fetch(gtxUrl, {
-        headers: { "User-Agent": UA_CHROME, Accept: "application/json,*/*" },
-        signal: AbortSignal.timeout(4000),
+        method: "POST",
+        headers: {
+          "User-Agent": UA_CHROME,
+          Accept: "application/json,*/*",
+          "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+        },
+        body: `q=${encodeURIComponent(q)}`,
+        signal: AbortSignal.timeout(5500),
       });
       if (!resp.ok) {
         resp.body?.cancel?.();
@@ -3493,7 +3517,7 @@ export async function translateVttCues(vtt, targetLang) {
       const joined = segs.map((s) => (Array.isArray(s) && typeof s[0] === "string" ? s[0] : "")).join("");
       const parts = joined.split(/\s*\|\|\|\s*/);
       if (parts.length !== batch.indices.length) {
-        if (batch.indices.length > 6) {
+        if (batch.indices.length > 4 && subreqCount + 2 <= SUBREQ_CAP) {
           const mid = Math.ceil(batch.indices.length / 2);
           await Promise.all([
             runBatch({ texts: batch.texts.slice(0, mid), indices: batch.indices.slice(0, mid) }),
@@ -3501,29 +3525,33 @@ export async function translateVttCues(vtt, targetLang) {
           ]);
           return;
         }
-        // Small sub-batch fallback: translate line-by-line sequentially/parallel so delimiters never drop cues
-        let okAny = false;
-        await Promise.allSettled(batch.indices.map(async (bIdx, k) => {
-          if (subreqCount >= SUBREQ_CAP) return;
-          subreqCount += 1;
-          try {
-            const singleU = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(tlCode)}&dt=t&q=${encodeURIComponent(batch.texts[k])}`;
-            const sr = await fetch(singleU, {
-              headers: { "User-Agent": UA_CHROME, Accept: "application/json,*/*" },
-              signal: AbortSignal.timeout(3000),
-            });
-            if (!sr.ok) { sr.body?.cancel?.(); return; }
-            const sd = await sr.json().catch(() => null);
-            const sSegs = Array.isArray(sd?.[0]) ? sd[0] : null;
-            const trTxt = sSegs ? sSegs.map((s) => (Array.isArray(s) && typeof s[0] === "string" ? s[0] : "")).join("").trim() : "";
-            if (trTxt) {
-              blocks[bIdx].translated = trTxt;
-              translatedCount += 1;
-              okAny = true;
-            }
-          } catch {}
-        }));
-        if (!okAny) failedBatches += 1;
+        if (batch.indices.length <= 4 && subreqCount + batch.indices.length <= SUBREQ_CAP) {
+          // Small sub-batch fallback: translate line-by-line so delimiters never drop cues
+          let okAny = false;
+          await Promise.allSettled(batch.indices.map(async (bIdx, k) => {
+            if (subreqCount >= SUBREQ_CAP) return;
+            subreqCount += 1;
+            try {
+              const singleU = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(tlCode)}&dt=t&q=${encodeURIComponent(batch.texts[k])}`;
+              const sr = await fetch(singleU, {
+                headers: { "User-Agent": UA_CHROME, Accept: "application/json,*/*" },
+                signal: AbortSignal.timeout(3000),
+              });
+              if (!sr.ok) { sr.body?.cancel?.(); return; }
+              const sd = await sr.json().catch(() => null);
+              const sSegs = Array.isArray(sd?.[0]) ? sd[0] : null;
+              const trTxt = sSegs ? sSegs.map((s) => (Array.isArray(s) && typeof s[0] === "string" ? s[0] : "")).join("").trim() : "";
+              if (trTxt) {
+                blocks[bIdx].translated = trTxt;
+                translatedCount += 1;
+                okAny = true;
+              }
+            } catch {}
+          }));
+          if (!okAny) failedBatches += 1;
+          return;
+        }
+        failedBatches += 1;
         return;
       }
       for (let i = 0; i < batch.indices.length; i++) {
@@ -3539,9 +3567,9 @@ export async function translateVttCues(vtt, targetLang) {
     }
   };
 
-  for (let i = 0; i < batches.length; i += 8) {
+  for (let i = 0; i < batches.length; i += 10) {
     if (subreqCount >= SUBREQ_CAP) break;
-    const wave = batches.slice(i, i + 8);
+    const wave = batches.slice(i, i + 10);
     await Promise.allSettled(wave.map((b) => runBatch(b)));
   }
 
@@ -3595,7 +3623,7 @@ export async function handleEdgeSubtitle(url, env, ctx = null) {
   const cacheOrigin = getOnZoneCacheOrigin(url);
   const subCacheKey = edgeCache
     ? new Request(
-        `${cacheOrigin}/__wl_edge_cache__/v239/sub?u=${encodeURIComponent(target)}&fb=${encodeURIComponent(fb)}&tr=${encodeURIComponent(reqTranslate)}&l=${encodeURIComponent(lang)}&mt=${encodeURIComponent(mtype)}&r=${encodeURIComponent(ref)}`,
+        `${cacheOrigin}/__wl_edge_cache__/v240/sub?u=${encodeURIComponent(target)}&fb=${encodeURIComponent(fb)}&tr=${encodeURIComponent(reqTranslate)}&l=${encodeURIComponent(lang)}&mt=${encodeURIComponent(mtype)}&r=${encodeURIComponent(ref)}`,
         { method: "GET" }
       )
     : null;

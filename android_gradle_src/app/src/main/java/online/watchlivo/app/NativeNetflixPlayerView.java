@@ -1300,8 +1300,8 @@ public class NativeNetflixPlayerView extends FrameLayout {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
-            conn.setConnectTimeout(6000);
-            conn.setReadTimeout(7000);
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(28000);
             conn.setRequestProperty("User-Agent", ANDROID_UA);
             conn.setRequestProperty("Origin", WatchlivoCatalogResolver.WATCHLIVO_ORIGIN);
             conn.setRequestProperty("Referer", WatchlivoCatalogResolver.WATCHLIVO_ORIGIN + "/");

@@ -137,6 +137,14 @@ public partial class MainWindow : Window
     })
     { Timeout = TimeSpan.FromSeconds(10) };
 
+    private static readonly HttpClient _subHttp = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+        AutomaticDecompression = DecompressionMethods.All,
+        MaxConnectionsPerServer = 12
+    })
+    { Timeout = TimeSpan.FromSeconds(28) };
+
     private static readonly HttpClient _apiHttp = new(new SocketsHttpHandler
     {
         AllowAutoRedirect = false,
@@ -3460,7 +3468,7 @@ public partial class MainWindow : Window
             if (!forceRefresh && !string.IsNullOrEmpty(_wlEdgeToken) && (DateTime.UtcNow - _wlTokenFetchedUtc).TotalMinutes < 25)
                 return _wlEdgeToken;
             using var req = new HttpRequestMessage(HttpMethod.Get, WatchlivoOrigin + "/");
-            using var resp = await _cdnHttp.SendAsync(req);
+            using var resp = await _subHttp.SendAsync(req);
             var html = await resp.Content.ReadAsStringAsync();
             var m = Regex.Match(html, @"name=""wl-edge-token""\s+content=""([^""]+)""");
             if (m.Success) { _wlEdgeToken = m.Groups[1].Value; _wlTokenFetchedUtc = DateTime.UtcNow; }
@@ -3552,7 +3560,7 @@ public partial class MainWindow : Window
                 return _tenorApiKey;
             using var req = new HttpRequestMessage(HttpMethod.Get, "https://tenor.com/");
             req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36");
-            using var resp = await _cdnHttp.SendAsync(req);
+            using var resp = await _subHttp.SendAsync(req);
             if (resp.IsSuccessStatusCode)
             {
                 var html = await resp.Content.ReadAsStringAsync();
@@ -3636,7 +3644,7 @@ public partial class MainWindow : Window
                 using var req = new HttpRequestMessage(HttpMethod.Get, webUrl);
                 req.Headers.TryAddWithoutValidation("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36");
                 req.Headers.TryAddWithoutValidation("Accept-Language", "tr-TR,tr;q=0.9,en;q=0.8");
-                using var resp = await _cdnHttp.SendAsync(req);
+                using var resp = await _subHttp.SendAsync(req);
                 if (resp.IsSuccessStatusCode)
                 {
                     var html = await resp.Content.ReadAsStringAsync();
@@ -4040,7 +4048,7 @@ public partial class MainWindow : Window
                 var edgeTok = await EnsureWatchlivoEdgeTokenAsync();
                 if (!string.IsNullOrEmpty(edgeTok)) req.Headers.TryAddWithoutValidation("X-Watchlivo-Token", edgeTok);
             }
-            using var resp = await _cdnHttp.SendAsync(req);
+            using var resp = await _subHttp.SendAsync(req);
             if (!resp.IsSuccessStatusCode) return new { ok = false, status = (int)resp.StatusCode };
             var bytes = await resp.Content.ReadAsByteArrayAsync();
             var text = DecodeSubtitleBytes(bytes);

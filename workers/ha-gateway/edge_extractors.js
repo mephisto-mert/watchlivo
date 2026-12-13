@@ -3578,6 +3578,11 @@ export async function extractVidzee({ tmdbId = "", mtype, s, e }, fetchPublicFn)
 
   const vzAudio = detectM3u8AudioLangs(m3Txt);
   const vzLangs = vzAudio.langs.length ? vzAudio.langs : ["orig"];
+  const vzCamHint = `${streamUrl} ${streamObj?.title || ""} ${streamObj?.quality || ""} ${streamObj?.source || ""} ${m3Txt.slice(0, 600)}`;
+  const isCamStream = /(?:camrip|hdcam|telesync|cinemacity|\bcam\b|\bts\b)/i.test(vzCamHint);
+  const vzLabel = isCamStream
+    ? "📡 Vidzee · Sinema Çekimi (CAM)"
+    : "📡 Vidzee · Orijinal Ses (Global HD HLS)";
   return {
     url: streamUrl,
     referer: `${VZ_PLAYER}/`,
@@ -3585,7 +3590,7 @@ export async function extractVidzee({ tmdbId = "", mtype, s, e }, fetchPublicFn)
     streams: [{
       url: streamUrl,
       referer: `${VZ_PLAYER}/`,
-      label: "📡 Vidzee · Orijinal Ses (Global HD HLS)",
+      label: vzLabel,
       audioLangs: vzLangs,
       source: "vidzee",
       tag: "hls_vidzee",

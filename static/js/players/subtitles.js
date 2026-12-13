@@ -1741,7 +1741,10 @@ export class SubtitleDubController {
     // Fallback: Backend proxy fetch (/api/rave/subtitle.vtt)
     if (track.url) {
       try {
-        const r = await fetch(track.url);
+        const ctrl = new AbortController();
+        const tid = setTimeout(() => ctrl.abort(), 28000);
+        const r = await fetch(track.url, { signal: ctrl.signal });
+        clearTimeout(tid);
         if (!r.ok) {
           this.cuesCache.set(cacheKey, { vtt: '', cues: [], failedAt: Date.now() });
           return [];
