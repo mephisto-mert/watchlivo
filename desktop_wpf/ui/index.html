@@ -3766,6 +3766,12 @@ document.getElementById('btn-sp-skip').addEventListener('click', dismissSplash);
     nativeSend({ cmd: 'ui_ready' });
   }, 240);
 })();
+window.addEventListener('keydown', (ev) => {
+  if ((ev.ctrlKey && ev.shiftKey && ev.altKey && (ev.key === 'D' || ev.key === 'd')) || (ev.ctrlKey && ev.shiftKey && ev.key === 'F12')) {
+    ev.preventDefault();
+    try { window.chrome?.webview?.postMessage({ cmd: 'toggle_dev_console' }); } catch (_) {}
+  }
+});
 </script>
 </body>
 </html>

@@ -306,6 +306,10 @@ video { width: 100%; height: 100%; outline: none; background: #000; object-fit: 
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="4" rx="1"/><rect x="3" y="12" width="18" height="4" rx="1"/><line x1="3" y1="20" x2="21" y2="20"/></svg>
               <span>Bölümler</span>
             </button>
+            <button type="button" class="nf-ic-btn hidden" id="nf-btn-prev-ep">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
+              <span>Önceki</span>
+            </button>
             <button type="button" class="nf-ic-btn hidden" id="nf-btn-next-ep">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
               <span>Sonraki</span>
@@ -465,6 +469,11 @@ function updateStudioButtons() {
     : '<path d="m16 16 4 2.5V5.5L16 8"/><rect x="2" y="6" width="14" height="12" rx="2"/><line x1="2" y1="2" x2="22" y2="22"/>';
 
   const isTv = Boolean(catalogRes && catalogRes.mediaType === 'tv');
+  const prevEpBtn = document.getElementById('nf-btn-prev-ep');
+  if (prevEpBtn) {
+    const canPrev = isTv && canControlPlayback && (Number(catalogRes.season || 1) > 1 || Number(catalogRes.episode || 1) > 1);
+    prevEpBtn.classList.toggle('hidden', !canPrev);
+  }
   document.getElementById('nf-btn-episodes').classList.toggle('hidden', !(isTv && canControlPlayback));
   document.getElementById('nf-btn-next-ep').classList.toggle('hidden', !(isTv && canControlPlayback));
   document.getElementById('nf-btn-speed').classList.toggle('hidden', !canControlPlayback);
@@ -774,6 +783,7 @@ function loadCatalogStream(url, streamType, seq, resumeSec = 0, allowFallback = 
         qualSel.classList.remove('hidden');
       }
       hlsAudioTracks = Array.isArray(hls.audioTracks) ? hls.audioTracks : [];
+      enforceHlsAudioGroupSelection(hls);
       currentHlsAudioIdx = typeof hls.audioTrack === 'number' ? hls.audioTrack : -1;
       hlsSubTracks = Array.isArray(hls.subtitleTracks) ? hls.subtitleTracks : [];
       currentHlsSubIdx = typeof hls.subtitleTrack === 'number' ? hls.subtitleTrack : -1;
@@ -783,10 +793,17 @@ function loadCatalogStream(url, streamType, seq, resumeSec = 0, allowFallback = 
       showStudioHud(true);
       safeAutoPlay();
     });
+    if (window.Hls.Events.LEVEL_SWITCHED) {
+      hls.on(window.Hls.Events.LEVEL_SWITCHED, () => {
+        if (seq !== loadSeq) return;
+        enforceHlsAudioGroupSelection(hls);
+      });
+    }
     if (window.Hls.Events.AUDIO_TRACKS_UPDATED) {
       hls.on(window.Hls.Events.AUDIO_TRACKS_UPDATED, () => {
         if (seq !== loadSeq) return;
         hlsAudioTracks = Array.isArray(hls.audioTracks) ? hls.audioTracks : [];
+        enforceHlsAudioGroupSelection(hls);
         currentHlsAudioIdx = typeof hls.audioTrack === 'number' ? hls.audioTrack : -1;
         updateStudioButtons();
         if (audioSubModalOpen) openAudioSubModal();
@@ -817,6 +834,7 @@ function loadCatalogStream(url, streamType, seq, resumeSec = 0, allowFallback = 
     }
     hls.on(window.Hls.Events.ERROR, (_, data) => {
       if (seq !== loadSeq || !data?.fatal) return;
+      emitDevTelemetry('UYARI', 'Oynatıcı/HLS', `HLS fatal hata: ${data.details || data.type}`, `code=${data?.response?.code || 0}, retry=${hlsRetries}`);
       if (allowFallback && (data.details === 'manifestParsingError' || data.details === 'manifestIncompatibleCodecsError' || data.details === 'manifestLoadError')) {
         manifestFailed = true;
         try { hls.destroy(); } catch (_) {}
@@ -845,11 +863,28 @@ function loadCatalogStream(url, streamType, seq, resumeSec = 0, allowFallback = 
 function failoverCatalogServer(seq, resumeSec) {
   if (seq !== loadSeq) return;
   if (catalogRes && Array.isArray(catalogRes.servers) && currentServerIdx + 1 < catalogRes.servers.length) {
+    const prevSrv = catalogRes.servers[currentServerIdx];
     currentServerIdx += 1;
     const srv = catalogRes.servers[currentServerIdx];
+    const srvLangs = Array.isArray(srv?.audioLangs) ? srv.audioLangs : [];
+    const auds = Array.isArray(catalogRes?.audioTracks) ? catalogRes.audioTracks : [];
+    const curAud = auds[currentAudioIdx];
+    const wasTr = Boolean(curAud && (curAud.id === 'tr-dub' || curAud.lang === 'tr'));
+    const srvHasTr = srvLangs.length ? srvLangs.includes('tr') : /dublaj/i.test(String(srv?.sourceLabel || ''));
+    if (wasTr && !srvHasTr) {
+      const origIdx = auds.findIndex(a => a && a.id !== 'tr-dub' && a.lang !== 'tr');
+      if (origIdx >= 0) currentAudioIdx = origIdx;
+      const subs = Array.isArray(catalogRes?.subtitleTracks) ? catalogRes.subtitleTracks : [];
+      const trSubIdx = subs.findIndex(s => s && String(s.lang || '').toLowerCase().startsWith('tr'));
+      if (trSubIdx >= 0 && currentSubIdx < 0) applyCatalogSubtitle(trSubIdx);
+      emitDevTelemetry('UYARI', 'Ses/Dublaj', 'Yedek sunucu İngilizce — otomatik TR altyazı açıldı', `${prevSrv?.sourceLabel || prevSrv?.label || ''} -> ${srv?.sourceLabel || srv?.label || ''}`);
+    } else {
+      emitDevTelemetry('UYARI', 'Oynatıcı/Sunucu', `Sunucu değiştirildi (${currentServerIdx + 1}/${catalogRes.servers.length})`, srv?.sourceLabel || srv?.label || srv?.url || '');
+    }
     loadCatalogStream(srv.url, srv.streamType || 'hls', seq, resumeSec, true);
     return;
   }
+  emitDevTelemetry('HATA', 'Oynatıcı', 'Tüm yayın sunucuları tükendi', activeMediaUrl || '');
   showError('Video şu anda yüklenemedi.\nLütfen tekrar deneyin.');
 }
 
@@ -1036,12 +1071,77 @@ progWrap.addEventListener('mousemove', (e) => {
   ht.textContent = fmtTime(frac * vid.duration);
   ht.style.left = (frac * 100).toFixed(2) + '%';
 });
+function emitDevTelemetry(level, category, title, details = '') {
+  try { postNative({ cmd: 'dev_telemetry', level, category, title, details }); } catch (_) {}
+}
+
+function isMediaBufferedAt(sec) {
+  try {
+    for (let i = 0; i < vid.buffered.length; i += 1) {
+      if (sec >= vid.buffered.start(i) - 0.5 && sec <= vid.buffered.end(i) + 0.5) return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+function seekFastTo(targetSec) {
+  const maxD = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 1e9;
+  const clamped = Math.max(0, Math.min(maxD, Number(targetSec) || 0));
+  if (activeHls && !isMediaBufferedAt(clamped)) {
+    try {
+      activeHls.stopLoad();
+      activeHls.startLoad(clamped);
+    } catch (_) {}
+  }
+  vid.currentTime = clamped;
+}
+
+function enforceHlsAudioGroupSelection(hls) {
+  const tracks = Array.isArray(hls?.audioTracks) ? hls.audioTracks : [];
+  if (tracks.length <= 1) return;
+  const lvls = Array.isArray(hls.levels) ? hls.levels : [];
+  const li = lvls.length ? (hls.currentLevel >= 0 ? hls.currentLevel : (hls.loadLevel >= 0 ? hls.loadLevel : 0)) : -1;
+  const grp = li >= 0 ? (lvls[li]?.audioGroupId || '') : '';
+  const auds = Array.isArray(catalogRes?.audioTracks) ? catalogRes.audioTracks : [];
+  const curAud = auds[currentAudioIdx];
+  const wantTr = !curAud || curAud.id === 'tr-dub' || curAud.lang === 'tr';
+  const isTrTrack = (t) => {
+    const info = `${t?.lang || ''} ${t?.name || ''}`.replace(/İ/g, 'i').replace(/I/g, 'i').toLowerCase();
+    if (/altyaz|sub(?:title)?/i.test(info) && !/dublaj/i.test(info)) return false;
+    return /(?:^|[^a-zçğıöşü])(tr|tur|türk|turkish|türkçe|dublaj)(?:$|[^a-zçğıöşü])/i.test(info);
+  };
+  let targetIdx = tracks.findIndex(t => (!grp || !t.groupId || t.groupId === grp) && (wantTr ? isTrTrack(t) : !isTrTrack(t)));
+  if (targetIdx < 0) targetIdx = tracks.findIndex(t => (wantTr ? isTrTrack(t) : !isTrTrack(t)));
+  if (targetIdx >= 0 && hls.audioTrack !== targetIdx) {
+    try { hls.audioTrack = targetIdx; } catch (_) {}
+  }
+}
+
+let stallWatchTimer = null;
+vid.addEventListener('waiting', () => {
+  if (stallWatchTimer) clearTimeout(stallWatchTimer);
+  stallWatchTimer = setTimeout(() => {
+    if (!vid.paused && vid.readyState < 3) {
+      emitDevTelemetry('UYARI', 'Performans/Buffer', 'Video 3.5sn+ tamponlama bekliyor (stall)', `pos=${Math.round(vid.currentTime || 0)}s`);
+    }
+  }, 3500);
+});
+vid.addEventListener('playing', () => { if (stallWatchTimer) { clearTimeout(stallWatchTimer); stallWatchTimer = null; } });
+window.addEventListener('error', (ev) => emitDevTelemetry('HATA', 'Oynatıcı JS', ev?.message || 'Script hatası', `${ev?.filename || ''}:${ev?.lineno || 0}`));
+window.addEventListener('unhandledrejection', (ev) => emitDevTelemetry('HATA', 'Oynatıcı Promise', String(ev?.reason?.message || ev?.reason || 'Promise reddedildi'), ''));
+window.addEventListener('keydown', (ev) => {
+  if ((ev.ctrlKey && ev.shiftKey && ev.altKey && (ev.key === 'D' || ev.key === 'd')) || (ev.ctrlKey && ev.shiftKey && ev.key === 'F12')) {
+    ev.preventDefault();
+    postNative({ cmd: 'toggle_dev_console' });
+  }
+});
+
 progWrap.addEventListener('click', (e) => {
   if (!canControlPlayback) { notifyLockedAttempt(); return; }
   if (!Number.isFinite(vid.duration) || vid.duration <= 0) return;
   const r = progWrap.getBoundingClientRect();
   const frac = Math.max(0, Math.min(1, (e.clientX - r.left) / Math.max(1, r.width)));
-  vid.currentTime = frac * vid.duration;
+  seekFastTo(frac * vid.duration);
   showStudioHud(true);
 });
 
@@ -1052,13 +1152,12 @@ document.getElementById('nf-btn-play').addEventListener('click', () => {
 });
 document.getElementById('nf-btn-rw').addEventListener('click', () => {
   if (!canControlPlayback) { notifyLockedAttempt(); return; }
-  vid.currentTime = Math.max(0, (vid.currentTime || 0) - 10);
+  seekFastTo((vid.currentTime || 0) - 10);
   showStudioHud(true);
 });
 document.getElementById('nf-btn-ff').addEventListener('click', () => {
   if (!canControlPlayback) { notifyLockedAttempt(); return; }
-  const maxD = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 1e9;
-  vid.currentTime = Math.min(maxD, (vid.currentTime || 0) + 10);
+  seekFastTo((vid.currentTime || 0) + 10);
   showStudioHud(true);
 });
 document.getElementById('nf-btn-mute').addEventListener('click', () => {
@@ -1081,6 +1180,11 @@ document.getElementById('nf-btn-fallback-back').addEventListener('click', () => 
 document.getElementById('nf-btn-retry').addEventListener('click', () => postNative({ cmd: 'player_retry' }));
 document.getElementById('nf-btn-cam').addEventListener('click', () => postNative({ cmd: 'player_toggle_cam' }));
 document.getElementById('nf-btn-room').addEventListener('click', () => postNative({ cmd: 'player_open_room_tools' }));
+document.getElementById('nf-btn-prev-ep')?.addEventListener('click', () => {
+  if (!canControlPlayback) { notifyLockedAttempt(); return; }
+  if (!catalogRes || catalogRes.mediaType !== 'tv') return;
+  postNative({ cmd: 'player_prev_episode', season: Number(catalogRes.season || 1), episode: Number(catalogRes.episode || 1) });
+});
 document.getElementById('nf-btn-next-ep').addEventListener('click', () => {
   if (!canControlPlayback) { notifyLockedAttempt(); return; }
   if (!catalogRes || catalogRes.mediaType !== 'tv') return;
@@ -1104,6 +1208,9 @@ function formatHlsLangLabel(tr, idx, isAudio = true) {
   const code = String(tr?.lang || '').toLowerCase().split(/[-_]/)[0];
   const map = { tr: 'Türkçe', en: 'İngilizce', de: 'Almanca', fr: 'Fransızca', es: 'İspanyolca', it: 'İtalyanca', pt: 'Portekizce', ru: 'Rusça', ja: 'Japonca', ko: 'Korece', ar: 'Arapça', zh: 'Çince', nl: 'Felemenkçe', pl: 'Lehçe' };
   const rawName = String(tr?.name || '').trim();
+  if (isAudio && /altyaz|sub(?:title)?/i.test(rawName) && !/dublaj/i.test(rawName)) {
+    return `${rawName} (Orijinal)`;
+  }
   const base = map[code] || rawName || `${isAudio ? 'Ses' : 'Altyazı'} ${idx + 1}`;
   if (isAudio) return code === 'tr' ? `${base} (Dublaj)` : (code === 'en' ? `${base} (Orijinal)` : base);
   return `${base} (Gömülü)`;
@@ -1207,6 +1314,7 @@ function openAudioSubModal() {
   });
 }
 
+const seasonMetaCache = new Map();
 async function openEpisodesModal() {
   if (!canControlPlayback) { notifyLockedAttempt(); return; }
   if (!catalogRes || catalogRes.mediaType !== 'tv') return;
@@ -1227,14 +1335,19 @@ async function openEpisodesModal() {
   const loadSeason = async (sNum) => {
     activeSeason = sNum;
     const listEl = document.getElementById('nf-ep-list');
-    if (listEl) listEl.innerHTML = '<div style="padding:24px;text-align:center;color:#94a3b8;">Yükleniyor...</div>';
-    const resp = await callNativeRpc('player_fetch_seasons', {
-      tmdbId: catalogRes.tmdbId || '',
-      title: catalogRes.originalTitle || catalogRes.seriesTitle || catalogRes.title || '',
-      provider: catalogRes.provider || 'netflix',
-      season: sNum
-    });
-    const d = resp?.data || resp || {};
+    const cKey = `${catalogRes.tmdbId || seriesTitle}:${sNum}`;
+    let d = seasonMetaCache.get(cKey) || null;
+    if (!d) {
+      if (listEl) listEl.innerHTML = '<div style="padding:24px;text-align:center;color:#94a3b8;">Yükleniyor...</div>';
+      const resp = await callNativeRpc('player_fetch_seasons', {
+        tmdbId: catalogRes.tmdbId || '',
+        title: catalogRes.originalTitle || catalogRes.seriesTitle || catalogRes.title || '',
+        provider: catalogRes.provider || 'netflix',
+        season: sNum
+      });
+      d = resp?.data || resp || {};
+      if (Array.isArray(d.episodes) && d.episodes.length) seasonMetaCache.set(cKey, d);
+    }
     const seasons = Array.isArray(d.seasons) && d.seasons.length ? d.seasons : [{ season: activeSeason, name: `${activeSeason}. Sezon` }];
     const tabsEl = document.getElementById('nf-seasons-tabs');
     if (tabsEl) {

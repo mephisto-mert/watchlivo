@@ -1,0 +1,145 @@
+<Window x:Class="WatchlivoDesktop.DevConsoleWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Watchlivo Dev &amp; AI Tanı Konsolu (Sadece Yönetici)"
+        Width="1120" Height="700"
+        MinWidth="840" MinHeight="520"
+        WindowStartupLocation="CenterOwner"
+        Background="#090B12" Foreground="#F8FAFC"
+        Icon="watchlivo.ico">
+  <Window.Resources>
+    <Style x:Key="PillBtn" TargetType="Button">
+      <Setter Property="Background" Value="#141926"/>
+      <Setter Property="Foreground" Value="#E2E8F0"/>
+      <Setter Property="BorderBrush" Value="#2A3248"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="Padding" Value="11,6"/>
+      <Setter Property="Margin" Value="0,0,6,0"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+
+  <Grid Margin="14">
+    <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="Auto"/>
+      <RowDefinition Height="*"/>
+    </Grid.RowDefinitions>
+
+    <!-- Header -->
+    <Border Grid.Row="0" Background="#0F1320" BorderBrush="#1F273B" BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,0,0,10">
+      <DockPanel LastChildFill="False">
+        <StackPanel DockPanel.Dock="Left" Orientation="Vertical">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <TextBlock Text="WATCHLIVO DEV &amp; AI TANI KONSOLU" FontSize="14" FontWeight="Bold" Foreground="#00F5D4"/>
+            <Border Background="#172538" BorderBrush="#264060" BorderThickness="1" CornerRadius="6" Padding="7,2" Margin="10,0,0,0">
+              <TextBlock x:Name="AiProviderBadge" Text="AI: Hazır" FontSize="11" FontWeight="SemiBold" Foreground="#38BDF8"/>
+            </Border>
+            <Border x:Name="RiskBadge" Background="#132A22" BorderBrush="#1F513E" BorderThickness="1" CornerRadius="6" Padding="7,2" Margin="8,0,0,0">
+              <TextBlock x:Name="RiskText" Text="RİSK: DÜŞÜK" FontSize="11" FontWeight="Bold" Foreground="#34D399"/>
+            </Border>
+          </StackPanel>
+          <TextBlock x:Name="ContextStatusText" Text="Medya: - | Oda: -" FontSize="11.5" Foreground="#94A3B8" Margin="0,4,0,0"/>
+        </StackPanel>
+
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+          <CheckBox x:Name="AutoWatchCheck" Content="Otomatik AI Gözcü" IsChecked="True" Foreground="#CBD5E1"
+                    VerticalAlignment="Center" Margin="0,0,12,0" FontSize="12"/>
+          <Button x:Name="AnalyzeNowBtn" Content="AI ile Analiz Et" Style="{StaticResource PillBtn}"
+                  Background="#0D3B38" BorderBrush="#00F5D4" Foreground="#00F5D4" Click="AnalyzeNowBtn_Click"/>
+          <Button x:Name="CopyReportBtn" Content="Raporu Kopyala" Style="{StaticResource PillBtn}" Click="CopyReportBtn_Click"/>
+          <Button x:Name="ClearBtn" Content="Temizle" Style="{StaticResource PillBtn}" Margin="0" Click="ClearBtn_Click"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <!-- Filter Bar -->
+    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,10">
+      <Button x:Name="FilterAllBtn" Content="Tümü" Style="{StaticResource PillBtn}" Tag="ALL" Click="FilterBtn_Click"/>
+      <Button x:Name="FilterErrBtn" Content="Hatalar" Style="{StaticResource PillBtn}" Tag="HATA" Foreground="#FCA5A5" Click="FilterBtn_Click"/>
+      <Button x:Name="FilterWarnBtn" Content="Uyarılar" Style="{StaticResource PillBtn}" Tag="UYARI" Foreground="#FCD34D" Click="FilterBtn_Click"/>
+      <Button x:Name="FilterMissBtn" Content="Eksikler" Style="{StaticResource PillBtn}" Tag="EKSİK" Foreground="#FDBA74" Click="FilterBtn_Click"/>
+      <Button x:Name="FilterImpBtn" Content="İyileştirmeler" Style="{StaticResource PillBtn}" Tag="İYİLEŞTİRME" Foreground="#7DD3FC" Click="FilterBtn_Click"/>
+      <TextBlock x:Name="CountsText" Text="0 kayıt" VerticalAlignment="Center" Margin="10,0,0,0" FontSize="12" Foreground="#94A3B8"/>
+    </StackPanel>
+
+    <!-- Main Split -->
+    <Grid Grid.Row="2">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="55*" MinWidth="360"/>
+        <ColumnDefinition Width="8"/>
+        <ColumnDefinition Width="45*" MinWidth="300"/>
+      </Grid.ColumnDefinitions>
+
+      <!-- Left: Event Feed -->
+      <Border Grid.Column="0" Background="#0D101A" BorderBrush="#1E2538" BorderThickness="1" CornerRadius="10" Padding="8">
+        <ListBox x:Name="EventsList" Background="Transparent" BorderThickness="0" Foreground="#F1F5F9"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <Border Background="#131826" BorderBrush="#222B42" BorderThickness="1" CornerRadius="8" Padding="9,7" Margin="0,0,0,6">
+                <StackPanel>
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="{Binding TimeText}" FontSize="11" Foreground="#64748B" Margin="0,0,8,0"/>
+                    <TextBlock Text="{Binding Level}" FontSize="11" FontWeight="Bold" Foreground="#00F5D4" Margin="0,0,8,0"/>
+                    <TextBlock Text="{Binding Category}" FontSize="11" FontWeight="SemiBold" Foreground="#93C5FD"/>
+                  </StackPanel>
+                  <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold" Foreground="#F8FAFC" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                  <TextBlock Text="{Binding Details}" FontSize="11.5" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,2,0,0"/>
+                  <TextBlock Text="{Binding PreventiveHint}" FontSize="11.5" FontWeight="SemiBold" Foreground="#FBBF24" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                </StackPanel>
+              </Border>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Border>
+
+      <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Stretch" Background="Transparent"/>
+
+      <!-- Right: AI Watcher & Question Box -->
+      <Border Grid.Column="2" Background="#0D101A" BorderBrush="#1E2538" BorderThickness="1" CornerRadius="10" Padding="10">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+
+          <DockPanel Grid.Row="0" Margin="0,0,0,8">
+            <TextBlock Text="AI Gözcü &amp; Önleyici Uyarı Paneli" FontSize="13" FontWeight="Bold" Foreground="#00F5D4"/>
+            <TextBlock x:Name="AiStatusText" Text="" FontSize="11" Foreground="#94A3B8" HorizontalAlignment="Right"/>
+          </DockPanel>
+
+          <TextBox x:Name="AiReportBox" Grid.Row="1" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                   Background="#080A10" Foreground="#E2E8F0" BorderBrush="#1E2538" BorderThickness="1" Padding="10"
+                   FontFamily="Consolas, Segoe UI" FontSize="12"
+                   Text="Otomatik AI gözcüsü aktif. Hata, eksik dublaj/altyazı veya gecikme algılandığında burada önleyici uyarılar ve iyileştirme önerileri gösterilecek. İstersen 'AI ile Analiz Et' butonuna bas."/>
+
+          <Grid Grid.Row="2" Margin="0,8,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="QuestionInput" Grid.Column="0" Background="#121725" Foreground="#F8FAFC" BorderBrush="#28324A"
+                     BorderThickness="1" Padding="8,6" FontSize="12" KeyDown="QuestionInput_KeyDown"
+                     ToolTip="AI'a özel soru sor (ör: Bu bölüm neden yavaş açıldı?)"/>
+            <Button x:Name="AskAiBtn" Grid.Column="1" Content="Sor" Style="{StaticResource PillBtn}"
+                    Background="#14324A" BorderBrush="#38BDF8" Foreground="#38BDF8" Margin="8,0,0,0" Click="AskAiBtn_Click"/>
+          </Grid>
+        </Grid>
+      </Border>
+    </Grid>
+  </Grid>
+</Window>

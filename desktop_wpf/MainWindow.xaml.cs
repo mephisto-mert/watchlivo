@@ -48,6 +48,7 @@ public partial class MainWindow : Window
     private string _lastPrefsJson = "";
     private bool _uiReady;
     private string _pendingDeepLinkRoom = "";
+    private DevConsoleWindow? _devConsoleWindow;
 
     // Single-file GUID local media isolation (never exposes parent folder!)
     private string? _localMediaGuid;
@@ -799,6 +800,14 @@ public partial class MainWindow : Window
         };
         PreviewKeyDown += (_, e) =>
         {
+            var mods = System.Windows.Input.Keyboard.Modifiers;
+            if ((e.Key == System.Windows.Input.Key.D && mods == (System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift | System.Windows.Input.ModifierKeys.Alt))
+                || (e.Key == System.Windows.Input.Key.F12 && mods == (System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift)))
+            {
+                e.Handled = true;
+                ToggleDevConsole();
+                return;
+            }
             if (e.Key == System.Windows.Input.Key.F11 && _stageVisible)
             {
                 e.Handled = true;
@@ -835,6 +844,7 @@ public partial class MainWindow : Window
         };
         Closed += (_, _) =>
         {
+            try { _devConsoleWindow?.ForceClose(); } catch { }
             try { _pipeCts.Cancel(); } catch { }
             StopRoomWebSocket();
             _videoPollTimer.Stop();
@@ -1459,6 +1469,51 @@ public partial class MainWindow : Window
                             var subUrl = root.TryGetProperty("url", out var suEl2) ? (suEl2.GetString() ?? "") : "";
                             var subPayload = await FetchSubtitleTextAsync(subUrl);
                             if (pReqId != null) PostToPlatform(new { type = "rpc_reply", reqId = pReqId, data = subPayload });
+                            break;
+                        case "toggle_dev_console":
+                            ToggleDevConsole();
+                            break;
+                        case "dev_telemetry":
+                            DevConsoleService.Instance.Record(
+                                root.TryGetProperty("level", out var dlEl) ? (dlEl.GetString() ?? "BİLGİ") : "BİLGİ",
+                                root.TryGetProperty("category", out var dcEl) ? (dcEl.GetString() ?? "Oynatıcı") : "Oynatıcı",
+                                root.TryGetProperty("title", out var dtEl) ? (dtEl.GetString() ?? "") : "",
+                                root.TryGetProperty("details", out var ddEl) ? (ddEl.GetString() ?? "") : "");
+                            break;
+                        case "player_prev_episode":
+                            if (!CanControlPlayback()) { NotifyViewerLocked(); break; }
+                            if (_activeCatalogRes != null)
+                            {
+                                int curS = Math.Max(1, _activeCatalogRes.Season);
+                                int curE = Math.Max(1, _activeCatalogRes.Episode);
+                                if (curS <= 1 && curE <= 1) break;
+                                int prevS = curE > 1 ? curS : Math.Max(1, curS - 1);
+                                int prevE = curE > 1 ? curE - 1 : 1;
+                                if (curE <= 1)
+                                {
+                                    var prevMeta = await WatchlivoCatalogResolver.FetchSeasonsAsync(_activeCatalogRes.TmdbId, _activeCatalogRes.OriginalTitle, _activeCatalogRes.Provider, prevS, WlGetJsonAsync);
+                                    if (prevMeta is JsonElement pm && pm.TryGetProperty("episodes", out var peArr) && peArr.ValueKind == JsonValueKind.Array && peArr.GetArrayLength() > 0)
+                                    {
+                                        var lastEp = peArr[peArr.GetArrayLength() - 1];
+                                        if (lastEp.TryGetProperty("episode", out var epNumEl) && epNumEl.TryGetInt32(out var epNumVal) && epNumVal > 0)
+                                            prevE = epNumVal;
+                                        else
+                                            prevE = peArr.GetArrayLength();
+                                    }
+                                }
+                                await StartCatalogPlaybackAsync(new CatalogRequest
+                                {
+                                    Provider = _activeCatalogRes.Provider,
+                                    WatchUrl = _activeCatalogRes.OriginalWatchUrl,
+                                    TitleHint = !string.IsNullOrEmpty(_activeCatalogRes.OriginalTitle) ? _activeCatalogRes.OriginalTitle : (!string.IsNullOrEmpty(_activeCatalogRes.SeriesTitle) ? _activeCatalogRes.SeriesTitle : _activeCatalogRes.Title),
+                                    MediaTypeHint = "tv",
+                                    SeasonHint = prevS,
+                                    EpisodeHint = prevE,
+                                    YearHint = _activeCatalogRes.Year,
+                                    PosterHint = _activeCatalogRes.Poster,
+                                    FromRoomSync = false
+                                });
+                            }
                             break;
                         case "player_audio_changed":
                             var newAudUrl = root.TryGetProperty("url", out var auEl2) ? (auEl2.GetString() ?? "") : "";
@@ -2737,6 +2792,23 @@ public partial class MainWindow : Window
                         });
                     }
                     break;
+                case "toggle_dev_console":
+                    ToggleDevConsole();
+                    break;
+                case "dev_telemetry":
+                    DevConsoleService.Instance.Record(
+                        root.TryGetProperty("level", out var udlEl) ? (udlEl.GetString() ?? "BİLGİ") : "BİLGİ",
+                        root.TryGetProperty("category", out var udcEl) ? (udcEl.GetString() ?? "UI") : "UI",
+                        root.TryGetProperty("title", out var udtEl) ? (udtEl.GetString() ?? "") : "",
+                        root.TryGetProperty("details", out var uddEl) ? (uddEl.GetString() ?? "") : "");
+                    break;
+                case "fetch_livetv_catalog":
+                    var ltvQ = root.TryGetProperty("query", out var lqEl) ? (lqEl.GetString() ?? "") : "";
+                    int ltvPage = root.TryGetProperty("page", out var lpEl) && lpEl.TryGetInt32(out var lpV) ? lpV : 1;
+                    int ltvLimit = root.TryGetProperty("limit", out var llEl) && llEl.TryGetInt32(out var llV) ? llV : 60;
+                    var ltvRes = await WatchlivoCatalogResolver.FetchLiveTvCatalogAsync(ltvQ, ltvPage, ltvLimit, WlGetJsonAsync);
+                    if (reqId != null) PostToUi(new { type = "rpc_reply", reqId, data = ltvRes });
+                    break;
             }
         }
         catch (Exception ex)
@@ -3313,10 +3385,33 @@ public partial class MainWindow : Window
         return _wlEdgeToken;
     }
 
+    private void ToggleDevConsole()
+    {
+        if (!DevConsoleService.Instance.IsOwnerDevEnabled()) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (_devConsoleWindow == null)
+            {
+                _devConsoleWindow = new DevConsoleWindow { Owner = this };
+                _devConsoleWindow.Show();
+                return;
+            }
+            if (_devConsoleWindow.IsVisible)
+                _devConsoleWindow.Hide();
+            else
+            {
+                _devConsoleWindow.RefreshContextHeader();
+                _devConsoleWindow.Show();
+                _devConsoleWindow.Activate();
+            }
+        });
+    }
+
     private sealed record ApiCallResult(bool Ok, int Status, JsonElement Data, string? Error = null);
 
     private async Task<ApiCallResult> CallWatchlivoApiAsync(string method, string path, string? jsonBody)
     {
+        var apiSw = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             if (!path.StartsWith('/')) path = "/" + path;
@@ -3338,16 +3433,24 @@ public partial class MainWindow : Window
                 bool isEdgeRejection = (int)resp.StatusCode == 403 && (upperMethod == "GET" || raw.Contains("edge", StringComparison.OrdinalIgnoreCase) || raw.Contains("csrf", StringComparison.OrdinalIgnoreCase) || raw.Contains("token", StringComparison.OrdinalIgnoreCase));
                 if (isEdgeRejection && attempt == 0) continue;
 
+                apiSw.Stop();
+                if (!resp.IsSuccessStatusCode && (int)resp.StatusCode >= 400 && !path.Contains("/sync"))
+                    DevConsoleService.Instance.Record((int)resp.StatusCode >= 500 ? "HATA" : "UYARI", "API", $"HTTP {(int)resp.StatusCode}: {upperMethod} {path}", $"süre={apiSw.ElapsedMilliseconds}ms");
+                else if (apiSw.ElapsedMilliseconds >= 3000)
+                    DevConsoleService.Instance.Record("UYARI", "Performans", $"Yavaş API ({apiSw.ElapsedMilliseconds}ms): {path}", "");
+
                 JsonElement parsed;
                 try { using var doc = JsonDocument.Parse(raw); parsed = doc.RootElement.Clone(); }
                 catch { parsed = JsonSerializer.SerializeToElement(new { raw }); }
                 return new ApiCallResult(resp.IsSuccessStatusCode, (int)resp.StatusCode, parsed);
             }
+            DevConsoleService.Instance.Record("HATA", "API/Yetki", $"403 Edge Token yenilenemedi: {path}", "");
             return new ApiCallResult(false, 403, default, "Watchlivo oturum anahtarı yenilenemedi.");
         }
         catch (Exception ex)
         {
             App.LogError("CallWatchlivoApiAsync", ex);
+            DevConsoleService.Instance.Record("HATA", "API/Ağ", $"İstek hatası: {path}", ex.Message);
             return new ApiCallResult(false, 0, default, ex.Message);
         }
     }

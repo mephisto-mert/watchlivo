@@ -30,8 +30,10 @@ public sealed class StreamServer
 {
     [JsonPropertyName("id")] public string Id { get; set; } = "";
     [JsonPropertyName("label")] public string Label { get; set; } = "";
+    [JsonPropertyName("sourceLabel")] public string SourceLabel { get; set; } = "";
     [JsonPropertyName("url")] public string Url { get; set; } = "";
     [JsonPropertyName("streamType")] public string StreamType { get; set; } = "hls";
+    [JsonPropertyName("audioLangs")] public List<string> AudioLangs { get; set; } = [];
 }
 
 public sealed class AudioOption
@@ -73,6 +75,7 @@ public sealed class CatalogResolution
     [JsonPropertyName("originalTitle")] public string OriginalTitle { get; set; } = "";
     [JsonPropertyName("tmdbId")] public string TmdbId { get; set; } = "";
     [JsonPropertyName("imdbId")] public string ImdbId { get; set; } = "";
+    [JsonPropertyName("origLang")] public string OrigLang { get; set; } = "";
     [JsonPropertyName("mediaType")] public string MediaType { get; set; } = "movie";
     [JsonPropertyName("season")] public int Season { get; set; } = 1;
     [JsonPropertyName("episode")] public int Episode { get; set; } = 1;
@@ -98,6 +101,7 @@ public sealed class CatalogResolution
             ["originalTitle"] = OriginalTitle,
             ["tmdbId"] = TmdbId,
             ["imdbId"] = ImdbId,
+            ["origLang"] = OrigLang,
             ["mediaType"] = MediaType,
             ["season"] = Season,
             ["episode"] = Episode,
@@ -228,17 +232,27 @@ public static class WatchlivoCatalogResolver
         string primaryResolveTitle = (!string.IsNullOrWhiteSpace(originalTitle) && ContainsAsciiLetters(originalTitle))
             ? originalTitle : matchedTitle;
 
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         var resolvedJson = await ResolveWithRetriesAsync(
             provider, primaryResolveTitle, matchedTitle, originalTitle,
             tmdbId, imdbId, resolvedType, matchedYear, s, e,
             string.IsNullOrEmpty(mediaTypeHint), wlGetJsonAsync);
+        sw.Stop();
 
         if (resolvedJson is not JsonElement rj || rj.ValueKind != JsonValueKind.Object)
+        {
+            DevConsoleService.Instance.Record("HATA", "Katalog", $"Akış bulunamadı: {matchedTitle}", $"provider={provider}, s={s}, e={e}, süre={sw.ElapsedMilliseconds}ms");
             throw new CatalogException("Bu içerik şu anda katalogda bulunamadı.");
+        }
 
         var outRes = ParseResolutionJson(rj, provider, req.WatchUrl, matchedTitle, originalTitle, matchedPoster);
         if (string.IsNullOrWhiteSpace(outRes.PrimaryUrl))
+        {
+            DevConsoleService.Instance.Record("HATA", "Katalog", $"Boş yayın URL'si: {matchedTitle}", $"provider={provider}, süre={sw.ElapsedMilliseconds}ms");
             throw new CatalogException("Bu içerik için oynatılabilir yayın adresi alınamadı.");
+        }
+        DevConsoleService.Instance.ActiveMediaSummary = $"{outRes.Title} ({outRes.MediaType})";
+        RecordResolutionDiagnostics(outRes, sw.ElapsedMilliseconds);
         return outRes;
     }
 
@@ -257,13 +271,47 @@ public static class WatchlivoCatalogResolver
 
         var json = await wlGetJsonAsync(path);
         if (json is not JsonElement je || je.ValueKind != JsonValueKind.Object)
+        {
+            DevConsoleService.Instance.Record("HATA", "Katalog", "API path çözümlemesi başarısız", path);
             throw new CatalogException("Akış çözümlenemedi");
+        }
 
         var prov = !string.IsNullOrWhiteSpace(fallbackProvider) ? fallbackProvider : GetStr(je, "provider", "netflix");
         var outRes = ParseResolutionJson(je, prov, "", GetStr(je, "title"), GetStr(je, "originalTitle"), GetStr(je, "poster"));
         if (string.IsNullOrWhiteSpace(outRes.PrimaryUrl))
             throw new CatalogException("Çözümlenen akış URL'si boş");
+        DevConsoleService.Instance.ActiveMediaSummary = $"{outRes.Title} ({outRes.MediaType})";
+        RecordResolutionDiagnostics(outRes, 0);
         return outRes;
+    }
+
+    public static Task<JsonElement?> FetchLiveTvCatalogAsync(
+        string query,
+        int page,
+        int limit,
+        Func<string, Task<JsonElement?>> wlGetJsonAsync)
+    {
+        var sb = new StringBuilder("/api/rave/catalog?provider=livetv");
+        sb.Append("&page=").Append(Math.Max(1, page));
+        sb.Append("&limit=").Append(Math.Clamp(limit, 1, 120));
+        if (!string.IsNullOrWhiteSpace(query)) sb.Append("&q=").Append(Uri.EscapeDataString(query.Trim()));
+        return wlGetJsonAsync(sb.ToString());
+    }
+
+    private static void RecordResolutionDiagnostics(CatalogResolution outRes, long elapsedMs)
+    {
+        var firstSrc = outRes.Servers.FirstOrDefault()?.SourceLabel ?? "";
+        var hasTrDub = outRes.AudioTracks.Any(a => a.Id == "tr-dub" || a.Lang == "tr");
+        var hasTrSub = outRes.SubtitleTracks.Any(s => s.Lang == "tr");
+        if (elapsedMs >= 3000)
+            DevConsoleService.Instance.Record("UYARI", "Performans", $"Yavaş katalog çözümü ({elapsedMs}ms): {outRes.Title}", $"Kaynak={firstSrc}");
+        else
+            DevConsoleService.Instance.Record("BİLGİ", "Katalog", $"Çözüldü ({elapsedMs}ms): {outRes.Title}", $"Kaynak={firstSrc}, Sunucu={outRes.Servers.Count}, Dublaj={hasTrDub}, TR_Altyazı={hasTrSub}");
+
+        if (!hasTrDub && !string.Equals(outRes.OrigLang, "tr", StringComparison.OrdinalIgnoreCase))
+            DevConsoleService.Instance.Record("EKSİK", "Ses/Dublaj", $"Türkçe dublaj bulunamadı: {outRes.Title}", $"Kaynaklar={string.Join(", ", outRes.Servers.Select(s => s.SourceLabel).Where(x => !string.IsNullOrEmpty(x)).Take(3))}");
+        if (!hasTrSub && !string.Equals(outRes.OrigLang, "tr", StringComparison.OrdinalIgnoreCase))
+            DevConsoleService.Instance.Record("EKSİK", "Altyazı", $"Türkçe altyazı bulunamadı: {outRes.Title}", $"Sunucu={firstSrc}");
     }
 
     public static Task<JsonElement?> FetchSeasonsAsync(
@@ -326,7 +374,7 @@ public static class WatchlivoCatalogResolver
             sb.Append("&season=").Append(Math.Max(1, season));
             sb.Append("&episode=").Append(Math.Max(1, episode));
         }
-        sb.Append("&authSatisfied=1");
+        sb.Append("&aud=tr&authSatisfied=1");
         if (refresh) sb.Append("&refresh=1");
         return sb.ToString();
     }
@@ -399,6 +447,7 @@ public static class WatchlivoCatalogResolver
             OriginalWatchUrl = SafeStr(originalWatchUrl),
             TmdbId = ExtractNumericTmdbId(GetStr(json, "tmdbId", GetStr(json, "id"))),
             ImdbId = GetStr(json, "imdbId"),
+            OrigLang = GetStr(json, "origLang"),
             MediaType = string.Equals(GetStr(json, "mediaType"), "tv", StringComparison.OrdinalIgnoreCase) ? "tv" : "movie",
             Season = Math.Max(1, GetInt(json, "season", 1)),
             Episode = Math.Max(1, GetInt(json, "episode", 1)),
@@ -478,12 +527,23 @@ public static class WatchlivoCatalogResolver
                 if (string.IsNullOrEmpty(su)) continue;
                 var rawSt = GetStr(s, "streamType").ToLowerInvariant();
                 if (rawSt == "youtube") continue;
+                var srvLangs = new List<string>();
+                if (s.TryGetProperty("audioLangs", out var alArr) && alArr.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var al in alArr.EnumerateArray())
+                    {
+                        if (al.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(al.GetString()))
+                            srvLangs.Add(al.GetString()!.Trim().ToLowerInvariant());
+                    }
+                }
                 res.Servers.Add(new StreamServer
                 {
                     Id = GetStr(s, "id", $"srv-{idx}"),
                     Label = $"Kaynak {res.Servers.Count + 1}",
+                    SourceLabel = GetStr(s, "label"),
                     Url = su,
-                    StreamType = DetectStreamType(rawSt, su)
+                    StreamType = DetectStreamType(rawSt, su),
+                    AudioLangs = srvLangs
                 });
             }
         }
