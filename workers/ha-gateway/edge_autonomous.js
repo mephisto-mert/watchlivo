@@ -1093,7 +1093,8 @@ async function searchTmdbEdge(rawQ, env) {
 const TR_DOMESTIC_PROVIDERS = new Set(["exxen", "blutv", "gain", "tod", "tabii", "tvplus", "puhutv"]);
 const GLOBAL_OTT_PROVIDERS = new Set(["netflix", "disney", "prime", "max", "hbomax", "apple", "appletv", "mubi", "hulu", "paramount", "peacock", "plex", "pluto", "tubi", "vk"]);
 
-function matchesProviderAndCategory(x, provider, cat) {
+function matchesProviderAndCategory(x, provider, cat, opts = {}) {
+  const isSearch = Boolean(opts?.isSearch);
   const cats = (x.categories || []).map((c) => String(c).toLowerCase());
   const itemProv = String(x.provider || "").toLowerCase();
   const isAnimeItem = Array.isArray(x.genreIds) && x.genreIds.length
@@ -1115,7 +1116,7 @@ function matchesProviderAndCategory(x, provider, cat) {
     if (!(x._fromTmdbDiscover || itemProv === provider || (x._fromTmdb && isTrOrigin))) return false;
   } else if (GLOBAL_OTT_PROVIDERS.has(provider)) {
     const provMatch = itemProv === provider || (provider === "appletv" && itemProv === "apple") || (provider === "apple" && itemProv === "appletv") || (provider === "hbomax" && itemProv === "max") || (provider === "max" && itemProv === "hbomax");
-    if (!(x._fromTmdbDiscover || provMatch)) return false;
+    if (!(x._fromTmdbDiscover || (isSearch && x._fromTmdb) || provMatch)) return false;
   }
 
   if (cat === "series" || cat === "diziler") {
@@ -1272,7 +1273,10 @@ async function handleEdgeCatalogSearch(boot, url, env) {
 
   const { list: localAll } = filterCatalogUnpaged(boot.catalog, url);
   const tmdbHits = await searchTmdbEdge(rawQ, env);
-  const filteredTmdb = tmdbHits.filter((x) => matchesProviderAndCategory(x, provider, cat));
+  let filteredTmdb = tmdbHits.filter((x) => matchesProviderAndCategory(x, provider, cat, { isSearch: true }));
+  if (localAll.length === 0 && filteredTmdb.length === 0 && TR_DOMESTIC_PROVIDERS.has(provider)) {
+    filteredTmdb = tmdbHits.filter((x) => matchesProviderAndCategory(x, "cinema", cat, { isSearch: true }));
+  }
 
   const seenIdx = new Map();
   const merged = [];
