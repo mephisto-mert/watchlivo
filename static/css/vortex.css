@@ -8173,6 +8173,9 @@ body.in-room:not(.mesh-minimized) .floating-dock {
 .wl-site-splash {
   position: fixed;
   inset: 0;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
   z-index: 99999;
   background: #000000;
   display: flex;
@@ -8180,9 +8183,10 @@ body.in-room:not(.mesh-minimized) .floating-dock {
   justify-content: center;
   opacity: 1;
   visibility: visible;
-  transition: opacity 280ms ease, visibility 280ms ease;
+  transition: opacity 480ms ease, visibility 480ms ease;
   cursor: pointer;
   pointer-events: auto;
+  overflow: hidden;
 }
 .wl-site-splash[hidden] {
   display: none !important;
@@ -8192,14 +8196,58 @@ body.in-room:not(.mesh-minimized) .floating-dock {
   visibility: hidden;
   pointer-events: none;
 }
-.wl-site-splash-video {
+.wl-site-splash-stage {
+  position: relative;
   width: 100%;
   height: 100%;
   max-width: 1280px;
   max-height: 720px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  transition: transform 200ms ease;
+}
+.wl-site-splash-poster,
+.wl-site-splash-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   object-fit: contain;
   pointer-events: none;
   user-select: none;
+}
+.wl-site-splash-poster {
+  opacity: 1;
+  transition: opacity 180ms ease;
+}
+.wl-site-splash-sheen {
+  position: absolute;
+  inset: -40%;
+  background: linear-gradient(125deg, transparent 36%, rgba(255, 248, 240, 0.16) 50%, transparent 64%);
+  transform: translateX(-60%) translateY(-60%);
+  opacity: 0;
+  pointer-events: none;
+}
+.wl-site-splash.is-fallback .wl-site-splash-sheen {
+  opacity: 1;
+  animation: wlSplashSheen 2.4s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.wl-site-splash.is-video-playing .wl-site-splash-poster,
+.wl-site-splash.is-video-playing .wl-site-splash-sheen {
+  opacity: 0;
+}
+@keyframes wlSplashSheen {
+  0% { transform: translateX(-55%) translateY(-55%); opacity: 0; }
+  20% { opacity: 1; }
+  80% { opacity: 1; }
+  100% { transform: translateX(55%) translateY(55%); opacity: 0; }
+}
+@media (max-width: 768px) {
+  .wl-site-splash-stage {
+    transform: scale(1.42);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .wl-site-splash {

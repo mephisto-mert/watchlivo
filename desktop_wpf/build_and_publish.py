@@ -72,6 +72,11 @@ def build_ui(ui_dst: Path):
     )
     (ui_dst / 'index.html').write_text(idx_html, encoding='utf-8')
     shutil.copy2(UI_SRC / 'chat.html', ui_dst / 'chat.html')
+    static_dir = Path(r'C:\Users\pc\Documents\projelerim\watchlivo\static')
+    for splash_name in ('watchlivo-splash.mp4', 'watchlivo-splash.webm', 'watchlivo-splash-poster.png'):
+        sp_src = static_dir / splash_name
+        if sp_src.exists():
+            shutil.copy2(sp_src, ui_dst / splash_name)
     icons_src = UI_SRC / 'icons'
     icons_dst = ui_dst / 'icons'
     if icons_src.exists():

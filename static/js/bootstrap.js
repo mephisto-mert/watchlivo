@@ -214,55 +214,84 @@
     } catch (_) {}
     var seen = false;
     try {
-      seen = sessionStorage.getItem('wl_splash_seen') === '1';
+      seen = sessionStorage.getItem('wl_splash_seen_v2') === '1';
     } catch (_) {}
     if (seen || reduced || hash.indexOf('#/mesh/') === 0) {
       if (el.parentNode) el.parentNode.removeChild(el);
       return;
     }
     try {
-      sessionStorage.setItem('wl_splash_seen', '1');
+      sessionStorage.setItem('wl_splash_seen_v2', '1');
     } catch (_) {}
 
     el.removeAttribute('hidden');
+    var startedAt = Date.now();
     var done = false;
-    var timer = 0;
+    var maxTimer = 0;
+    var fallbackProbeTimer = 0;
+    var fallbackHoldTimer = 0;
+
     function dismiss() {
       if (done) return;
       done = true;
-      if (timer) clearTimeout(timer);
+      if (maxTimer) clearTimeout(maxTimer);
+      if (fallbackProbeTimer) clearTimeout(fallbackProbeTimer);
+      if (fallbackHoldTimer) clearTimeout(fallbackHoldTimer);
       document.removeEventListener('keydown', onKey);
       el.classList.add('is-leaving');
       setTimeout(function () {
         if (el.parentNode) el.parentNode.removeChild(el);
-      }, 300);
+      }, 500);
+    }
+    function onUserSkip() {
+      if (Date.now() - startedAt < 350) return;
+      dismiss();
     }
     function onKey(ev) {
-      if (ev && ev.key === 'Escape') dismiss();
+      if (ev && ev.key === 'Escape') onUserSkip();
+    }
+    function startFallbackSheen() {
+      if (done || el.classList.contains('is-video-playing')) return;
+      el.classList.add('is-fallback');
+      fallbackHoldTimer = setTimeout(dismiss, 2500);
     }
 
-    el.addEventListener('click', dismiss);
+    el.addEventListener('click', onUserSkip);
     document.addEventListener('keydown', onKey);
-    timer = setTimeout(dismiss, 1800);
+    maxTimer = setTimeout(dismiss, 4600);
 
     var vid = el.querySelector('video');
     if (!vid) {
-      dismiss();
+      startFallbackSheen();
       return;
     }
     vid.muted = true;
+    vid.defaultMuted = true;
     vid.playsInline = true;
-    vid.addEventListener('ended', dismiss, { once: true });
-    vid.addEventListener('error', dismiss, { once: true });
+    vid.setAttribute('playsinline', '');
+    vid.setAttribute('webkit-playsinline', '');
+
+    vid.addEventListener('playing', function () {
+      if (fallbackProbeTimer) clearTimeout(fallbackProbeTimer);
+      el.classList.remove('is-fallback');
+      el.classList.add('is-video-playing');
+    }, { once: true });
+
+    vid.addEventListener('ended', function () {
+      setTimeout(dismiss, 350);
+    }, { once: true });
+
+    fallbackProbeTimer = setTimeout(startFallbackSheen, 700);
+
     try {
       var p = vid.play();
       if (p && typeof p.catch === 'function') {
         p.catch(function () {
-          setTimeout(dismiss, 450);
+          startFallbackSheen();
         });
       }
     } catch (_) {
-      setTimeout(dismiss, 450);
+      startFallbackSheen();
     }
   }
 
