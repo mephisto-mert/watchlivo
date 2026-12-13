@@ -333,6 +333,10 @@ video::-webkit-media-text-track-container { display: none !important; opacity: 0
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 15h4"/><path d="M15 15h2"/><path d="M7 11h2"/><path d="M13 11h4"/></svg>
               <span>Ses ve Altyazı</span>
             </button>
+            <button type="button" class="nf-ic-btn" id="nf-btn-quality" title="Görüntü Kalitesi ve Sunucu">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M7 9v6"/><path d="M11 9v6"/><path d="M7 12h4"/><path d="M15 9h2a2 2 0 0 1 0 6h-2z"/></svg>
+              <span id="nf-qual-lbl">HD</span>
+            </button>
             <button type="button" class="nf-ic-btn" id="nf-btn-speed">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 12l4-4"/><path d="M7.5 16.5h9"/></svg>
               <span>Hız</span>
@@ -423,10 +427,15 @@ let currentSubIdx = -1;
 let userPickedSub = false;
 let hlsAudioTracks = [];
 let hlsSubTracks = [];
+let hlsLevels = [];
+let manualQualityIdx = -1;
+let stallDownshiftCount = 0;
+let lastStallDownshiftTs = 0;
 let currentHlsAudioIdx = -1;
 let manualHlsAudioIdx = -1;
 let currentHlsSubIdx = -1;
 let audioSubModalOpen = false;
+let qualityModalOpen = false;
 let inRoom = false;
 let canControlPlayback = !isCatalogMode;
 let camActive = false;
@@ -509,6 +518,7 @@ function updateStudioButtons() {
   document.getElementById('nf-btn-next-ep').classList.toggle('hidden', !(isTv && canControlPlayback));
   document.getElementById('nf-btn-speed').classList.toggle('hidden', !canControlPlayback);
   document.getElementById('nf-btn-audio-sub').classList.toggle('hidden', !(catalogRes || hlsAudioTracks.length || hlsSubTracks.length));
+  document.getElementById('nf-btn-quality').classList.toggle('hidden', !(hlsLevels.length > 1 || (catalogRes?.servers?.length || 0) > 1));
 
   document.getElementById('nf-progress-wrap').classList.toggle('locked', !canControlPlayback);
   document.getElementById('nf-btn-play').classList.toggle('locked', !canControlPlayback);
@@ -783,9 +793,14 @@ function loadCatalogStream(url, streamType, seq, resumeSec = 0, allowFallback = 
   bindNativeEme(vid, null);
   hlsAudioTracks = [];
   hlsSubTracks = [];
+  hlsLevels = [];
+  manualQualityIdx = -1;
+  stallDownshiftCount = 0;
+  lastStallDownshiftTs = 0;
   currentHlsAudioIdx = -1;
   manualHlsAudioIdx = -1;
   currentHlsSubIdx = -1;
+  updateQualityButtonLabel();
   activeMediaUrl = url;
   qualSel.classList.add('hidden');
   qualSel.innerHTML = '';
@@ -820,6 +835,8 @@ function loadCatalogStream(url, streamType, seq, resumeSec = 0, allowFallback = 
     const drmCfg = buildHlsDrmConfig(drm);
     const hlsOpts = {
       enableWorker: true, maxBufferLength: 45, fragLoadingMaxRetry: 6, manifestLoadingMaxRetry: 4, levelLoadingMaxRetry: 4,
+      abrEwmaDefaultEstimate: 15000000, capLevelToPlayerSize: false, startFragPrefetch: true,
+      abrBandWidthFactor: 0.92, abrBandWidthUpFactor: 0.85,
       renderTextTracksNatively: false
     };
     if (drmCfg) Object.assign(hlsOpts, drmCfg);
@@ -827,11 +844,17 @@ function loadCatalogStream(url, streamType, seq, resumeSec = 0, allowFallback = 
     activeHls = hls;
     hls.on(window.Hls.Events.MANIFEST_PARSED, (_, data) => {
       if (seq !== loadSeq) return;
-      const levels = data?.levels || [];
+      const levels = Array.isArray(data?.levels) ? data.levels : (Array.isArray(hls.levels) ? hls.levels : []);
+      hlsLevels = levels;
       if (levels.length > 1) {
         qualSel.innerHTML = '<option value="-1">Oto</option>' + levels.map((lv, i) => `<option value="${i}">${lv.height ? lv.height + 'p' : 'Seviye ' + (i + 1)}</option>`).join('');
         qualSel.classList.remove('hidden');
+        const targetIdx = manualQualityIdx >= 0 && manualQualityIdx < levels.length ? manualQualityIdx : pickBestHdLevelIdx(levels);
+        if (targetIdx >= 0) {
+          try { hls.startLevel = targetIdx; hls.currentLevel = targetIdx; hls.nextLevel = targetIdx; } catch (_) {}
+        }
       }
+      updateQualityButtonLabel();
       hlsAudioTracks = Array.isArray(hls.audioTracks) ? hls.audioTracks : [];
       enforceHlsAudioGroupSelection(hls);
       currentHlsAudioIdx = typeof hls.audioTrack === 'number' ? hls.audioTrack : -1;
@@ -843,6 +866,7 @@ function loadCatalogStream(url, streamType, seq, resumeSec = 0, allowFallback = 
       currentHlsSubIdx = typeof hls.subtitleTrack === 'number' && currentHlsSubIdx >= 0 ? hls.subtitleTrack : -1;
       updateStudioButtons();
       if (audioSubModalOpen) openAudioSubModal();
+      if (qualityModalOpen) openQualityServerModal();
       hideStatus();
       showStudioHud(true);
       safeAutoPlay();
@@ -851,6 +875,8 @@ function loadCatalogStream(url, streamType, seq, resumeSec = 0, allowFallback = 
       hls.on(window.Hls.Events.LEVEL_SWITCHED, () => {
         if (seq !== loadSeq) return;
         enforceHlsAudioGroupSelection(hls);
+        updateQualityButtonLabel();
+        if (qualityModalOpen) openQualityServerModal();
       });
     }
     if (window.Hls.Events.AUDIO_TRACKS_UPDATED) {
@@ -1482,6 +1508,14 @@ vid.addEventListener('waiting', () => {
   stallWatchTimer = setTimeout(() => {
     if (!vid.paused && vid.readyState < 3) {
       emitDevTelemetry('UYARI', 'Performans/Buffer', 'Video 3.5sn+ tamponlama bekliyor (stall)', `pos=${Math.round(vid.currentTime || 0)}s`);
+      if (activeHls && manualQualityIdx < 0 && hlsLevels.length > 1) {
+        const now = Date.now();
+        stallDownshiftCount = (now - lastStallDownshiftTs < 15000) ? (stallDownshiftCount + 1) : 1;
+        lastStallDownshiftTs = now;
+        if (stallDownshiftCount >= 2 && activeHls.currentLevel !== -1) {
+          try { activeHls.currentLevel = -1; activeHls.nextLevel = -1; } catch (_) {}
+        }
+      }
     }
   }, 3500);
 });
@@ -1550,6 +1584,7 @@ document.getElementById('nf-btn-next-ep').addEventListener('click', () => {
   postNative({ cmd: 'player_switch_episode', season: Number(catalogRes.season || 1), episode: Number(catalogRes.episode || 1) + 1 });
 });
 document.getElementById('nf-btn-audio-sub').addEventListener('click', openAudioSubModal);
+document.getElementById('nf-btn-quality').addEventListener('click', openQualityServerModal);
 document.getElementById('nf-btn-episodes').addEventListener('click', openEpisodesModal);
 document.getElementById('nf-btn-speed').addEventListener('click', openSpeedModal);
 
@@ -1558,8 +1593,99 @@ function esc(s) {
 }
 function closeModal() {
   audioSubModalOpen = false;
+  qualityModalOpen = false;
   nfModalRoot.innerHTML = '';
   showStudioHud(true);
+}
+
+function pickBestHdLevelIdx(levels) {
+  if (!Array.isArray(levels) || !levels.length) return -1;
+  let best = -1, bestScore = -1;
+  for (let i = 0; i < levels.length; i += 1) {
+    const lv = levels[i] || {};
+    const h = Number(lv.height || 0);
+    const bw = Number(lv.bitrate || 0);
+    const within1080 = h === 0 || h <= 1200;
+    const score = (within1080 ? 1e12 : 0) + (h * 1e7) + bw;
+    if (score > bestScore) { bestScore = score; best = i; }
+  }
+  return best;
+}
+
+function formatQualityLevelLabel(lv, idx) {
+  const h = Number(lv?.height || 0);
+  const bw = Number(lv?.bitrate || 0);
+  const tag = h >= 2000 ? '4K Ultra HD' : (h >= 1000 ? '1080p Full HD' : (h >= 680 ? '720p HD' : (h > 0 ? `${h}p` : `Seviye ${idx + 1}`)));
+  const mbps = bw >= 500000 ? ` · ${(bw / 1000000).toFixed(1)} Mbps` : '';
+  return `${tag}${mbps}`;
+}
+
+function updateQualityButtonLabel() {
+  const lbl = document.getElementById('nf-qual-lbl');
+  if (!lbl) return;
+  if (!activeHls || !hlsLevels.length) { lbl.textContent = 'HD'; return; }
+  const curIdx = activeHls.currentLevel >= 0 ? activeHls.currentLevel : (activeHls.loadLevel >= 0 ? activeHls.loadLevel : pickBestHdLevelIdx(hlsLevels));
+  const h = Number(hlsLevels[curIdx]?.height || 0);
+  lbl.textContent = h >= 2000 ? '4K' : (h > 0 ? `${h}p` : 'HD');
+}
+
+function openQualityServerModal() {
+  const srvs = Array.isArray(catalogRes?.servers) ? catalogRes.servers : [];
+  if (hlsLevels.length <= 1 && srvs.length <= 1) return;
+  qualityModalOpen = true;
+  const activeLvlIdx = activeHls ? (activeHls.currentLevel >= 0 ? activeHls.currentLevel : -1) : -1;
+  const sortedLvls = hlsLevels
+    .map((lv, i) => ({ lv, i, h: Number(lv?.height || 0), bw: Number(lv?.bitrate || 0) }))
+    .sort((a, b) => (b.h - a.h) || (b.bw - a.bw));
+
+  const qualRows = hlsLevels.length > 1
+    ? `<div class="nf-track-row ${manualQualityIdx < 0 ? 'active' : ''}" data-q-idx="-1">${CHECK_SVG}<span>Otomatik (En Yüksek HD)</span></div>`
+      + sortedLvls.map(({ lv, i }) => `<div class="nf-track-row ${manualQualityIdx === i || (manualQualityIdx < 0 && activeLvlIdx === i) ? 'active' : ''}" data-q-idx="${i}">${CHECK_SVG}<span>${esc(formatQualityLevelLabel(lv, i))}</span></div>`).join('')
+    : `<div class="nf-track-row active">${CHECK_SVG}<span>Tek Kalite (${esc(vid.videoHeight ? vid.videoHeight + 'p' : 'HD')})</span></div>`;
+
+  const srvRows = srvs.length > 1
+    ? srvs.map((s, i) => `<div class="nf-track-row ${i === currentServerIdx ? 'active' : ''}" data-srv-idx="${i}">${CHECK_SVG}<span>${esc(s.sourceLabel || s.label || `Kaynak ${i + 1}`)}</span></div>`).join('')
+    : `<div class="nf-track-row active">${CHECK_SVG}<span>${esc(srvs[0]?.sourceLabel || srvs[0]?.label || 'Varsayılan Sunucu')}</span></div>`;
+
+  nfModalRoot.innerHTML = `<div class="nf-modal-bg" id="nf-modal-bg"><div class="nf-modal-card">
+    <div class="nf-modal-head"><div><div class="nf-modal-title">Görüntü Kalitesi ve Sunucu</div></div><button type="button" class="nf-modal-close" id="nf-modal-x">✕</button></div>
+    <div class="nf-modal-body"><div class="nf-two-col">
+      <div><div class="nf-col-hdr">Çözünürlük</div><div class="nf-track-list">${qualRows}</div></div>
+      <div class="nf-vdiv"></div>
+      <div><div class="nf-col-hdr">Yayın Sunucusu</div><div class="nf-track-list">${srvRows}</div></div>
+    </div></div>
+  </div></div>`;
+
+  document.getElementById('nf-modal-bg').addEventListener('click', (e) => { if (e.target.id === 'nf-modal-bg') closeModal(); });
+  document.getElementById('nf-modal-x').addEventListener('click', closeModal);
+  nfModalRoot.querySelectorAll('[data-q-idx]').forEach(el => {
+    el.addEventListener('click', () => {
+      const idx = Number(el.dataset.qIdx);
+      manualQualityIdx = idx;
+      if (activeHls) {
+        const applyIdx = idx >= 0 ? idx : pickBestHdLevelIdx(hlsLevels);
+        try {
+          activeHls.currentLevel = applyIdx;
+          activeHls.nextLevel = applyIdx;
+        } catch (_) {}
+      }
+      updateQualityButtonLabel();
+      closeModal();
+    });
+  });
+  nfModalRoot.querySelectorAll('[data-srv-idx]').forEach(el => {
+    el.addEventListener('click', () => {
+      const idx = Number(el.dataset.srvIdx);
+      if (idx >= 0 && srvs[idx] && idx !== currentServerIdx) {
+        currentServerIdx = idx;
+        const resume = Number(vid.currentTime || 0);
+        hlsRetries = 0;
+        showStatus('Sunucu değiştiriliyor...', false);
+        loadCatalogStream(srvs[idx].url, srvs[idx].streamType || 'hls', ++loadSeq, resume, true);
+      }
+      closeModal();
+    });
+  });
 }
 const CHECK_SVG = '<svg class="nf-chk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>';
 

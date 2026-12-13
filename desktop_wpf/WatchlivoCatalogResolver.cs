@@ -560,6 +560,12 @@ public static class WatchlivoCatalogResolver
                 StreamType = res.StreamType
             });
         }
+        else if (res.Servers.Count > 1)
+        {
+            RankServersPreferHdAndTurkish(res.Servers);
+            res.PrimaryUrl = res.Servers[0].Url;
+            res.StreamType = res.Servers[0].StreamType;
+        }
 
         if (json.TryGetProperty("audioTracks", out var audArr) && audArr.ValueKind == JsonValueKind.Array)
         {
@@ -1055,6 +1061,11 @@ public static class WatchlivoCatalogResolver
         MergeFromJson(await resolveTask);
         MergeFromJson(await subsTask);
 
+        if (res.Servers.Count > 1)
+        {
+            RankServersPreferHdAndTurkish(res.Servers);
+        }
+
         if (res.SubtitleTracks.Count > 1)
         {
             static int SubRank(SubtitleOption sOpt)
@@ -1073,6 +1084,25 @@ public static class WatchlivoCatalogResolver
         }
 
         return changed;
+    }
+
+    private static void RankServersPreferHdAndTurkish(List<StreamServer> servers)
+    {
+        if (servers == null || servers.Count <= 1) return;
+        static int Score(StreamServer s)
+        {
+            var txt = $"{s.SourceLabel} {s.Label}".ToLowerInvariant();
+            bool hasTr = s.AudioLangs.Any(l => l.StartsWith("tr", StringComparison.OrdinalIgnoreCase))
+                || (!s.AudioLangs.Any() && (txt.Contains("türkçe") || txt.Contains("dublaj") || txt.Contains("dizilife") || txt.Contains("diziyou")));
+            int q = 1;
+            if (txt.Contains("2160p") || txt.Contains("4k")) q = 4;
+            else if (txt.Contains("1080p") || txt.Contains("full hd") || txt.Contains("fhd") || txt.Contains("dizilife")) q = 3;
+            else if (txt.Contains("720p") || txt.Contains("hd")) q = 2;
+            return (hasTr ? 10 : 0) + q;
+        }
+        var ranked = servers.OrderByDescending(Score).ToList();
+        servers.Clear();
+        servers.AddRange(ranked);
     }
 
     private static string SafeStr(string? s) => string.IsNullOrWhiteSpace(s) ? "" : s.Trim();

@@ -169,6 +169,7 @@ public partial class MainWindow : Window
     private const int GWL_STYLE = -16;
     private const int WS_CAPTION = 0x00C00000;
     private const int WS_THICKFRAME = 0x00040000;
+    private const int WS_MAXIMIZE = 0x01000000;
     private const uint SWP_NOSIZE = 0x0001;
     private const uint SWP_NOMOVE = 0x0002;
     private const uint SWP_NOZORDER = 0x0004;
@@ -873,7 +874,7 @@ public partial class MainWindow : Window
                 _urlBarExpanded = false;
                 if (hwnd != IntPtr.Zero)
                 {
-                    _prevWinStyle = GetWindowLong(hwnd, GWL_STYLE);
+                    _prevWinStyle = GetWindowLong(hwnd, GWL_STYLE) & ~WS_MAXIMIZE;
                     GetWindowRect(hwnd, out _prevWinRect);
                     _hasSavedFullscreenRestore = true;
                 }
@@ -907,26 +908,52 @@ public partial class MainWindow : Window
                 _chatVisible = _prevChatVisibleBeforeTheater;
                 if (hwnd != IntPtr.Zero && _hasSavedFullscreenRestore)
                 {
-                    SetWindowLong(hwnd, GWL_STYLE, _prevWinStyle);
+                    SetWindowLong(hwnd, GWL_STYLE, _prevWinStyle & ~WS_MAXIMIZE);
                     if (_prevWindowChrome != null)
                         System.Windows.Shell.WindowChrome.SetWindowChrome(this, _prevWindowChrome);
                     ResizeMode = _prevResizeMode;
+                    var monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                    var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                    bool hasMi = monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref mi);
                     if (_prevWindowState == WindowState.Maximized)
                     {
+                        WindowState = WindowState.Normal;
+                        if (hasMi)
+                        {
+                            int workW = Math.Max(820, mi.rcWork.right - mi.rcWork.left);
+                            int workH = Math.Max(560, mi.rcWork.bottom - mi.rcWork.top);
+                            SetWindowPos(
+                                hwnd, IntPtr.Zero,
+                                mi.rcWork.left + 40, mi.rcWork.top + 30,
+                                Math.Max(820, workW - 80), Math.Max(560, workH - 60),
+                                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                        }
                         WindowState = WindowState.Maximized;
-                        SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0,
-                            SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                        if (hasMi)
+                        {
+                            SetWindowPos(
+                                hwnd, IntPtr.Zero,
+                                mi.rcWork.left, mi.rcWork.top,
+                                mi.rcWork.right - mi.rcWork.left, mi.rcWork.bottom - mi.rcWork.top,
+                                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                        }
                     }
                     else
                     {
-                        SetWindowPos(
-                            hwnd,
-                            IntPtr.Zero,
-                            _prevWinRect.left,
-                            _prevWinRect.top,
-                            Math.Max(820, _prevWinRect.right - _prevWinRect.left),
-                            Math.Max(560, _prevWinRect.bottom - _prevWinRect.top),
-                            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                        int rw = Math.Max(820, _prevWinRect.right - _prevWinRect.left);
+                        int rh = Math.Max(560, _prevWinRect.bottom - _prevWinRect.top);
+                        int rl = _prevWinRect.left;
+                        int rt = _prevWinRect.top;
+                        if (hasMi)
+                        {
+                            int workW = mi.rcWork.right - mi.rcWork.left;
+                            int workH = mi.rcWork.bottom - mi.rcWork.top;
+                            rw = Math.Min(rw, workW);
+                            rh = Math.Min(rh, workH);
+                            rl = Math.Max(mi.rcWork.left, Math.Min(rl, mi.rcWork.right - rw));
+                            rt = Math.Max(mi.rcWork.top, Math.Min(rt, mi.rcWork.bottom - rh));
+                        }
+                        SetWindowPos(hwnd, IntPtr.Zero, rl, rt, rw, rh, SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
                     }
                     _hasSavedFullscreenRestore = false;
                 }
@@ -939,6 +966,12 @@ public partial class MainWindow : Window
                 }
                 if (PlatformWebView.CoreWebView2?.ContainsFullScreenElement == true)
                     _ = PlatformWebView.CoreWebView2.ExecuteScriptAsync("document.fullscreenElement && document.exitFullscreen().catch(()=>{})");
+                Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Render, () =>
+                {
+                    InvalidateMeasure();
+                    UpdateLayout();
+                    UpdateLayoutState();
+                });
             }
         }
         UpdateLayoutState();
