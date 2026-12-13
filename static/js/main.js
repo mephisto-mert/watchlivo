@@ -1,10 +1,10 @@
 // Watchlivo entry: profile bootstrap + hash router (#/ home, #/mesh/:id) — Rave home ⇄ mesh navigation parity.
-import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261213_v361';
-import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261213_v361';
-import { renderHome, destroyHome } from './views/home.js?v=20261213_v361';
-import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261213_v361';
-import { api, humanApiError } from './api.js?v=20261213_v361';
-import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261213_v361';
+import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261213_v362';
+import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261213_v362';
+import { renderHome, destroyHome } from './views/home.js?v=20261213_v362';
+import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261213_v362';
+import { api, humanApiError } from './api.js?v=20261213_v362';
+import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261213_v362';
 
 const MODULE_VER = (() => {
   try { return new URL(import.meta.url).searchParams.get('v') || '20261202_v255'; } catch (_) { return '20261202_v255'; }
@@ -16,7 +16,7 @@ let _meshModPromise = null;
 function loadMeshModule() {
   if (_meshMod) return Promise.resolve(_meshMod);
   if (!_meshModPromise) {
-    _meshModPromise = import('./views/mesh.js?v=20261213_v361')
+    _meshModPromise = import('./views/mesh.js?v=20261213_v362')
       .then((mod) => {
         _meshMod = mod;
         return mod;

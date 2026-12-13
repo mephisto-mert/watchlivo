@@ -48,4 +48,8 @@ test('v361: mesh.css centers modals cleanly, hides fullscreen reactions, and pre
   assert.match(meshCss, /container-name:\s*wl-stage;/);
   assert.match(meshCss, /@container wl-stage \(max-width:\s*820px\)/);
   assert.match(meshCss, /@container wl-stage \(max-width:\s*640px\)/);
+  const stageContainerMatches = meshCss.match(/container-name:\s*wl-stage;/g) || [];
+  assert.equal(stageContainerMatches.length, 1, 'mesh.css must contain exactly one wl-stage block');
+  assert.match(meshCss, /#mesh-root \.video-frame \.ctl-top[\s\S]*?margin:\s*0\s*!important;[\s\S]*?width:\s*100%\s*!important;/);
+  assert.match(meshCss, /#mesh-root \.video-frame \.ctl-bottom[\s\S]*?margin:\s*0\s*!important;[\s\S]*?width:\s*100%\s*!important;/);
 });
