@@ -202,17 +202,30 @@ public sealed class DevConsoleService
     {
         try
         {
-            _autoDebounceCts?.Cancel();
-            var cts = new CancellationTokenSource();
-            _autoDebounceCts = cts;
+            CancellationTokenSource cts;
+            CancellationTokenSource? prevCts;
+            lock (_lock)
+            {
+                prevCts = _autoDebounceCts;
+                cts = new CancellationTokenSource();
+                _autoDebounceCts = cts;
+            }
+            if (prevCts != null)
+            {
+                try { prevCts.Cancel(); } catch { }
+                try { prevCts.Dispose(); } catch { }
+            }
             _ = Task.Run(async () =>
             {
                 try
                 {
                     await Task.Delay(6000, cts.Token);
                     if (cts.IsCancellationRequested) return;
-                    if ((DateTime.UtcNow - _lastAutoAnalyzeAt).TotalSeconds < 8) return;
-                    _lastAutoAnalyzeAt = DateTime.UtcNow;
+                    lock (_lock)
+                    {
+                        if ((DateTime.UtcNow - _lastAutoAnalyzeAt).TotalSeconds < 8) return;
+                        _lastAutoAnalyzeAt = DateTime.UtcNow;
+                    }
                     await AnalyzeWithAiAsync(null, isAuto: true, cts.Token);
                 }
                 catch { }
@@ -226,7 +239,10 @@ public sealed class DevConsoleService
         await _aiGate.WaitAsync(ct);
         try
         {
-            if (isAuto) _lastAutoAnalyzeAt = DateTime.UtcNow;
+            if (isAuto)
+            {
+                lock (_lock) { _lastAutoAnalyzeAt = DateTime.UtcNow; }
+            }
             var snapshot = GetEntriesSnapshot();
             var recent = snapshot
                 .Where(e => e.Level != "BİLGİ" || string.IsNullOrWhiteSpace(userQuestion) == false)

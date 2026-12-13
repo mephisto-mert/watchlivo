@@ -926,13 +926,14 @@ public static class WatchlivoCatalogResolver
         Task<JsonElement?> resolveTask = Task.FromResult<JsonElement?>(null);
         Task<JsonElement?> subsTask = Task.FromResult<JsonElement?>(null);
 
+        var enrichTitle = !string.IsNullOrWhiteSpace(res.SeriesTitle) ? res.SeriesTitle : res.Title;
         if (needAudioOrServers)
         {
             var rp = new List<string>();
             if (!string.IsNullOrWhiteSpace(res.TmdbId)) rp.Add("tmdbId=" + Uri.EscapeDataString(res.TmdbId));
             if (!string.IsNullOrWhiteSpace(res.ImdbId)) rp.Add("imdbId=" + Uri.EscapeDataString(res.ImdbId));
             if (!string.IsNullOrWhiteSpace(res.MediaType)) rp.Add("type=" + Uri.EscapeDataString(res.MediaType));
-            if (!string.IsNullOrWhiteSpace(res.Title)) rp.Add("title=" + Uri.EscapeDataString(res.Title));
+            if (!string.IsNullOrWhiteSpace(enrichTitle)) rp.Add("title=" + Uri.EscapeDataString(enrichTitle));
             if (!string.IsNullOrWhiteSpace(res.OriginalTitle)) rp.Add("originalTitle=" + Uri.EscapeDataString(res.OriginalTitle));
             if (!string.IsNullOrWhiteSpace(res.Year)) rp.Add("year=" + Uri.EscapeDataString(res.Year));
             if (res.MediaType == "tv")
@@ -954,7 +955,7 @@ public static class WatchlivoCatalogResolver
                 sp.Add("type=" + Uri.EscapeDataString(res.MediaType));
                 sp.Add("mediaType=" + Uri.EscapeDataString(res.MediaType));
             }
-            if (!string.IsNullOrWhiteSpace(res.Title)) sp.Add("title=" + Uri.EscapeDataString(res.Title));
+            if (!string.IsNullOrWhiteSpace(enrichTitle)) sp.Add("title=" + Uri.EscapeDataString(enrichTitle));
             if (!string.IsNullOrWhiteSpace(res.OriginalTitle)) sp.Add("originalTitle=" + Uri.EscapeDataString(res.OriginalTitle));
             if (!string.IsNullOrWhiteSpace(res.Year)) sp.Add("year=" + Uri.EscapeDataString(res.Year));
             if (res.MediaType == "tv")

@@ -3132,7 +3132,14 @@ window.chrome?.webview?.addEventListener('message', (ev) => {
   if (m.type === 'rpc_reply' && m.reqId && pendingRpc.has(m.reqId)) { const fn = pendingRpc.get(m.reqId); pendingRpc.delete(m.reqId); fn(m.data); return; }
   if (m.type === 'accounts_updated') { applyAccountsData(m.data); return; }
   if (m.type === 'open_cmdk') { if (state.user) openCommandPalette(); return; }
-  if (m.type === 'open_create_room_modal') { if (state.user) openCreateRoomModal(); return; }
+  if (m.type === 'open_create_room_modal') {
+    if (!state.user) {
+      showToast('Oda oluşturmak için giriş yapın veya misafir profili seçin.');
+      return;
+    }
+    openCreateRoomModal();
+    return;
+  }
   if (m.type === 'room_closed') {
     stopDesktopCamCapture();
     state.activeRoomId = '';

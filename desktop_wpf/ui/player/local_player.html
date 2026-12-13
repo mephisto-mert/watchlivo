@@ -400,6 +400,7 @@ let userPickedSub = false;
 let hlsAudioTracks = [];
 let hlsSubTracks = [];
 let currentHlsAudioIdx = -1;
+let manualHlsAudioIdx = -1;
 let currentHlsSubIdx = -1;
 let audioSubModalOpen = false;
 let inRoom = false;
@@ -408,6 +409,8 @@ let camActive = false;
 let hudHideTimer = null;
 let pendingReadyNotif = false;
 let loadSeq = 0;
+let subLoadSeq = 0;
+let _activeResumeListener = null;
 let suppressEventUntilMs = 0;
 let rpcCounter = 0;
 const rpcPending = new Map();
@@ -547,6 +550,7 @@ function showError(msg) {
 function clearError() { errBanner.classList.add('hidden'); }
 
 function clearSubtitles() {
+  subLoadSeq += 1;
   vid.querySelectorAll('track').forEach(t => t.remove());
   if (lastSubBlobUrl) { try { URL.revokeObjectURL(lastSubBlobUrl); } catch (_) {} lastSubBlobUrl = null; }
   subOffsetSec = 0;
@@ -745,6 +749,7 @@ function loadCatalogStream(url, streamType, seq, resumeSec = 0, allowFallback = 
   hlsAudioTracks = [];
   hlsSubTracks = [];
   currentHlsAudioIdx = -1;
+  manualHlsAudioIdx = -1;
   currentHlsSubIdx = -1;
   activeMediaUrl = url;
   qualSel.classList.add('hidden');
@@ -757,14 +762,21 @@ function loadCatalogStream(url, streamType, seq, resumeSec = 0, allowFallback = 
   const isMp4 = streamType === 'mp4' || /\/api\/rave\/stream-proxy/i.test(url) || /\.(?:mp4|webm|mkv|mov)(?:[?#].*)?$/i.test(url);
   const tryHls = !isMp4 && window.Hls && window.Hls.isSupported();
 
+  if (_activeResumeListener) {
+    vid.removeEventListener('loadedmetadata', _activeResumeListener);
+    _activeResumeListener = null;
+  }
   const onCanPlayResume = () => {
     vid.removeEventListener('loadedmetadata', onCanPlayResume);
+    if (_activeResumeListener === onCanPlayResume) _activeResumeListener = null;
+    if (seq !== loadSeq) return;
     if (resumeSec > 0 && Number.isFinite(vid.duration) && resumeSec < vid.duration) {
       suppressEventUntilMs = Date.now() + 900;
       vid.currentTime = resumeSec;
     }
     if (currentSubIdx >= 0) applyCatalogSubtitle(currentSubIdx);
   };
+  _activeResumeListener = onCanPlayResume;
   vid.addEventListener('loadedmetadata', onCanPlayResume);
 
   if (tryHls) {
@@ -1002,6 +1014,36 @@ function srtToWebVtt(rawText) {
   return converted.trimStart().startsWith('WEBVTT') ? converted : ('WEBVTT\n\n' + converted);
 }
 
+function parseVttTimeSec(ts) {
+  const parts = String(ts).trim().replace(',', '.').split(':');
+  if (parts.length === 3) return Number(parts[0]) * 3600 + Number(parts[1]) * 60 + Number(parts[2]);
+  if (parts.length === 2) return Number(parts[0]) * 60 + Number(parts[1]);
+  return 0;
+}
+
+function formatVttTimeSec(sec) {
+  const clamped = Math.max(0, Number(sec) || 0);
+  const totalMs = Math.round(clamped * 1000);
+  const h = Math.floor(totalMs / 3600000);
+  const m = Math.floor((totalMs % 3600000) / 60000);
+  const s = Math.floor((totalMs % 60000) / 1000);
+  const ms = totalMs % 1000;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+}
+
+function shiftVttText(vttText, offsetSec) {
+  const delta = Number(offsetSec) || 0;
+  if (!delta) return vttText;
+  return String(vttText).replace(
+    /((?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{1,3})\s*-->\s*((?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{1,3})/g,
+    (_, t1, t2) => {
+      const nextStart = Math.max(0, parseVttTimeSec(t1) + delta);
+      const nextEnd = Math.max(nextStart + 0.1, parseVttTimeSec(t2) + delta);
+      return `${formatVttTimeSec(nextStart)} --> ${formatVttTimeSec(nextEnd)}`;
+    }
+  );
+}
+
 function applyVttText(vttText, label, lang = 'tr') {
   if (lastSubBlobUrl) { try { URL.revokeObjectURL(lastSubBlobUrl); } catch (_) {} }
   lastSubBlobUrl = URL.createObjectURL(new Blob([vttText], { type: 'text/vtt;charset=utf-8' }));
@@ -1014,6 +1056,7 @@ function applyVttText(vttText, label, lang = 'tr') {
 }
 
 async function applyCatalogSubtitle(subIdx) {
+  const mySeq = ++subLoadSeq;
   currentSubIdx = subIdx;
   if (subIdx < 0 || !catalogRes || !Array.isArray(catalogRes.subtitleTracks) || !catalogRes.subtitleTracks[subIdx]) {
     clearSubtitles();
@@ -1021,10 +1064,13 @@ async function applyCatalogSubtitle(subIdx) {
   }
   const sub = catalogRes.subtitleTracks[subIdx];
   const res = await callNativeRpc('player_fetch_sub', { url: sub.url });
+  if (mySeq !== subLoadSeq || currentSubIdx !== subIdx) return;
   if (res && res.ok && res.text) {
     const raw = String(res.text).replace(/^\uFEFF/, '');
     const isVtt = raw.trimStart().startsWith('WEBVTT');
-    applyVttText(isVtt ? raw : srtToWebVtt(raw), sub.label || 'Altyazı', sub.lang || 'tr');
+    let vtt = isVtt ? raw : srtToWebVtt(raw);
+    if (subOffsetSec !== 0) vtt = shiftVttText(vtt, subOffsetSec);
+    applyVttText(vtt, sub.label || 'Altyazı', sub.lang || 'tr');
   }
 }
 
@@ -1099,6 +1145,12 @@ function seekFastTo(targetSec) {
 function enforceHlsAudioGroupSelection(hls) {
   const tracks = Array.isArray(hls?.audioTracks) ? hls.audioTracks : [];
   if (tracks.length <= 1) return;
+  if (manualHlsAudioIdx >= 0 && manualHlsAudioIdx < tracks.length) {
+    if (hls.audioTrack !== manualHlsAudioIdx) {
+      try { hls.audioTrack = manualHlsAudioIdx; } catch (_) {}
+    }
+    return;
+  }
   const lvls = Array.isArray(hls.levels) ? hls.levels : [];
   const li = lvls.length ? (hls.currentLevel >= 0 ? hls.currentLevel : (hls.loadLevel >= 0 ? hls.loadLevel : 0)) : -1;
   const grp = li >= 0 ? (lvls[li]?.audioGroupId || '') : '';
@@ -1267,8 +1319,9 @@ function openAudioSubModal() {
     el.addEventListener('click', () => {
       const idx = Number(el.dataset.hlsAud);
       if (activeHls && idx >= 0 && idx < hlsAudioTracks.length) {
-        activeHls.audioTrack = idx;
+        manualHlsAudioIdx = idx;
         currentHlsAudioIdx = idx;
+        activeHls.audioTrack = idx;
       }
       closeModal();
     });
@@ -1439,19 +1492,19 @@ document.addEventListener('keydown', (e) => {
   }
   else if (e.key === 'ArrowRight') {
     if (!canControlPlayback) { e.preventDefault(); notifyLockedAttempt(); return; }
-    e.preventDefault(); vid.currentTime = Math.min(vid.duration || vid.currentTime + 5, vid.currentTime + 5);
+    e.preventDefault(); seekFastTo(Math.min(vid.duration || vid.currentTime + 5, vid.currentTime + 5));
   }
   else if (e.key === 'ArrowLeft') {
     if (!canControlPlayback) { e.preventDefault(); notifyLockedAttempt(); return; }
-    e.preventDefault(); vid.currentTime = Math.max(0, vid.currentTime - 5);
+    e.preventDefault(); seekFastTo(Math.max(0, vid.currentTime - 5));
   }
   else if (k === 'l') {
     if (!canControlPlayback) { e.preventDefault(); notifyLockedAttempt(); return; }
-    e.preventDefault(); vid.currentTime = Math.min(vid.duration || vid.currentTime + 10, vid.currentTime + 10);
+    e.preventDefault(); seekFastTo(Math.min(vid.duration || vid.currentTime + 10, vid.currentTime + 10));
   }
   else if (k === 'j') {
     if (!canControlPlayback) { e.preventDefault(); notifyLockedAttempt(); return; }
-    e.preventDefault(); vid.currentTime = Math.max(0, vid.currentTime - 10);
+    e.preventDefault(); seekFastTo(Math.max(0, vid.currentTime - 10));
   }
   else if (e.key === 'ArrowUp') { e.preventDefault(); vid.volume = Math.min(1, Math.round((vid.volume + 0.1) * 10) / 10); }
   else if (e.key === 'ArrowDown') { e.preventDefault(); vid.volume = Math.max(0, Math.round((vid.volume - 0.1) * 10) / 10); }

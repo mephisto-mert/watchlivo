@@ -25,13 +25,13 @@ public partial class DevConsoleWindow : Window
         AutoWatchCheck.Checked += (_, _) => DevConsoleService.Instance.AutoWatchEnabled = true;
         AutoWatchCheck.Unchecked += (_, _) => DevConsoleService.Instance.AutoWatchEnabled = false;
 
-        DevConsoleService.Instance.OnEntryAdded += OnServiceEntryAdded;
-        DevConsoleService.Instance.OnAiReportReady += OnServiceAiReportReady;
-        DevConsoleService.Instance.OnCleared += OnServiceCleared;
-
         RefreshAll();
         if (DevConsoleService.Instance.LastReport != null)
             ApplyReport(DevConsoleService.Instance.LastReport);
+
+        DevConsoleService.Instance.OnEntryAdded += OnServiceEntryAdded;
+        DevConsoleService.Instance.OnAiReportReady += OnServiceAiReportReady;
+        DevConsoleService.Instance.OnCleared += OnServiceCleared;
     }
 
     public void ForceClose()
@@ -69,6 +69,8 @@ public partial class DevConsoleWindow : Window
             if (_activeFilter == "ALL" || string.Equals(entry.Level, _activeFilter, StringComparison.OrdinalIgnoreCase))
             {
                 _visibleEntries.Add(entry);
+                while (_visibleEntries.Count > 500)
+                    _visibleEntries.RemoveAt(0);
                 if (_visibleEntries.Count > 0)
                     EventsList.ScrollIntoView(_visibleEntries[^1]);
             }

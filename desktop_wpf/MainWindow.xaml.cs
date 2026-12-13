@@ -75,6 +75,7 @@ public partial class MainWindow : Window
     private string _lastPlatformBrowseUrl = "";
     private int _roomRev;
     private int _roomEpoch;
+    private bool _lobbyPendingNotified;
     private int _lastParticipantCount = -1;
     private string _lastReportedTitle = "";
     private string _lastReportedPoster = "";
@@ -801,19 +802,20 @@ public partial class MainWindow : Window
         PreviewKeyDown += (_, e) =>
         {
             var mods = System.Windows.Input.Keyboard.Modifiers;
-            if ((e.Key == System.Windows.Input.Key.D && mods == (System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift | System.Windows.Input.ModifierKeys.Alt))
-                || (e.Key == System.Windows.Input.Key.F12 && mods == (System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift)))
+            var key = e.Key == System.Windows.Input.Key.System ? e.SystemKey : e.Key;
+            if ((key == System.Windows.Input.Key.D && mods == (System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift | System.Windows.Input.ModifierKeys.Alt))
+                || (key == System.Windows.Input.Key.F12 && mods == (System.Windows.Input.ModifierKeys.Control | System.Windows.Input.ModifierKeys.Shift)))
             {
                 e.Handled = true;
                 ToggleDevConsole();
                 return;
             }
-            if (e.Key == System.Windows.Input.Key.F11 && _stageVisible)
+            if (key == System.Windows.Input.Key.F11 && _stageVisible)
             {
                 e.Handled = true;
                 SetTheaterMode(!_theaterMode);
             }
-            else if (e.Key == System.Windows.Input.Key.Escape && _stageVisible && _theaterMode && !_modalOverlayActive)
+            else if (key == System.Windows.Input.Key.Escape && _stageVisible && _theaterMode && !_modalOverlayActive)
             {
                 e.Handled = true;
                 SetTheaterMode(false);
@@ -1973,7 +1975,7 @@ public partial class MainWindow : Window
                     if (PlatformWebView.CoreWebView2 != null)
                         await PlatformWebView.CoreWebView2.ExecuteScriptAsync($"window.__wlControlVideo && window.__wlControlVideo({JsonSerializer.Serialize(vAct)}, {vVal})");
                     // Propagate play/pause/seek/rate changes to active server room!
-                    if (!string.IsNullOrEmpty(_roomId) && vAct is "play" or "pause" or "toggle" or "seek" or "skip")
+                    if (!string.IsNullOrEmpty(_roomId) && vAct is "play" or "pause" or "toggle" or "seek" or "skip" or "rate")
                         await SyncLocalPlaybackActionToRoomAsync(vAct);
                     break;
 
@@ -2549,6 +2551,7 @@ public partial class MainWindow : Window
                 case "room_enter":
                     var nextRoomId = root.TryGetProperty("roomId", out var riEl) ? (riEl.GetString() ?? "") : "";
                     _roomEpoch++;
+        _lobbyPendingNotified = false;
                     if (!string.IsNullOrEmpty(_roomId) && !string.Equals(_roomId, nextRoomId, StringComparison.Ordinal))
                     {
                         var oldRid = _roomId;
@@ -2892,6 +2895,7 @@ public partial class MainWindow : Window
     {
         if (string.IsNullOrEmpty(_roomId)) return;
         _roomEpoch++;
+        _lobbyPendingNotified = false;
         var rid = _roomId;
         var cid = _roomClientId;
         var ctok = _roomClientToken;
@@ -2956,6 +2960,12 @@ public partial class MainWindow : Window
             using var doc = JsonDocument.Parse(raw);
             var st = doc.RootElement;
             if (!(st.TryGetProperty("hasVideo", out var hv) && hv.GetBoolean())) return;
+            if (action == "rate")
+            {
+                double rate = st.TryGetProperty("playbackRate", out var pr) && pr.TryGetDouble(out var dPr) ? dPr : 1.0;
+                await SendRoomSyncActionAsync(new Dictionary<string, object?> { ["type"] = "rate", ["rate"] = rate });
+                return;
+            }
             double cur = st.TryGetProperty("currentTime", out var ct) && ct.TryGetDouble(out var dCt) ? dCt : 0;
             bool paused = st.TryGetProperty("paused", out var pa) && pa.GetBoolean();
             string srvType = action is "seek" or "skip" ? "seek" : (paused ? "pause" : "play");
@@ -2997,6 +3007,7 @@ public partial class MainWindow : Window
     private void ClearRoomStateOnTermination(string toastMsg)
     {
         _roomEpoch++;
+        _lobbyPendingNotified = false;
         _roomId = ""; _roomTitle = ""; _roomClientId = ""; _roomClientToken = ""; _roomSyncToken = ""; _roomRev = 0;
         _roomIsHost = false; _roomIsCoHost = false; _roomPlayMode = "leader"; _roomVoipMode = "all"; _roomHostId = "";
         _lastRoomSnapshot = null;
@@ -3059,6 +3070,29 @@ public partial class MainWindow : Window
                 ClearRoomStateOnTermination("Odadan çıkarıldınız.");
                 return;
             }
+            if (res.Status == 403 && errData.TryGetProperty("error", out var errCodeEl) && errCodeEl.ValueKind == JsonValueKind.String)
+            {
+                var errCode = errCodeEl.GetString() ?? "";
+                if (errCode == "room_locked")
+                {
+                    ClearRoomStateOnTermination("Oda kilitli.");
+                    return;
+                }
+                if (errCode == "lobby_rejected")
+                {
+                    ClearRoomStateOnTermination("Giriş isteğiniz oda sahibi tarafından reddedildi.");
+                    return;
+                }
+                if (errCode == "lobby_pending")
+                {
+                    if (!_lobbyPendingNotified)
+                    {
+                        _lobbyPendingNotified = true;
+                        PostToUi(new { type = "toast", text = "Oda sahibinin giriş onayı bekleniyor..." });
+                    }
+                    return;
+                }
+            }
         }
         if (res.Status == 410 || res.Status == 404)
         {
@@ -3066,6 +3100,7 @@ public partial class MainWindow : Window
             return;
         }
         if (!res.Ok || res.Data.ValueKind != JsonValueKind.Object) return;
+        _lobbyPendingNotified = false;
         var d = res.Data;
         double srvT = 0;
         if (d.TryGetProperty("serverTime", out var srvEl) && srvEl.TryGetDouble(out var srvT1) && srvT1 > 0) srvT = srvT1;

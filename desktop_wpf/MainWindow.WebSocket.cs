@@ -25,13 +25,15 @@ public partial class MainWindow
             int delayMs = 1500;
             while (!token.IsCancellationRequested && epoch == _roomEpoch && string.Equals(_roomId, roomId, StringComparison.Ordinal))
             {
+                var edgeTok = await EnsureWatchlivoEdgeTokenAsync(false);
                 using var ws = new ClientWebSocket();
                 ws.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
+                ws.Options.SetRequestHeader("Origin", "https://watchlivo.online");
+                ws.Options.SetRequestHeader("Referer", "https://watchlivo.online/");
+                if (!string.IsNullOrWhiteSpace(edgeTok))
+                    ws.Options.SetRequestHeader("X-Watchlivo-Token", edgeTok);
                 if (!string.IsNullOrWhiteSpace(_wlAuthToken))
-                {
                     ws.Options.SetRequestHeader("Authorization", $"Bearer {_wlAuthToken}");
-                    ws.Options.SetRequestHeader("X-Watchlivo-Token", _wlAuthToken);
-                }
                 try
                 {
                     var qs = new StringBuilder();
@@ -100,7 +102,9 @@ public partial class MainWindow
                         bool closed = mType == "room_closed"
                             || (root.TryGetProperty("roomClosed", out var rcEl) && rcEl.ValueKind == JsonValueKind.True)
                             || (root.TryGetProperty("roomNotFound", out var rnfEl) && rnfEl.ValueKind == JsonValueKind.True);
-                        bool kicked = (root.TryGetProperty("kicked", out var kkEl) && kkEl.ValueKind == JsonValueKind.True)
+                        bool kicked = string.Equals(mType, "kicked", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(mType, "banned", StringComparison.OrdinalIgnoreCase)
+                            || (root.TryGetProperty("kicked", out var kkEl) && kkEl.ValueKind == JsonValueKind.True)
                             || (root.TryGetProperty("banned", out var bnEl) && bnEl.ValueKind == JsonValueKind.True);
                         bool passwordRequired = string.Equals(mType, "password_required", StringComparison.OrdinalIgnoreCase);
 
@@ -174,6 +178,16 @@ public partial class MainWindow
                 catch (OperationCanceledException)
                 {
                     break;
+                }
+                catch (WebSocketException wex)
+                {
+                    App.LogError("RoomWebSocket", wex);
+                    if (wex.Message.Contains("403", StringComparison.Ordinal)
+                        || wex.Message.Contains("410", StringComparison.Ordinal)
+                        || string.IsNullOrEmpty(_roomId))
+                    {
+                        break;
+                    }
                 }
                 catch (Exception ex)
                 {
