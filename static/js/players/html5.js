@@ -1,5 +1,5 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
-import { SubtitleDubController } from './subtitles.js?v=20261213_v372';
+import { SubtitleDubController } from './subtitles.js?v=20261213_v373';
 import { api } from '../api.js?v=20261213_v368';
 import { expectedPosition } from '../sync.js?v=20261213_v368';
 import { state, isRoomMediaPlaying } from '../store.js?v=20261213_v368';

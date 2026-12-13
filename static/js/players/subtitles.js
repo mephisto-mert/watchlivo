@@ -238,6 +238,119 @@ export function parseVtt(vttText, opts = {}) {
   return cues;
 }
 
+export function alignCuesToReference(subCues, refCues) {
+  const empty = { scale: 1.0, offsetSec: 0, score: 0, zeroScore: 0, improved: false };
+  if (!Array.isArray(subCues) || !Array.isArray(refCues) || subCues.length < 20 || refCues.length < 20) {
+    return empty;
+  }
+  const subMaxEnd = Math.min(18000, subCues[subCues.length - 1]?.end || 0);
+  const refMaxEnd = Math.min(18000, refCues[refCues.length - 1]?.end || 0);
+  if (subMaxEnd < 30 || refMaxEnd < 30) return empty;
+
+  // Build 0.1s-resolution speech activity bitmap from subCues (with +/-0.15s tolerance)
+  const mapLen = Math.min(200000, Math.ceil((subMaxEnd + 65) * 10) + 10);
+  const subMap = new Uint8Array(mapLen);
+  for (let i = 0; i < subCues.length; i += 1) {
+    const c = subCues[i];
+    if (!c || !Number.isFinite(c.start) || !Number.isFinite(c.end) || c.end <= c.start) continue;
+    const sIdx = Math.max(0, Math.floor((c.start - 0.15) * 10));
+    const eIdx = Math.min(mapLen - 1, Math.ceil((c.end + 0.15) * 10));
+    for (let k = sIdx; k <= eIdx; k += 1) subMap[k] = 1;
+  }
+
+  // Sample up to 600 evenly distributed anchor timestamps across refCues (skipping first 2.0s intro credits)
+  const refBody = refMaxEnd >= 120 ? refCues.filter((c) => c && c.start >= 2.0 && c.end > c.start) : refCues;
+  const srcRef = refBody.length >= 15 ? refBody : refCues;
+  const step = Math.max(1, Math.floor(srcRef.length / 200));
+  const anchors = [];
+  for (let i = 0; i < srcRef.length && anchors.length < 600; i += step) {
+    const c = srcRef[i];
+    if (!c || c.end <= c.start) continue;
+    anchors.push(c.start, (c.start + c.end) * 0.5, c.end);
+  }
+  if (anchors.length < 15) return empty;
+
+  const scoreAt = (scale, delta) => {
+    let hits = 0;
+    for (let i = 0; i < anchors.length; i += 1) {
+      const idx = Math.round(((anchors[i] * scale) - delta) * 10);
+      if (idx >= 0 && idx < mapLen && subMap[idx] === 1) hits += 1;
+    }
+    return hits / anchors.length;
+  };
+
+  const zeroScore = scoreAt(1.0, 0.0);
+  const candidateScales = [1.0, 25 / 23.976, 23.976 / 25, 24 / 23.976, 23.976 / 24];
+  let bestScale = 1.0;
+  let bestDelta = 0.0;
+  let bestScore = zeroScore;
+
+  for (let si = 0; si < candidateScales.length; si += 1) {
+    const sc = candidateScales[si];
+    let p1Delta = 0, p1Score = -1;
+    let p2Delta = 0, p2Score = -1;
+    for (let d = -60.0; d <= 60.001; d += 0.5) {
+      const s = scoreAt(sc, d);
+      if (s > p1Score) {
+        if (Math.abs(d - p1Delta) >= 2.0) {
+          p2Score = p1Score;
+          p2Delta = p1Delta;
+        }
+        p1Score = s;
+        p1Delta = d;
+      } else if (s > p2Score && Math.abs(d - p1Delta) >= 2.0) {
+        p2Score = s;
+        p2Delta = d;
+      }
+    }
+    const peaks = p2Score >= 0 ? [p1Delta, p2Delta] : [p1Delta];
+    for (let pi = 0; pi < peaks.length; pi += 1) {
+      const center = peaks[pi];
+      const loD = Math.max(-60.0, center - 1.5);
+      const hiD = Math.min(60.0, center + 1.5);
+      let pkMax = -1;
+      const fineSamples = [];
+      for (let d = loD; d <= hiD + 0.001; d += 0.1) {
+        const s = scoreAt(sc, d);
+        fineSamples.push([d, s]);
+        if (s > pkMax) pkMax = s;
+      }
+      let sumD = 0, cntD = 0;
+      for (let fi = 0; fi < fineSamples.length; fi += 1) {
+        if (fineSamples[fi][1] >= pkMax - 0.002) {
+          sumD += fineSamples[fi][0];
+          cntD += 1;
+        }
+      }
+      const plateauCenterD = cntD > 0 ? (sumD / cntD) : center;
+      const sCenter = scoreAt(sc, plateauCenterD);
+      const adjScore = sc === 1.0 ? sCenter : (sCenter - 0.004);
+      const curBestAdj = bestScale === 1.0 ? bestScore : (bestScore - 0.004);
+      if (adjScore > curBestAdj || (Math.abs(adjScore - curBestAdj) < 1e-6 && Math.abs(plateauCenterD) < Math.abs(bestDelta))) {
+        bestScore = sCenter;
+        bestScale = sc;
+        bestDelta = plateauCenterD;
+      }
+    }
+  }
+
+  const roundedDelta = Math.round(bestDelta * 10) / 10;
+  const roundedScale = bestScale === 1.0 ? 1.0 : Math.round(bestScale * 1000000) / 1000000;
+  const minGain = roundedScale !== 1.0 ? 0.025 : 0.05;
+  const improved = Boolean(
+    bestScore >= 0.45
+    && bestScore >= zeroScore + minGain
+    && (Math.abs(roundedDelta) >= 0.3 || roundedScale !== 1.0)
+  );
+  return {
+    scale: improved ? roundedScale : 1.0,
+    offsetSec: improved ? roundedDelta : 0,
+    score: Number(bestScore.toFixed(4)),
+    zeroScore: Number(zeroScore.toFixed(4)),
+    improved,
+  };
+}
+
 const CLIENT_SUB_LANG_MAP = {
   tr: 'tr', tur: 'tr', turkish: 'tr', turkce: 'tr', 'türkçe': 'tr', 'tr-tr': 'tr',
   en: 'en', eng: 'en', english: 'en', ingilizce: 'en', 'en-us': 'en', 'en-gb': 'en',
@@ -1954,6 +2067,7 @@ export class SubtitleDubController {
         && (
           curSpanInit > Math.min(dur * 1.015, dur + 12)
           || curSpanInit < dur * 0.86
+          || (dur >= 900 && curSpanInit < dur * 0.92)
           || (dur > 2400 && curSpanInit < dur * 0.945)
         )
       );
@@ -2034,6 +2148,7 @@ export class SubtitleDubController {
       this._attachNativeTrack(track);
       this.adapter?._syncYtNativeCaptions?.();
       this.onTimeUpdate(this.adapter.getTime(), true);
+      this.adapter?._startSubFrameLoop?.();
       this.adapter.events.onTracksChanged?.();
       if (!isStreamSyncedSub(track) && track.source !== 'local' && track.source !== 'youtube-native' && cues.length >= 20 && !this._hasSavedSyncPrefs(this.media, track.id)) {
         this._autoAlignWithStreamRef(cues, track, seq, myTrackSeq).catch(() => {});
@@ -2045,39 +2160,57 @@ export class SubtitleDubController {
   }
 
   async _autoAlignWithStreamRef(cues, track, seq = this._mediaSeq, myTrackSeq = this._subTrackSeq) {
-    const refTrack = this.subtitleTracks.find((t) => t && t.id !== track.id && t.url && isStreamSyncedSub(t));
+    const activeSrc = this._getActiveStreamSource?.() || '';
+    const refTrack =
+      (activeSrc && this.subtitleTracks.find((t) => t && t.id !== track.id && t.url && t.source === activeSrc))
+      || this.subtitleTracks.find((t) => t && t.id !== track.id && t.url && isStreamSyncedSub(t));
     if (!refTrack) return false;
     const refCues = await this._loadCuesForTrack(refTrack, false);
     if (this._destroyed || this._mediaSeq !== seq || this._subTrackSeq !== myTrackSeq) return false;
     if (!Array.isArray(refCues) || refCues.length < 20) return false;
-    const trimBody = (arr) => {
-      const f = arr.filter((c) => c && c.start >= 2.0 && c.end > c.start);
-      return f.length >= 15 ? f : arr;
-    };
-    const rList = trimBody(refCues);
-    const sList = trimBody(cues);
-    const pct = (arr, p, key) => arr[Math.min(arr.length - 1, Math.max(0, Math.floor((arr.length - 1) * p)))][key];
-    const refP10 = pct(rList, 0.1, 'start');
-    const refP90 = pct(rList, 0.9, 'end');
-    const subP10 = pct(sList, 0.1, 'start');
-    const subP90 = pct(sList, 0.9, 'end');
-    const spanRef = refP90 - refP10;
-    const spanSub = subP90 - subP10;
-    if (spanRef < 120 || spanSub < 120) return false;
-    let autoScale = 1.0;
-    const ratio = spanSub / spanRef;
-    if (spanRef >= 600 && Math.abs(ratio - 1.042709) < 0.008) autoScale = 1.042709;
-    else if (spanRef >= 600 && Math.abs(ratio - 0.95904) < 0.008) autoScale = 0.95904;
-    if (Math.abs((spanSub / autoScale) - spanRef) > Math.max(10, spanRef * 0.03)) return false;
-    const delta = (refP10 * autoScale) - subP10;
-    if (autoScale === 1.0 && (Math.abs(delta) < 1.5 || Math.abs(delta) > 90)) return false;
-    if (Math.abs(delta) > 120) return false;
-    this.fpsScale = autoScale;
-    this.offsetSec = Math.round(delta * 10) / 10;
+
+    let winTrack = track;
+    let winCues = cues;
+    let win = alignCuesToReference(cues, refCues);
+
+    if (!this._userPickedSubForMedia && win.score < 0.68) {
+      const curLang = normalizeClientSubLang(track.lang, track.label);
+      const alts = this.subtitleTracks
+        .filter((t) => t && t.id !== track.id && t.id !== refTrack.id && t.url && normalizeClientSubLang(t.lang, t.label) === curLang)
+        .slice(0, 3);
+      for (const alt of alts) {
+        const altCues = await this._loadCuesForTrack(alt, false);
+        if (this._destroyed || this._mediaSeq !== seq || this._subTrackSeq !== myTrackSeq) return false;
+        if (!Array.isArray(altCues) || altCues.length < 20) continue;
+        if (curLang === 'tr' && alt._detectedLang && alt._detectedLang !== 'tr') continue;
+        const altAlign = alignCuesToReference(altCues, refCues);
+        if (altAlign.score >= win.score + 0.08 && altAlign.score >= 0.50) {
+          winTrack = alt;
+          winCues = altCues;
+          win = altAlign;
+        }
+      }
+    }
+
+    if (winTrack.id !== track.id) {
+      this.selectedSubId = winTrack.id;
+      this.subCues = winCues;
+      this._attachNativeTrack(winTrack);
+    }
+    if (!win.improved) {
+      if (winTrack.id !== track.id) {
+        this.onTimeUpdate(this.adapter?.getTime?.() || 0, true);
+        this.adapter?.events?.onTracksChanged?.();
+      }
+      return false;
+    }
+    this.fpsScale = win.scale;
+    this.offsetSec = win.offsetSec;
     this._lastFastCueStart = 0;
     this._lastFastCueEnd = 0;
     this._rebuildNativeTrackCues();
     this.onTimeUpdate(this.adapter?.getTime?.() || 0, true);
+    this.adapter?.events?.onTracksChanged?.();
     return true;
   }
 
@@ -2095,7 +2228,7 @@ export class SubtitleDubController {
     }
     const lastEnd = this.subCues[this.subCues.length - 1]?.end || 0;
     const ratio = lastEnd / dur;
-    const suspicious = lastEnd > Math.min(dur * 1.015, dur + 12) || ratio < 0.86 || (dur > 2400 && ratio < 0.945);
+    const suspicious = lastEnd > Math.min(dur * 1.015, dur + 12) || ratio < 0.86 || (dur >= 900 && ratio < 0.92) || (dur > 2400 && ratio < 0.945);
     this._durationValidatedForMedia = true;
     if (!suspicious) return;
     const curLang = normalizeClientSubLang(curTrack.lang, curTrack.label);
