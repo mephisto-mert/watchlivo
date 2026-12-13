@@ -625,6 +625,59 @@ export async function buildSignedStreamPath(targetUrl, ref, extraParams = {}, en
   return `/api/rave/stream?${qp.join("&")}`;
 }
 
+export async function buildSignedSubtitlePath(targetUrl, ref = "", extraParams = {}, env = null, signCtx = null) {
+  const cleanRef = String(ref || "").trim();
+  const effRef = cleanRef || inferStreamReferer(targetUrl);
+  let sig = "";
+  if (signCtx?.key) {
+    sig = await signProxySigWithKey(targetUrl, effRef, signCtx.key, signCtx.exp);
+  } else {
+    sig = await signProxySig(targetUrl, effRef, env);
+  }
+  const qp = [`url=${encodeURIComponent(targetUrl)}`];
+  if (cleanRef) qp.push(`ref=${b64UrlEncode(cleanRef)}`);
+  if (extraParams && typeof extraParams === "object") {
+    for (const [k, v] of Object.entries(extraParams)) {
+      if (v !== undefined && v !== null && v !== "") {
+        qp.push(`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`);
+      }
+    }
+  }
+  if (sig) qp.push(`sig=${sig}`);
+  return `/api/rave/subtitle.vtt?${qp.join("&")}`;
+}
+
+export async function signSubtitleTracks(tracks, env = null, signCtx = null) {
+  if (!Array.isArray(tracks) || !tracks.length || !env) return tracks;
+  const keyList = signCtx?.key ? null : await getEdgeProxyCryptoKeys(env);
+  const ctxObj = signCtx?.key ? signCtx : (keyList?.length ? { key: keyList[0], exp: getQuantizedProxyExp() } : null);
+  if (!ctxObj?.key) return tracks;
+  return await Promise.all(tracks.map(async (tr) => {
+    if (!tr || typeof tr.url !== "string" || !tr.url.startsWith("/api/rave/subtitle.vtt?")) return tr;
+    try {
+      const uo = new URL(tr.url, "https://watchlivo.local");
+      if (uo.searchParams.get("sig")) return tr;
+      const target = (uo.searchParams.get("url") || "").trim();
+      if (!target) return tr;
+      let ref = "";
+      const rawRef = (uo.searchParams.get("ref") || "").trim();
+      if (rawRef) {
+        try {
+          const dec = rawRef.startsWith("https://") ? rawRef : b64UrlDecode(rawRef).trim();
+          if (dec.startsWith("https://")) ref = dec;
+        } catch {}
+      }
+      const effRef = ref || inferStreamReferer(target);
+      const sig = await signProxySigWithKey(target, effRef, ctxObj.key, ctxObj.exp);
+      if (!sig) return tr;
+      uo.searchParams.set("sig", sig);
+      return { ...tr, url: `${uo.pathname}${uo.search}` };
+    } catch {
+      return tr;
+    }
+  }));
+}
+
 export async function signStreamUrlIfNeeded(rawUrl, env) {
   const s = String(rawUrl || "").trim();
   if (!s.startsWith("/api/rave/stream?") && !s.startsWith("/api/rave/hls-proxy?")) return s;
@@ -730,7 +783,7 @@ export async function lookupVaultSubtitlesByTitle(opts, env) {
   if (!keys.length || !env?.ASSETS) return [];
   const entry = await lookupVaultStream(keys, env, opts?.mtype || "");
   if (!entry || !Array.isArray(entry.subs) || !entry.subs.length) return [];
-  return formatStreamSubTracks(entry.subs);
+  return await signSubtitleTracks(formatStreamSubTracks(entry.subs), env);
 }
 
 function buildEmbedServers() {
@@ -1360,7 +1413,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       const matchedChosenSrv = trServers.find((sv) => sv.url === chosenUrl || stripAudQ(sv.url) === stripAudQ(chosenUrl));
       if (matchedChosenSrv) chosenStreamType = matchedChosenSrv.streamType;
       const primarySubSource = matchedChosenSrv?.source || trServers[0]?.source || trRes.source || "";
-      const trSubs = formatStreamSubTracks(trRes.subs || [], primarySubSource);
+      let trSubs = formatStreamSubTracks(trRes.subs || [], primarySubSource);
       if (!trSubs.some((sb) => String(sb?.lang || "").toLowerCase() === "tr") && trSubs.length > 0) {
         const srcSub = trSubs.find((sb) => String(sb?.lang || "").toLowerCase() === "en") || trSubs[0];
         let rawSrcUrl = String(srcSub?.url || "").trim();
@@ -1374,12 +1427,13 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
             id: "auto-tr",
             lang: "tr",
             label: "🇹🇷 Türkçe (Otomatik Çeviri)",
-            url: `/api/rave/subtitle.vtt?url=${encodeURIComponent(rawSrcUrl)}&lang=tr&translate=tr&mt=${encodeURIComponent(mtype)}`,
+            url: await buildSignedSubtitlePath(rawSrcUrl, "", { lang: "tr", translate: "tr", mt: mtype }, env),
             source: "auto-translate",
             synced: Boolean(srcSub?.synced),
           });
         }
       }
+      trSubs = await signSubtitleTracks(trSubs, env);
       const effDisp = dispTitleOverride || reqDisplayTitle || reqTitle;
       const effOrig = origTitleOverride || reqOrigTitle || reqTitle;
       // v318: For Turkish TV series with only 1 server (e.g. rate-limited single-bitrate vod.mntplayer.com), attach Official YouTube Full Episode as Server 2 (never for Kanal D native HLS).
@@ -1562,7 +1616,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
     servers.push({ id: `srv-${i + 1}`, label: `📡 Sunucu ${i + 1} · Cloudflare 7/24 (${isMp4 ? "MP4 HD" : "1080p HLS"})`, url: proxied, streamType: isMp4 ? "mp4" : "hls", _rawUrl: rawU });
   }
 
-  const subs = formatStreamSubTracks(hit.subs || []);
+  const subs = await signSubtitleTracks(formatStreamSubTracks(hit.subs || []), env);
 
   if (!urls.length) {
     return jsonResp({ ok: false, error: "Bu içerik için güvenli doğrudan akış kaynağı bulunamadı." }, 404);
@@ -2449,7 +2503,7 @@ async function replaceAsyncUri(line, base, ref, env, isMediaPlaylist, signCtx = 
   if (!isPublicHttpUrl(abs)) return isMediaTag ? null : line.replace(m[0], 'URI="#blocked"');
   const isDirectSubFile = /\.(?:vtt|srt|ttml|dfxp)(\?|$)/i.test(abs);
   if (isMediaTag && /TYPE=SUBTITLES/i.test(line) && isDirectSubFile) {
-    const subRew = `/api/rave/subtitle.vtt?url=${encodeURIComponent(abs)}${ref ? `&ref=${b64UrlEncode(ref)}` : ""}`;
+    const subRew = await buildSignedSubtitlePath(abs, ref, {}, env, signCtx);
     return line.replace(m[0], `URI="${subRew}"`);
   }
   const isKeyLine = line.includes("#EXT-X-KEY") || line.includes("#EXT-X-SESSION-KEY");
@@ -3196,6 +3250,8 @@ export function formatStreamSubTracks(rawList, primarySource = "") {
     const rawU = String(t?.url || "").trim();
     if (!rawU || !isPublicHttpUrl(rawU) || seen.has(rawU)) continue;
     if (/opensubtitles\.org\/[^?#]*\/src-api\/?$/i.test(rawU)) continue;
+    // subs.rapidvid.org is behind Cloudflare Bot Fight (HTTP 403 to Worker fetches); skip dead tracks so client falls back to Stremio/OpenSubtitles
+    if (/^https?:\/\/subs\.rapidvid\.org\//i.test(rawU)) continue;
     seen.add(rawU);
     const lang = normalizeSubLang(t.lang, t.label, rawU);
     const src = String(t.source || "stream").trim();

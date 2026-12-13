@@ -12,6 +12,8 @@ import {
   handleEdgePoster,
   isPublicHttpUrl,
   signProxySig,
+  buildSignedSubtitlePath,
+  signSubtitleTracks,
   signStreamUrlIfNeeded,
   normalizeSubLang,
   formatSubLabel,
@@ -891,7 +893,7 @@ function normalizeSearchText(s) {
     .replace(/ç/g, "c")
     .normalize("NFD")
     .replace(/[\u0300-\u036f]/g, "")
-    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -2877,7 +2879,7 @@ function xmlEscapeEdge(v) {
 }
 
 export async function handleAutonomousEdge(request, url, safePath, env, ctx = null) {
-  const EDGE_RES_CACHE_VER = "v367";
+  const EDGE_RES_CACHE_VER = "v368";
   if ((env?.ROOM_DO || env?.ROOMS_DB) && !env._durableWrapped) {
     env = { ...env, WATCHLIVO_KV: createDurableKvAdapter(env), _durableWrapped: true };
   }
@@ -4300,7 +4302,8 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
         return 3;
       };
       ytSubs.sort((a, b) => ytRank(a) - ytRank(b));
-      const ytPayload = { ok: true, subtitleTracks: ytSubs, subtitles: ytSubs, audioTracks: [], intro: null, mode: "cf-autonomous-edge" };
+      const signedYtSubs = await signSubtitleTracks(ytSubs, env);
+      const ytPayload = { ok: true, subtitleTracks: signedYtSubs, subtitles: signedYtSubs, audioTracks: [], intro: null, mode: "cf-autonomous-edge" };
       if (ytSubs.length && env?.WATCHLIVO_KV) {
         await env.WATCHLIVO_KV.put(ytSubKey, JSON.stringify(ytPayload), { expirationTtl: 900 }).catch(() => {});
       }
@@ -4333,11 +4336,8 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     if (!bypassSubCache && (tid || imdbId) && env?.WATCHLIVO_KV) {
       const cachedSubs = await env.WATCHLIVO_KV.get(subKey, "json").catch(() => null);
       if (cachedSubs && Array.isArray(cachedSubs.subtitleTracks) && cachedSubs.subtitleTracks.length) {
-        const enriched = await mergeVaultSubs(cachedSubs.subtitleTracks);
-        if (enriched.length !== cachedSubs.subtitleTracks.length) {
-          return edgeJson({ ...cachedSubs, subtitleTracks: enriched, subtitles: enriched });
-        }
-        return edgeJson(cachedSubs);
+        const enriched = await signSubtitleTracks(await mergeVaultSubs(cachedSubs.subtitleTracks), env);
+        return edgeJson({ ...cachedSubs, subtitleTracks: enriched, subtitles: enriched });
       }
     }
     const SECONDARY_LANGS = ["de", "fr", "es", "it", "ru", "ar", "pt", "nl", "ja", "ko", "az"];
@@ -4741,7 +4741,8 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
         });
       }
     }
-    const payload = { ok: true, subtitleTracks: finalOutSubs, subtitles: finalOutSubs, audioTracks: [], intro: null, mode: "cf-autonomous-edge" };
+    const signedFinalSubs = await signSubtitleTracks(finalOutSubs, env);
+    const payload = { ok: true, subtitleTracks: signedFinalSubs, subtitles: signedFinalSubs, audioTracks: [], intro: null, mode: "cf-autonomous-edge" };
     if (outSubs.length && env?.WATCHLIVO_KV) {
       await env.WATCHLIVO_KV.put(subKey, JSON.stringify(payload), { expirationTtl: reqDurSec >= 300 ? 1800 : 180 }).catch(() => {});
     }
