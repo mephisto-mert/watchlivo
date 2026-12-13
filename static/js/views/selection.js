@@ -193,7 +193,7 @@ function _chanColor(name) {
 
 export function videoCard(media, onPick, opts = {}) {
   const prov = getProvider(media.provider);
-  const isYt = media.provider === 'youtube' || Boolean(media.videoId);
+  const isYt = media.provider === 'youtube' || (!media.provider && Boolean(media.videoId) && !media.tmdbId && /^[A-Za-z0-9_-]{11}$/.test(String(media.videoId)));
   const inRoom = Boolean(window.vortexActions?.queueMusic && location.hash.startsWith('#/mesh/'));
   const durBadge = media.live ? '🔴 CANLI' : (media.durationText || (media.duration ? fmtDur(media.duration) : ''));
   const chName = media.channel || prov?.name || 'YouTube';
@@ -1248,7 +1248,7 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
               if (resumeSec > 3) toast(`⏩ ${item.title || 'Yapım'} · ${fmtDur(resumeSec)} anından devam ediliyor...`);
               else toast(`🎬 ${item.title || 'Yapım'} odada başlatılıyor...`);
               try {
-                if (item.provider === 'youtube' || (item.videoId && !item.tmdbId)) {
+                if (item.provider === 'youtube' || (!item.provider && item.videoId && !item.tmdbId && /^[A-Za-z0-9_-]{11}$/.test(String(item.videoId)))) {
                   const ytVid = item.videoId || item.id;
                   await pickSafe({
                     provider: 'youtube',
@@ -1334,9 +1334,8 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
                 const backup = { ...item };
                 removeWatchProgress(itemKey);
                 renderGrid();
-                toast(`🗑️ "${backup.title || 'Yapım'}" kaldırıldı`, {
+                toast(`🗑️ "${backup.title || 'Yapım'}" kaldırıldı`, 5000, {
                   actionLabel: 'Geri Al',
-                  duration: 5000,
                   onAction: () => {
                     saveWatchProgress(backup, Number(backup.currentTime || backup.position || 0), Number(backup.duration || 0));
                     renderGrid();
@@ -1826,7 +1825,7 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
     const mySearch = ++superSearchSeq;
     box.replaceChildren(buildShimmerGrid(6));
     const pasted = parseVideoUrl(cleanQ);
-    if (pasted) { box.replaceChildren(); box.classList.add('hidden'); await pickFromUrl(cleanQ); return; }
+    if (pasted) { superQuery = ''; box.replaceChildren(); box.classList.add('hidden'); await pickFromUrl(cleanQ); return; }
     let data = {};
     try { data = await fetchSuperSearch(cleanQ, 15000); } catch (e) { if (mySearch === superSearchSeq) box.replaceChildren(h('div', { class: 'lobby-empty' }, 'Arama başarısız oldu, tekrar dene.')); return; }
     if (mySearch !== superSearchSeq) return;
@@ -2069,8 +2068,8 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
                 // Auto-rescue via YouTube archive for classic/local movies not in direct HLS vault
                 const q = `${item.title || ''} ${item.year || ''} full film`.trim();
                 const ytRes = await api(`/api/rave/supersearch?q=${encodeURIComponent(q)}`).catch(() => null);
-                const ytHit = (ytRes?.youtube || []).find((v) => v?.id && Number(v.duration || 0) >= 600) || (ytRes?.youtube || [])[0];
-                if (ytHit?.id) {
+                const ytHit = (ytRes?.youtube || []).find((v) => (v?.videoId || v?.id) && parseDuration(v.duration) >= 600) || (ytRes?.youtube || [])[0];
+                if (ytHit?.videoId || ytHit?.id) {
                   toast(`📺 ${item.title} YouTube arşivinden açılıyor…`);
                   modalRef?.close?.();
                   await pickSafe(ytToMedia(ytHit));
@@ -2111,8 +2110,8 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
       renderCards();
       try {
         const [movieRes, tvRes] = await Promise.all([
-          api(`/api/rave/catalog?provider=cinema&cat=trending&type=movie&page=1${forceRefresh ? '&_t=' + Date.now() : ''}`).catch(() => null),
-          api(`/api/rave/catalog?provider=cinema&cat=trending&type=tv&page=1${forceRefresh ? '&_t=' + Date.now() : ''}`).catch(() => null),
+          api(`/api/rave/catalog?provider=cinema&category=trend&type=movie&page=1${forceRefresh ? '&_t=' + Date.now() : ''}`).catch(() => null),
+          api(`/api/rave/catalog?provider=cinema&category=trend&type=tv&page=1${forceRefresh ? '&_t=' + Date.now() : ''}`).catch(() => null),
         ]);
         const movies = (movieRes?.items || []).map((x) => ({ ...x, mediaType: x.mediaType || 'movie' }));
         const shows = (tvRes?.items || []).map((x) => ({ ...x, mediaType: 'tv' }));
@@ -2211,8 +2210,8 @@ export async function resolveMedia(parsed, fallbackTitle = '') {
         thumbnail: '',
       };
     }
-    const isVod = String(id).startsWith('v') || /^\d+$/.test(String(id));
-    const cleanVod = String(id).replace(/^v/i, '');
+    const isVod = /^v?\d+$/i.test(String(id));
+    const cleanVod = isVod ? String(id).replace(/^v/i, '') : String(id);
     return {
       provider,
       videoId: cleanVod,
@@ -2230,9 +2229,26 @@ export async function resolveMedia(parsed, fallbackTitle = '') {
   if (provider === 'tiktok') return { provider, videoId: id, url, embedUrl: `https://www.tiktok.com/embed/v2/${id}`, title: fallbackTitle || `TikTok · #${id}`, channel: 'TikTok' };
   if (provider === 'vk') return { provider: 'vk', videoId: id, url, embedUrl: `https://vk.com/video_ext.php?oid=${String(id).split('_')[0]}&id=${String(id).split('_')[1] || id}&hd=2`, title: fallbackTitle || `VK Video · ${id}`, channel: 'VK Video' };
   if (provider === 'rutube') return { provider: 'rutube', videoId: id, url, embedUrl: `https://rutube.ru/play/embed/${encodeURIComponent(id)}`, title: fallbackTitle || `Rutube · ${id}`, channel: 'Rutube' };
-  if (provider === 'drive') return { provider, videoId: id, url, embedUrl: 'https://drive.google.com/file/d/' + id + '/preview', title: fallbackTitle || 'Google Drive videosu', channel: 'Google Drive', thumbnail: `https://drive.google.com/thumbnail?id=${id}&sz=w640` };
+  if (provider === 'drive') {
+    if (/\/drive\/folders\//i.test(String(url || ''))) {
+      toast('Google Drive klasör bağlantısı için Google Drive sağlayıcısını açın.');
+      return null;
+    }
+    return { provider, videoId: id, url, embedUrl: 'https://drive.google.com/file/d/' + id + '/preview', title: fallbackTitle || 'Google Drive videosu', channel: 'Google Drive', thumbnail: `https://drive.google.com/thumbnail?id=${id}&sz=w640` };
+  }
   if (provider === 'dropbox') {
-    const directUrl = String(url || '').replace(/^https?:\/\/(www\.)?dropbox\.com\//i, 'https://dl.dropboxusercontent.com/').replace(/[?&]dl=[01]/g, '');
+    let directUrl = String(url || '');
+    try {
+      const parsedDrop = new URL(directUrl);
+      if (/^(www\.)?dropbox\.com$/i.test(parsedDrop.hostname)) {
+        parsedDrop.hostname = 'dl.dropboxusercontent.com';
+      }
+      parsedDrop.searchParams.delete('dl');
+      parsedDrop.searchParams.set('raw', '1');
+      directUrl = parsedDrop.toString();
+    } catch (_) {
+      directUrl = directUrl.replace(/^https?:\/\/(www\.)?dropbox\.com\//i, 'https://dl.dropboxusercontent.com/').replace(/[?&]dl=[01]/g, '');
+    }
     return { provider: 'direct', videoId: id, url: directUrl, streamType: 'mp4', title: fallbackTitle || 'Dropbox Videosu', channel: 'Dropbox' };
   }
   if (provider === 'max') {

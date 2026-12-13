@@ -81,7 +81,9 @@ export async function bumpAuthRateLimit(env, rlKey, memMap, limit = 30) {
   const next = persistedCount + 1;
   memMap.set(rlKey, next);
   if (env?.WATCHLIVO_KV && typeof env.WATCHLIVO_KV.put === "function" && (next === 1 || next % 5 === 0 || next >= limit)) {
-    env.WATCHLIVO_KV.put(kvKey, String(next), { expirationTtl: 120 }).catch(() => {});
+    const putP = env.WATCHLIVO_KV.put(kvKey, String(next), { expirationTtl: 120 }).catch(() => {});
+    if (typeof env?.__activeWaitUntil === "function") env.__activeWaitUntil(putP);
+    else await putP;
   }
   return { limited: false, count: next };
 }

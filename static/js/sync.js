@@ -415,14 +415,13 @@ export class SyncEngine {
         return 1200;
       }
       const fwdBuf = (Number(ad.getBuffered?.() || 0)) - curr;
-      if (!stateChanged && delta < 0 && abs <= 10.0 && fwdBuf > 4.0) {
-        // Viewer is slightly ahead of Host: never distort playbackRate (resampling causes A/V stutter on phones/viewers).
-        // Let natural drift settle unless > 10s ahead.
+      if (!stateChanged && delta < 0 && abs <= 6.5 && fwdBuf > 4.0 && ad.caps?.rate !== false) {
         this.deferStartedAt = 0;
-        this.isRateNudging = false;
-        if (Math.abs(ad.getRate() - base) >= 0.005) ad.setRate(base);
-        this.mode = 'inSync';
-        this.onStatus({ mode: 'inSync', delta: 0, curr, expected: curr, rate: base });
+        const slowRate = Number(Math.max(0.85, base * 0.94).toFixed(3));
+        this.isRateNudging = true;
+        if (Math.abs(ad.getRate() - slowRate) >= 0.005) ad.setRate(slowRate);
+        this.mode = 'rateSync';
+        this.onStatus({ mode: 'rateSync', delta, curr, expected, rate: slowRate });
         return 1200;
       }
       const inBuf = buffered(expected);

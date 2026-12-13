@@ -300,6 +300,7 @@ export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs =
 
       return { stop: (sendIt = true) => finish(sendIt) };
     } catch (_) {
+      try { if (ac && ac.state !== 'closed') await ac.close(); } catch (__) {}
       // Fall through to MediaRecorder fallback below
     }
   }
@@ -383,7 +384,16 @@ export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs =
     };
     reader.readAsDataURL(blob);
   };
-  rec.start(250);
+  try {
+    rec.start(250);
+  } catch (_) {
+    stopped = true;
+    wantSend = false;
+    clearInterval(timer);
+    cleanupStreams();
+    onError?.('Ses kaydı başlatılamadı');
+    return null;
+  }
   timer = setInterval(() => {
     const elapsed = Math.floor((Date.now() - startedAt) / 1000);
     peaks.push(Number((0.25 + Math.random() * 0.55).toFixed(2)));
@@ -397,7 +407,7 @@ export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs =
   }, 300);
   return {
     stop: (sendIt = true) => {
-      if (stopped) return;
+      if (stopped) return false;
       stopped = true;
       wantSend = Boolean(sendIt);
       clearInterval(timer);
@@ -405,11 +415,15 @@ export async function startUniversalVoiceRecorder({ maxSeconds = 24, timeoutMs =
         if (rec.state !== 'inactive') {
           rec.requestData?.();
           rec.stop();
-        } else {
-          cleanupStreams();
+          return true;
         }
+        cleanupStreams();
+        if (wantSend) onError?.('Ses kaydı tamamlanamadı');
+        return false;
       } catch (_) {
         cleanupStreams();
+        if (wantSend) onError?.('Ses kaydı tamamlanamadı');
+        return false;
       }
     },
   };
@@ -585,11 +599,27 @@ export function buildUniversalAudioNotePlayer(an, { h, toast } = {}) {
       el.pause();
     }
   };
-  return h('div', { class: 'chat-voice-note', onclick: (e) => e.stopPropagation() },
+  const root = h('div', { class: 'chat-voice-note', onclick: (e) => e.stopPropagation() },
     playBtn,
     h('div', { class: 'vn-wave' }, ...barEls),
     timeEl,
     rateBtn);
+  root._cleanupVoiceNote = () => {
+    playGen += 1;
+    if (audioEl) {
+      try { audioEl.pause?.(); } catch (_) {}
+      if (activeGlobalVoiceAudio === audioEl) {
+        activeGlobalVoiceAudio = null;
+        window.vortexSetVoiceNotePlaying?.(false);
+      }
+    }
+    revokeBlob(true);
+    if (audioEl) {
+      try { audioEl.removeAttribute('src'); audioEl.load?.(); } catch (_) {}
+      audioEl = null;
+    }
+  };
+  return root;
 }
 
 export function createVoiceSearchButton({ h, icons, inputEl, onResult, toast } = {}) {

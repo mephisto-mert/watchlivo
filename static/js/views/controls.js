@@ -1015,7 +1015,8 @@ export function buildControls(frame, ctx) {
       );
       if (destroyed || (state.mesh?.id || '') !== startRoomId) return;
       if (prevMedia) {
-        switchedPrev = true;
+        const willSwitchNow = isLeader() || state.mesh?.playMode === 'cohost';
+        switchedPrev = willSwitchNow;
         actions.pickMedia({
           ...prevMedia,
           id: prevMedia.id || m.id || '',
@@ -1161,7 +1162,8 @@ export function buildControls(frame, ctx) {
       );
       if (destroyed || (state.mesh?.id || '') !== startRoomId) return;
       if (nextMedia) {
-        switchedNext = true;
+        const willSwitchNow = isLeader() || state.mesh?.playMode === 'cohost';
+        switchedNext = willSwitchNow;
         nextEpBanner.classList.add('hidden');
         actions.pickMedia({
           ...nextMedia,
@@ -1251,6 +1253,7 @@ export function buildControls(frame, ctx) {
   let touchStartX = 0;
   let touchStartY = 0;
   let touchStartTime = 0;
+  let lastTouchEndAt = 0;
   let isSwiping = false;
   let swipeMode = null;
   let startVolume = 80;
@@ -1325,12 +1328,17 @@ export function buildControls(frame, ctx) {
       const deltaPct = -(dy / (rect.height * 0.75)) * 100;
       if (swipeMode === 'volume') {
         setRealVolume(startVolume + deltaPct, { showHud: true });
+      } else if (swipeMode === 'brightness') {
+        setBrightness(startBrightness + deltaPct, { showHud: true });
       }
     }
   }, { passive: false });
 
   mid.addEventListener('touchend', (e) => {
-    touchStartTime = Date.now();
+    const nowTouchEnd = Date.now();
+    touchStartTime = nowTouchEnd;
+    lastTouchEndAt = nowTouchEnd;
+    e.stopPropagation();
     if (e.target?.closest?.('button, input')) {
       revealControls(4500);
       return;
@@ -1394,6 +1402,7 @@ export function buildControls(frame, ctx) {
 
   let desktopClickTimer = null;
   mid.addEventListener('click', (e) => {
+    e.stopPropagation();
     if (e.target?.closest?.('button, input')) return;
     if (e.pointerType === 'touch' || e.pointerType === 'pen' || Date.now() - Math.max(touchStartTime, lastAnyTouchAt) < 2200 || window.matchMedia?.('(hover: none), (pointer: coarse)')?.matches) return;
     if (!menu.classList.contains('hidden')) { closeMenu(); return; }
@@ -1535,6 +1544,7 @@ export function buildControls(frame, ctx) {
     }
   }, { passive: true });
   frame.addEventListener('click', () => {
+    if (Date.now() - lastTouchEndAt < 500) return;
     if (host.adapter && !host.adapter.caps?.overlayClicks) return;
     if (!controls.classList.contains('ui-active') && !controls.classList.contains('show')) {
       revealControls(4500);
@@ -1635,6 +1645,7 @@ export function buildControls(frame, ctx) {
     const tag = (e.target?.tagName || '').toLowerCase();
     if (tag === 'input' || tag === 'textarea' || e.target?.isContentEditable || document.querySelector('.popup-backdrop')) return;
     if (e.key === 'Escape') {
+      if (nfModalRoot.childElementCount > 0) { e.preventDefault(); closeNfModal(); return; }
       if (!menu.classList.contains('hidden')) { e.preventDefault(); closeMenu(); return; }
       const toolsPop = document.getElementById('chat-tools-popover');
       if (toolsPop && !toolsPop.classList.contains('hidden')) { e.preventDefault(); toolsPop.classList.add('hidden'); document.getElementById('btn-chat-tools')?.classList.remove('active'); return; }
@@ -1647,6 +1658,7 @@ export function buildControls(frame, ctx) {
       if (isFullscreenActive()) { e.preventDefault(); toggleFullscreen(); return; }
       return;
     }
+    if (nfModalRoot.childElementCount > 0) return;
     if (e.key === ' ' && (tag === 'button' || tag === 'select' || tag === 'a')) return;
     if (e.key === ' ' || e.key === 'k') {
       e.preventDefault();
@@ -2049,7 +2061,7 @@ export function buildControls(frame, ctx) {
       const cleanSeries = nextSpecBanner.cleanSeries;
       const pctCountdown = Math.max(0, Math.min(100, ((35 - rem) / 35) * 100));
       const posterSrc = toProxiedPoster(thumbFor(m)) || '/static/watchlivo-logo.svg';
-      const bannerKey = `${curEpKey}:${curSeason}:${nextEp}:${isLeader() ? 1 : 0}`;
+      const bannerKey = `${curEpKey}:${curSeason}:${nextEp}:${isLeader() ? 1 : 0}:${canSelectVideo() ? 1 : 0}`;
       nextEpBanner.classList.remove('hidden');
       if (nextEpBanner.dataset.bannerKey !== bannerKey) {
         nextEpBanner.dataset.bannerKey = bannerKey;
@@ -2393,7 +2405,9 @@ export function buildControls(frame, ctx) {
       h('div', { class: 'wl-nf-modal-body' }, seasonsTabs, epList)));
     nfModalRoot.replaceChildren(modalBg);
 
+    let seasonReqSeq = 0;
     const loadSeason = async (sNum) => {
+      const reqSeq = ++seasonReqSeq;
       activeSeason = sNum;
       const modalCacheKey = `${normSeriesIdKey(m, cleanTitle)}:${sNum}`;
       let d = seasonMetaCache.get(modalCacheKey) || null;
@@ -2401,6 +2415,7 @@ export function buildControls(frame, ctx) {
         epList.replaceChildren(h('div', { style: { padding: '24px', textAlign: 'center', color: '#94a3b8' } }, 'Yükleniyor...'));
         try {
           const freshD = await api(`/api/rave/seasons?${buildQs({ id: m.id || '', tmdbId: /^\d+$/.test(String(m.tmdbId || '')) ? String(m.tmdbId) : '', title: cleanOrigTitle, mediaType: 'tv', season: sNum })}`, { timeout: 8000 });
+          if (reqSeq !== seasonReqSeq) return;
           if (freshD) {
             const fEps = Array.isArray(freshD.episodes) ? freshD.episodes : [];
             const fSeasons = Array.isArray(freshD.seasons) ? freshD.seasons : [];
@@ -2409,6 +2424,7 @@ export function buildControls(frame, ctx) {
           }
         } catch (_) {}
       }
+      if (reqSeq !== seasonReqSeq) return;
       const seasons = Array.isArray(d?.seasons) && d.seasons.length ? d.seasons : [{ season: activeSeason, name: `${activeSeason}. Sezon` }];
       seasonsTabs.replaceChildren(...seasons.map((s) => {
         const sn = Number(s.season || s.season_number || 1);
@@ -2435,6 +2451,7 @@ export function buildControls(frame, ctx) {
             closeNfModal();
             loading.classList.remove('hidden');
             showOverlay(`📺 S${activeSeason}:B${epN} yükleniyor…`, 3500);
+            let switchedEp = false;
             try {
               const nextMedia = await resolveCatalogItem(
                 { id: m.id || '', tmdbId: /^\d+$/.test(String(m.tmdbId || '')) ? String(m.tmdbId) : '', imdbId: m.imdbId || '', origLang: m.origLang || '', title: cleanTitle, seriesTitle: cleanTitle, originalTitle: cleanOrigTitle, year: m.year || '', mediaType: 'tv', sourceUrl: safeSrcUrl, backdrop: m.thumbnail, poster: m.thumbnail },
@@ -2447,6 +2464,7 @@ export function buildControls(frame, ctx) {
               if (destroyed || (state.mesh?.id || '') !== startRoomId) return;
               const pickFn = actions?.pickMedia || ctx.actions?.pickMedia || ctx.pickMedia;
               if (nextMedia && typeof pickFn === 'function') {
+                switchedEp = isLeader() || state.mesh?.playMode === 'cohost';
                 await pickFn({
                   ...nextMedia,
                   id: nextMedia.id || m.id || '',
@@ -2466,7 +2484,7 @@ export function buildControls(frame, ctx) {
                 toast('⚠️ Bölüm kaynağı bulunamadı');
               }
             } finally {
-              loading.classList.add('hidden');
+              if (!switchedEp) loading.classList.add('hidden');
             }
           },
         },
@@ -3810,6 +3828,7 @@ export function buildControls(frame, ctx) {
     }
 
     closeMenu();
+    closeNfModal();
     try {
       const ae = document.activeElement;
       if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) ae.blur?.();
@@ -4204,7 +4223,7 @@ export function buildControls(frame, ctx) {
                     : [],
                 };
                 window.__wlSeasonsHydrated[hydKey] = payload;
-                if (state.mesh?.media) {
+                if (!destroyed && state.mesh?.media === m) {
                   state.mesh.media.episodeCount = payload.episodeCount || state.mesh.media.episodeCount || 0;
                   state.mesh.media.totalSeasons = payload.totalSeasons || state.mesh.media.totalSeasons || 0;
                   state.mesh.media.seasonsMeta = payload.seasonsMeta.length ? payload.seasonsMeta : (state.mesh.media.seasonsMeta || []);

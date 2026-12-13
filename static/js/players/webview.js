@@ -54,8 +54,10 @@ export class WebviewAdapter {
     this.targetWindow = null;
 
     this._onWindowMessage = (ev) => {
-      if (this.targetWindow && ev.source !== this.targetWindow && !isAllowedWebviewUrl(ev.origin)) return;
-      if (!this.targetWindow && ev?.origin && ev.origin !== window.location.origin && !isAllowedWebviewUrl(ev.origin)) return;
+      if (this._destroyed) return;
+      if (!ev?.origin || ev.origin === 'null') return;
+      if (this.targetWindow && ev.source !== this.targetWindow) return;
+      if (ev.origin !== window.location.origin && !isAllowedWebviewUrl(ev.origin)) return;
       const d = ev?.data;
       if (!d || typeof d !== 'object') return;
       if (d.type === 'VORTEX_DRM_SYNC' || d.type === 'MAX_SYNC') {
@@ -65,10 +67,22 @@ export class WebviewAdapter {
   }
 
   _applyExternalSync(d) {
-    if (typeof d.currentTime === 'number' && Number.isFinite(d.currentTime)) {
-      this.baseTime = d.currentTime;
-      this.state.t = d.currentTime;
+    const hasTime = typeof d.currentTime === 'number' && Number.isFinite(d.currentTime);
+    if (hasTime) {
+      this.baseTime = Math.max(0, d.currentTime);
+      this.state.t = this.baseTime;
       this.anchorPerf = performance.now();
+    }
+    const extRate = typeof d.playbackRate === 'number' && Number.isFinite(d.playbackRate) && d.playbackRate > 0
+      ? d.playbackRate
+      : (typeof d.rate === 'number' && Number.isFinite(d.rate) && d.rate > 0 ? d.rate : 0);
+    if (extRate && Math.abs(extRate - this.rate) > 0.001) {
+      if (!hasTime) {
+        this.baseTime = this.getTime();
+        this.anchorPerf = performance.now();
+      }
+      this.rate = extRate;
+      this.state.rate = extRate;
     }
     if (typeof d.duration === 'number' && d.duration > 0) {
       this.duration = d.duration;
@@ -76,6 +90,13 @@ export class WebviewAdapter {
     }
     if (typeof d.paused === 'boolean') {
       const prevPaused = this.paused;
+      if (!hasTime) {
+        if (!prevPaused && d.paused) {
+          this.baseTime = this.getTime();
+        } else if (prevPaused && !d.paused) {
+          this.anchorPerf = performance.now();
+        }
+      }
       this.paused = d.paused;
       this.state.paused = d.paused;
       if (prevPaused && !d.paused) this.events.onPlay?.();
@@ -249,7 +270,8 @@ export class WebviewAdapter {
     const syncBtn = bridge.querySelector('#vortex-bridge-sync-btn');
     if (syncBtn) {
       syncBtn.onclick = async () => {
-        const syncBookmarklet = `javascript:(function(){const bc=new BroadcastChannel('vortex_drm_sync');const v=document.querySelector('video');if(!v){alert('Video bulunamadı!');return;}alert('✓ Watchlivo Senkronizasyonu Bağlandı!');const s=()=>{const p={type:'VORTEX_DRM_SYNC',currentTime:v.currentTime,duration:v.duration||0,paused:v.paused,playbackRate:v.playbackRate||1};try{bc.postMessage(p);}catch(_){}window.opener?.postMessage(p,'https://watchlivo.online');};v.addEventListener('play',s);v.addEventListener('pause',s);v.addEventListener('seeked',s);v.addEventListener('ratechange',s);const h=(d)=>{if(!d)return;const c=d.cmd||d.action;if(c==='play')v.play();else if(c==='pause')v.pause();else if(c==='seek'){const t=typeof d.time==='number'?d.time:(typeof d.seekTo==='number'?d.seekTo:d.currentTime);if(typeof t==='number'&&Math.abs(v.currentTime-t)>1.5)v.currentTime=t;}else if(c==='rate'&&d.rate)v.playbackRate=d.rate;};bc.onmessage=(e)=>h(e.data);window.addEventListener('message',(e)=>{if(e.origin!=='https://watchlivo.online'&&e.origin!==location.origin)return;const d=e.data;if(!d||(d.type!=='VORTEX_DRM_CMD'&&d.type!=='MAX_CMD'&&d.type!=='VORTEX_DRM_SYNC'))return;const v=document.querySelector('video');if(!v)return;if(d.cmd==='play')v.play();else if(d.cmd==='pause')v.pause();else if(d.cmd==='seek'&&typeof d.time==='number')v.currentTime=d.time;else if(d.cmd==='rate'&&d.rate)v.playbackRate=d.rate;else h(d);});})();`;
+        const appOrigin = (typeof location !== 'undefined' && location.origin) ? location.origin : 'https://watchlivo.online';
+        const syncBookmarklet = `javascript:(function(){const bc=new BroadcastChannel('vortex_drm_sync');const v=document.querySelector('video');if(!v){alert('Video bulunamadı!');return;}alert('✓ Watchlivo Senkronizasyonu Bağlandı!');const s=()=>{const p={type:'VORTEX_DRM_SYNC',currentTime:v.currentTime,duration:v.duration||0,paused:v.paused,playbackRate:v.playbackRate||1};try{bc.postMessage(p);}catch(_){}window.opener?.postMessage(p,'${appOrigin}');};v.addEventListener('play',s);v.addEventListener('pause',s);v.addEventListener('seeked',s);v.addEventListener('ratechange',s);const h=(d)=>{if(!d)return;const c=d.cmd||d.action;if(c==='play')v.play();else if(c==='pause')v.pause();else if(c==='seek'){const t=typeof d.time==='number'?d.time:(typeof d.seekTo==='number'?d.seekTo:d.currentTime);if(typeof t==='number'&&Math.abs(v.currentTime-t)>1.5)v.currentTime=t;}else if(c==='rate'&&d.rate)v.playbackRate=d.rate;};bc.onmessage=(e)=>h(e.data);window.addEventListener('message',(e)=>{if(e.origin!=='${appOrigin}'&&e.origin!==location.origin)return;const d=e.data;if(!d||(d.type!=='VORTEX_DRM_CMD'&&d.type!=='MAX_CMD'&&d.type!=='VORTEX_DRM_SYNC'))return;const v=document.querySelector('video');if(!v)return;if(d.cmd==='play')v.play();else if(d.cmd==='pause')v.pause();else if(d.cmd==='seek'&&typeof d.time==='number')v.currentTime=d.time;else if(d.cmd==='rate'&&d.rate)v.playbackRate=d.rate;else h(d);});})();`;
         try {
           await navigator.clipboard.writeText(syncBookmarklet);
           syncBtn.textContent = '✓ Senkron Kodu Kopyalandı!';
@@ -308,7 +330,8 @@ export class WebviewAdapter {
   }
 
   async poll() {
-    if (!this.wv?.executeJavaScript) return;
+    if (this._destroyed || !this.wv?.executeJavaScript || this._pollInFlight) return;
+    this._pollInFlight = true;
     try {
       const s = await this.wv.executeJavaScript(`(() => {
         const v = document.querySelector('video') ||
@@ -327,6 +350,7 @@ export class WebviewAdapter {
           buf: b
         };
       })()`);
+      if (this._destroyed || !this.wv) return;
       if (s) {
         const prevPaused = Boolean(this.state?.paused);
         const prevBuf = Boolean(this.state?.buffering);
@@ -342,6 +366,8 @@ export class WebviewAdapter {
       }
     } catch (e) {
       /* cross-navigation or webview rebuilding */
+    } finally {
+      this._pollInFlight = false;
     }
   }
 
@@ -374,7 +400,9 @@ export class WebviewAdapter {
       ...payload,
     };
     try { this.syncChannel?.postMessage(packet); } catch (_) {}
-    try { this.targetWindow?.postMessage(packet, '*'); } catch (_) {}
+    let targetOrigin = '*';
+    try { if (this.mediaUrl) targetOrigin = new URL(this.mediaUrl).origin; } catch (_) {}
+    try { this.targetWindow?.postMessage(packet, targetOrigin); } catch (_) {}
   }
 
   play() {
@@ -448,13 +476,15 @@ export class WebviewAdapter {
 
   setRate(r) {
     const newRate = Number(r) || 1;
-    this.rate = newRate;
-    this.state.rate = newRate;
     if (this._isDesktop) {
+      this.rate = newRate;
+      this.state.rate = newRate;
       this.exec(`v.playbackRate = ${newRate}`);
     } else {
       this.baseTime = this.getTime();
       this.anchorPerf = performance.now();
+      this.rate = newRate;
+      this.state.rate = newRate;
       this._broadcastSync('rate', { rate: newRate });
     }
   }

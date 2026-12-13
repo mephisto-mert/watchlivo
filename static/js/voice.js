@@ -55,6 +55,9 @@ export class Voice {
     this.micPending = false;
     this.camPending = false;
     this.screenPending = false;
+    this._micOpGen = 0;
+    this._camOpGen = 0;
+    this._screenOpGen = 0;
     this.inCall = false;
     this.destroyed = false;
     this._callSessionSeq = 0;
@@ -1110,6 +1113,34 @@ export class Voice {
     }
   }
 
+  _destroyPeer(id) {
+    const st = this.peers.get(id);
+    if (!st) return;
+    this.peers.delete(id);
+    if (st._disconnectTimer) {
+      clearTimeout(st._disconnectTimer);
+      st._disconnectTimer = null;
+    }
+    if (st._waFallbackSrc) {
+      try { st._waFallbackSrc.disconnect(); } catch (_) {}
+      st._waFallbackSrc = null;
+    }
+    if (st._waFallbackGain) {
+      try { st._waFallbackGain.disconnect(); } catch (_) {}
+      st._waFallbackGain = null;
+    }
+    try { st.audioSender?.replaceTrack?.(null)?.catch?.(() => {}); } catch (_) {}
+    try {
+      for (const tr of (st.pc?.getTransceivers?.() || [])) {
+        try { tr.direction = 'inactive'; } catch (_) {}
+        try { tr.stop?.(); } catch (_) {}
+      }
+    } catch (_) {}
+    try { st.pc?.close?.(); } catch (_) {}
+    this._cleanupPeerAudio(st);
+    this._removeVideoBubble(id);
+  }
+
   _orderedPeerTargets() {
     const selfId = this.getSelfId();
     const hasLocalVisual = Boolean(this.camOn || this.screenOn);
@@ -1295,13 +1326,25 @@ export class Voice {
       if (st._lastRecoverAt && (now - st._lastRecoverAt) < minWait) return;
       st._lastRecoverAt = now;
       st._recovering = true;
+      const prevApplying = st._applyingSignal;
+      st._applyingSignal = true;
       try {
-        if (pc.signalingState !== 'stable') await pc.setLocalDescription({ type: 'rollback' });
-      } catch (e) { /* ignore */ }
-      try { pc.restartIce?.(); } catch (e) { /* ignore */ }
-      st.iceRestartPending = true;
+        st.sigChain = (st.sigChain || Promise.resolve()).then(async () => {
+          if (this.destroyed || this.peers.get(id) !== st || pc.connectionState === 'closed') return;
+          try {
+            if (pc.signalingState !== 'stable') await pc.setLocalDescription({ type: 'rollback' });
+          } catch (e) { /* ignore */ }
+          st.iceRestartPending = true;
+          try { pc.restartIce?.(); } catch (e) { /* ignore */ }
+        }).catch(() => {});
+        await st.sigChain;
+      } finally {
+        st._applyingSignal = prevApplying;
+      }
       try {
-        await this._negotiate(id, st);
+        if (!this.destroyed && this.peers.get(id) === st && pc.connectionState !== 'closed') {
+          await this._negotiate(id, st);
+        }
       } finally {
         setTimeout(() => { st._recovering = false; }, 5000);
       }
@@ -1391,10 +1434,7 @@ export class Voice {
         || isFreshUnnegotiatedLocal;
       if (isDead) {
         if (!isFreshUnnegotiatedLocal) this._peerRecreateAt.set(from, Date.now());
-        try { old.pc.close(); } catch (e) { /* ignore */ }
-        try { releaseStreamBoost(old.audio); old.audio.srcObject = null; old.audio.remove(); } catch (e) { /* ignore */ }
-        this._removeVideoBubble(from);
-        this.peers.delete(from);
+        this._destroyPeer(from);
       }
     }
     const st = this.peer(from, { forOffer: data.type === 'webrtc_offer' });
@@ -1527,10 +1567,7 @@ export class Voice {
           const lastRec = this._peerRecreateAt.get(from) || 0;
           if (Date.now() - lastRec > 4000) {
             this._peerRecreateAt.set(from, Date.now());
-            try { pc.close(); } catch (_) {}
-            try { releaseStreamBoost(st.audio); st.audio.srcObject = null; st.audio.remove(); } catch (_) {}
-            this._removeVideoBubble(from);
-            this.peers.delete(from);
+            this._destroyPeer(from);
             if (String(this.getSelfId()) < String(from)) {
               const fresh = this.peer(from);
               if (fresh) this._negotiate(from, fresh);
@@ -1559,14 +1596,9 @@ export class Voice {
     const selfId = this.getSelfId();
     const list = participants || [];
     const ids = new Set(list.map((p) => p.id));
-    for (const [id, st] of this.peers) {
+    for (const id of Array.from(this.peers.keys())) {
       if (!ids.has(id)) {
-        st.pc.close();
-        releaseStreamBoost(st.audio);
-        st.audio.srcObject = null;
-        st.audio.remove();
-        this._removeVideoBubble(id);
-        this.peers.delete(id);
+        this._destroyPeer(id);
       }
     }
     if (selfId) {
@@ -1614,11 +1646,7 @@ export class Voice {
           const peerActive = Boolean(p.inCall || !p.muted || p.cam || p.screen || p.speaking);
           if (!iAmActive && !peerVisualActive) {
             if (this.peers.has(p.id)) {
-              const oldSt = this.peers.get(p.id);
-              try { oldSt?.pc?.close?.(); } catch (_) {}
-              try { releaseStreamBoost(oldSt?.audio); oldSt?.audio?.pause?.(); if (oldSt?.audio) oldSt.audio.srcObject = null; oldSt?.audio?.remove?.(); } catch (_) {}
-              this._removeVideoBubble(p.id);
-              this.peers.delete(p.id);
+              this._destroyPeer(p.id);
             }
             continue;
           }
@@ -1629,12 +1657,7 @@ export class Voice {
                 return meta && !meta.isHost && !meta.isStageSpeaker && meta.muted && !meta.cam && !meta.screen && !meta.speaking;
               });
               if (idleEntry) {
-                const [evictId, evictSt] = idleEntry;
-                try { evictSt.pc.close(); } catch (e) { /* ignore */ }
-                try { releaseStreamBoost(evictSt.audio); evictSt.audio?.pause?.(); if (evictSt.audio) evictSt.audio.srcObject = null; } catch (e) { /* ignore */ }
-                evictSt.audio?.remove();
-                this._removeVideoBubble(evictId);
-                this.peers.delete(evictId);
+                this._destroyPeer(idleEntry[0]);
               } else {
                 continue;
               }
@@ -1648,11 +1671,7 @@ export class Voice {
           const needPeer = (iHaveVisual) || (iAmActive && peerActive) || peerVisualActive;
           if (!needPeer) {
             if (had) {
-              const oldSt = this.peers.get(p.id);
-              try { oldSt?.pc?.close?.(); } catch (_) {}
-              try { releaseStreamBoost(oldSt?.audio); oldSt?.audio?.pause?.(); if (oldSt?.audio) oldSt.audio.srcObject = null; oldSt?.audio?.remove?.(); } catch (_) {}
-              this._removeVideoBubble(p.id);
-              this.peers.delete(p.id);
+              this._destroyPeer(p.id);
             }
             continue;
           }
@@ -1678,10 +1697,7 @@ export class Voice {
             const recreateFresh = () => {
               this._peerRecreateAt = this._peerRecreateAt || new Map();
               this._peerRecreateAt.set(p.id, nowMs);
-              try { pcSt.close(); } catch (_) {}
-              try { releaseStreamBoost(st.audio); st.audio.srcObject = null; st.audio.remove(); } catch (_) {}
-              this._removeVideoBubble(p.id);
-              this.peers.delete(p.id);
+              this._destroyPeer(p.id);
               const fresh = this.peer(p.id);
               if (fresh) this._negotiate(p.id, fresh);
             };
@@ -1936,6 +1952,7 @@ export class Voice {
 
   async toggleCamera() {
     if (this.camPending) return this.camOn;
+    const camGen = ++this._camOpGen;
     if (this._useSfu) {
       this.camPending = true;
       try {
@@ -1951,7 +1968,7 @@ export class Voice {
         toast(this.camOn ? '📷 Kamera açık' : '📷 Kamera kapatıldı');
         return this.camOn;
       } finally {
-        this.camPending = false;
+        if (this._camOpGen === camGen) this.camPending = false;
       }
     }
     this.camPending = true;
@@ -2019,12 +2036,13 @@ export class Voice {
       this.onStateChange?.();
       return true;
     } finally {
-      this.camPending = false;
+      if (this._camOpGen === camGen) this.camPending = false;
     }
   }
 
   async toggleScreenShare(opts = null) {
     if (this.screenPending) return this.screenOn;
+    const screenGen = ++this._screenOpGen;
     this.screenPending = true;
     try {
       if (this.screenOn) {
@@ -2130,7 +2148,7 @@ export class Voice {
       toast(`🖥️ Ekran yansıtma başlatıldı (${prof.label} · ${prof.short}) — odadaki herkes ekranını görebilir`);
       return true;
     } finally {
-      this.screenPending = false;
+      if (this._screenOpGen === screenGen) this.screenPending = false;
     }
   }
 
@@ -2192,40 +2210,14 @@ export class Voice {
   }
 
   _closeAllPeers() {
-    for (const [id, st] of this.peers.entries()) {
-      try {
-        if (st._disconnectTimer) {
-          clearTimeout(st._disconnectTimer);
-          st._disconnectTimer = null;
-        }
-      } catch (_) {}
-      try { st.audioSender?.replaceTrack?.(null)?.catch?.(() => {}); } catch (_) {}
-      try {
-        for (const tr of (st.pc?.getTransceivers?.() || [])) {
-          try { tr.direction = 'inactive'; } catch (_) {}
-          try { tr.stop?.(); } catch (_) {}
-        }
-      } catch (_) {}
-      try { st.pc?.close?.(); } catch (_) {}
-      try {
-        releaseStreamBoost(st.audio);
-        if (st.audio) {
-          st.audio.muted = true;
-          st.audio.pause?.();
-          if (st.audio.srcObject) {
-            try { st.audio.srcObject.getTracks?.().forEach((t) => t.stop()); } catch (_) {}
-          }
-          st.audio.srcObject = null;
-          st.audio.remove?.();
-        }
-      } catch (_) {}
-      this._removeVideoBubble(id);
+    for (const id of Array.from(this.peers.keys())) {
+      this._destroyPeer(id);
     }
-    this.peers.clear();
   }
 
   async toggleMic() {
     if (this.micPending) return this.micOn;
+    const micGen = ++this._micOpGen;
     this.micPending = true;
     try {
       if (this._useSfu) {
@@ -2307,11 +2299,13 @@ export class Voice {
           if (liveMicTrk) {
             liveMicTrk.onended = () => {
               if (this.destroyed || !this.micOn || this.stream !== freshStream) return;
-              // OS / Bluetooth headset killed active mic track — re-acquire transparently so mic never looks "on" while dead
-              setTimeout(() => {
+              // OS / Bluetooth headset killed active mic track — release & re-acquire transparently so mic never looks "on" while dead
+              setTimeout(async () => {
                 if (this.destroyed || !this.micOn || this.stream !== freshStream) return;
                 this.micOn = false;
-                this.toggleMic().catch(() => {});
+                this.selfSpeaking = false;
+                await this._releaseLocalMic();
+                if (!this.destroyed) this.toggleMic().catch(() => {});
               }, 350);
             };
           }
@@ -2376,7 +2370,7 @@ export class Voice {
       toast('⚠️ Mikrofon açılamadı — izinleri kontrol edin.');
       return false;
     } finally {
-      this.micPending = false;
+      if (this._micOpGen === micGen) this.micPending = false;
     }
   }
 
@@ -2500,6 +2494,9 @@ export class Voice {
     this.micPending = false;
     this.camPending = false;
     this.screenPending = false;
+    this._micOpGen += 1;
+    this._camOpGen += 1;
+    this._screenOpGen += 1;
     this.deafened = false;
     this._mutedByDeafen = false;
     this.selfSpeaking = false;
@@ -3116,11 +3113,9 @@ export class Voice {
       this._onResizeBound = null;
       this._resizeObserverBound = false;
     }
-    for (const st of this.peers.values()) {
-      try { st.pc.close(); } catch (e) { /* ignore */ }
-      this._cleanupPeerAudio(st);
+    for (const id of Array.from(this.peers.keys())) {
+      this._destroyPeer(id);
     }
-    this.peers.clear();
     this._earlyIceMap?.clear();
     this.stream?.getTracks().forEach((t) => t.stop());
     this.camStream?.getTracks().forEach((t) => t.stop());

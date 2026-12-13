@@ -294,7 +294,7 @@ export function openFriendsManagerModal(onRefresh, initialTab = 'friends') {
   let searchResults = [];
   let searching = false;
   let searchTimer = null;
-  let searchSeq = 0;
+  let searchReqSeq = 0;
   const sentRoomInvites = new Map();
   let modalRef = null;
   let liveTimer = null;
@@ -604,7 +604,7 @@ export function openFriendsManagerModal(onRefresh, initialTab = 'friends') {
       sInp.addEventListener('input', () => {
         searchQuery = sInp.value.trim();
         clearTimeout(searchTimer);
-        const mySeq = ++searchSeq;
+        const mySeq = ++searchReqSeq;
         if (searchQuery.length < 2) {
           searching = false;
           searchResults = [];
@@ -614,11 +614,16 @@ export function openFriendsManagerModal(onRefresh, initialTab = 'friends') {
         searching = true;
         paintSearchResults();
         searchTimer = setTimeout(async () => {
-          const res = await searchUsersServer(searchQuery);
-          if (mySeq !== searchSeq) return;
-          searchResults = res;
-          searching = false;
-          paintSearchResults();
+          try {
+            const res = await searchUsersServer(searchQuery);
+            if (mySeq !== searchReqSeq || !box.isConnected || activeTab !== 'search') return;
+            searchResults = res;
+          } finally {
+            if (mySeq === searchReqSeq) {
+              searching = false;
+              if (box.isConnected && activeTab === 'search') paintSearchResults();
+            }
+          }
         }, 240);
       });
       sInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); triggerSendReq(sInp.value, {}, sendManualBtn); } });
@@ -727,6 +732,7 @@ export function openFriendsManagerModal(onRefresh, initialTab = 'friends') {
     const wasInpFocused = typeof document !== 'undefined' && document.activeElement?.id === 'friend-name-input';
     const inpStart = wasInpFocused ? document.activeElement.selectionStart : null;
     const inpEnd = wasInpFocused ? document.activeElement.selectionEnd : null;
+    if (activeTab !== 'search') searching = false;
     box.replaceChildren(tabBar, bodyNode);
     if (wasInpFocused) {
       const nextInp = box.querySelector('#friend-name-input');
@@ -738,7 +744,7 @@ export function openFriendsManagerModal(onRefresh, initialTab = 'friends') {
   };
 
   renderModalContent();
-  syncSocialState(true).then(() => { if (box.isConnected) renderModalContent(); });
+  syncSocialState(true).then(() => { if (box.isConnected && activeTab !== 'search') renderModalContent(); });
   liveTimer = setInterval(() => {
     if (!box.isConnected) { clearInterval(liveTimer); return; }
     if (document.hidden) return;

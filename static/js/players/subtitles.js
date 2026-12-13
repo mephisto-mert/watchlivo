@@ -88,15 +88,13 @@ export function parseVtt(vttText, opts = {}) {
           .replace(/\\[nN]/g, '\n')
           .replace(/\\h/g, ' ')
           .replace(/\{\\[^}]*\}/g, '')
+          .replace(/<[^>]*>/g, '')
           .replace(/&amp;/g, '&')
           .replace(/&lt;/g, '<')
           .replace(/&gt;/g, '>')
           .replace(/&quot;/g, '"')
           .replace(/&#39;|&#x27;/gi, "'")
           .replace(/&nbsp;/g, ' ')
-          .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-          .replace(/<[^>]*>/g, '')
-          .replace(/[<>]/g, '')
           .replace(/[ \t]{2,}/g, ' ')
           .trim();
         if (body && end > start) rawCues.push({ start, end, text: body, norm: String(body).toLowerCase().replace(/[^a-z0-9çğıöşüа-яё]+/gi, ' ').trim() });
@@ -129,15 +127,13 @@ export function parseVtt(vttText, opts = {}) {
           .replace(/\{[a-zA-Z]:[^}]*\}/g, '')
           .replace(/\{[ibuIBU]\}/g, '')
           .replace(/\{\\[^}]*\}/g, '')
+          .replace(/<[^>]*>/g, '')
           .replace(/&amp;/g, '&')
           .replace(/&lt;/g, '<')
           .replace(/&gt;/g, '>')
           .replace(/&quot;/g, '"')
           .replace(/&#39;|&#x27;/gi, "'")
           .replace(/&nbsp;/g, ' ')
-          .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-          .replace(/<[^>]*>/g, '')
-          .replace(/[<>]/g, '')
           .replace(/[♪♫♬♩]+/g, ' ')
           .replace(/^\s*(?:\[[^\]]*\]|\([^)]*\))\s*$/g, '')
           .replace(/[ \t]{2,}/g, ' ')
@@ -168,7 +164,7 @@ export function parseVtt(vttText, opts = {}) {
       const end = Math.min(rawEnd, start + 22.0);
       i += 1;
       const textLines = [];
-      while (i < lines.length && lines[i].trim() !== '') {
+      while (i < lines.length && lines[i].trim() !== '' && !timeRe.test(lines[i])) {
         textLines.push(lines[i].trim());
         i += 1;
       }
@@ -176,15 +172,13 @@ export function parseVtt(vttText, opts = {}) {
       const rawLines = joinedBlock.split('\n')
         .filter((l) => !/\\p[1-9]\b/i.test(l))
         .map((l) => l
+          .replace(/<[^>]*>/g, '')
           .replace(/&amp;/g, '&')
           .replace(/&lt;/g, '<')
           .replace(/&gt;/g, '>')
           .replace(/&quot;/g, '"')
           .replace(/&#39;|&#x27;/gi, "'")
           .replace(/&nbsp;/g, ' ')
-          .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '')
-          .replace(/<[^>]*>/g, '')
-          .replace(/[<>]/g, '')
           .replace(/\{\\[^}]*\}/g, '')
           .replace(/[♪♫♬♩]+/g, ' ')
           .replace(/^\s*(?:\[[^\]]*\]|\([^)]*\))\s*$/g, '')
@@ -208,10 +202,13 @@ export function parseVtt(vttText, opts = {}) {
     }
   }
   }
-  if (tsMap && tsMap.localSec > 0.2 && rawCues.length && rawCues[0].start >= tsMap.localSec - 0.5) {
-    for (const rc of rawCues) {
-      rc.start = Math.max(0, rc.start - tsMap.localSec);
-      rc.end = Math.max(rc.start + 0.1, rc.end - tsMap.localSec);
+  if (tsMap && rawCues.length) {
+    const tsShift = (tsMap.mpegts / 90000) - tsMap.localSec;
+    if (Math.abs(tsShift) > 0.2 && (rawCues[0].start + tsShift) >= -0.5) {
+      for (const rc of rawCues) {
+        rc.start = Math.max(0, rc.start + tsShift);
+        rc.end = Math.max(rc.start + 0.1, rc.end + tsShift);
+      }
     }
   }
   rawCues.sort((a, b) => (a.start - b.start) || (a.end - b.end));
@@ -262,10 +259,10 @@ export function alignCuesToReference(subCues, refCues) {
   // Sample up to 600 evenly distributed anchor timestamps across refCues (skipping first 2.0s intro credits)
   const refBody = refMaxEnd >= 120 ? refCues.filter((c) => c && c.start >= 2.0 && c.end > c.start) : refCues;
   const srcRef = refBody.length >= 15 ? refBody : refCues;
-  const step = Math.max(1, Math.floor(srcRef.length / 200));
+  const stride = Math.max(1, srcRef.length / 200);
   const anchors = [];
-  for (let i = 0; i < srcRef.length && anchors.length < 600; i += step) {
-    const c = srcRef[i];
+  for (let fi = 0; fi < srcRef.length && anchors.length < 600; fi += stride) {
+    const c = srcRef[Math.floor(fi)];
     if (!c || c.end <= c.start) continue;
     anchors.push(c.start, (c.start + c.end) * 0.5, c.end);
   }
@@ -396,7 +393,7 @@ export function normalizeClientSubLang(rawLang, rawLabel = '') {
   if (CLIENT_SUB_LANG_MAP[base]) return CLIENT_SUB_LANG_MAP[base];
   if (/(?:türk|turk)/i.test(lbl)) return 'tr';
   if (/(?:ingiliz|english|\beng\b)/i.test(lbl)) return 'en';
-  return base ? base.slice(0, 6) : 'tr';
+  return base ? base.slice(0, 6) : '';
 }
 
 function isStreamSyncedSub(t) {
@@ -408,7 +405,7 @@ function buildCleanSubLabel(t, idxInLang, totalInLang) {
     return t.label || 'Altyazı';
   }
   const code = normalizeClientSubLang(t.lang, t.label);
-  const base = CLIENT_SUB_LABELS[code] || `🌐 ${code.toUpperCase()}`;
+  const base = CLIENT_SUB_LABELS[code] || (code ? `🌐 ${code.toUpperCase()}` : '🌐 Altyazı');
   const rawLbl = String(t.label || '').trim();
   const parenM = rawLbl.match(/\(([^)]+)\)\s*$/);
   const existingNote = parenM ? parenM[1].trim() : '';
@@ -440,12 +437,12 @@ const _CL_EN_WORDS = new Set([
 export function detectCuesLang(cues) {
   if (!Array.isArray(cues) || cues.length < 6) return '';
   const sample = cues.slice(0, 140).map((c) => c.text || '').join(' ').slice(0, 6500);
-  const words = sample.toLowerCase().match(/[a-zçğıöşü]+/gi) || [];
+  const words = sample.toLocaleLowerCase('tr-TR').match(/[a-zçğıöşü]+/gi) || [];
   if (words.length < 18) return '';
   let trW = 0;
   let enW = 0;
   for (let i = 0; i < words.length; i += 1) {
-    const w = words[i].toLowerCase();
+    const w = words[i].toLocaleLowerCase('tr-TR');
     if (_CL_TR_WORDS.has(w)) trW += 1;
     if (_CL_EN_WORDS.has(w)) enW += 1;
   }
@@ -515,6 +512,7 @@ export class SubtitleDubController {
     this.blobUrl = null;
     this._autoHealedLang = '';
     this._healingInFlight = false;
+    this._loadingSubTrack = false;
     this._emptyReloadCount = 0;
     this._mediaSeq = 0;
     this._audioTrackSeq = 0;
@@ -636,7 +634,7 @@ export class SubtitleDubController {
         const nextBlob = this._buildNativeVttBlobUrl();
         if (nextBlob) {
           trEl.src = nextBlob;
-          trEl.default = true;
+          trEl.default = this._isNativeSubView(v);
           if (trEl.track) {
             trEl.track.mode = this._isNativeSubView(v) ? 'showing' : 'hidden';
           }
@@ -667,7 +665,7 @@ export class SubtitleDubController {
           tt.addCue(cue);
         } catch (_) {}
       }
-      tt.mode = this._isNativeSubView(v) ? 'showing' : (prevMode === 'showing' ? 'showing' : 'hidden');
+      tt.mode = this._isNativeSubView(v) ? 'showing' : 'hidden';
     } catch (_) {}
   }
 
@@ -1085,6 +1083,7 @@ export class SubtitleDubController {
     this._revokeNativeVttBlobUrl();
     this._autoHealedLang = '';
     this._healingInFlight = false;
+    this._loadingSubTrack = false;
     this._healAttemptedTracks = new Set();
     this._emptyReloadCount = 0;
     this._userPickedSubForMedia = false;
@@ -1866,6 +1865,7 @@ export class SubtitleDubController {
   syncNativeTrackToElement(targetVideo, forceShowing = false) {
     if (!targetVideo) return;
     if (forceShowing) this._nativeFsGraceUntil = Date.now() + 2500;
+    else this._nativeFsGraceUntil = 0;
     const isPrimary = targetVideo === this.adapter?.video;
     const showNow = (forceShowing || this._isNativeSubView(targetVideo)) && this.selectedSubId !== 'off' && Boolean(this.subCues?.length);
     if (!showNow) {
@@ -1928,19 +1928,25 @@ export class SubtitleDubController {
       v.removeEventListener('loadedmetadata', this._fsHandler);
       this._fsHandler = null;
     }
-    if (this._textTrackGuard && this.adapter?.video?.textTracks) {
-      try {
-        this.adapter.video.textTracks.removeEventListener('addtrack', this._textTrackGuard);
-        this.adapter.video.textTracks.removeEventListener('change', this._textTrackGuard);
-      } catch (_) {}
-      this._textTrackGuard = null;
-    }
     if (this._textTrackGuard && v.textTracks) {
       try {
         v.textTracks.removeEventListener('addtrack', this._textTrackGuard);
         v.textTracks.removeEventListener('change', this._textTrackGuard);
       } catch (_) {}
       this._textTrackGuard = null;
+    }
+    if (this._trackLoadHandler && this._trackLoadEl) {
+      try { this._trackLoadEl.removeEventListener('load', this._trackLoadHandler); } catch (_) {}
+      this._trackLoadHandler = null;
+      this._trackLoadEl = null;
+    }
+    this._textTrackGuard = () => {
+      if (this._destroyed) return;
+      if (!this._isNativeSubView(v) || this.selectedSubId === 'off') this._disableAllNativeTextTracks();
+    };
+    if (v.textTracks) {
+      v.textTracks.addEventListener('addtrack', this._textTrackGuard);
+      v.textTracks.addEventListener('change', this._textTrackGuard);
     }
     v.querySelectorAll('track:not([data-watchlivo-pip="1"])').forEach((t) => t.remove());
     let trEl = v.querySelector('track[data-watchlivo-pip="1"]');
@@ -1962,6 +1968,7 @@ export class SubtitleDubController {
       trEl.default = false;
       this._activeTrackEl = trEl;
       const syncNativeMode = () => {
+        if (this._destroyed) return;
         const inNative = this._isNativeSubView(v);
         if (inNative && this.selectedSubId !== 'off' && this.subCues.length) {
           const curBlob = this._nativeVttBlobUrl || this._buildNativeVttBlobUrl();
@@ -1974,16 +1981,12 @@ export class SubtitleDubController {
         this._disableAllNativeTextTracks();
         this.onTimeUpdate(this.adapter.getTime(), true);
       };
-      this._textTrackGuard = () => {
-        if (!this._isNativeSubView(v)) this._disableAllNativeTextTracks();
+      this._trackLoadHandler = () => {
+        if (this._destroyed) return;
+        if (!this._isNativeSubView(v) || this.selectedSubId === 'off') this._disableAllNativeTextTracks();
       };
-      if (v.textTracks) {
-        v.textTracks.addEventListener('addtrack', this._textTrackGuard);
-        v.textTracks.addEventListener('change', this._textTrackGuard);
-      }
-      trEl.addEventListener('load', () => {
-        if (!this._isNativeSubView(v)) this._disableAllNativeTextTracks();
-      });
+      this._trackLoadEl = trEl;
+      trEl.addEventListener('load', this._trackLoadHandler);
       syncNativeMode();
       v.addEventListener('webkitbeginfullscreen', syncNativeMode);
       v.addEventListener('webkitendfullscreen', syncNativeMode);
@@ -2007,10 +2010,13 @@ export class SubtitleDubController {
     if (!isInit && cleanId === 'off') {
       this._prevSubBeforeDub = null;
       try { if (typeof localStorage !== 'undefined') localStorage.setItem('vortex_sub_lang', 'off'); } catch (e) { /* ignore */ }
+      _cachedSubLang = 'off';
     }
     if (cleanId === 'off' || !this.subtitleTracks.length) {
+      this._loadingSubTrack = false;
       this.subCues = [];
       this.secondaryCues = [];
+      this._secondaryIsStreamSynced = false;
       this.activeCueText = '';
       this.activeSecondaryCueText = '';
       this._attachNativeTrack(null);
@@ -2033,9 +2039,11 @@ export class SubtitleDubController {
       || this.subtitleTracks.find((t) => (t.lang || '').toLowerCase().startsWith('tr'))
       || (isInit ? null : this.subtitleTracks[0]);
     if (!track) {
+      this._loadingSubTrack = false;
       this.selectedSubId = 'off';
       this.subCues = [];
       this.secondaryCues = [];
+      this._secondaryIsStreamSynced = false;
       this.activeCueText = '';
       this.activeSecondaryCueText = '';
       this._attachNativeTrack(null);
@@ -2142,6 +2150,7 @@ export class SubtitleDubController {
       if (!isInit) {
         const persistLang = requestedLangBeforeLoad || normalizeClientSubLang(track.lang, track.label) || 'tr';
         try { localStorage.setItem('vortex_sub_lang', persistLang); } catch (e) { /* ignore */ }
+        _cachedSubLang = persistLang;
       }
       if (this._destroyed || this._mediaSeq !== seq || this._subTrackSeq !== myTrackSeq) return null;
       this.selectedSubId = track.id;
@@ -2205,6 +2214,7 @@ export class SubtitleDubController {
       }
     }
 
+    if (this._destroyed || this._mediaSeq !== seq || this._subTrackSeq !== myTrackSeq || this._hasSavedSyncPrefs(this.media, winTrack.id)) return false;
     if (winTrack.id !== track.id) {
       this.selectedSubId = winTrack.id;
       this.subCues = winCues;
@@ -2217,6 +2227,7 @@ export class SubtitleDubController {
       }
       return false;
     }
+    if (this._subTrackSeq !== myTrackSeq || this._hasSavedSyncPrefs(this.media, winTrack.id)) return false;
     this.fpsScale = win.scale;
     this.offsetSec = win.offsetSec;
     this._lastFastCueStart = 0;
@@ -2292,9 +2303,12 @@ export class SubtitleDubController {
   async _syncSecondaryDualTrack() {
     if (!this.dualSubEnabled || !this.selectedSubId || this.selectedSubId === 'off') {
       this.secondaryCues = [];
+      this._secondaryIsStreamSynced = false;
       return;
     }
     const seq = this._mediaSeq;
+    const subSeq = this._subTrackSeq;
+    const dualSeq = (this._dualSubSeq = (this._dualSubSeq || 0) + 1);
     const primary = this.subtitleTracks.find((t) => t && t.id === this.selectedSubId);
     const primLang = String(primary?.lang || '').toLowerCase();
     const wantLang = primLang === 'tr' ? 'en' : 'tr';
@@ -2302,17 +2316,25 @@ export class SubtitleDubController {
       || this.subtitleTracks.find((t) => t && t.id !== this.selectedSubId && t.url && String(t.lang || '').toLowerCase() !== primLang);
     if (!secTrack?.url) {
       this.secondaryCues = [];
+      this._secondaryIsStreamSynced = false;
       return;
     }
     try {
       const cues = await this._loadCuesForTrack(secTrack);
-      if (this._destroyed || this._mediaSeq !== seq || !this.dualSubEnabled) {
-        this.secondaryCues = [];
+      if (this._destroyed || this._mediaSeq !== seq || this._subTrackSeq !== subSeq || this._dualSubSeq !== dualSeq || !this.dualSubEnabled) {
+        if (this._dualSubSeq === dualSeq) {
+          this.secondaryCues = [];
+          this._secondaryIsStreamSynced = false;
+        }
         return;
       }
       this.secondaryCues = Array.isArray(cues) ? cues : [];
+      this._secondaryIsStreamSynced = isStreamSyncedSub(secTrack);
     } catch (_) {
-      this.secondaryCues = [];
+      if (this._dualSubSeq === dualSeq) {
+        this.secondaryCues = [];
+        this._secondaryIsStreamSynced = false;
+      }
     }
   }
 
@@ -2537,16 +2559,23 @@ export class SubtitleDubController {
     this._autoHealedLang = bucketKey;
     this._healingInFlight = true;
     const seq = this._mediaSeq;
+    const myTrackSeq = this._subTrackSeq;
     try {
       const alts = this.subtitleTracks.filter((t) => t.id !== curTrack.id && t.lang === curTrack.lang);
       for (const alt of alts) {
         const altCues = await this._loadCuesForTrack(alt);
-        if (this._destroyed || this._mediaSeq !== seq) return;
+        if (this._destroyed || this._mediaSeq !== seq || this._subTrackSeq !== myTrackSeq || this.selectedSubId !== curTrack.id) return;
         const lastEnd = altCues.length ? altCues[altCues.length - 1].end : 0;
         if (lastEnd >= adjT + 30 && altCues.length >= 40) {
           this.selectedSubId = alt.id;
+          this._loadMediaSyncPrefs(this.media, alt.id);
           this.subCues = altCues;
           this._revokeNativeVttBlobUrl();
+          if (this.dualSubEnabled) {
+            await this._syncSecondaryDualTrack();
+            if (this._destroyed || this._mediaSeq !== seq || this._subTrackSeq !== myTrackSeq) return;
+            if (!this.secondaryCues.length) this.dualSubEnabled = false;
+          }
           this._attachNativeTrack(alt);
           this.onTimeUpdate(this.adapter.getTime(), true);
           this.adapter.events.onTracksChanged?.();
@@ -2562,6 +2591,11 @@ export class SubtitleDubController {
     if (!Number.isFinite(t) || this._destroyed) return;
     const v = this.adapter?.video;
     const nativeVideoFs = this._isNativeSubView(v);
+    if (this._prevNativeVideoFs !== nativeVideoFs) {
+      this._prevNativeVideoFs = nativeVideoFs;
+      this._lastFastCueStart = -1;
+      this._lastFastCueEnd = -1;
+    }
     if (nativeVideoFs && this.selectedSubId !== 'off' && this.subCues.length) {
       if (this._activeTrackEl?.track && this._activeTrackEl.track.mode !== 'showing') {
         try { this._activeTrackEl.track.mode = 'showing'; } catch (_) {}
@@ -2623,7 +2657,8 @@ export class SubtitleDubController {
       this._lastFastTrackId = this.selectedSubId;
       this._lastFastCueStart = Number.isFinite(state.validFrom) ? state.validFrom : -1;
       this._lastFastCueEnd = Number.isFinite(state.validUntil) ? state.validUntil : Infinity;
-      const secCue = (this.dualSubEnabled && this.secondaryCues.length) ? this.findCueAt(this.secondaryCues, adjT) : null;
+      const secT = this._secondaryIsStreamSynced ? t : adjT;
+      const secCue = (this.dualSubEnabled && this.secondaryCues.length) ? this.findCueAt(this.secondaryCues, secT) : null;
       const secTxt = secCue ? secCue.text : '';
       if (forceEmit || txt !== this.activeCueText || secTxt !== this.activeSecondaryCueText) {
         this.activeCueText = txt;
@@ -2649,6 +2684,8 @@ export class SubtitleDubController {
       if (dTxt && dTxt !== this._lastTtsText) {
         this._lastTtsText = dTxt;
         this._speakTtsCue(dTxt);
+      } else if (!dTxt) {
+        this._lastTtsText = '';
       }
     }
   }
@@ -2667,15 +2704,19 @@ export class SubtitleDubController {
 
   _speakTtsCue(text) {
     if (!text || !this._canPlayTtsNow()) return;
+    const gen = (this._ttsGen = (this._ttsGen || 0) + 1);
+    this._activeTtsGen = gen;
     try {
       if (!this._ttsAudio) {
         this._ttsAudio = new Audio();
         this._ttsAudio.crossOrigin = 'anonymous';
         this._ttsAudio.addEventListener('ended', () => {
+          if (this._ttsGen !== this._activeTtsGen) return;
           this._ttsSpeaking = false;
           this.syncVideoVolume();
         });
         this._ttsAudio.addEventListener('error', () => {
+          if (this._ttsGen !== this._activeTtsGen) return;
           this._ttsSpeaking = false;
           this.syncVideoVolume();
         });
@@ -2685,10 +2726,12 @@ export class SubtitleDubController {
       this._ttsAudio.src = `/api/rave/tts?lang=${encodeURIComponent(this.ttsLang || 'tr')}&q=${encodeURIComponent(text.slice(0, 220))}`;
       this._ttsAudio.playbackRate = Math.min(1.45, Math.max(1.05, Number(this.adapter?.getRate?.() || 1.0) * 1.12));
       this._ttsAudio.play().catch(() => {
+        if (this._ttsGen !== gen) return;
         this._ttsSpeaking = false;
         this.syncVideoVolume();
       });
     } catch (e) {
+      if (this._ttsGen !== gen) return;
       this._ttsSpeaking = false;
       this.syncVideoVolume();
     }
@@ -2733,6 +2776,7 @@ export class SubtitleDubController {
   }
 
   stopDubAudio() {
+    this._ttsGen = (this._ttsGen || 0) + 1;
     this._ttsSpeaking = false;
     this._lastTtsText = '';
     if (this._ttsAudio) {
@@ -2776,6 +2820,11 @@ export class SubtitleDubController {
         this.adapter.video.textTracks.removeEventListener('change', this._textTrackGuard);
       } catch (_) {}
       this._textTrackGuard = null;
+    }
+    if (this._trackLoadHandler && this._trackLoadEl) {
+      try { this._trackLoadEl.removeEventListener('load', this._trackLoadHandler); } catch (_) {}
+      this._trackLoadHandler = null;
+      this._trackLoadEl = null;
     }
       if (this.blobUrl) {
         try { URL.revokeObjectURL(this.blobUrl); } catch (e) { /* ignore */ }

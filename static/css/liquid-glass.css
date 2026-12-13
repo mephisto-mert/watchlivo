@@ -79,6 +79,9 @@ body {
   z-index: 1;
   background: transparent !important;
 }
+body.vortex-fs #app {
+  z-index: 100100 !important;
+}
 #home-root,
 #mesh-root,
 #mesh-root .mesh,
@@ -1500,7 +1503,7 @@ button.btn.primary:hover {
    ========================================================================== */
 
 /* A. RONAS IT STREAMING WEB APP — True Left Vertical Sidebar Rail (>= 1120px) */
-@media (min-width: 1120px) {
+@media (min-width: 1120px) and (min-height: 561px) {
   body:not(.in-room) .app-layout {
     display: grid !important;
     grid-template-columns: 216px minmax(0, 1fr) !important;
@@ -1986,10 +1989,9 @@ button.btn.primary:hover {
     display: none !important;
   }
   #home-root > .floating-dock {
-    display: flex !important;
-    flex-direction: row !important;
+    display: grid !important;
+    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
     align-items: center !important;
-    justify-content: space-around !important;
     gap: 2px !important;
     padding: 6px 4px calc(6px + var(--bottom-safe-offset, env(safe-area-inset-bottom, 0px))) !important;
   }
@@ -2012,6 +2014,28 @@ button.btn.primary:hover {
     overflow: hidden !important;
     text-overflow: ellipsis !important;
     max-width: 100% !important;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 560px) {
+  body:not(.in-room) #home-root > .floating-dock,
+  #home-root > .floating-dock {
+    display: grid !important;
+    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+    width: 100% !important;
+    max-width: 100vw !important;
+  }
+  #home-root > .floating-dock .dock-btn {
+    flex-direction: row !important;
+    height: 36px !important;
+    min-height: 36px !important;
+    padding: 4px 6px !important;
+    gap: 4px !important;
+  }
+  #home-root > .floating-dock .dock-btn .dock-lbl {
+    font-size: 0.68rem !important;
+    overflow: visible !important;
+    text-overflow: clip !important;
   }
 }
 
@@ -2593,6 +2617,7 @@ button.btn.primary:hover {
     max-height: var(--vvh, 100dvh) !important;
     align-items: flex-end !important;
     padding: 4px !important;
+    padding-top: max(10px, var(--top-safe-offset, env(safe-area-inset-top, 0px))) !important;
   }
   body.kb-open .popup-backdrop .popup.wl-vaul-sheet,
   body.kb-open .popup-backdrop .popup {

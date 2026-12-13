@@ -11,6 +11,7 @@ export class MeshConnection {
     profile = profile || state.self || { id: 'guest_user', name: 'Misafir İzleyici', color: '#27DCC8', isGuest: true };
     Object.assign(this, { roomId, profile, password, device, onMessage, onStatus });
     this.ws = null; this.mode = null; this.closed = false; this.retry = 0;
+    this.everOpenedWs = false; this.wsUpgradeTimer = null; this.lobbyPending = false;
     this.pollTimer = null; this.pingTimer = null; this.clientId = null; this.lastRoomStamp = '';
     this.status = '';
     this.syncToken = '';
@@ -230,7 +231,7 @@ export class MeshConnection {
           || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
         );
         if (ev?.persisted || isMobileOrIos) return;
-        if (!this.clientId || this.mode !== 'http') return;
+        if (!this.clientId) return;
         try {
           const leaveAuthTok = this.profile?.authToken || this.profile?.guestToken || state.self?.authToken || state.self?.guestToken || '';
           const leaveHeaders = { 'Content-Type': 'application/json', 'X-Watchlivo-Transport': 'http-poll' };
@@ -270,10 +271,19 @@ export class MeshConnection {
   startWs() {
     clearInterval(this.pingTimer);
     clearTimeout(this.wsRetryTimer);
+    clearTimeout(this.wsUpgradeTimer);
     clearTimeout(this.pollTimer);
     clearInterval(this.pollTimer);
-    if (this.ws && this.ws.readyState <= 1) {
-      try { this.ws.onclose = null; this.ws.close(); } catch (_) {}
+    if (this.ws) {
+      const prevWs = this.ws;
+      this.ws = null;
+      prevWs.onopen = null;
+      prevWs.onmessage = null;
+      prevWs.onerror = null;
+      prevWs.onclose = null;
+      if (prevWs.readyState <= 1) {
+        try { prevWs.close(); } catch (_) {}
+      }
     }
     this.mode = 'ws';
     this.emitStatus('connecting');
@@ -312,19 +322,24 @@ export class MeshConnection {
     }
     this.ws = ws;
     ws.onopen = () => {
+      if (this.ws !== ws) return;
       opened = true;
+      this.everOpenedWs = true;
       this.retry = 0;
       this.emitStatus('online');
       this.ping();
-      setTimeout(() => !this.closed && this.ws?.readyState === 1 && this.ping(), 700);
-      setTimeout(() => !this.closed && this.ws?.readyState === 1 && this.ping(), 2000);
+      setTimeout(() => !this.closed && this.ws === ws && this.ws.readyState === 1 && this.ping(), 700);
+      setTimeout(() => !this.closed && this.ws === ws && this.ws.readyState === 1 && this.ping(), 2000);
+      clearInterval(this.pingTimer);
       this.pingTimer = setInterval(() => this.ping(), 18000);
       while (this.outQueue.length && this.ws?.readyState === 1) {
         try { this.ws.send(JSON.stringify(this.outQueue.shift())); } catch (e) { break; }
       }
     };
     ws.onmessage = (ev) => {
+      if (this.ws !== ws) return;
       let data; try { data = JSON.parse(ev.data); } catch (e) { return; }
+      if (!data || typeof data !== 'object' || Array.isArray(data)) return;
       if (data.type === 'pong' && data.t0Epoch) clock.sample(Number(data.t0Epoch), Number(data.serverTime));
       if (data.type === 'init') {
         const initSrvNow = Number(data.serverTime || data.room?.serverNow || data.room?.media?.serverNow || 0);
@@ -346,6 +361,7 @@ export class MeshConnection {
       this.onMessage?.(data);
     };
     ws.onclose = (ev) => {
+      if (this.ws !== ws) return;
       clearInterval(this.pingTimer);
       clearTimeout(this.wsRetryTimer);
       if (this.closed) return;
@@ -354,12 +370,21 @@ export class MeshConnection {
         this.onMessage?.({ type: 'room_closed', roomId: this.roomId, roomClosed: true });
         return;
       }
-      if (!opened) { this.startHttp(); return; }
-      this.emitStatus('connecting');
+      if (!opened && !this.everOpenedWs) { this.startHttp(); return; }
       this.retry += 1;
-      this.wsRetryTimer = setTimeout(() => !this.closed && this.startWs(), Math.min(8000, 600 * this.retry));
+      if (this.retry > 3) {
+        this.startHttp();
+        return;
+      }
+      const retryDelays = [600, 1500, 3000];
+      const delayMs = retryDelays[this.retry - 1] || 3000;
+      this.emitStatus('connecting');
+      this.wsRetryTimer = setTimeout(() => !this.closed && this.startWs(), delayMs);
     };
-    ws.onerror = () => { /* onclose handles retry/fallback */ };
+    ws.onerror = () => {
+      if (this.ws !== ws) return;
+      /* onclose handles retry/fallback */
+    };
   }
 
   ping() { this.sendRaw({ type: 'ping', t0: performance.now(), t0Epoch: Date.now() / 1000 }); }
@@ -367,11 +392,27 @@ export class MeshConnection {
   startHttp() {
     clearInterval(this.pingTimer);
     clearTimeout(this.wsRetryTimer);
-    if (this.ws && this.ws.readyState <= 1) {
-      try { this.ws.onclose = null; this.ws.close(); } catch (_) {}
+    clearTimeout(this.wsUpgradeTimer);
+    if (this.ws) {
+      const prevWs = this.ws;
+      this.ws = null;
+      prevWs.onopen = null;
+      prevWs.onmessage = null;
+      prevWs.onerror = null;
+      prevWs.onclose = null;
+      if (prevWs.readyState <= 1) {
+        try { prevWs.close(); } catch (_) {}
+      }
     }
     this.mode = 'http';
     this.emitStatus('connecting');
+    if (this.everOpenedWs && !this.closed) {
+      this.wsUpgradeTimer = setTimeout(() => {
+        if (this.closed || this.mode !== 'http') return;
+        this.retry = 0;
+        this.startWs();
+      }, 45000);
+    }
     if (!this.clientId) {
       let savedCid = '';
       try { savedCid = sessionStorage.getItem('vortex_cid') || ''; } catch (e) { /* ignore */ }
@@ -393,6 +434,7 @@ export class MeshConnection {
       const baseMs = (typeof document !== 'undefined' && document.hidden) ? Math.round(rawBaseMs * 1.6) : rawBaseMs;
       const backoffMs = Math.min(4000, (this.httpFailCount || 0) * 650);
       const jitterMs = inFastBurst ? Math.floor(Math.random() * 60) : (pCnt >= 25 ? Math.floor(Math.random() * 550) : Math.floor(Math.random() * 140));
+      const pollDelay = this.lobbyPending ? 4000 : (baseMs + backoffMs + jitterMs);
       this.pollTimer = setTimeout(async () => {
         if (this.closed) return;
         if (this.outQueue.length && !this.flushing) {
@@ -401,7 +443,7 @@ export class MeshConnection {
           await this.httpSend({ type: 'poll' });
         }
         scheduleNextPoll();
-      }, baseMs + backoffMs + jitterMs);
+      }, pollDelay);
     };
     scheduleNextPoll();
   }
@@ -701,6 +743,7 @@ export class MeshConnection {
         return true;
       }
       if (res.room) {
+        this.lobbyPending = false;
         // Guard preempted background polls BEFORE overwriting this.lastRoom!
         if (isPoll && reqSeq !== this.actionSeq) return true;
         const prevRoomMedia = this.lastRoom?.media || state.mesh?.media || null;
@@ -735,7 +778,9 @@ export class MeshConnection {
         const pollSig = (res.room.polls || []).map((pl) => `${pl?.id || ''}:${(pl?.options || []).map((o) => (Array.isArray(o?.votes) ? o.votes.length : 0)).join(',')}`).join(';');
         const pVoiceSig = (res.room.participants || []).map((p) => `${p.id}:${p.name || ''}:${p.avatarUrl || ''}:${p.muted}:${p.cam}:${p.screen}:${p.inCall}:${p.speaking}:${p.handRaised}:${p.isStageSpeaker}`).sort().join(',');
         const mSpeed = Number(res.room.media?.meshStatePlaybackSpeed ?? res.room.media?.rate ?? 1).toFixed(2);
-        const stamp = `${Number(res.room.rev || 0)}|${res.room.privacy}|${res.room.playMode}|${res.room.voipMode}|${Boolean(res.room.locked)}|${Number(res.room.chatClearedAt || 0)}|${String(res.room.pinnedMessage || '')}|${res.room.name}|${res.room.participantCount || (res.room.participants || []).length}|${res.room.media?.meshStateStatus}|${mSpeed}|${res.room.media?.url}|${res.room.media?.videoId || ''}|${res.room.media?.title || ''}|${chatArrRoom.length}|${srvLastChatId}|${srvLastChatTs}|${reactSig}|${pollSig}|${res.room.host_id}|${(res.room.polls || []).length}|${(res.room.queue || []).length}|${(res.room.skip_votes || []).length}|${pVoiceSig}`;
+        const coHostsSig = (res.room.co_hosts || []).join(',');
+        const stageSig = (res.room.stage_speakers || []).join(',');
+        const stamp = `${Number(res.room.rev || 0)}|${res.room.privacy}|${res.room.playMode}|${res.room.voipMode}|${Boolean(res.room.locked)}|${Boolean(res.room.lobbyMode)}|${Boolean(res.room.blockLinks)}|${(res.room.pendingKnocks || []).length}|${coHostsSig}|${stageSig}|${Number(res.room.chatClearedAt || 0)}|${String(res.room.pinnedMessage || '')}|${res.room.name}|${res.room.participantCount || (res.room.participants || []).length}|${res.room.media?.meshStateStatus}|${mSpeed}|${res.room.media?.url}|${res.room.media?.videoId || ''}|${res.room.media?.title || ''}|${chatArrRoom.length}|${srvLastChatId}|${srvLastChatTs}|${reactSig}|${pollSig}|${res.room.host_id}|${(res.room.polls || []).length}|${(res.room.queue || []).length}|${(res.room.skip_votes || []).length}|${pVoiceSig}`;
         if (isInit) {
           this.onMessage?.({ type: 'init', clientId: this.clientId, room: res.room });
           this.lastRoomStamp = stamp;
@@ -784,12 +829,25 @@ export class MeshConnection {
           error: e.data?.error || '',
         });
       } else if (e.status === 403) {
-        if (!e.data?.error || e.data?.error === 'password_required') {
+        const errCode = e.data?.error || '';
+        if (!errCode || errCode === 'password_required') {
           this.emitStatus('denied');
           this.close(false);
           this.onMessage?.({ type: 'password_required', roomId: this.roomId });
+        } else if (errCode === 'room_locked' || errCode === 'friends_only' || errCode === 'lobby_rejected') {
+          this.onMessage?.({ type: 'error', error: errCode, message: String(e.data.message || errCode) });
+          this.close(false);
+        } else if (errCode === 'lobby_pending') {
+          if (e.data?.clientId && e.data.clientId !== this.clientId) {
+            this._rememberToken('', String(e.data.clientId));
+          }
+          if (!this.lobbyPending) {
+            this.lobbyPending = true;
+            this.onMessage?.({ type: 'error', error: 'lobby_pending', message: String(e.data.message || errCode) });
+          }
+          return true;
         } else {
-          this.onMessage?.({ type: 'error', message: String(e.data.message || e.data.error) });
+          this.onMessage?.({ type: 'error', message: String(e.data.message || errCode) });
           return true;
         }
       } else if (e.status === 429) {
@@ -919,7 +977,7 @@ export class MeshConnection {
       window.removeEventListener('pagehide', this._pageHideHandler);
       this._pageHideHandler = null;
     }
-    clearInterval(this.pingTimer); clearInterval(this.pollTimer); clearTimeout(this.pollTimer); clearTimeout(this.wsRetryTimer);
+    clearInterval(this.pingTimer); clearInterval(this.pollTimer); clearTimeout(this.pollTimer); clearTimeout(this.wsRetryTimer); clearTimeout(this.wsUpgradeTimer);
     try { this.bc?.close(); } catch (e) { /* ignore */ }
     if (this.ws) {
       const closingWs = this.ws;

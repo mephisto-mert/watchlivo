@@ -39,12 +39,15 @@ const FIREBASE_CONFIG = {
 
 async function sendToDesktop(user, authToken) {
   if (useHandoffFlow) {
-    if (!state || !authToken) {
-      setStatus('Geçersiz iOS oturum parametresi. Lütfen uygulamadan tekrar başlatın.', 'err');
-      return;
+    if (!state || state.length < 16 || !authToken) {
+      setStatus(
+        isAndroidMode
+          ? 'Geçersiz Android oturum parametresi. Lütfen uygulamadan tekrar başlatın.'
+          : 'Geçersiz iOS oturum parametresi. Lütfen uygulamadan tekrar başlatın.',
+        'err'
+      );
+      return false;
     }
-    setStatus(isAndroidMode ? '✓ Giriş Başarılı! Watchlivo Android uygulamasına dönülüyor...' : '✓ Giriş Başarılı! Watchlivo iOS uygulamasına dönülüyor...', 'ok');
-    if (btn) btn.style.display = 'none';
     try {
       const hRes = await fetch('/api/auth/handoff-code', {
         method: 'POST',
@@ -57,17 +60,23 @@ async function sendToDesktop(user, authToken) {
       });
       const hJson = await hRes.json().catch(() => null);
       if (hRes.ok && hJson?.ok && hJson?.code) {
+        setStatus(
+          isAndroidMode
+            ? '✓ Giriş Başarılı! Watchlivo Android uygulamasına dönülüyor...'
+            : '✓ Giriş Başarılı! Watchlivo iOS uygulamasına dönülüyor...',
+          'ok'
+        );
+        if (btn) btn.style.display = 'none';
         window.location.href = `watchlivo://auth?state=${encodeURIComponent(state)}&code=${encodeURIComponent(String(hJson.code))}`;
-        return;
+        return true;
       }
     } catch (_) {}
-    const cbUrl = `watchlivo://auth?state=${encodeURIComponent(state)}&token=${encodeURIComponent(String(authToken))}`;
-    window.location.href = cbUrl;
-    return;
+    setStatus('Uygulama aktarım kodu oluşturulamadı. Lütfen tekrar deneyin.', 'err');
+    return false;
   }
-  if (!port || !state) {
+  if (!port || !state || state.length < 16) {
     setStatus('Geçersiz masaüstü oturum parametresi. Lütfen uygulamadan tekrar başlatın.', 'err');
-    return;
+    return false;
   }
   setStatus('Masaüstü uygulamasına aktarılıyor...', '', true);
   try {
@@ -79,13 +88,16 @@ async function sendToDesktop(user, authToken) {
     const json = await res.json();
     if (json.ok) {
       setStatus('✓ Giriş Başarılı! Masaüstü uygulaması açıldı. Bu sekmeyi kapatabilirsiniz.', 'ok');
-      btn.style.display = 'none';
+      if (btn) btn.style.display = 'none';
       setTimeout(() => window.close(), 2500);
+      return true;
     } else {
       setStatus('Aktarım hatası: ' + (json.error || 'Bilinmeyen hata'), 'err');
+      return false;
     }
   } catch (e) {
     setStatus('Masaüstü uygulamasına ulaşılamadı. Uygulamanın açık olduğundan emin olun.', 'err');
+    return false;
   }
 }
 
@@ -100,36 +112,46 @@ async function verifySessionToken(token) {
       cache: 'no-store',
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (!r.ok) return null;
+    if (!r.ok) return { ok: false, status: r.status };
     const d = await r.json().catch(() => null);
     if (d && d.authenticated === true && d.user) {
-      return { user: d.user, authToken: token || d.authToken };
+      return { ok: true, user: d.user, authToken: d.authToken || token };
     }
-  } catch (_) {}
-  return null;
+    return { ok: false, status: 401 };
+  } catch (_) {
+    return { ok: false, status: 0 };
+  }
 }
 
 try {
   const saved = JSON.parse(localStorage.getItem('vortex_profile_v2') || 'null');
-  const hasSessionTarget = isIosMode ? Boolean(state) : Boolean(port && state);
+  const hasSessionTarget = useHandoffFlow ? (state.length >= 16) : Boolean(port && state.length >= 16);
   if (hasSessionTarget && saved && saved.authToken && saved.name && !saved.isGuest) {
     const confirmBtn = document.createElement('button');
     confirmBtn.type = 'button';
     confirmBtn.className = 'btn-google btn-primary-auth';
     confirmBtn.style.marginBottom = '12px';
-    confirmBtn.textContent = isIosMode
-      ? `${saved.name} (@${saved.handle || 'uye'}) olarak Watchlivo iOS'a Bağlan`
-      : `${saved.name} (@${saved.handle || 'uye'}) olarak Masaüstüne Bağlan`;
+    confirmBtn.textContent = isAndroidMode
+      ? `${saved.name} (@${saved.handle || 'uye'}) olarak Watchlivo Android'e Bağlan`
+      : isIosMode
+        ? `${saved.name} (@${saved.handle || 'uye'}) olarak Watchlivo iOS'a Bağlan`
+        : `${saved.name} (@${saved.handle || 'uye'}) olarak Masaüstüne Bağlan`;
     confirmBtn.addEventListener('click', async () => {
       confirmBtn.disabled = true;
       const verified = await verifySessionToken(saved.authToken);
-      if (!verified) {
-        try { localStorage.removeItem('vortex_profile_v2'); } catch (_) {}
-        confirmBtn.remove();
-        setStatus('Oturumunuz sona ermiş. Lütfen tekrar giriş yapın.', 'err');
+      if (!verified.ok) {
+        if (verified.status === 401) {
+          try { localStorage.removeItem('vortex_profile_v2'); } catch (_) {}
+          confirmBtn.remove();
+          setStatus('Oturumunuz sona ermiş. Lütfen tekrar giriş yapın.', 'err');
+        } else {
+          confirmBtn.disabled = false;
+          setStatus('Sunucu doğrulaması şu an yapılamadı. Lütfen tekrar deneyin.', 'err');
+        }
         return;
       }
-      await sendToDesktop(verified.user, verified.authToken);
+      const sent = await sendToDesktop(verified.user, verified.authToken);
+      if (!sent) confirmBtn.disabled = false;
     });
     const anchor = formEl || btn;
     anchor?.parentNode?.insertBefore(confirmBtn, anchor);
@@ -137,7 +159,8 @@ try {
   }
 } catch (_) {}
 
-emailBtn?.addEventListener('click', async () => {
+formEl?.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
   const ident = String(identEl?.value || '').trim();
   const pw = String(pwEl?.value || '');
   if (!ident) {
@@ -150,7 +173,7 @@ emailBtn?.addEventListener('click', async () => {
     pwEl?.focus?.();
     return;
   }
-  emailBtn.disabled = true;
+  if (emailBtn) emailBtn.disabled = true;
   setStatus('Hesap doğrulanıyor...', '', true);
   try {
     const res = await fetch('/api/auth/login', {
@@ -161,9 +184,10 @@ emailBtn?.addEventListener('click', async () => {
     const data = await res.json().catch(() => ({}));
     if (!res.ok || !data.ok || !data.user) throw new Error(data.error || 'Giriş başarısız.');
     localStorage.setItem('vortex_profile_v2', JSON.stringify({ ...data.user, authToken: data.authToken, isGuest: false, verified: true }));
-    await sendToDesktop(data.user, data.authToken);
+    const sent = await sendToDesktop(data.user, data.authToken);
+    if (!sent && emailBtn) emailBtn.disabled = false;
   } catch (err) {
-    emailBtn.disabled = false;
+    if (emailBtn) emailBtn.disabled = false;
     setStatus(err.message || 'Giriş yapılamadı.', 'err');
   }
 });
@@ -207,11 +231,11 @@ async function exchangeFirebaseUser(fbUser, pw) {
   const data = await apiRes.json().catch(() => ({}));
   if (!apiRes.ok || !data.ok || !data.user) throw new Error(data.error || `Sunucu doğrulaması başarısız (HTTP ${apiRes.status}).`);
   localStorage.setItem('vortex_profile_v2', JSON.stringify({ ...data.user, authToken: data.authToken, isGuest: false, verified: true }));
-  await sendToDesktop(data.user, data.authToken);
+  return await sendToDesktop(data.user, data.authToken);
 }
 
 (async () => {
-  if (!isIosMode) return;
+  if (!useHandoffFlow) return;
   let pending = null;
   try { pending = JSON.parse(sessionStorage.getItem('wl_ios_auth_pending') || 'null'); } catch (_) {}
   if (!pending || !pending.ts || (Date.now() - Number(pending.ts) > 5 * 60 * 1000)) {
@@ -236,8 +260,7 @@ async function exchangeFirebaseUser(fbUser, pw) {
   }
 })();
 
-formEl?.addEventListener('submit', async (ev) => {
-  ev.preventDefault();
+btn?.addEventListener('click', async () => {
   const pw = String(pwEl?.value || '');
   if (pw && pw.length < 6) {
     setStatus('Şifre belirlemek istiyorsanız en az 6 karakter girin (mevcut Google hesabınız için boş bırakabilirsiniz).', 'err');
@@ -258,7 +281,7 @@ formEl?.addEventListener('submit', async (ev) => {
       cred = await fb.signInWithPopup(fb.auth, provider);
     } catch (popErr) {
       const code = String(popErr?.code || popErr?.message || '');
-      if (isIosMode && fb.signInWithRedirect && /popup-blocked|operation-not-supported|cancelled-popup-request/i.test(code)) {
+      if (useHandoffFlow && fb.signInWithRedirect && /popup-blocked|operation-not-supported|cancelled-popup-request/i.test(code)) {
         try { sessionStorage.setItem('wl_ios_auth_pending', JSON.stringify({ state, pw, ts: Date.now() })); } catch (_) {}
         setStatus('Google giriş sayfasına yönlendiriliyor...', '', true);
         await fb.signInWithRedirect(fb.auth, provider);
@@ -267,7 +290,8 @@ formEl?.addEventListener('submit', async (ev) => {
       throw popErr;
     }
     if (!cred?.user) throw new Error('Google girişi tamamlanmadı.');
-    await exchangeFirebaseUser(cred.user, pw);
+    const sent = await exchangeFirebaseUser(cred.user, pw);
+    if (!sent) btn.disabled = false;
   } catch (err) {
     btn.disabled = false;
     setStatus(err.message || 'Giriş yapılamadı.', 'err');

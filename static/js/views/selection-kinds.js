@@ -36,21 +36,6 @@ export async function resolveCatalogItem(it, prov, season = 1, episode = 1, epNa
     else if (rawAudPref === 'tr' || rawAudPref === 'tr-dub' || rawAudPref.startsWith('tr-dub-')) audPrefParam = 'tr';
   } catch (_) {}
   const cacheKey = `${provId}:${mediaType}:${rawTid || it.title || ''}:${s}:${e}:${audPrefParam}`;
-  if (!opts?.forceRefresh && _resolveMemCache.has(cacheKey)) {
-    const cachedHit = _resolveMemCache.get(cacheKey);
-    if (cachedHit && (Date.now() - cachedHit.ts < 900000) && cachedHit.data) {
-      const cloned = { ...cachedHit.data };
-      if (Array.isArray(cloned.audioTracks)) {
-        cloned.audioTracks = cloned.audioTracks.map((t) => {
-          const copy = { ...t };
-          delete copy.hlsIndex;
-          delete copy.nativeIndex;
-          return copy;
-        });
-      }
-      return cloned;
-    }
-  }
   const applySavedResume = (resolved) => {
     if (!resolved) return null;
     const out = { ...resolved };
@@ -71,6 +56,21 @@ export async function resolveCatalogItem(it, prov, season = 1, episode = 1, epNa
     }
     return out;
   };
+  if (!opts?.forceRefresh && _resolveMemCache.has(cacheKey)) {
+    const cachedHit = _resolveMemCache.get(cacheKey);
+    if (cachedHit && (Date.now() - cachedHit.ts < 900000) && cachedHit.data) {
+      const cloned = { ...cachedHit.data };
+      if (Array.isArray(cloned.audioTracks)) {
+        cloned.audioTracks = cloned.audioTracks.map((t) => {
+          const copy = { ...t };
+          delete copy.hlsIndex;
+          delete copy.nativeIndex;
+          return copy;
+        });
+      }
+      return applySavedResume(cloned);
+    }
+  }
   if (!opts?.forceRefresh && _resolveInflight.has(cacheKey)) {
     const shared = await _resolveInflight.get(cacheKey);
     return applySavedResume(shared);
@@ -340,11 +340,17 @@ export function renderSearchKind(p, body, presetQuery, pick) {
               window.vortexActions.queueBatch(plItems);
             } else {
               await pickAndRecord(plItems[0]);
-              setTimeout(() => {
-                if (window.vortexActions?.queueBatch && plItems.length > 1) {
-                  window.vortexActions.queueBatch(plItems.slice(1));
-                }
-              }, 800);
+              if (plItems.length > 1) {
+                const deadline = Date.now() + 15000;
+                const pollTimer = setInterval(() => {
+                  if (location.hash.startsWith('#/mesh/') && window.vortexActions?.queueBatch) {
+                    clearInterval(pollTimer);
+                    window.vortexActions.queueBatch(plItems.slice(1));
+                  } else if (Date.now() >= deadline) {
+                    clearInterval(pollTimer);
+                  }
+                }, 300);
+              }
             }
           },
         }, `📋 Tüm Playlisti Odaya Ekle (${plItems.length})`) : null
@@ -850,6 +856,7 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
   let currentPage = 1;
   let hasMorePages = true;
   let loadingMore = false;
+  let loadMoreSeq = 0;
   let catalogTotals = { totalAvailable: 0, totalTv: 0, totalMovies: 0 };
   let baseAllTotals = { totalAvailable: 0, totalTv: 0, totalMovies: 0 };
   let queryAllTotals = { totalAvailable: 0, totalTv: 0, totalMovies: 0 };
@@ -1059,6 +1066,7 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
     const reqCatSeq = catSeq;
     const reqCat = activeCat;
     const reqQ = currentQuery;
+    const myLoadId = ++loadMoreSeq;
     loadingMore = true;
     if (btnEl) {
       btnEl.disabled = true;
@@ -1107,11 +1115,13 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
         ioObserver = null;
       }
     } finally {
-      loadingMore = false;
-      if (btnEl && btnEl.isConnected) {
-        btnEl.disabled = false;
-        btnEl.classList.remove('is-loading');
-        btnEl.textContent = hasMorePages ? `➕ Daha Fazla Dizi & Film Yükle (Sayfa ${currentPage + 1})` : '✓ Tüm Popüler Katalog Yüklendi';
+      if (myLoadId === loadMoreSeq) {
+        loadingMore = false;
+        if (btnEl && btnEl.isConnected) {
+          btnEl.disabled = false;
+          btnEl.classList.remove('is-loading');
+          btnEl.textContent = hasMorePages ? `➕ Daha Fazla Dizi & Film Yükle (Sayfa ${currentPage + 1})` : '✓ Tüm Popüler Katalog Yüklendi';
+        }
       }
     }
   };
@@ -1143,6 +1153,8 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
     activeCat = catId;
     currentPage = 1;
     hasMorePages = true;
+    loadingMore = false;
+    loadMoreSeq += 1;
     if (catId === 'all' && !currentQuery && allCatalogItems.length) {
       currentItems = [...allCatalogItems];
     } else if (catId === 'all' && currentQuery && queryAllItems.length) {
@@ -1309,7 +1321,7 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
       h('section', { class: 'cat-section', 'data-shelf': 'full-archive' },
         h('div', { class: 'cat-sec-head' },
           h('h3', {}, archiveTotal > 0 ? `📚 Tüm ${p.name} Dizi ve Filmleri (${fmtCount(archiveTotal)} Arşiv)` : `📚 Tüm ${p.name} Dizi ve Filmleri`)),
-        h('div', { class: 'poster-grid', id: 'cat-archive-grid' }, ...currentItems.slice(0, 24).map(makePoster)),
+        h('div', { class: 'poster-grid', id: 'cat-archive-grid' }, ...currentItems.map(makePoster)),
         makeLoadMoreFooter()));
     contentArea.replaceChildren(...sections);
 
@@ -1364,6 +1376,15 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
     detailWrap.classList.add('hidden');
     mainWrap.classList.remove('hidden');
     const raw = (q || '').trim();
+    if (/^https?:\/\//i.test(raw)) {
+      if (pickFromUrl) { await pickFromUrl(raw, `${p.name} Videosu`); return; }
+      const parsed = parseVideoUrl(raw);
+      if (parsed) {
+        const media = await resolveMedia(parsed, `${p.name} Videosu`);
+        if (media) await pick(media);
+        return;
+      }
+    }
     if (raw !== currentQuery) {
       queryAllItems = [];
       queryAllTotals = { totalAvailable: 0, totalTv: 0, totalMovies: 0 };
@@ -1378,19 +1399,11 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
     currentQuery = raw;
     currentPage = 1;
     hasMorePages = true;
-    if (/^https?:\/\//i.test(raw)) {
-      if (pickFromUrl) { await pickFromUrl(raw, `${p.name} Videosu`); return; }
-      const parsed = parseVideoUrl(raw);
-      if (parsed) {
-        const media = await resolveMedia(parsed, `${p.name} Videosu`);
-        if (media) await pick(media);
-        return;
-      }
-    }
+    loadingMore = false;
+    loadMoreSeq += 1;
     contentArea.replaceChildren(spinner());
     const catData = await api(`/api/rave/catalog?${qs({ provider: p.id, q: raw, page: 1, category: activeCat === 'favs' ? 'all' : activeCat })}`, { timeout: 14000 }).catch(() => ({ items: [] }));
-    const liveVal = input.value.trim();
-    if (mine !== seq || reqCatSeq !== catSeq || reqCat !== activeCat || (raw ? liveVal !== raw : liveVal.length >= 2)) return;
+    if (mine !== seq || reqCatSeq !== catSeq || reqCat !== activeCat || !body.isConnected) return;
     currentItems = catData.items || [];
     if (raw) {
       if (catData.totalAvailable !== undefined) {
@@ -1635,7 +1648,9 @@ export function openVizyonModal(pick, onAdded) {
     }));
   };
 
+  let vizyonSeq = 0;
   const loadVizyon = async (refresh = false) => {
+    const mySeq = ++vizyonSeq;
     gridWrap.replaceChildren(spinner());
     if (activeVizyonFilter === 'episodes') {
       if (!refresh && cachedLatestEps.length) {
@@ -1644,10 +1659,12 @@ export function openVizyonModal(pick, onAdded) {
       }
       try {
         const epRes = await api(`/api/rave/latest-episodes${refresh ? '?refresh=1' : ''}`, { timeout: 10000 });
+        if (mySeq !== vizyonSeq || !gridWrap.isConnected) return;
         cachedLatestEps = epRes?.items || [];
         renderItems(cachedLatestEps);
         if (refresh) toast(`🆕 Yeni bölümler güncellendi (${cachedLatestEps.length} güncel bölüm aktif)!`);
       } catch (e) {
+        if (mySeq !== vizyonSeq || !gridWrap.isConnected) return;
         const msg = humanApiError(e, 'Yeni bölümler yüklenemedi.');
         gridWrap.replaceChildren(h('div', { class: 'lobby-empty' }, msg));
         if (refresh) toast(msg);
@@ -1660,6 +1677,7 @@ export function openVizyonModal(pick, onAdded) {
     }
     try {
       const res = await api(`/api/rave/new-releases${refresh ? '?refresh=1' : ''}`, { timeout: 12000 });
+      if (mySeq !== vizyonSeq || !gridWrap.isConnected) return;
       if (res?.items) {
         cachedVizyonItems = res.items;
         renderItems(cachedVizyonItems);
@@ -1668,6 +1686,7 @@ export function openVizyonModal(pick, onAdded) {
         renderItems([]);
       }
     } catch (e) {
+      if (mySeq !== vizyonSeq || !gridWrap.isConnected) return;
       const msg = humanApiError(e, 'Vizyon kataloğu yüklenemedi.');
       gridWrap.replaceChildren(h('div', { class: 'lobby-empty' }, msg));
       if (refresh) toast(msg);
@@ -2045,10 +2064,13 @@ export function renderDriveKind(p, body, pick) {
       }));
   };
 
+  let driveSeq = 0;
   const loadFolder = async (rawUrl = '') => {
+    const mySeq = ++driveSeq;
     listHolder.replaceChildren(spinner());
     try {
       const res = await api(`/api/rave/gdrive-folder?${qs({ url: rawUrl })}`, { timeout: 12000 });
+      if (mySeq !== driveSeq || !listHolder.isConnected) return;
       const items = res?.items || res?.presets || [];
       if (res?.ok === false || !items.length) {
         qualityHolder.replaceChildren();
@@ -2057,6 +2079,7 @@ export function renderDriveKind(p, body, pick) {
       }
       renderDriveItems(items);
     } catch (e) {
+      if (mySeq !== driveSeq || !listHolder.isConnected) return;
       qualityHolder.replaceChildren();
       const msg = humanApiError(
         e,

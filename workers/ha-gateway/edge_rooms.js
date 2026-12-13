@@ -680,13 +680,17 @@ function checkLobbyModeGate(rm, cid, uname, isExistingOrCreator) {
   const knocks = Array.isArray(rm.pendingKnocks) ? rm.pendingKnocks : [];
   const existingIdx = knocks.findIndex((k) => k && k.cid === cid);
   let added = false;
+  let changed = false;
   if (existingIdx >= 0) {
+    if (knocks[existingIdx].username !== cleanName) changed = true;
     knocks[existingIdx] = { cid, username: cleanName, ts: nowSec() };
   } else {
     knocks.push({ cid, username: cleanName, ts: nowSec() });
     added = true;
+    changed = true;
   }
   rm.pendingKnocks = knocks.slice(-20);
+  if (changed) rm.rev = (Number(rm.rev) || 0) + 1;
   return { blocked: true, added, username: cleanName };
 }
 
@@ -1549,19 +1553,21 @@ function applyRoomAction(rm, cid, body, opts = {}) {
       if (rm.playMode !== "cohost" && !isPrivilegedInRoom(rm, cid)) {
         return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError: "Oynatma kontrolü yalnızca oda kurucusuna aittir.", rateLimitedError };
       }
+      const prevPlaying = Boolean(rm.media.playing);
+      const prevElapsed = Math.max(0, t - (Number(rm.media.updatedAt) || t));
+      const prevRate = Number(rm.media.rate) || 1;
+      const prevExp = prevPlaying
+        ? (Number(rm.media.currentTime) || 0) + prevElapsed * prevRate
+        : (Number(rm.media.currentTime) || 0);
       if (body.currentTime !== undefined) {
         const incomingPos = Math.max(0, Number(body.currentTime) || 0);
-        const prevPlaying = Boolean(rm.media.playing);
-        const prevElapsed = Math.max(0, t - (Number(rm.media.updatedAt) || t));
-        const prevRate = Number(rm.media.rate) || 1;
-        const prevExp = prevPlaying
-          ? (Number(rm.media.currentTime) || 0) + prevElapsed * prevRate
-          : (Number(rm.media.currentTime) || 0);
         if ((act === "pause" || act === "play") && prevExp > 10 && incomingPos < 1.5) {
           rm.media.currentTime = prevExp;
         } else {
           rm.media.currentTime = incomingPos;
         }
+      } else if (prevPlaying) {
+        rm.media.currentTime = prevExp;
       }
       if (act === "play") rm.media.playing = true;
       if (act === "pause" || act === "video_ended") rm.media.playing = false;
@@ -1596,15 +1602,16 @@ function applyRoomAction(rm, cid, body, opts = {}) {
     }
     const prevDur = Number(rm.media.duration || 0);
     const clampedRawPos = (prevDur > 30 && !rm.media.live) ? Math.min(rawPos, prevDur) : rawPos;
-    if (body.playing !== undefined) rm.media.playing = Boolean(body.playing);
+    const nextPlaying = body.playing !== undefined ? Boolean(body.playing) : prevPlaying;
     const rawAt = Number(body.atTime || 0);
-    const transit = (rm.media.playing && rawAt > 1e9 && t - rawAt > 0 && t - rawAt < 0.85) ? (t - rawAt) : 0;
+    const transit = (nextPlaying && rawAt > 1e9 && t - rawAt > 0 && t - rawAt < 0.85) ? (t - rawAt) : 0;
     const rate = Number(rm.media.rate) || 1;
     const nextPos = clampedRawPos + transit * rate;
     const driftSec = Math.abs(nextPos - prevExp);
     if (!body.anchor && prevPlaying && prevExp > 5 && driftSec > 120) {
       return { dirty, pushedEvents, privateSignals, kickedTargets, roomClosed, forbiddenError, rateLimitedError };
     }
+    if (body.playing !== undefined) rm.media.playing = nextPlaying;
     rm.media.currentTime = nextPos;
     rm.media.updatedAt = t;
     const normStreamUrl = (u) => String(u || "").replace(/([?&])(rc|start|max_h|abr_low|low_start|no_sub|proxy_segs)=[^&#]*(&?)/gi, (_m, p1, _k, p3) => (p1 === "?" && p3 ? "?" : (p3 ? p1 : ""))).replace(/[?&]$/, "");
@@ -2433,6 +2440,7 @@ export class WatchlivoRoomDO {
   }
 
   _dropSocket(ws) {
+    try { ws.close(1001, "closed"); } catch {}
     this.sockets.delete(ws);
     this.wsMessageQueues.delete(ws);
   }
@@ -2876,7 +2884,14 @@ export class WatchlivoRoomDO {
       return Response.json({ ok: true, clientId: cid, clientToken, room: await serializeEdgeRoom(this.room, cid, this.env) });
     }
 
-    const body = request.method === "POST" ? await request.json().catch(() => ({})) : {};
+    let body = {};
+    if (request.method === "POST") {
+      const parsedBody = await request.json().catch(() => null);
+      if (!parsedBody || typeof parsedBody !== "object" || Array.isArray(parsedBody)) {
+        return Response.json({ ok: false, error: "invalid_json", message: "Geçersiz JSON verisi." }, { status: 400 });
+      }
+      body = parsedBody;
+    }
     const bodySeed = (body.__curatedSeed && (body.__curatedSeed.id === roomId || body.__curatedSeed.id === normalizeCuratedRoomId(roomId)) && body.__curatedSeed.curated) ? body.__curatedSeed : null;
     delete body.__curatedSeed;
     const curatedSeed = getCuratedSeed(roomId, null, bodySeed || headerSeed);
@@ -2971,7 +2986,16 @@ export class WatchlivoRoomDO {
     if (res.kickedTargets?.length) {
       this._ejectKickedSockets(roomId, res.kickedTargets);
     }
+    if (pruned && !res.pushedEvents.some((e) => e?.attachRoom)) {
+      await this._broadcastRoomEvent(rm, { attachRoom: true, ev: { type: "room_state" } }, null);
+    }
     if (res.forbiddenError) {
+      for (const item of res.pushedEvents) {
+        await this._broadcastRoomEvent(rm, item, null);
+      }
+      for (const sig of res.privateSignals) {
+        this._unicast(sig.targetId, sig);
+      }
       return Response.json({
         ok: false,
         error: res.forbiddenError,
@@ -3063,6 +3087,7 @@ export class WatchlivoRoomDO {
       ? rawData
       : (rawData ? new TextDecoder().decode(rawData) : "");
     let msg; try { msg = JSON.parse(text); } catch { return; }
+    if (!msg || typeof msg !== "object" || Array.isArray(msg)) return;
     if (msg.type === "ping") {
       const tNow = nowSec();
       if (rm.participants?.[cid]) {
@@ -3093,7 +3118,17 @@ export class WatchlivoRoomDO {
     if (res.kickedTargets?.length) {
       this._ejectKickedSockets(rm.id || roomId, res.kickedTargets);
     }
+    if (pr && !res.pushedEvents.some((e) => e?.attachRoom)) {
+      await this._broadcastRoomEvent(rm, { attachRoom: true, ev: { type: "room_state" } }, null);
+    }
     if (res.forbiddenError) {
+      for (const item of res.pushedEvents) {
+        const echoToSender = ["chat", "chat_cleared", "msg_deleted", "pin_updated", "profile_updated", "poll_updated", "msg_reacted", "queue_updated", "vote_updated", "skip_votes", "hand_raised", "host_action", "media_changed"].includes(item.ev.type);
+        await this._broadcastRoomEvent(rm, item, echoToSender ? null : ws);
+      }
+      for (const sig of res.privateSignals) {
+        this._unicast(sig.targetId, sig);
+      }
       ws.send(JSON.stringify({
         type: "error",
         error: res.forbiddenError,
@@ -3149,6 +3184,32 @@ export class WatchlivoRoomDO {
       p.lastSeen = isOwnerCid ? tClose : (tClose - 15);
       p.wsDisconnectedAt = tClose;
       await this._save();
+      if (typeof this.state?.storage?.setAlarm === "function") {
+        await this.state.storage.setAlarm(Date.now() + 25000).catch(() => {});
+      }
+    }
+  }
+
+  async alarm() {
+    const closedMark = await this.state.storage.get("closed").catch(() => false);
+    if (closedMark) return;
+    if (!this.room) {
+      const stored = await this.state.storage.get("room").catch(() => null);
+      if (!stored) return;
+      this.room = stored;
+    }
+    const activeCids = this._activeWsCids();
+    const pruned = pruneStaleParticipants(this.room, activeCids);
+    if (pruned) {
+      await this._save();
+      await this._broadcastRoomEvent(this.room, { attachRoom: true, ev: { type: "room_state" } }, null);
+      await syncPublicRoomIndex(this.room.id, await serializeEdgeRoom(this.room, "", this.env), this.env, true);
+    }
+    const hasPendingDisconnect = Object.entries(this.room.participants || {}).some(
+      ([pid, p]) => p?.wsDisconnectedAt && !activeCids.has(pid)
+    );
+    if (hasPendingDisconnect && typeof this.state?.storage?.setAlarm === "function") {
+      await this.state.storage.setAlarm(Date.now() + 25000).catch(() => {});
     }
   }
 
@@ -3494,12 +3555,19 @@ export async function handleEdgeRoomSync(roomId, request, env, jsonResp, curated
   if (RESERVED_CURATED_ID_RE.test(roomId) && !getCuratedSeed(roomId, curatedMap)) {
     return jsonResp({ ok: false, error: "Bu oda artık mevcut değil", roomNotFound: true }, 404);
   }
-  let body = (request.method === "GET" || request.method === "HEAD" || request.method === "DELETE")
-    ? parseRoomGetParams(request)
-    : await request.json().catch(() => ({}));
+  let body;
+  if (request.method === "GET" || request.method === "HEAD" || request.method === "DELETE") {
+    body = parseRoomGetParams(request);
+  } else {
+    const parsedBody = await request.json().catch(() => null);
+    if (!parsedBody || typeof parsedBody !== "object" || Array.isArray(parsedBody)) {
+      return jsonResp({ ok: false, error: "invalid_json", message: "Geçersiz JSON verisi." }, 400);
+    }
+    body = parsedBody;
+  }
   if (request.method === "DELETE") {
     const jsonBody = await request.clone().json().catch(() => null);
-    if (jsonBody && typeof jsonBody === "object") body = { ...body, ...jsonBody };
+    if (jsonBody && typeof jsonBody === "object" && !Array.isArray(jsonBody)) body = { ...body, ...jsonBody };
     if (!body.clientId) body.clientId = request.headers.get("x-watchlivo-client-id") || "";
     if (!body.clientToken) body.clientToken = request.headers.get("x-watchlivo-client-token") || "";
   }

@@ -636,7 +636,7 @@ export function buildChat(ctx) {
     const fType = String(file?.type || '').toLowerCase();
     const fName = String(file?.name || '').toLowerCase();
     const isGif = fType === 'image/gif' || fName.endsWith('.gif');
-    if (isGif && file.size <= 200 * 1024) {
+    if (isGif && file.size <= 165 * 1024) {
       return await new Promise((resolve, reject) => {
         const rd = new FileReader();
         rd.onload = () => resolve(String(rd.result || ''));
@@ -1306,8 +1306,17 @@ export function buildChat(ctx) {
     voiceRecBtn.classList.remove('recording');
     voiceRecOverlay.classList.add('hidden');
     input.classList.remove('hidden');
-    if (!sendIt) setTimeout(() => restoreLiveCallMicAfterVoiceNote(), 350);
-    st.stop?.(Boolean(sendIt));
+    let stopOk = false;
+    try {
+      stopOk = st.stop?.(Boolean(sendIt)) !== false;
+    } catch (_) {
+      stopOk = false;
+    }
+    if (!sendIt) {
+      setTimeout(() => restoreLiveCallMicAfterVoiceNote(), 350);
+    } else if (!stopOk) {
+      restoreLiveCallMicAfterVoiceNote();
+    }
   }
   if (typeof window !== 'undefined') {
     window.__vortexCancelChatVoiceRec = () => stopVoiceRecorder(false);
@@ -2338,6 +2347,8 @@ export function buildChat(ctx) {
     const dlLink = h('a', {
       href: src,
       download: `watchlivo-foto-${Date.now()}.jpg`,
+      target: '_blank',
+      rel: 'noopener noreferrer',
       class: 'wl-lb-btn',
       onclick: (ev) => ev.stopPropagation(),
     }, 'İndir');
@@ -2370,11 +2381,12 @@ export function buildChat(ctx) {
 
   function buildSnapshotWidget(m) {
     const snapSrc = String(m?.snapshot || '').trim();
-    if (!snapSrc || (!/^data:image\/(?:jpeg|jpg|png|gif|webp);base64,/i.test(snapSrc) && !/^https:\/\//i.test(snapSrc))) return null;
+    if (!snapSrc || (!/^data:image\/(?:jpeg|jpg|png|gif|webp);base64,/i.test(snapSrc) && !/^https:\/\//i.test(snapSrc) && !/^\/uploads\//i.test(snapSrc))) return null;
     const isSticker = /^data:image\/(?:webp|png|gif);base64,/i.test(snapSrc);
     const hasTime = m.videoTime !== null && m.videoTime !== undefined && m.videoTime !== '' && Number.isFinite(Number(m.videoTime)) && Number(m.videoTime) >= 0;
     const sec = hasTime ? Math.round(Number(m.videoTime)) : null;
-    const cap = m?.author ? `${m.author}${sec !== null ? ` · ${fmtTime(sec)}` : ''}` : '';
+    const authorName = m?.user || m?.author || '';
+    const cap = authorName ? `${authorName}${sec !== null ? ` · ${fmtTime(sec)}` : ''}` : '';
     return h('div', {
       class: `chat-snapshot-card is-zoomable${isSticker ? ' is-sticker' : ''}`,
       onclick: (e) => {
@@ -2782,7 +2794,9 @@ export function buildChat(ctx) {
       node.style.display = (node.textContent || '').toLowerCase().includes(q) ? '' : 'none';
     }
     while (list.children.length > 150) {
-      list.firstElementChild?.remove();
+      const first = list.firstElementChild;
+      cleanupRemovedChatNode(first);
+      first?.remove();
       list.firstElementChild?.classList?.remove('cont');
     }
     if (atBottom) {
@@ -2923,6 +2937,18 @@ export function buildChat(ctx) {
       .catch(() => { if (musicTab === 'similar') renderMusicStripItems(recentList); });
   }
 
+  function cleanupRemovedChatNode(node) {
+    if (!node) return;
+    if (typeof node._cleanupVoiceNote === 'function') {
+      try { node._cleanupVoiceNote(); } catch (_) {}
+    }
+    node.querySelectorAll?.('.chat-voice-note').forEach((vn) => {
+      if (typeof vn._cleanupVoiceNote === 'function') {
+        try { vn._cleanupVoiceNote(); } catch (_) {}
+      }
+    });
+  }
+
   function clear() {
     rendered.clear();
     recentSysMap.clear();
@@ -2930,7 +2956,10 @@ export function buildChat(ctx) {
     unseenInList = 0;
     syncNewMsgPill(false, 0);
     clearReply();
-    list.querySelectorAll('.msg, .sysmsg, .chat-msg, .chat-sys, .chat-poll-card').forEach((n) => n.remove());
+    list.querySelectorAll('.msg, .sysmsg, .chat-msg, .chat-sys, .chat-poll-card').forEach((n) => {
+      cleanupRemovedChatNode(n);
+      n.remove();
+    });
   }
 
   let maxPortraitH = (typeof window !== 'undefined' && window.innerHeight >= window.innerWidth) ? window.innerHeight : 0;
@@ -3055,6 +3084,7 @@ export function buildChat(ctx) {
       list.querySelectorAll('.msg[data-id]').forEach((node) => {
         const nid = node.dataset.id;
         if (nid && !activeIds.has(nid)) {
+          cleanupRemovedChatNode(node);
           node.remove();
           rendered.delete(nid);
           removedAny = true;

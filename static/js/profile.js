@@ -700,6 +700,7 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
   preloadFirebaseAuth();
   const root = h('div', { class: 'wl-auth-modal', style: { overflowX: 'hidden' } });
   let modalRef = null;
+  let activeOAuthCleanup = null;
 
   const clearSocialUnlockWatchers = () => {
     try { socialUnlockCleanup?.(); } catch (_) {}
@@ -765,12 +766,14 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
         let unsub = null;
         let timeoutId = null;
         const cleanupOAuth = () => {
+          if (activeOAuthCleanup === cleanupOAuth) activeOAuthCleanup = null;
           if (timeoutId) { clearTimeout(timeoutId); timeoutId = null; }
           if (typeof unsub === 'function') {
             try { unsub(); } catch (_) {}
             unsub = null;
           }
         };
+        activeOAuthCleanup = cleanupOAuth;
         try {
           const oauthResultPromise = new Promise((resolve, reject) => {
             if (typeof window.vortexDesktop.onOAuthResult === 'function') {
@@ -2450,7 +2453,9 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
       const pwInp = h('input', { class: 'input', type: 'password', placeholder: 'Şifreniz (zorunlu)', autocomplete: 'current-password' });
       const errBox = h('div', { class: 'wl-auth-err' });
 
+      let loginInFlight = false;
       const submitLogin = async () => {
+        if (loginInFlight) return;
         errBox.style.color = '#fb7185';
         errBox.textContent = '';
         const identifier = idInp.value.trim();
@@ -2465,6 +2470,7 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
           pwInp.focus();
           return;
         }
+        loginInFlight = true;
         try {
           const vaultToken = getVaultToken(identifier);
           const res = await api('/api/auth/login', { method: 'POST', body: { identifier, password, vaultToken } });
@@ -2476,6 +2482,8 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
           }
         } catch (e) {
           errBox.textContent = humanApiError(e, 'Giriş yapılamadı. Bilgilerinizi kontrol edin.', 'Giriş servisi şu an kenar sunucuda kullanılamıyor.');
+        } finally {
+          loginInFlight = false;
         }
       };
 
@@ -2501,7 +2509,12 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
         }
       };
 
-      pwInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitLogin(); });
+      pwInp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          submitLogin();
+        }
+      });
 
       root.append(
         h('form', { class: 'wl-auth-form', onsubmit: (e) => { e.preventDefault(); submitLogin(); } },
@@ -2530,7 +2543,9 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
     const pwInp = h('input', { class: 'input', type: 'password', placeholder: 'Şifre belirle (en az 6 karakter — zorunlu)', autocomplete: 'new-password' });
     const errBox = h('div', { class: 'wl-auth-err' });
 
+    let regInFlight = false;
     const submitReg = async () => {
+      if (regInFlight) return;
       errBox.style.color = '#fb7185';
       errBox.textContent = '';
       const name = nameInp.value.trim();
@@ -2541,6 +2556,7 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
       if (handle && normalizeHandle(handle).length < 2) { errBox.textContent = 'Kullanıcı adı en az 2 geçerli karakter olmalıdır.'; handleInp.focus(); return; }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { errBox.textContent = 'Kayıt olmak için geçerli bir e-posta adresi girmelisiniz.'; emailInp.focus(); return; }
       if (!password || password.length < 6) { errBox.textContent = 'Şifre yazmadan kayıt olunamaz! Lütfen en az 6 karakterli bir şifre belirleyin.'; pwInp.focus(); return; }
+      regInFlight = true;
       try {
         const res = await api('/api/auth/register', { method: 'POST', body: { name, handle, email, password, color } });
         if (res?.ok && res.user) {
@@ -2551,10 +2567,17 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
         }
       } catch (e) {
         errBox.textContent = humanApiError(e, 'Kayıt işlemi başarısız oldu.', 'Kayıt servisi şu an kenar sunucuda kullanılamıyor.');
+      } finally {
+        regInFlight = false;
       }
     };
 
-    pwInp.addEventListener('keydown', (e) => { if (e.key === 'Enter') submitReg(); });
+    pwInp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitReg();
+      }
+    });
 
     root.append(
       h('form', { class: 'wl-auth-form', onsubmit: (e) => { e.preventDefault(); submitReg(); } },
@@ -2582,6 +2605,11 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
     kind: 'profile',
     content: root,
     options: dismissable ? [{ label: 'Kapat', class: 'btn ghost' }] : [],
+    onClose: () => {
+      clearSocialUnlockWatchers();
+      try { activeOAuthCleanup?.(); } catch (_) {}
+      activeOAuthCleanup = null;
+    },
   });
 }
 
@@ -2602,6 +2630,8 @@ export async function openDmModal(initialPeerId = null) {
   let dmModal = null;
   let pollTimer = null;
   let dmInFlight = false;
+  let dmReqSeq = 0;
+  let pendingRefreshArgs = null;
   let dmConsec404 = 0;
   let dmFailCount = 0;
   let dmPollingStopped = false;
@@ -3162,18 +3192,29 @@ export async function openDmModal(initialPeerId = null) {
   };
 
   const refreshAll = async (peerId = activePeerId, forceScroll = false) => {
-    if (dmInFlight) return { nextDelay: 2800 };
+    if (dmInFlight) {
+      pendingRefreshArgs = {
+        peerId,
+        forceScroll: Boolean(forceScroll || pendingRefreshArgs?.forceScroll),
+      };
+      return { nextDelay: 2800 };
+    }
     dmInFlight = true;
+    const reqSeq = ++dmReqSeq;
     let nextDelay = 2800;
     try {
-      activePeerId = peerId || '';
-      if (!activePeerId) {
+      const targetPeerId = peerId || '';
+      activePeerId = targetPeerId;
+      if (!targetPeerId) {
         activeMessages = [];
         activeDmMeta = { canMessage: false, friendState: 'NONE', peerTyping: false, settings: { expirySec: 0 }, peer: null };
       }
-      if (activePeerId) {
+      if (targetPeerId) {
         try {
-          const d = await api(`/api/rave/social/dm?uid=${encodeURIComponent(myUid)}&peerId=${encodeURIComponent(activePeerId)}`);
+          const d = await api(`/api/rave/social/dm?uid=${encodeURIComponent(myUid)}&peerId=${encodeURIComponent(targetPeerId)}`);
+          if (reqSeq !== dmReqSeq || targetPeerId !== activePeerId) {
+            return { nextDelay };
+          }
           if (d?.pollingDisabled) {
             dmPollingStopped = true;
           }
@@ -3203,6 +3244,9 @@ export async function openDmModal(initialPeerId = null) {
             }
           }
         } catch (err) {
+          if (reqSeq !== dmReqSeq || targetPeerId !== activePeerId) {
+            return { nextDelay };
+          }
           const st = Number(err?.status || 0);
           dmUnavailable = isEdgeUnavailable(err);
           dmErrorMsg = humanApiError(err, 'Özel mesajlar yüklenemedi.', 'Özel mesajlaşma servisi şu an kenar sunucuda kullanılamıyor.');
@@ -3218,8 +3262,10 @@ export async function openDmModal(initialPeerId = null) {
       }
       try {
         const st = await syncSocialState(true);
+        if (reqSeq !== dmReqSeq) return { nextDelay };
         if (st?.ok) socialData = st;
       } catch (_) {}
+      if (reqSeq !== dmReqSeq) return { nextDelay };
       const sig = JSON.stringify([
         activePeerId,
         dmUnavailable,
@@ -3242,6 +3288,13 @@ export async function openDmModal(initialPeerId = null) {
       }
     } finally {
       dmInFlight = false;
+      if (pendingRefreshArgs && root.isConnected) {
+        const nextArgs = pendingRefreshArgs;
+        pendingRefreshArgs = null;
+        queueMicrotask(() => {
+          if (root.isConnected) refreshAll(nextArgs.peerId, nextArgs.forceScroll);
+        });
+      }
     }
     return { nextDelay };
   };

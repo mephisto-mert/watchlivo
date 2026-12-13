@@ -219,7 +219,13 @@ async function route() {
         await enterMesh(meshRoot, r.params);
       } catch (err) {
         console.error('[Route] enterMesh error:', err);
-        toast('Odaya bağlanırken hata oluştu, tekrar deneniyor...');
+        activeMeshRoomId = '';
+        meshRoot.classList.add('hidden');
+        meshRoot.replaceChildren?.();
+        document.body.classList.remove('in-room');
+        homeRoot.classList.remove('hidden');
+        renderHome(homeRoot);
+        toast('Odaya bağlanırken hata oluştu, ana sayfaya dönüldü.');
       } finally {
         if (enteringMeshRoomId === r.params.id) enteringMeshRoomId = null;
       }
@@ -715,12 +721,26 @@ function initPresenceLifecycle() {
     syncSocialState(true).catch(() => {});
   }, 450);
 
-  const presenceIv = setInterval(() => {
-    if (document.hidden && !state.mesh?.id) return;
-    sendBeat();
-    syncSocialState(false).catch(() => {});
-  }, 45000);
-  window.addEventListener('pagehide', () => clearInterval(presenceIv), { once: true });
+  let presenceIv = null;
+  const startPresenceInterval = () => {
+    if (presenceIv) clearInterval(presenceIv);
+    presenceIv = setInterval(() => {
+      if (document.hidden && !state.mesh?.id) return;
+      sendBeat();
+      syncSocialState(false).catch(() => {});
+    }, 45000);
+  };
+  startPresenceInterval();
+  window.addEventListener('pagehide', (ev) => {
+    if (presenceIv) {
+      clearInterval(presenceIv);
+      presenceIv = null;
+    }
+    if (!ev?.persisted) return;
+  });
+  window.addEventListener('pageshow', (ev) => {
+    if (ev?.persisted) startPresenceInterval();
+  });
 
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
@@ -1446,12 +1466,26 @@ function bootstrapGoogleAnalytics4() {
     window.addEventListener('hashchange', () => {
       setTimeout(() => sendWatchlivoAnalytics('route_view'), 300);
     });
-    const gaHeartbeatIv = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        sendWatchlivoAnalytics('heartbeat');
+    let gaHeartbeatIv = null;
+    const startGaHeartbeatInterval = () => {
+      if (gaHeartbeatIv) clearInterval(gaHeartbeatIv);
+      gaHeartbeatIv = setInterval(() => {
+        if (document.visibilityState === 'visible') {
+          sendWatchlivoAnalytics('heartbeat');
+        }
+      }, 180000);
+    };
+    startGaHeartbeatInterval();
+    window.addEventListener('pagehide', (ev) => {
+      if (gaHeartbeatIv) {
+        clearInterval(gaHeartbeatIv);
+        gaHeartbeatIv = null;
       }
-    }, 180000);
-    window.addEventListener('pagehide', () => clearInterval(gaHeartbeatIv), { once: true });
+      if (!ev?.persisted) return;
+    });
+    window.addEventListener('pageshow', (ev) => {
+      if (ev?.persisted) startGaHeartbeatInterval();
+    });
   } catch (_) {}
 }
 

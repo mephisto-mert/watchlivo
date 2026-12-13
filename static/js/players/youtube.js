@@ -158,6 +158,7 @@ export class YouTubeAdapter {
     for (const candVid of candidateIds) {
       if (this._destroyed) return;
       const ok = await this._tryLoadDirectAdFreeVideo(mount, candVid, startAt, autoplay);
+      if (this._destroyed) return;
       if (ok) {
         this.media.videoId = candVid;
         return;
@@ -481,6 +482,7 @@ export class YouTubeAdapter {
     try {
       await loadYouTubeApi();
     } catch (err) {
+      if (this._destroyed) return;
       if (this.media?.audioPreviewUrl || this.media?.isMusic) {
         this._activateAudioFallback(startAt, autoplay);
         return;
@@ -532,7 +534,8 @@ export class YouTubeAdapter {
             if (this._destroyed) return;
             this.ready = true;
             try {
-              this.player?.unMute?.();
+              if (this._muted) this.player?.mute?.();
+              else this.player?.unMute?.();
               this.player?.setVolume?.(Math.min(100, Math.round(this.baseVolume)));
               this.player?.setPlaybackQualityRange?.('hd1080', 'highres');
               this.player?.setPlaybackQuality?.('hd1080');
@@ -547,6 +550,7 @@ export class YouTubeAdapter {
             this.events.onReady?.();
             if (autoplay) {
               this.autoplayTimer = setTimeout(() => {
+                if (this._destroyed || !this.wantPlaying) return;
                 const st = this.player?.getPlayerState?.();
                 if (st === -1 || st === 5 || st === 2) {
                   this.player?.mute?.();
@@ -743,17 +747,32 @@ export class YouTubeAdapter {
       || (!isEdge && this.media?.videoId ? `/api/rave/yt-music-stream?v=${encodeURIComponent(this.media.videoId)}` : '');
     if (String(fbSrc || '').startsWith('/api/rave/')) a.crossOrigin = 'anonymous';
     if (fbSrc) a.src = fbSrc;
-    a.currentTime = Math.max(0, startAt);
+    const targetStart = Math.max(0, Number(startAt) || 0);
+    if (targetStart > 0) {
+      if (a.readyState >= 1) {
+        try { a.currentTime = targetStart; } catch (_) {}
+      } else {
+        a.addEventListener('loadedmetadata', () => {
+          if (this._destroyed || this.audioEl !== a) return;
+          try { a.currentTime = targetStart; } catch (_) {}
+        }, { once: true });
+      }
+    }
     applyElementVolume(a, this.baseVolume ?? 80, Boolean(this._muted));
-    a.addEventListener('playing', () => { this.ready = true; this.events.onBuffering?.(false); this.events.onPlay?.(); });
-    a.addEventListener('pause', () => this.events.onPause?.());
-    a.addEventListener('ended', () => this.events.onEnded?.());
+    a.addEventListener('playing', () => { if (this._destroyed || this.audioEl !== a) return; this.ready = true; this.events.onBuffering?.(false); this.events.onPlay?.(); });
+    a.addEventListener('pause', () => { if (this._destroyed || this.audioEl !== a) return; this.events.onPause?.(); });
+    a.addEventListener('ended', () => { if (this._destroyed || this.audioEl !== a) return; this.events.onEnded?.(); });
     this.container.append(a);
     this.audioEl = a;
     this.ready = true;
     this.events.onReady?.();
     if (autoplay && a.src) {
-      a.play().catch(() => { a.muted = true; this.events.onAutoplayBlocked?.(); a.play().catch(() => {}); });
+      a.play().catch(() => {
+        if (this._destroyed || this.audioEl !== a) return;
+        a.muted = true;
+        this.events.onAutoplayBlocked?.();
+        a.play().catch(() => {});
+      });
     } else {
       this.events.onPause?.();
     }
@@ -1047,11 +1066,7 @@ export class YouTubeAdapter {
     if (this.video) {
       if (this.video.readyState < 1) {
         this.initialSeekPending = target;
-        if (this._midErrorHandler && this.video) {
-      try { this.video.removeEventListener('error', this._midErrorHandler); } catch (_) {}
-    }
-    this._midErrorHandler = null;
-    if (this.hls) { try { this.hls.startLoad?.(target >= 0.5 ? target : -1); } catch (_) {} }
+        if (this.hls) { try { this.hls.startLoad?.(target >= 0.5 ? target : -1); } catch (_) {} }
       } else {
         try { this.video.currentTime = target; } catch (_) {}
       }

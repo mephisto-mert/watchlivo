@@ -608,6 +608,7 @@ async function loadMedia(media) {
   ctx.loadingSig = sig;
   ctx.loadSeq = (ctx.loadSeq || 0) + 1;
   const mySeq = ctx.loadSeq;
+  ctx.lastEndedKey = '';
   ctx.userPaused = !isRoomMediaPlaying(media);
   if (ctx.sync) ctx.sync.didInitialSync = false;
   const wasNewCreatorRoom = Boolean(ctx.isNew && isTimeKeeper());
@@ -1401,6 +1402,7 @@ const actions = {
     let t = (Number.isFinite(rawAdTime) && !suspiciousZero) ? rawAdTime : expPos;
     if (adDur > 10 && t >= adDur - 1.5) {
       t = 0;
+      ctx.lastEndedKey = '';
       ad?.seek?.(0);
     } else if (suspiciousZero && t > 2) {
       ad?.updateInitialSeek?.(t);
@@ -1447,6 +1449,7 @@ const actions = {
     const d = Number(ctx.host.adapter?.getDuration?.() || state.mesh?.media?.duration || 0);
     const target = d > 0 ? Math.max(0, Math.min(d - 0.5, Number(t) || 0)) : Math.max(0, Number(t) || 0);
     if (isActiveTimeKeeper()) ctx.lastLeaderActionAt = Date.now();
+    ctx.lastEndedKey = '';
     ctx.lastSeekTarget = target;
     ctx.lastSeekAt = Date.now();
     if (ctx.sync) {

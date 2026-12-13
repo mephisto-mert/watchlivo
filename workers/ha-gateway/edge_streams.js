@@ -379,7 +379,7 @@ async function fetchOneAttempt(targetUrl, curHeaders, timeoutMs, cfOpts, headers
   }
 }
 
-async function fetchPublicWithRedirects(initialUrl, headers, maxHops = 4, timeoutMs = 15000, cfOpts = undefined, headersOnlyTimeout = false, method = "GET") {
+async function fetchPublicWithRedirects(initialUrl, headers, maxHops = 4, timeoutMs = 15000, cfOpts = undefined, headersOnlyTimeout = false, method = "GET", subreqRef = null) {
   let curUrl = String(initialUrl || "").trim();
   let curHeaders = headers instanceof Headers ? new Headers(headers) : new Headers(headers || {});
   for (let hop = 0; hop <= maxHops; hop++) {
@@ -392,6 +392,7 @@ async function fetchPublicWithRedirects(initialUrl, headers, maxHops = 4, timeou
       const perAttemptMs = Math.min(timeoutMs, 6000);
       const DEAD_TTL_MS = 60_000;
       const tryCand = async (cand) => {
+        if (subreqRef) subreqRef.count += 1;
         const r = await fetchOneAttempt(cand.url, curHeaders, perAttemptMs, cfOpts, headersOnlyTimeout, method);
         if (r.status < 500 && r.status !== 404) {
           return { ok: true, cand, r };
@@ -494,6 +495,7 @@ async function fetchPublicWithRedirects(initialUrl, headers, maxHops = 4, timeou
         lastResp.body?.cancel?.();
       }
     } else {
+      if (subreqRef) subreqRef.count += 1;
       resp = await fetchOneAttempt(curUrl, curHeaders, timeoutMs, cfOpts, headersOnlyTimeout, method);
     }
     if ([301, 302, 303, 307, 308].includes(resp.status)) {
@@ -932,7 +934,7 @@ export async function handleEdgeResolveCatalog(url, env, jsonResp) {
 
   const isFirstEp = mtype !== "tv" || (s === 1 && e === 1);
   const bypassCache = url.searchParams.get("refresh") === "1";
-  const knownAcForTmdb = /^\d+$/.test(tmdbId) ? ANIMECIX_KNOWN_TMDB[tmdbId] : 0;
+  const knownAcForTmdb = /^\d+$/.test(tmdbId) ? (ANIMECIX_KNOWN_TMDB[`${mtype === "tv" ? "tv" : "movie"}:${tmdbId}`] || 0) : 0;
   const lookupKeys = [];
   if (id) {
     if (mtype === "tv") lookupKeys.push(`id:${id}:s${s}e${e}`);
@@ -972,7 +974,9 @@ export async function handleEdgeResolveCatalog(url, env, jsonResp) {
 
 async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigTitle = "", tmdbId = "", bypassCache = false) {
   const m = String(id || "").match(/^ac-(\d+)(?:-\d+)?$/);
-  const knownByTmdb = tmdbId && ANIMECIX_KNOWN_TMDB[String(tmdbId).trim()] ? String(ANIMECIX_KNOWN_TMDB[String(tmdbId).trim()]) : "";
+  const tidClean = String(tmdbId || "").trim();
+  const acMtype = mtype === "tv" ? "tv" : "movie";
+  const knownByTmdb = tidClean && ANIMECIX_KNOWN_TMDB[`${acMtype}:${tidClean}`] ? String(ANIMECIX_KNOWN_TMDB[`${acMtype}:${tidClean}`]) : "";
   let acId = knownByTmdb || (m ? m[1] : "");
   const hdrs = {
     "User-Agent": UA_CHROME,
@@ -981,8 +985,9 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
   };
   try {
     const tidNum = Number(tmdbId || 0);
+    const acKvKey = `ac_tmdb_v3:${acMtype}:${tidNum}`;
     if (!acId && tidNum && env?.WATCHLIVO_KV && !bypassCache) {
-      const cachedAc = await env.WATCHLIVO_KV.get(`ac_tmdb_v2:${tidNum}`).catch(() => null);
+      const cachedAc = await env.WATCHLIVO_KV.get(acKvKey).catch(() => null);
       if (cachedAc) acId = String(cachedAc).trim();
     }
     if (!acId) {
@@ -1015,7 +1020,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
         if (picked?.id) {
           acId = String(picked.id);
           if (tidNum && env?.WATCHLIVO_KV) {
-            await env.WATCHLIVO_KV.put(`ac_tmdb_v2:${tidNum}`, acId, { expirationTtl: 86400 }).catch(() => {});
+            await env.WATCHLIVO_KV.put(acKvKey, acId, { expirationTtl: 86400 }).catch(() => {});
           }
           break;
         }
@@ -2047,10 +2052,20 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
       }
       continue;
     }
+    const popOrphanedSegTags = () => {
+      while (out.length > 0) {
+        const prev = String(out[out.length - 1] || "").trim();
+        if (prev.startsWith("#EXTINF:") || prev.startsWith("#EXT-X-BYTERANGE:")) {
+          out.pop();
+        } else {
+          break;
+        }
+      }
+    };
     let abs = "";
-    try { abs = new URL(trimmed, finalBase).toString(); } catch { out.push("# blocked-invalid-uri"); continue; }
-    if (!isPublicHttpUrl(abs)) { out.push("# blocked-non-public-uri"); continue; }
-    if (isAdSegmentOrPlaylistUrl(abs)) { out.push("# filtered-ad-uri"); continue; }
+    try { abs = new URL(trimmed, finalBase).toString(); } catch { popOrphanedSegTags(); out.push("# blocked-invalid-uri"); continue; }
+    if (!isPublicHttpUrl(abs)) { popOrphanedSegTags(); out.push("# blocked-non-public-uri"); continue; }
+    if (isAdSegmentOrPlaylistUrl(abs)) { popOrphanedSegTags(); out.push("# filtered-ad-uri"); continue; }
     if (isMaster || /\.m3u8(\?|$)/i.test(abs) || (/vixolity\.com/i.test(abs) && /\.gif(\?|$)/i.test(abs))) {
       const childExtra = { proxy_segs: "1", ext: ".m3u8" };
       if (audParam) childExtra.aud = audParam;
@@ -2150,23 +2165,34 @@ function extractAudioMediaInfo(line) {
       uriHint = atob(b64);
     } catch {}
   }
-  const rawName = String(nameM?.[1] || "").replace(/İ/g, "i").replace(/I/g, "i").toLowerCase();
-  const info = `${langM?.[1] || ""} ${assocM?.[1] || ""} ${rawName} ${grpM?.[1] || ""} ${uriHint}`
+  const rawLang = String(langM?.[1] || assocM?.[1] || "").replace(/İ/g, "i").replace(/I/g, "i").trim().toLowerCase();
+  const rawName = String(nameM?.[1] || "").replace(/İ/g, "i").replace(/I/g, "i").trim().toLowerCase();
+  const explicit = `${rawLang} ${rawName}`.trim();
+  const info = `${rawLang} ${rawName} ${grpM?.[1] || ""} ${uriHint}`
     .replace(/İ/g, "i").replace(/I/g, "i").toLowerCase();
-  return { rawName, info };
+  return { rawLang, rawName, explicit, info };
 }
 
+const TR_AUDIO_WORD_RE = /(?<![a-z0-9çğıöşü])(?:tr|tur|turk|türk|turkish|türkçe|turkce|dublaj)(?![a-z0-9çğıöşü])/i;
+const TR_AUDIO_COMPOUND_RE = /(?:turkcedublaj|türkçedublaj|trdub|audiotr|tracktr|turkishdub|audio[_-]?tr)/i;
+const EN_AUDIO_WORD_RE = /(?<![a-z0-9çğıöşü])(?:en|eng|english|ingilizce)(?![a-z0-9çğıöşü])/i;
+const EN_AUDIO_COMPOUND_RE = /(?:audio[_-]?en|engdub)/i;
+
 function isTrAudioMediaLine(line) {
-  const { rawName, info } = extractAudioMediaInfo(line);
+  const { rawLang, rawName, explicit, info } = extractAudioMediaInfo(line);
   if (/altyaz|sub(?:title)?/i.test(rawName || info) && !/dublaj/i.test(info)) return false;
-  return /(?:^|[^a-zçğıöşü])(?:tr|tur|turk|türk|turkish|türkçe|turkce|dublaj)(?:$|[^a-zçğıöşü])/i.test(info)
-    || /(?:turkcedublaj|türkçedublaj|trdub|audiotr|tracktr|turkishdub|audio[_-]?tr)/i.test(info);
+  if (TR_AUDIO_WORD_RE.test(explicit) || TR_AUDIO_COMPOUND_RE.test(explicit)) return true;
+  if (EN_AUDIO_WORD_RE.test(explicit) || EN_AUDIO_COMPOUND_RE.test(explicit)) return false;
+  if (rawLang && rawLang !== "und" && !/^(?:tr|tur)(?:$|[-_])/i.test(rawLang)) return false;
+  return TR_AUDIO_WORD_RE.test(info) || TR_AUDIO_COMPOUND_RE.test(info);
 }
 
 function isEnAudioMediaLine(line) {
-  const { info } = extractAudioMediaInfo(line);
-  return /(?:^|[^a-zçğıöşü])(?:en|eng|english|ingilizce)(?:$|[^a-zçğıöşü])/i.test(info)
-    || /(?:audio[_-]?en|engdub)/i.test(info);
+  const { rawLang, explicit, info } = extractAudioMediaInfo(line);
+  if (EN_AUDIO_WORD_RE.test(explicit) || EN_AUDIO_COMPOUND_RE.test(explicit)) return true;
+  if (TR_AUDIO_WORD_RE.test(explicit) || TR_AUDIO_COMPOUND_RE.test(explicit)) return false;
+  if (rawLang && rawLang !== "und" && !/^(?:en|eng)(?:$|[-_])/i.test(rawLang)) return false;
+  return EN_AUDIO_WORD_RE.test(info) || EN_AUDIO_COMPOUND_RE.test(info);
 }
 
 export function applyMasterAudioPreference(lines, audParam = "") {
@@ -2248,17 +2274,27 @@ export function adaptMasterM3u8Variants(rewrittenLines, { maxHeight = 0, lowStar
           j += 1;
           continue;
         }
+        if (nxt.startsWith("#EXT-X-STREAM-INF") || nxt.startsWith("# filtered-") || nxt.startsWith("# blocked-")) {
+          j -= 1;
+          break;
+        }
         block.push(lines[j]);
         if (nxt && !nxt.startsWith("#")) {
           break;
         }
         j += 1;
       }
-      const resM = trimmed.match(/RESOLUTION=\d+x(\d+)/i);
-      const bwM = trimmed.match(/BANDWIDTH=(\d+)/i);
-      const height = resM ? Number(resM[1]) : 0;
-      const bandwidth = bwM ? Number(bwM[1]) : 0;
-      variants.push({ lines: block, height, bandwidth, order: variants.length });
+      const hasVariantUri = block.some((b) => {
+        const bt = String(b || "").trim();
+        return bt && !bt.startsWith("#");
+      });
+      if (hasVariantUri) {
+        const resM = trimmed.match(/RESOLUTION=\d+x(\d+)/i);
+        const bwM = trimmed.match(/BANDWIDTH=(\d+)/i);
+        const height = resM ? Number(resM[1]) : 0;
+        const bandwidth = bwM ? Number(bwM[1]) : 0;
+        variants.push({ lines: block, height, bandwidth, order: variants.length });
+      }
       i = j;
       continue;
     }
@@ -2641,7 +2677,18 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
               const pHdrs = new Headers({ "User-Agent": UA_CHROME, Accept: "*/*", Range: `bytes=${ns}-${ne}` });
               const { resp: pr } = await fetchPublicWithRedirects(target, pHdrs, 4, 8000, undefined, true, "GET");
               if (!pr || (pr.status !== 200 && pr.status !== 206)) { pr?.body?.cancel?.(); return; }
+              const pCt = (pr.headers.get("Content-Type") || "").toLowerCase();
+              const pCl = Number(pr.headers.get("Content-Length") || 0);
+              if (pCt.includes("text/html") || pCt.includes("application/xhtml+xml") || (pr.status === 200 && pCl > 12_000_000)) {
+                pr.body?.cancel?.();
+                return;
+              }
               let pBuf = new Uint8Array(await pr.arrayBuffer());
+              if (pBuf.length === 0 || (pr.status === 200 && pBuf.length > 12_000_000)) return;
+              if (pBuf.length >= 15) {
+                const pHead = new TextDecoder("utf-8", { fatal: false }).decode(pBuf.subarray(0, 64)).trimStart().toLowerCase();
+                if (pHead.startsWith("<!doctype") || pHead.startsWith("<html")) return;
+              }
               if (ns > 0 && patPrefixBytes && pBuf.length >= 188) {
                 const hasPat = pBuf[0] === 0x47 && (pBuf[1] & 0x1f) === 0 && pBuf[2] === 0;
                 if (!hasPat) {
@@ -2861,7 +2908,21 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
         up.body?.cancel?.();
         return new Response(null, { status: 200, headers: segHdrs });
       }
-      const rawBuf = new Uint8Array(await up.arrayBuffer());
+      const synCl = Number(up.headers.get("Content-Length") || 0);
+      if ((upCt.includes("text/html") && !cloakedMime) || (up.status === 200 && synCl > 12_000_000)) {
+        outBody?.cancel?.();
+        return new Response("Disallowed upstream response", { status: 502, headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
+      }
+      const rawBuf = new Uint8Array(await (outBody ? new Response(outBody).arrayBuffer() : up.arrayBuffer()));
+      if (rawBuf.length === 0 || (up.status === 200 && rawBuf.length > 12_000_000)) {
+        return new Response("Disallowed upstream response size", { status: 502, headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
+      }
+      if (rawBuf.length >= 15) {
+        const synHead = new TextDecoder("utf-8", { fatal: false }).decode(rawBuf.subarray(0, 64)).trimStart().toLowerCase();
+        if (synHead.startsWith("<!doctype") || synHead.startsWith("<html")) {
+          return new Response("Disallowed upstream HTML response", { status: 502, headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
+        }
+      }
       let finalBuf = rawBuf;
       if (brStart > 0 && tspParam && rawBuf.length >= 188) {
         const startsWithPat = rawBuf[0] === 0x47 && (rawBuf[1] & 0x1f) === 0 && rawBuf[2] === 0;
@@ -3409,7 +3470,7 @@ function countVttCues(vtt) {
   return m ? m.length : 0;
 }
 
-async function fetchAndNormalizeSubtitle(subUrl, ref, timeoutMs = 10000) {
+async function fetchAndNormalizeSubtitle(subUrl, ref, timeoutMs = 10000, subreqRef = null) {
   if (!isPublicHttpUrl(subUrl)) throw new Error("Blocked subtitle URL");
   const subUa = /opensubtitles\.org/i.test(subUrl)
     ? "TemporaryUserAgent"
@@ -3430,7 +3491,11 @@ async function fetchAndNormalizeSubtitle(subUrl, ref, timeoutMs = 10000) {
         `https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/${osIdM[1]}`,
         { "User-Agent": UA_CHROME, Accept: "*/*" },
         4,
-        Math.min(timeoutMs, 5500)
+        Math.min(timeoutMs, 5500),
+        undefined,
+        false,
+        "GET",
+        subreqRef
       ));
       if (!r?.ok) {
         r?.body?.cancel?.();
@@ -3441,14 +3506,14 @@ async function fetchAndNormalizeSubtitle(subUrl, ref, timeoutMs = 10000) {
     }
   }
   if (!r) {
-    ({ resp: r } = await fetchPublicWithRedirects(subUrl, hdrs, 4, timeoutMs));
+    ({ resp: r } = await fetchPublicWithRedirects(subUrl, hdrs, 4, timeoutMs, undefined, false, "GET", subreqRef));
     if (!r.ok && ref) {
       r.body?.cancel?.();
-      ({ resp: r } = await fetchPublicWithRedirects(subUrl, { "User-Agent": subUa, Accept: "*/*" }, 4, Math.min(timeoutMs, 8000)));
+      ({ resp: r } = await fetchPublicWithRedirects(subUrl, { "User-Agent": subUa, Accept: "*/*" }, 4, Math.min(timeoutMs, 8000), undefined, false, "GET", subreqRef));
     }
     if (!r.ok && osIdM) {
       r.body?.cancel?.();
-      ({ resp: r } = await fetchPublicWithRedirects(`https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/${osIdM[1]}`, { "User-Agent": UA_CHROME, Accept: "*/*" }, 4, Math.min(timeoutMs, 8000)));
+      ({ resp: r } = await fetchPublicWithRedirects(`https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/${osIdM[1]}`, { "User-Agent": UA_CHROME, Accept: "*/*" }, 4, Math.min(timeoutMs, 8000), undefined, false, "GET", subreqRef));
     }
   }
   if (!r.ok) {
@@ -3468,7 +3533,7 @@ async function fetchAndNormalizeSubtitle(subUrl, ref, timeoutMs = 10000) {
   return { ok: Boolean(vtt && cues > 0), status: vtt && cues > 0 ? 200 : 502, vtt, cues };
 }
 
-export async function translateVttCues(vtt, targetLang) {
+export async function translateVttCues(vtt, targetLang, maxSubreqs = 42) {
   const tlCode = String(targetLang || "").trim().toLowerCase().replace(/[^a-z-]/g, "").slice(0, 5);
   if (!tlCode) return { vtt, translatedCount: 0, totalCues: countVttCues(vtt) };
   const rawBlocks = String(vtt || "").split(/\n{2,}/);
@@ -3526,7 +3591,7 @@ export async function translateVttCues(vtt, targetLang) {
   let translatedCount = 0;
   let failedBatches = 0;
   let subreqCount = 0;
-  const SUBREQ_CAP = 42;
+  const SUBREQ_CAP = Math.max(0, Math.min(42, Number.isFinite(Number(maxSubreqs)) ? Math.floor(Number(maxSubreqs)) : 42));
   const runBatch = async (batch) => {
     if (subreqCount >= SUBREQ_CAP) {
       truncated = true;
@@ -3711,9 +3776,10 @@ export async function handleEdgeSubtitle(url, env, ctx = null) {
     } catch {}
   }
 
+  const subreqCounter = { count: 0 };
   let primary = null;
   try {
-    primary = await fetchAndNormalizeSubtitle(target, ref, 10000);
+    primary = await fetchAndNormalizeSubtitle(target, ref, 10000, subreqCounter);
   } catch (err) {
     const blocked = String(err?.message || "").includes("Blocked");
     if (blocked) {
@@ -3737,7 +3803,7 @@ export async function handleEdgeSubtitle(url, env, ctx = null) {
   );
   if (cueCount < minCues && fbAllowed) {
     try {
-      const fbRes = await fetchAndNormalizeSubtitle(fb, inferStreamReferer(fb), 8000);
+      const fbRes = await fetchAndNormalizeSubtitle(fb, inferStreamReferer(fb), 8000, subreqCounter);
       if (fbRes?.vtt && fbRes.cues > cueCount) {
         vtt = fbRes.vtt;
         cueCount = fbRes.cues;
@@ -3773,7 +3839,8 @@ export async function handleEdgeSubtitle(url, env, ctx = null) {
   let translatedOk = false;
   let translationFallback = false;
   if (wantTranslateLang && detectSubtitleTextLang(vtt) !== wantTranslateLang) {
-    const trRes = await translateVttCues(vtt, wantTranslateLang);
+    const maxSubreqs = Math.max(0, Math.min(42, 46 - subreqCounter.count));
+    const trRes = await translateVttCues(vtt, wantTranslateLang, maxSubreqs);
     if (trRes.translatedCount > 0) {
       vtt = trRes.vtt;
       translatedOk = true;

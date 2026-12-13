@@ -173,10 +173,9 @@
   document.addEventListener('play', syncPauseState, true);
   document.addEventListener('pause', syncPauseState, true);
   document.addEventListener('ended', syncPauseState, true);
-  if (typeof MutationObserver !== 'undefined') {
-    const appEl = document.getElementById('app') || document.body;
+  if (typeof MutationObserver !== 'undefined' && document.body) {
     const obs = new MutationObserver(() => syncPauseState());
-    obs.observe(appEl, { childList: true, subtree: false, attributes: true, attributeFilter: ['class'] });
+    obs.observe(document.body, { attributes: true, attributeFilter: ['class'] });
   }
 
   const startEngine = () => {

@@ -156,10 +156,18 @@ function _attachElementGraph(el, opts = {}, initialGain = 1.0) {
   if (!isCorsSafeMediaElement(el, opts)) return null;
   const ctx = getSharedAudioContext(true);
   if (!ctx) return null;
-  if ((ctx.state === 'suspended' || ctx.state === 'interrupted') && !(typeof document !== 'undefined' && document.hidden)) {
-    try { ctx.resume().catch(() => {}); } catch (e) { /* ignore */ }
+  if (ctx.state !== 'running') {
+    if ((ctx.state === 'suspended' || ctx.state === 'interrupted') && !(typeof document !== 'undefined' && document.hidden)) {
+      try {
+        ctx.resume().then(() => {
+          if (ctx.state === 'running' && !_mediaNodes.has(el) && el.isConnected !== false) {
+            _attachElementGraph(el, opts, initialGain);
+          }
+        }).catch(() => {});
+      } catch (e) { /* ignore */ }
+    }
+    return null;
   }
-  if (ctx.state !== 'running') return null;
   try {
     const source = ctx.createMediaElementSource(el);
     const eqLow = ctx.createBiquadFilter();
@@ -186,6 +194,7 @@ function _attachElementGraph(el, opts = {}, initialGain = 1.0) {
     };
     try { el.addEventListener?.('playing', onPlaying); } catch (_) {}
     _activeMediaEls.add(el);
+    try { el.volume = 1.0; } catch (e) { /* iOS read-only 1.0 */ }
     const entry = { ctx, source, eqLow, gain, limiter, onPlaying, _createGainRef: ctx.constructor?.prototype?.createGain };
     _mediaNodes.set(el, entry);
     return entry;
@@ -346,6 +355,7 @@ export function applyStreamBoost(audioEl, stream, pct = 100) {
     if (_streamNodes.has(audioEl)) {
       releaseStreamBoost(audioEl);
     }
+    try { audioEl.muted = false; } catch (e) { /* ignore */ }
     try { audioEl.volume = Math.max(0, Math.min(1, clamped / 100)); } catch (e) { /* ignore */ }
     return false;
   }
@@ -377,7 +387,6 @@ export function applyStreamBoost(audioEl, stream, pct = 100) {
       source.connect(gain);
       gain.connect(limiter);
       limiter.connect(ctx.destination);
-      audioEl.muted = true;
       node = { ctx, source, gain, limiter, stream: activeStream };
       _streamNodes.set(audioEl, node);
     } catch (e) {
@@ -385,12 +394,20 @@ export function applyStreamBoost(audioEl, stream, pct = 100) {
     }
   }
   if (node) {
-    audioEl.muted = true;
-    if (node.ctx.state === 'suspended' || node.ctx.state === 'interrupted') {
-      node.ctx.resume().catch(() => {});
+    if (node.ctx.state === 'running') {
+      audioEl.muted = true;
+    } else if (node.ctx.state === 'suspended' || node.ctx.state === 'interrupted') {
+      audioEl.muted = false;
+      node.ctx.resume().then(() => {
+        if (node.ctx.state === 'running' && _streamNodes.get(audioEl) === node) {
+          audioEl.muted = true;
+        }
+      }).catch(() => {});
+    } else {
+      audioEl.muted = false;
     }
     node.gain.gain.value = Math.max(0, Math.min(2.0, clamped / 100));
-    return true;
+    return node.ctx.state === 'running';
   }
   return false;
 }

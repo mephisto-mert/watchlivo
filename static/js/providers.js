@@ -273,7 +273,7 @@ export const PROVIDERS = [
     ) },
   { id: 'youtube', name: 'YouTube', cat: 'global', badge: 'Hesap Bağla · Sana Özel Önerilenler & Geçmiş', logo: LOGOS.youtube, bg: '#10121a', accent: '#ff0033', web: true, kind: 'search', freeNoAuth: true,
     homeUrl: 'https://www.youtube.com', placeholder: "YouTube'da video, şarkı, kanal veya bağlantı ara...", defaultQuery: 'Türkçe Pop Rock Akustik Hit Klip',
-    idParser: (u) => (!/music\.youtube\.com/i.test(u) && (u.match(/(?:youtube\.com\/(?:[^/\n\s]+\/\s*)?(?:v\/|u\/\w\/|live\/|embed\/|watch\?v=|&v=|shorts\/)|youtu\.be\/)([^"&?/\s]{11})/i) || [])[1]) || null },
+    idParser: (u) => (!/music\.youtube\.com/i.test(u) && (u.match(/(?:youtube\.com\/(?:[^/\n\s]+\/\s*)?(?:v\/|u\/\w\/|live\/|embed\/|watch\?(?:[^#\s]*&)?v=|shorts\/)|youtu\.be\/)([^"&?/\s]{11})/i) || [])[1]) || null },
   { id: 'netflix', name: 'Netflix', cat: 'global', badge: '4K HDR · 1080p TR Dublaj & Altyazı', logo: LOGOS.netflix, bg: '#10121a', accent: '#e50914', web: true, kind: 'catalog', freeNoAuth: true,
     homeUrl: 'https://www.netflix.com/browse', placeholder: "Netflix vitrininde dizi veya film ara...",
     idParser: (u) => (u.match(/netflix\.com\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:watch|title)\/(\d+)/i) || [])[1] || null },
@@ -287,9 +287,9 @@ export const PROVIDERS = [
     homeUrl: 'https://play.max.com', placeholder: "Max vitrininde dizi veya film ara...",
     idParser: (u) => {
       if (!u || typeof u !== 'string') return null;
-      const m = u.match(/(?:hbomax|max)\.com\/(?:[a-z0-9-_]+\/)?(?:video\/watch|play|movies|movie|series|page|feature|show|episode)?\/?([\w:.-]+)?/i);
+      const m = u.match(/(?:^|\/\/|\.)(?:hbomax|max)\.com\/(?:[a-z0-9-_]+\/)?(?:video\/watch|play|movies|movie|series|page|feature|show|episode)?\/?([\w:.-]+)?/i);
       if (m && m[1]) return m[1];
-      if (/(?:hbomax|max)\.com/i.test(u)) return 'max-live';
+      if (/(?:^|\/\/|\.)(?:hbomax|max)\.com(?:[/?#]|$)/i.test(u)) return 'max-live';
       return null;
     } },
   { id: 'apple', name: 'Apple TV+', cat: 'global', badge: 'Apple Originals 4K Vitrini', logo: LOGOS.apple, bg: '#10121a', accent: '#f8fafc', web: true, kind: 'catalog', freeNoAuth: true,

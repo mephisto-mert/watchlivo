@@ -20,7 +20,10 @@ function loadLivekitClient() {
   if (!_livekitModPromise) {
     // Loaded from jsdelivr's ESM build only when a room actually needs the SFU path, so rooms
     // that never exceed the mesh cap pay zero extra bytes.
-    _livekitModPromise = import('https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.esm.mjs');
+    _livekitModPromise = import('https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.esm.mjs').catch((err) => {
+      _livekitModPromise = null;
+      throw err;
+    });
   }
   return _livekitModPromise;
 }
@@ -37,6 +40,7 @@ export class SfuVoice {
     this.onDisconnected = onDisconnected || (() => {});
     this.room = null;
     this._available = null; // null = unknown, true/false once probed
+    this._connectingPromise = null;
     this._remoteAudioEls = new Map(); // identity -> <audio>
   }
 
@@ -71,14 +75,16 @@ export class SfuVoice {
 
   _attachRemoteAudio(identity, track) {
     this._detachRemoteAudio(identity);
+    const isDeafened = typeof window !== 'undefined' && Boolean(window.__vortexVoiceDeafened);
     const el = document.createElement('audio');
-    el.autoplay = true;
+    el.autoplay = !isDeafened;
+    el.muted = isDeafened;
     el.playsInline = true;
     el.setAttribute('playsinline', '');
     el.srcObject = new MediaStream([track.mediaStreamTrack]);
     this.ensureAudioHost().appendChild(el);
     this._remoteAudioEls.set(identity, el);
-    el.play?.().catch(() => {});
+    if (!isDeafened) el.play?.().catch(() => {});
   }
 
   _detachRemoteAudio(identity) {
@@ -94,60 +100,68 @@ export class SfuVoice {
 
   async connect({ publishMic = false, publishCam = false, participantLabel = 'Katılımcı' } = {}) {
     if (this.room) return true;
-    const tokenData = await this.fetchToken();
-    if (!tokenData) return false;
-    let LK;
-    try {
-      LK = await loadLivekitClient();
-    } catch (_) {
-      this._available = false;
-      return false;
-    }
-    const room = new LK.Room({ adaptiveStream: true, dynacast: true });
-    room.on(LK.RoomEvent.TrackSubscribed, (track, _pub, participant) => {
-      if (track.kind === 'video') {
-        this.attachVideoBubble(participant.identity, new MediaStream([track.mediaStreamTrack]), participant.name || participantLabel, false);
-      } else if (track.kind === 'audio') {
-        this._attachRemoteAudio(participant.identity, track);
-      }
-    });
-    room.on(LK.RoomEvent.TrackUnsubscribed, (track, _pub, participant) => {
-      if (track.kind === 'video') this.removeVideoBubble(participant.identity);
-      else if (track.kind === 'audio') this._detachRemoteAudio(participant.identity);
-    });
-    room.on(LK.RoomEvent.ParticipantDisconnected, (participant) => {
-      this.removeVideoBubble(participant.identity);
-      this._detachRemoteAudio(participant.identity);
-      this.onParticipantCountChange(room.numParticipants);
-    });
-    room.on(LK.RoomEvent.ParticipantConnected, () => this.onParticipantCountChange(room.numParticipants));
-    room.on(LK.RoomEvent.Disconnected, () => {
-      for (const identity of Array.from(this._remoteAudioEls.keys())) {
-        this._detachRemoteAudio(identity);
-        this.removeVideoBubble(identity);
-      }
-      if (room.remoteParticipants) {
-        for (const p of room.remoteParticipants.values()) {
-          this.removeVideoBubble(p.identity);
+    if (this._connectingPromise) return this._connectingPromise;
+    this._connectingPromise = (async () => {
+      try {
+        const tokenData = await this.fetchToken();
+        if (!tokenData) return false;
+        let LK;
+        try {
+          LK = await loadLivekitClient();
+        } catch (_) {
+          this._available = false;
+          return false;
         }
+        const room = new LK.Room({ adaptiveStream: true, dynacast: true });
+        room.on(LK.RoomEvent.TrackSubscribed, (track, _pub, participant) => {
+          if (track.kind === 'video') {
+            this.attachVideoBubble(participant.identity, new MediaStream([track.mediaStreamTrack]), participant.name || participantLabel, false);
+          } else if (track.kind === 'audio') {
+            this._attachRemoteAudio(participant.identity, track);
+          }
+        });
+        room.on(LK.RoomEvent.TrackUnsubscribed, (track, _pub, participant) => {
+          if (track.kind === 'video') this.removeVideoBubble(participant.identity);
+          else if (track.kind === 'audio') this._detachRemoteAudio(participant.identity);
+        });
+        room.on(LK.RoomEvent.ParticipantDisconnected, (participant) => {
+          this.removeVideoBubble(participant.identity);
+          this._detachRemoteAudio(participant.identity);
+          this.onParticipantCountChange(room.numParticipants);
+        });
+        room.on(LK.RoomEvent.ParticipantConnected, () => this.onParticipantCountChange(room.numParticipants));
+        room.on(LK.RoomEvent.Disconnected, () => {
+          for (const identity of Array.from(this._remoteAudioEls.keys())) {
+            this._detachRemoteAudio(identity);
+            this.removeVideoBubble(identity);
+          }
+          if (room.remoteParticipants) {
+            for (const p of room.remoteParticipants.values()) {
+              this.removeVideoBubble(p.identity);
+            }
+          }
+          this.room = null;
+          this.onDisconnected?.();
+        });
+        try {
+          await room.connect(tokenData.url, tokenData.token);
+        } catch (_) {
+          try { room.disconnect(); } catch (__) {}
+          return false;
+        }
+        this.room = room;
+        if (publishMic) {
+          try { await room.localParticipant.setMicrophoneEnabled(true); } catch (_) {}
+        }
+        if (publishCam) {
+          try { await room.localParticipant.setCameraEnabled(true); } catch (_) {}
+        }
+        return true;
+      } finally {
+        this._connectingPromise = null;
       }
-      this.room = null;
-      this.onDisconnected?.();
-    });
-    try {
-      await room.connect(tokenData.url, tokenData.token);
-    } catch (_) {
-      try { room.disconnect(); } catch (__) {}
-      return false;
-    }
-    this.room = room;
-    if (publishMic) {
-      try { await room.localParticipant.setMicrophoneEnabled(true); } catch (_) {}
-    }
-    if (publishCam) {
-      try { await room.localParticipant.setCameraEnabled(true); } catch (_) {}
-    }
-    return true;
+    })();
+    return this._connectingPromise;
   }
 
   async setMicEnabled(on) {
@@ -180,6 +194,11 @@ export class SfuVoice {
       this.removeVideoBubble(identity);
     }
     if (this.room) {
+      if (this.room.remoteParticipants) {
+        for (const p of this.room.remoteParticipants.values()) {
+          this.removeVideoBubble(p.identity);
+        }
+      }
       try { this.room.disconnect(); } catch (_) {}
       this.room = null;
     }

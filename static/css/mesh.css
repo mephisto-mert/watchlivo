@@ -230,7 +230,7 @@ body.vortex-fs .panel-video {
   left: 50%;
   bottom: 14px;
   transform: translateX(-50%);
-  z-index: 22 !important;
+  z-index: 32 !important;
   pointer-events: none !important;
   width: max-content;
   max-width: 92%;
@@ -306,6 +306,9 @@ body.vortex-fs .panel-video {
   opacity: 1 !important;
   visibility: visible !important;
 }
+.video-frame[data-menu-view="subtitlePreferences"] .rave-subtitle-overlay:not(.hidden) {
+  z-index: 100025 !important;
+}
 video:fullscreen::cue,
 video:-webkit-full-screen::cue {
   color: #ffffff;
@@ -324,7 +327,7 @@ video:-webkit-full-screen::cue {
 .video-frame:fullscreen .rave-subtitle-overlay:not(.hidden),
 .video-frame:-webkit-full-screen .rave-subtitle-overlay:not(.hidden) {
   display: flex !important;
-  z-index: 22 !important;
+  z-index: 32 !important;
   pointer-events: none !important;
 }
 .rave-subtitle-overlay.hidden {
@@ -681,7 +684,7 @@ body.vortex-fs .video-frame .ctl-fs-reactions { display: inline-flex; }
   }
   .video-frame:not(.fullscreen):has(.controls.ui-active) .rave-subtitle-overlay,
   .video-frame:not(.fullscreen):has(.controls.show) .rave-subtitle-overlay {
-    bottom: 68px;
+    bottom: 86px;
   }
   .video-frame:not(.fullscreen) .ctl-menu:not(.is-body-portal) {
     max-height: calc(100% - 64px) !important;
@@ -4874,13 +4877,13 @@ body > .ctl-menu.acrylic.is-body-portal.hidden,
     min-height: 0 !important;
     max-height: var(--vvh, 100%) !important;
   }
-  body.kb-open:not(.vortex-fs):not(.mesh-minimized) #mesh-root > .navbar {
+  body.kb-open:not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hidden) > .navbar {
     height: 36px !important;
     min-height: 36px !important;
     padding-top: 0 !important;
     padding-bottom: 0 !important;
   }
-  body.kb-open:not(.vortex-fs):not(.mesh-minimized) #mesh-root .mesh {
+  body.kb-open:not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hidden) > .mesh {
     height: calc(100% - 36px) !important;
     min-height: 0 !important;
     max-height: calc(100% - 36px) !important;
@@ -5731,14 +5734,14 @@ html.is-android-pip .rave-subtitle-cue {
 
   /* Minimized Room PiP on Mobile Home Page */
   body.mesh-minimized #mesh-root {
-    top: calc(var(--app-height, 100vh) - var(--dock-mobile-h, 60px) - var(--bottom-safe-offset, 12px) - 108px - 10px) !important;
-    top: calc(var(--app-height, 100dvh) - var(--dock-mobile-h, 60px) - var(--bottom-safe-offset, 12px) - 108px - 10px) !important;
+    top: calc(var(--app-height, 100vh) - var(--dock-mobile-h, 60px) - 108px - 10px) !important;
+    top: calc(var(--app-height, 100dvh) - var(--dock-mobile-h, 60px) - 108px - 10px) !important;
     bottom: auto !important;
     right: 10px !important;
     width: min(192px, 50vw) !important;
     height: 108px !important;
     border-radius: 14px !important;
-    z-index: 900 !important;
+    z-index: 960 !important;
   }
 }
 
@@ -6200,6 +6203,10 @@ html.is-android-pip .rave-subtitle-cue {
     font-size: 0.74rem !important;
     min-height: 28px !important;
   }
+  .video-frame:has(.controls.ui-active) #ctl-skip-intro:not(.hidden),
+  .video-frame:has(.controls.show) #ctl-skip-intro:not(.hidden) {
+    bottom: 104px !important;
+  }
 }
 
 @media (orientation: landscape) and (max-height: 500px) {
@@ -6220,7 +6227,7 @@ html.is-android-pip .rave-subtitle-cue {
     min-height: 28px !important;
     padding: 2px 7px !important;
   }
-  body:not(.mesh-minimized) #mesh-root:not(.hidden) > .mesh {
+  body:not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hidden) > .mesh {
     height: calc(var(--app-height, 100dvh) - 40px - var(--top-safe-offset, env(safe-area-inset-top, 0px))) !important;
     max-height: calc(var(--app-height, 100dvh) - 40px - var(--top-safe-offset, env(safe-area-inset-top, 0px))) !important;
   }
@@ -6236,6 +6243,10 @@ html.is-android-pip .rave-subtitle-cue {
   }
   #chat-tools-popover:not(.hidden) {
     max-height: calc(var(--app-height, 100dvh) - 88px) !important;
+    overflow-y: auto !important;
+  }
+  .wl-emoji-popover:not(.hidden) {
+    max-height: calc(100% - 12px) !important;
     overflow-y: auto !important;
   }
   .gif-panel:not(.hidden) {
@@ -6569,9 +6580,10 @@ html.is-android-pip .rave-subtitle-cue {
 .gif-panel {
   max-height: min(300px, 42dvh) !important;
 }
+body.kb-open #mesh-root .panel-side,
 body.kb-open #mesh-root .panel-left,
 body.kb-open #mesh-root .panel-right {
-  max-height: calc(var(--app-height, 100dvh) - 48px) !important;
+  max-height: calc(var(--app-height, 100dvh) - 48px - var(--top-safe-offset, 0px)) !important;
 }
 @media (orientation: landscape) and (max-height: 440px) {
   .video-frame .ctl-bar-row .ctl-action,
@@ -6767,6 +6779,11 @@ body.kb-open #mesh-root .panel-right {
     overflow-y: auto !important;
     -webkit-overflow-scrolling: touch !important;
   }
+  body.kb-open:not(.vortex-fs):not(.mesh-minimized) #mesh-root:not(.hidden) .wl-emoji-popover:not(.hidden) {
+    max-height: calc(100% - 12px) !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+  }
   #mesh-root #chat-tools-popover .chat-tools-sec-title,
   #mesh-root #chat-tools-popover .reaction-tools-row {
     flex-shrink: 0 !important;
@@ -6958,12 +6975,16 @@ html:has(body.vortex-fs),
 html:has(:fullscreen),
 html:has(:-webkit-full-screen),
 body.vortex-fs,
+body.vortex-fs #app,
 body.vortex-fs .app {
   width: 100% !important;
   height: 100% !important;
   max-width: none !important;
   max-height: none !important;
   overflow: hidden !important;
+}
+body.vortex-fs #app {
+  z-index: 100100 !important;
 }
 body.vortex-fs #mesh-root:not(.hidden),
 body.vortex-fs #mesh-root:not(.hidden) > .mesh,
@@ -6986,8 +7007,8 @@ body.vortex-fs .video-frame.fullscreen,
   width: 100vw !important;
   width: 100dvw !important;
   height: 100vh !important;
-  height: 100dvh !important;
   height: -webkit-fill-available !important;
+  height: 100dvh !important;
   max-width: none !important;
   max-height: none !important;
   min-width: 0 !important;
@@ -7000,7 +7021,7 @@ body.vortex-fs .video-frame.fullscreen,
   box-shadow: none !important;
   transform: none !important;
   background: #000 !important;
-  z-index: 999999 !important;
+  z-index: 100100 !important;
   overflow: hidden !important;
 }
 body.vortex-fs #mesh-root:not(.hidden) > .navbar,

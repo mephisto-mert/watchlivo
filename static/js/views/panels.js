@@ -89,7 +89,6 @@ function Settings(ctx) {
     ['leader', 'Liderin Seçimi', 'Yalnızca lider video seçebilir'],
     ['cohost', 'Ortak Kontrol (Çift Modu)', 'Herkes oynatıp sarabilir ve seçebilir'],
     ['autoplay', 'Otomatik Oynat', 'Sıradaki videolar otomatik oynar'],
-    ['quickplay', 'Hemen Oynat', 'Tek seçimle video oynar'],
     ['vote', 'Oylayalım', 'Video sırası oylamayla belirlenir'],
   ], '', (k) => act('set_privacy', { playMode: k }), false);
   const voipModeSeg = seg([
@@ -262,7 +261,7 @@ function Vote(ctx) {
         if (rem <= 0) {
           clearInterval(pieTimer);
           pie.remove();
-          if (state.mesh?.voteEndsAt && Date.now() / 1000 >= state.mesh.voteEndsAt && lastTriggeredVoteEnd !== state.mesh.voteEndsAt) {
+          if (state.mesh?.voteEndsAt && clock.now() >= state.mesh.voteEndsAt && lastTriggeredVoteEnd !== state.mesh.voteEndsAt) {
             lastTriggeredVoteEnd = state.mesh.voteEndsAt;
             ctx.actions?.ended?.();
           }
@@ -329,7 +328,7 @@ function Vote(ctx) {
 
     const autoNext = state.uiPrefs?.autoNextQueue !== false;
     fill(voteBody,
-      h('div', { class: 'sel-note' }, mode === 'vote' ? 'Oylayalım: en çok oy alan video sıradaki olur.' : mode === 'autoplay' ? 'Otomatik Oynat: sıradaki video bitince otomatik başlar.' : mode === 'leader' ? "Liderin Seçimi: herkes sıraya video önerebilir, lider başlatır." : mode === 'cohost' ? 'Ortak Kontrol: herkes videoyu oynatıp sarabilir ve sıraya ekleyebilir.' : 'Hemen Oynat: seçilen video hemen oynar.'),
+      h('div', { class: 'sel-note' }, mode === 'vote' ? 'Oylayalım: en çok oy alan video sıradaki olur.' : mode === 'autoplay' ? 'Otomatik Oynat: sıradaki video bitince otomatik başlar.' : mode === 'cohost' ? 'Ortak Kontrol: herkes videoyu oynatıp sarabilir ve sıraya ekleyebilir.' : 'Liderin Seçimi: herkes sıraya video önerebilir, lider başlatır.'),
       lead ? h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: '6px', padding: '4px 10px 8px' } },
         h('button', {
           type: 'button',
@@ -620,7 +619,7 @@ function Participants(ctx) {
             h('b', {}, p.name, isMe ? ' (sen)' : '', p.speaking ? h('span', { class: 'speaking-pill' }, '🎙️ Konuşuyor') : null, p.handRaised ? h('span', { class: 'speaking-pill hand-pill' }, '✋ Söz İstiyor') : null),
             p.statusText ? h('span', { style: { color: '#5eead4', fontSize: '.72rem' } }, `${p.statusEmoji || '🍿'} ${p.statusText}`) : null,
             h('span', {}, `${p.device || 'Web'}${p.muted ? ' · mikrofon kapalı' : ' · mikrofon açık'}${p.isCreator ? ' · 👑 Oda Kurucusu' : (p.isCoHost && !p.isHost ? ' · 🤝 Ortak Lider' : '')}`),
-            !isMe && !isBot ? h('div', { class: 'peer-vol-row' },
+            !isMe && !isBot ? h('div', { class: 'peer-vol-row', onclick: (e) => e.stopPropagation() },
               h('span', { class: 'peer-vol-lbl' }, `🔊 %${peerVol}`),
               h('input', {
                 type: 'range',
@@ -629,6 +628,7 @@ function Participants(ctx) {
                 value: String(peerVol),
                 class: 'peer-vol-slider',
                 title: `${p.name} ses seviyesi`,
+                onclick: (e) => e.stopPropagation(),
                 oninput: (e) => {
                   const v = ctx.voice?.setPeerVolume?.(p.id, e.target.value) ?? e.target.value;
                   e.target.previousElementSibling.textContent = `🔊 %${v}`;

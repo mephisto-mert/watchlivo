@@ -41,9 +41,15 @@ export class VimeoAdapter {
     };
     styleFrame();
     const p = this.player;
-    p.on('timeupdate', (d) => { this.t = d.seconds; this.tAt = performance.now(); this.duration = d.duration; });
-    p.on('progress', (d) => { this.buffered = d.seconds; });
-    p.on('play', () => {
+    this._pListeners = [];
+    const onP = (ev, fn) => {
+      p.on(ev, fn);
+      this._pListeners.push([ev, fn]);
+    };
+    onP('timeupdate', (d) => { if (this._destroyed || this.player !== p) return; this.t = d.seconds; this.tAt = performance.now(); this.duration = d.duration; });
+    onP('progress', (d) => { if (this._destroyed || this.player !== p) return; this.buffered = d.seconds; });
+    onP('play', () => {
+      if (this._destroyed || this.player !== p) return;
       this.paused = false;
       this.buffering = false;
       this.tAt = performance.now();
@@ -56,52 +62,75 @@ export class VimeoAdapter {
       }
       this.events.onPlay?.();
     });
-    p.on('pause', () => {
+    onP('pause', () => {
+      if (this._destroyed || this.player !== p) return;
       this.t = this.getTime();
       this.tAt = performance.now();
       this.paused = true;
       this.buffering = false;
       this.events.onPause?.();
     });
-    p.on('bufferstart', () => { this.buffering = true; this.events.onBuffering?.(true); });
-    p.on('bufferend', () => { this.buffering = false; this.events.onBuffering?.(false); });
-    p.on('ended', () => { this.wantPlaying = false; this.buffering = false; this.events.onEnded?.(); });
-    p.on('playbackratechange', (d) => {
+    onP('bufferstart', () => {
+      if (this._destroyed || this.player !== p) return;
+      this.t = this.getTime();
+      this.tAt = performance.now();
+      this.buffering = true;
+      this.events.onBuffering?.(true);
+    });
+    onP('bufferend', () => {
+      if (this._destroyed || this.player !== p) return;
+      this.tAt = performance.now();
+      this.buffering = false;
+      this.events.onBuffering?.(false);
+    });
+    onP('ended', () => { if (this._destroyed || this.player !== p) return; this.wantPlaying = false; this.buffering = false; this.events.onEnded?.(); });
+    onP('playbackratechange', (d) => {
+      if (this._destroyed || this.player !== p) return;
       this.t = this.getTime();
       this.tAt = performance.now();
       this.rate = d.playbackRate;
     });
-    p.on('error', (e) => this.events.onError?.(`Vimeo: ${e?.message || 'oynatma hatası'}`));
+    onP('error', (e) => { if (this._destroyed || this.player !== p) return; this.events.onError?.(`Vimeo: ${e?.message || 'oynatma hatası'}`); });
     try {
       await p.ready();
       if (this._destroyed || this.player !== p) return;
       styleFrame();
       this.duration = await p.getDuration().catch(() => 0);
-      if (startAt > 0.5) await p.setCurrentTime(startAt).catch(() => {});
+      if (this._destroyed || this.player !== p) return;
+      if (startAt > 0.5) {
+        await p.setCurrentTime(startAt).catch(() => {});
+        if (this._destroyed || this.player !== p) return;
+        this.initialSeekPending = 0;
+      }
       this.t = startAt; this.tAt = performance.now();
       this.events.onReady?.();
       if (autoplay && this.wantPlaying) {
         this.play();
       }
     } catch (e) {
-      if (!this._destroyed) this.events.onError?.('Vimeo videosu açılamadı (gizli veya gömmeye kapalı olabilir)');
+      if (!this._destroyed && this.player === p) this.events.onError?.('Vimeo videosu açılamadı (gizli veya gömmeye kapalı olabilir)');
     }
   }
 
   play() {
     this.wantPlaying = true;
-    this.player?.play().catch((err) => {
+    const p = this.player;
+    p?.play().catch((err) => {
+      if (this._destroyed || this.player !== p) return;
       const isAutoBlock = !err || err.name === 'NotAllowedError' || /notallowed|interact|autoplay/i.test(String(err.message || err.name || ''));
       if (isAutoBlock) {
         this.muted = true;
         this.events.onAutoplayBlocked?.();
-        this.player?.setMuted(true).then(() => this.player?.play()).catch(() => {});
+        p?.setMuted(true).then(() => {
+          if (this._destroyed || this.player !== p) return;
+          return p?.play();
+        }).catch(() => {});
       }
     });
   }
   pause() { this.wantPlaying = false; this.player?.pause().catch(() => {}); }
-  seek(t) { this.t = Math.max(0, t); this.tAt = performance.now(); this.player?.setCurrentTime(this.t).catch(() => {}); }
-  getTime() { return this.paused ? this.t : this.t + ((performance.now() - this.tAt) / 1000) * this.rate; }
+  seek(t) { this.initialSeekPending = 0; this.t = Math.max(0, t); this.tAt = performance.now(); this.player?.setCurrentTime(this.t).catch(() => {}); }
+  getTime() { return (this.paused || this.buffering) ? this.t : this.t + ((performance.now() - this.tAt) / 1000) * this.rate; }
   getDuration() { return this.duration || 0; }
   getBuffered() { return this.buffered || 0; }
   isPaused() { return this.paused; }
@@ -122,5 +151,16 @@ export class VimeoAdapter {
     if (!this.muted) this.events.onUnmuted?.();
   }
   isMuted() { return this.muted; }
-  destroy() { this._destroyed = true; try { this.player?.destroy(); } catch (e) { /* ignore */ } this.player = null; this.container.replaceChildren(); }
+  destroy() {
+    this._destroyed = true;
+    if (Array.isArray(this._pListeners) && this.player?.off) {
+      for (const [ev, fn] of this._pListeners) {
+        try { this.player.off(ev, fn); } catch (_) {}
+      }
+    }
+    this._pListeners = [];
+    try { this.player?.destroy(); } catch (e) { /* ignore */ }
+    this.player = null;
+    this.container.replaceChildren();
+  }
 }

@@ -90,12 +90,18 @@ export function filterM3u8AdDiscontinuities(playlistText) {
   let inAdBlock = false;
   for (let i = 0; i < lines.length; i++) {
     const ln = lines[i];
-    if (ln.startsWith("#EXT-X-DISCONTINUITY")) {
+    const trimmedLn = ln.trim();
+    if (trimmedLn.startsWith("#EXT-X-ENDLIST")) {
+      inAdBlock = false;
+      out.push(ln);
+      continue;
+    }
+    if (trimmedLn === "#EXT-X-DISCONTINUITY") {
       // Peek ahead up to next discontinuity to see if any URI inside this segment slice matches known ad/betting markers.
       let sliceHasAd = false;
       for (let j = i + 1; j < lines.length; j++) {
-        const probe = lines[j];
-        if (probe.startsWith("#EXT-X-DISCONTINUITY") || probe.startsWith("#EXT-X-ENDLIST")) break;
+        const probe = lines[j].trim();
+        if (probe === "#EXT-X-DISCONTINUITY" || probe.startsWith("#EXT-X-ENDLIST")) break;
         if (probe && !probe.startsWith("#") && AD_SEGMENT_OR_URL_RE.test(probe)) {
           sliceHasAd = true;
           break;
@@ -146,7 +152,7 @@ export function unpackDeanEdwards(src) {
   const a = parseInt(m[2], 10);
   const c = parseInt(m[3], 10);
   const k = m[4].split("|");
-  if (!Number.isFinite(a) || !Number.isFinite(c) || c > 20000) return "";
+  if (!Number.isFinite(a) || !Number.isFinite(c) || a < 2 || a > 62 || c < 0 || c > 20000) return "";
   const dict = Object.create(null);
   for (let i = c - 1; i >= 0; i--) {
     const key = encodeBaseA(i, a);
@@ -1883,16 +1889,32 @@ export function detectM3u8AudioLangs(m3Txt) {
     if (uriM?.[1]) {
       try { uriHint = decodeURIComponent(uriM[1]).replace(/İ/g, "i").replace(/I/g, "i").toLowerCase(); } catch { uriHint = String(uriM[1]).toLowerCase(); }
     }
+    const explicit = `${rawLang} ${rawName}`.trim();
     const info = `${rawLang} ${rawName} ${grpM?.[1] || ""} ${uriHint}`.replace(/İ/g, "i").replace(/I/g, "i").trim().toLowerCase();
     const isSubName = /altyaz|sub(?:title)?/i.test(rawName || info) && !/dublaj/i.test(info);
-    const isTrAudio = !isSubName && (
-      /(?:^|[^a-zçğıöşü])(?:tr|tur|turk|türk|turkish|türkçe|turkce|dublaj)(?:$|[^a-zçğıöşü])/i.test(info)
-      || /(?:turkcedublaj|türkçedublaj|trdub|audiotr|tracktr|turkishdub|audio[_-]?tr)/i.test(info)
-    );
-    if (isTrAudio) {
+    const trWordRe = /(?<![a-z0-9çğıöşü])(?:tr|tur|turk|türk|turkish|türkçe|turkce|dublaj)(?![a-z0-9çğıöşü])/i;
+    const trCompRe = /(?:turkcedublaj|türkçedublaj|trdub|audiotr|tracktr|turkishdub|audio[_-]?tr)/i;
+    const enWordRe = /(?<![a-z0-9çğıöşü])(?:en|eng|english|ingilizce)(?![a-z0-9çğıöşü])/i;
+    const enCompRe = /(?:audio[_-]?en|engdub)/i;
+
+    const explicitIsTr = !isSubName && (trWordRe.test(explicit) || trCompRe.test(explicit));
+    const explicitIsEn = enWordRe.test(explicit) || enCompRe.test(explicit);
+    const explicitOtherLang = rawLang && rawLang !== "und" && !/^(?:tr|tur|en|eng)(?:$|[-_])/i.test(rawLang);
+
+    if (explicitIsTr) {
       hasTr = true;
       pushLang("tr");
-    } else if (/(?:^|[^a-zçğıöşü])(?:en|eng|english|ingilizce)(?:$|[^a-zçğıöşü])/i.test(info) || /(?:audio[_-]?en|engdub)/i.test(info)) {
+    } else if (explicitIsEn) {
+      hasOrig = true;
+      pushLang("en");
+    } else if (explicitOtherLang) {
+      hasOrig = true;
+      const base = rawLang.split(/[-_]/)[0];
+      pushLang(base || "orig");
+    } else if (!isSubName && (trWordRe.test(info) || trCompRe.test(info))) {
+      hasTr = true;
+      pushLang("tr");
+    } else if (enWordRe.test(info) || enCompRe.test(info)) {
       hasOrig = true;
       pushLang("en");
     } else if (info) {
@@ -2406,22 +2428,22 @@ async function extractDdizimag({ title, displayTitle, originalTitle, sourceUrl, 
 }
 
 export const ANIMECIX_KNOWN_TMDB = {
-  "35935": 7791, "66053": 7792,
-  "46260": 80, "31910": 7490, "70881": 52, "37854": 66, "1429": 25, "30984": 82,
-  "12971": 84, "65930": 90, "61374": 17, "63926": 8, "60863": 29, "45782": 60,
-  "46261": 58, "37863": 23, "57041": 23, "31911": 235, "37865": 234, "46298": 238, "73223": 258,
-  "13916": 7585, "95479": 7352, "85937": 7394, "127532": 10995,
-  "114410": 11884, "240411": 11737, "209867": 11130, "120089": 9383,
-  "131041": 9851, "207468": 11289, "105248": 10535, "88803": 7809,
-  "94664": 7350, "203737": 11014, "45790": 7696, "129600": 9770, "138357": 10799,
-  "810693": 8718, "916224": 9940, "635302": 7457, "1159311": 11793, "1311031": 12251,
-  "42988": 8103, "1293": 7771, "100565": 8609, "61459": 7697, "116716": 8602, "91990": 11212,
-  "30981": 8175, "83100": 7541, "72636": 225, "220542": 11131, "31724": 7257, "30991": 8177,
-  "890": 8106, "67075": 6817, "75214": 7756, "200875": 10906, "136400": 9271, "43865": 7997,
-  "34904": 8522, "94624": 7607, "112613": 7356, "114138": 9266, "80564": 7539, "83097": 7501,
-  "31562": 7762, "32315": 8074, "42823": 7822, "60809": 198, "61223": 46, "59141": 7921,
-  "31926": 8331, "65942": 7325, "63613": 70, "86031": 7258, "88046": 7259, "61663": 21,
-  "85249": 7544, "206559": 11266, "138502": 8092,
+  "tv:35935": 7791, "tv:66053": 7792,
+  "tv:46260": 80, "tv:31910": 7490, "tv:70881": 52, "tv:37854": 66, "tv:1429": 25, "tv:30984": 82,
+  "tv:12971": 84, "tv:65930": 90, "tv:61374": 17, "tv:63926": 8, "tv:60863": 29, "tv:45782": 60,
+  "tv:46261": 58, "tv:37863": 23, "tv:57041": 23, "tv:31911": 235, "tv:37865": 234, "tv:46298": 238, "tv:73223": 258,
+  "tv:13916": 7585, "tv:95479": 7352, "tv:85937": 7394, "tv:127532": 10995,
+  "tv:114410": 11884, "tv:240411": 11737, "tv:209867": 11130, "tv:120089": 9383,
+  "tv:131041": 9851, "tv:207468": 11289, "tv:105248": 10535, "tv:88803": 7809,
+  "tv:94664": 7350, "tv:203737": 11014, "tv:45790": 7696, "tv:129600": 9770, "tv:138357": 10799,
+  "movie:810693": 8718, "movie:916224": 9940, "movie:635302": 7457, "movie:1159311": 11793, "movie:1311031": 12251,
+  "tv:42988": 8103, "tv:1293": 7771, "tv:100565": 8609, "tv:61459": 7697, "tv:116716": 8602, "tv:91990": 11212,
+  "tv:30981": 8175, "tv:83100": 7541, "tv:72636": 225, "tv:220542": 11131, "tv:31724": 7257, "tv:30991": 8177,
+  "tv:890": 8106, "tv:67075": 6817, "tv:75214": 7756, "tv:200875": 10906, "tv:136400": 9271, "tv:43865": 7997,
+  "tv:34904": 8522, "tv:94624": 7607, "tv:112613": 7356, "tv:114138": 9266, "tv:80564": 7539, "tv:83097": 7501,
+  "tv:31562": 7762, "tv:32315": 8074, "tv:42823": 7822, "tv:60809": 198, "tv:61223": 46, "tv:59141": 7921,
+  "tv:31926": 8331, "tv:65942": 7325, "tv:63613": 70, "tv:86031": 7258, "tv:88046": 7259, "tv:61663": 21,
+  "tv:85249": 7544, "tv:206559": 11266, "tv:138502": 8092,
 };
 
 async function extractAnimecix({ title, displayTitle, originalTitle, tmdbId = "", year, mtype, s, e }, fetchPublicFn) {
@@ -2435,7 +2457,8 @@ async function extractAnimecix({ title, displayTitle, originalTitle, tmdbId = ""
     .map((x) => String(x || "").replace(/\(\d{4}\)/g, "").trim())
     .filter(Boolean);
   const tidClean = String(tmdbId || "").trim();
-  let acId = ANIMECIX_KNOWN_TMDB[tidClean] || 0;
+  const acMtype = mtype === "tv" ? "tv" : "movie";
+  let acId = ANIMECIX_KNOWN_TMDB[`${acMtype}:${tidClean}`] || 0;
   if (!acId && !reqTitles.length) return null;
 
   // If all titles contain non-Latin scripts (e.g. Japanese Kanji/Kana), fetch English title from TMDB once.
@@ -3651,7 +3674,7 @@ export async function extractVidzee({ tmdbId = "", mtype, s, e }, fetchPublicFn)
   };
 }
 
-export async function extractDizipalRest({ title, displayTitle, originalTitle, year = "", mtype, s, e }, fetchPublicFn) {
+export async function extractDizipalRest({ title, displayTitle, originalTitle, origLang = "", year = "", mtype, s, e }, fetchPublicFn) {
   const DP_ORIGIN = "https://dizipal1.rest";
   const reqTitles = [];
   for (const rawT of [displayTitle, title, originalTitle]) {
@@ -3795,10 +3818,13 @@ export async function extractDizipalRest({ title, displayTitle, originalTitle, y
   const m3Txt = await fetchTextSafe(m3u8Url, mntMediaHeaders, fetchPublicFn, 3400);
   if (!m3Txt || !m3Txt.includes("#EXTM3U")) return null;
 
+  const normOrig = String(origLang || "").trim().toLowerCase().split(/[-_]/)[0];
+  const AUTHENTIC_ORIG_LANGS = new Set(["ko", "ja", "es", "fr", "it", "zh", "pt", "hi", "th", "ar", "sv", "da", "no", "fi", "pl", "nl", "ru"]);
   const mntAudio = detectM3u8AudioLangs(m3Txt);
   const hasEn = mntAudio.langs.includes("en");
-  // Never serve German-only or unrelated foreign-dub-only encodes (e.g. Montana films tagged LANGUAGE="de" with no TR/EN)
-  if (!mntAudio.hasTr && !hasEn && mntAudio.langs.some((l) => l && l !== "orig")) {
+  const hasAllowedOrig = mntAudio.langs.some((l) => l && ((normOrig && l === normOrig) || AUTHENTIC_ORIG_LANGS.has(l)));
+  // Never serve German-only or unrelated foreign-dub-only encodes (e.g. Montana films tagged LANGUAGE="de" with no TR/EN/original)
+  if (!mntAudio.hasTr && !hasEn && !hasAllowedOrig && mntAudio.langs.some((l) => l && l !== "orig")) {
     return null;
   }
   const audioLangs = mntAudio.hasTr && mntAudio.hasOrig
@@ -4866,7 +4892,7 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
         extractVidmody({ imdbId, tmdbId, mtype: "movie", s, e }, fetchBudgeted),
         extractWebteizleMovie({ ...tInfo, year }, fetchBudgeted),
         extractDizilife({ ...tInfo, sourceUrl: src, year, mtype: "movie", s, e }, fetchBudgeted),
-        extractDizipalRest({ ...tInfo, year, mtype: "movie", s, e }, fetchBudgeted),
+        extractDizipalRest({ ...tInfo, origLang, year, mtype: "movie", s, e }, fetchBudgeted),
         extractCizgiMax({ ...tInfo, year, mtype: "movie", s, e }, fetchBudgeted),
         extractVidzee({ tmdbId, mtype: "movie", s, e }, fetchBudgeted),
         isDirectFhd ? extractFullhdMoviePage(src, fetchBudgeted) : Promise.resolve(null),
@@ -4901,7 +4927,7 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
         extractDizilife({ ...tInfo, sourceUrl: src, year, mtype: "tv", s, e }, fetchBudgeted),
         extractDiziyouNet({ ...tInfo, year, s, e }, fetchBudgeted),
         extractDiziyouLove({ ...tInfo, year, s, e }, fetchBudgeted),
-        extractDizipalRest({ ...tInfo, year, mtype: "tv", s, e }, fetchBudgeted),
+        extractDizipalRest({ ...tInfo, origLang, year, mtype: "tv", s, e }, fetchBudgeted),
         extractCizgiMax({ ...tInfo, year, mtype: "tv", s, e }, fetchBudgeted),
         extractVidzee({ tmdbId, mtype: "tv", s, e }, fetchBudgeted),
       ], 600, 4200);

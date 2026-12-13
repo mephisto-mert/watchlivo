@@ -484,8 +484,10 @@ button.btn.danger:hover {
 }
 
 /* Mobile 6-tab bottom dock grid alignment (prevent 6th button clipping) */
-@media (max-width: 960px) {
+@media (max-width: 960px), (orientation: landscape) and (max-height: 560px) {
+  body:not(.in-room) #home-root > .floating-dock,
   body:not(.in-room) .floating-dock,
+  #home-root > .floating-dock,
   .floating-dock,
   .floating-dock .dock-nav-group,
   .home-rail .dock-nav-group {
@@ -1114,9 +1116,9 @@ span.avatar {
   .floating-dock,
   .home-rail {
     --dock-mobile-h: calc(56px + env(safe-area-inset-bottom, 0px)) !important;
-    height: var(--dock-mobile-h) !important;
-    min-height: var(--dock-mobile-h) !important;
-    max-height: var(--dock-mobile-h) !important;
+    height: auto !important;
+    min-height: 56px !important;
+    max-height: none !important;
     padding-bottom: max(var(--space-2xs), env(safe-area-inset-bottom, 0px)) !important;
   }
 
@@ -1153,24 +1155,29 @@ span.avatar {
   }
 }
 
-@media (max-height: 520px) and (orientation: landscape) {
+@media (max-height: 560px) and (orientation: landscape) {
   :root {
     --dock-mobile-h: calc(46px + env(safe-area-inset-bottom, 0px));
   }
 
+  body:not(.in-room) #home-root > .floating-dock,
   body:not(.in-room) .floating-dock,
+  #home-root > .floating-dock,
   .floating-dock,
   .home-rail {
     --dock-mobile-h: calc(46px + env(safe-area-inset-bottom, 0px)) !important;
     height: var(--dock-mobile-h) !important;
     min-height: var(--dock-mobile-h) !important;
     max-height: var(--dock-mobile-h) !important;
+    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
     align-items: center !important;
     padding-top: var(--space-2xs) !important;
     padding-bottom: max(var(--space-2xs), env(safe-area-inset-bottom, 0px)) !important;
   }
 
+  body:not(.in-room) #home-root > .floating-dock .dock-btn,
   body:not(.in-room) .floating-dock .dock-btn,
+  #home-root > .floating-dock .dock-btn,
   .floating-dock .dock-btn {
     height: 36px !important;
     min-height: 36px !important;
@@ -1179,6 +1186,7 @@ span.avatar {
     flex-direction: row !important;
     gap: var(--space-2xs) !important;
     padding: var(--space-2xs) var(--space-xs) !important;
+    overflow: visible !important;
   }
 }
 
@@ -1263,14 +1271,14 @@ body.vortex-fs #mesh-root .video-frame,
   width: 100vw !important;
   width: 100dvw !important;
   height: 100vh !important;
-  height: 100dvh !important;
   height: -webkit-fill-available !important;
+  height: 100dvh !important;
   max-width: none !important;
   max-height: none !important;
   border: 0 !important;
   border-radius: 0 !important;
   box-shadow: none !important;
-  z-index: 999999 !important;
+  z-index: 100100 !important;
   background-color: var(--color-fullscreen) !important;
   color: var(--color-ink) !important;
 }

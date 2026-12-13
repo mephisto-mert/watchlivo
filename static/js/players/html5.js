@@ -124,6 +124,10 @@ export class Html5Adapter {
     clearTimeout(this._hlsRetryTimer);
     clearInterval(this._abrTickTimer);
     clearTimeout(this._abrRestoreAutoTimer);
+    clearTimeout(this._fastSwitchCapTimer);
+    this._waitingOnlineResume = false;
+    this._waitingNonFatalOnline = false;
+    this._pendingMetaSeekBound = false;
     this.abr = null;
     this.abrGraceUntil = 0;
     this._watchdogMediaRecovered = false;
@@ -148,15 +152,29 @@ export class Html5Adapter {
     this._nativeAbrStalls = [];
     this._nativeAbrSmoothSince = Date.now();
     this._nativeAbrLastSwitchAt = 0;
+    this._clearInitSeekListeners?.();
+    if (Array.isArray(this._vCleanups)) {
+      for (const fn of this._vCleanups) {
+        try { fn(); } catch (_) {}
+      }
+    }
+    this._vCleanups = [];
     const reusedV = (!media?.isMusic && this._reusedVideo && this._reusedVideo.tagName === 'VIDEO' && !hasWebAudioGraph(this._reusedVideo))
       ? this._reusedVideo
       : null;
+    if (this.video && this.video !== reusedV) {
+      try { releaseMediaBoost(this.video); } catch (_) {}
+    }
     this._reusedVideo = null;
-    this._vCleanups = [];
     const v = reusedV || document.createElement('video');
     const onV = (evName, fn, opts) => {
       v.addEventListener(evName, fn, opts);
       this._vCleanups.push(() => { try { v.removeEventListener(evName, fn, opts); } catch (_) {} });
+    };
+    const onWin = (evName, fn, opts) => {
+      if (typeof window === 'undefined') return;
+      window.addEventListener(evName, fn, opts);
+      this._vCleanups.push(() => { try { window.removeEventListener(evName, fn, opts); } catch (_) {} });
     };
     this._onV = onV;
     if (reusedV) {
@@ -1118,7 +1136,7 @@ export class Html5Adapter {
             }
             loadCandidateUrl(retryUrl, doneCb);
           };
-          window.addEventListener('online', onBackOnline, { once: true });
+          onWin('online', onBackOnline, { once: true });
         }
         return;
       }
@@ -1343,7 +1361,8 @@ export class Html5Adapter {
         this.currentUrl = nativeUrl;
         v.src = nativeUrl;
         v.load();
-        v.addEventListener('loadedmetadata', () => {
+        onV('loadedmetadata', () => {
+          if (this._destroyed || this.video !== v) return;
           this.subs.mergeNativeAudioTracks?.(v.audioTracks);
           restorePosOnLoad();
         }, { once: true });
@@ -1357,7 +1376,10 @@ export class Html5Adapter {
       }
       v.src = nextUrl;
       v.load();
-      v.addEventListener('loadedmetadata', restorePosOnLoad, { once: true });
+      onV('loadedmetadata', () => {
+        if (this._destroyed || this.video !== v) return;
+        restorePosOnLoad();
+      }, { once: true });
       if (this.wantPlaying) this.tryPlay();
     };
     this._loadCandidateUrl = loadCandidateUrl;
@@ -1403,6 +1425,15 @@ export class Html5Adapter {
       this.hls.on(window.Hls.Events.MANIFEST_PARSED, (_e, data) => {
         markHlsActivity();
         const initCap = this.abr?.setLevels(data?.levels || [], { now: Date.now(), netSnap }) ?? -1;
+        if (this.abr?.manualLocked && data?.levels?.length) {
+          if (this.abr.manualHlsIndex >= data.levels.length) {
+            if (data.levels.length > 1) {
+              this.abr.setManualLevel(data.levels.length - 1);
+            } else {
+              this.abr.setAutoMode();
+            }
+          }
+        }
         let switchCapTimerActive = false;
         if (this._fastSwitchOnce) {
           this._fastSwitchOnce = false;
@@ -1415,7 +1446,7 @@ export class Html5Adapter {
             const hlsRef = this.hls;
             clearTimeout(this._fastSwitchCapTimer);
             this._fastSwitchCapTimer = setTimeout(() => {
-              if (this._destroyed || this.hls !== hlsRef) return;
+              if (this._destroyed || this.hls !== hlsRef || this.abr?.manualLocked) return;
               try {
                 hlsRef.autoLevelCapping = (initCap >= 0 && initCap < data.levels.length) ? initCap : -1;
               } catch (_) {}
@@ -1552,6 +1583,7 @@ export class Html5Adapter {
       let mediaRetries = 0;
       let totalMediaErrors = 0;
       let lastMediaErrPos = -1;
+      let lastMediaErrAt = 0;
       let lastMediaRecoverAt = 0;
       let singleLevelStalls = 0;
       let firstSingleStallAt = 0;
@@ -1581,6 +1613,10 @@ export class Html5Adapter {
         if (lastMediaErrPos >= 0 && curPos - lastMediaErrPos >= 2.0) {
           mediaRetries = 0;
           lastMediaErrPos = -1;
+        }
+        if (totalMediaErrors > 0 && lastMediaErrAt > 0 && (Date.now() - lastMediaErrAt) >= 15000 && !v.paused) {
+          totalMediaErrors = 0;
+          lastMediaErrAt = 0;
         }
         if (data?.frag?.type === 'audio' && !this.isMusic && v.readyState < 3) {
           return;
@@ -1634,10 +1670,11 @@ export class Html5Adapter {
             }
           }
           if (data?.details === 'audioTrackLoadError' || data?.details === 'audioTrackLoadTimeOut' || data?.details === 'audioTrackLoadTimeout') {
-            if (isTransient5xx) transientAud5xx += 1;
+            const isAudTimeoutOrNet = data?.details === 'audioTrackLoadTimeOut' || data?.details === 'audioTrackLoadTimeout' || (data?.details === 'audioTrackLoadError' && errCode === 0);
+            if (isTransient5xx || isAudTimeoutOrNet) transientAud5xx += 1;
             const curAudIdx = typeof this.hls?.audioTrack === 'number' ? this.hls.audioTrack : -1;
             const hlsTracks = Array.isArray(this.hls?.audioTracks) ? this.hls.audioTracks : [];
-            const shouldFailAudioNow = isPermUpstreamDead || transientAud5xx >= 4;
+            const shouldFailAudioNow = isPermUpstreamDead || transientAud5xx >= 3;
             if (shouldFailAudioNow && curAudIdx >= 0) failedAudioTrackIndices.add(curAudIdx);
             const altIdx = shouldFailAudioNow ? hlsTracks.findIndex((_t, idx) => idx !== curAudIdx && !failedAudioTrackIndices.has(idx)) : -1;
             if (altIdx >= 0) {
@@ -1682,7 +1719,7 @@ export class Html5Adapter {
                 try { this.hls?.startLoad(posQuick >= 2 ? posQuick : -1); } catch (_) {}
                 if (this.wantPlaying && v.paused) this.tryPlay();
               };
-              window.addEventListener('online', onOnlineQuick, { once: true });
+              onWin('online', onOnlineQuick, { once: true });
             }
           }
           if (data?.details === 'fragLoadError') {
@@ -1721,6 +1758,7 @@ export class Html5Adapter {
               return;
             }
             totalMediaErrors += 1;
+            lastMediaErrAt = nowME;
             lastMediaRecoverAt = nowME;
             const curME = Number(v.currentTime || 0);
             lastMediaErrPos = curME;
@@ -1860,7 +1898,7 @@ export class Html5Adapter {
                   try { this.hls?.startLoad(curResume >= 5 ? curResume : -1); } catch (_) {}
                   if (this.wantPlaying && v.paused) this.tryPlay();
                 };
-                window.addEventListener('online', onOnlineHls, { once: true });
+                onWin('online', onOnlineHls, { once: true });
               }
               return;
             }
@@ -1890,7 +1928,10 @@ export class Html5Adapter {
                 this.hls = null;
                 v.src = withProxySegs(srcUrl);
                 v.load();
-                v.addEventListener('loadedmetadata', () => this.subs.mergeNativeAudioTracks?.(v.audioTracks), { once: true });
+                onV('loadedmetadata', () => {
+                  if (this._destroyed || this.video !== v) return;
+                  this.subs.mergeNativeAudioTracks?.(v.audioTracks);
+                }, { once: true });
                 if (curResume >= 5) {
                   this.initialSeekPending = curResume;
                   this._bindInitSeekIfNeeded?.();
@@ -1903,6 +1944,7 @@ export class Html5Adapter {
           } else if (data.type === window.Hls.ErrorTypes.MEDIA_ERROR) {
             mediaRetries += 1;
             totalMediaErrors += 1;
+            lastMediaErrAt = Date.now();
             lastMediaErrPos = Number(v.currentTime || 0);
             if (mediaRetries === 1 && totalMediaErrors <= 2) {
               try { this.hls.recoverMediaError(); } catch (err) { /* ignore */ }
@@ -1917,7 +1959,10 @@ export class Html5Adapter {
               this.hls = null;
               v.src = withProxySegs(srcUrl);
               v.load();
-              v.addEventListener('loadedmetadata', () => this.subs.mergeNativeAudioTracks?.(v.audioTracks), { once: true });
+              onV('loadedmetadata', () => {
+                if (this._destroyed || this.video !== v) return;
+                this.subs.mergeNativeAudioTracks?.(v.audioTracks);
+              }, { once: true });
               if (curResume >= 5) {
                 this.initialSeekPending = curResume;
                 this._bindInitSeekIfNeeded?.();
@@ -2001,6 +2046,8 @@ export class Html5Adapter {
       }
       if (isUrlHls(this.currentUrl) && canHlsJsNow() && !triedHlsFallback) {
         triedHlsFallback = true;
+        useNativeHls = false;
+        this.useNativeHls = false;
         v.removeAttribute('src');
         attachHlsJs(this.currentUrl);
         return;
@@ -2160,9 +2207,15 @@ export class Html5Adapter {
             this.hls = null;
             v.src = withProxySegs(this.currentUrl || url);
             v.load();
-            v.addEventListener('loadedmetadata', () => this.subs.mergeNativeAudioTracks?.(v.audioTracks), { once: true });
+            onV('loadedmetadata', () => {
+              if (this._destroyed || this.video !== v) return;
+              this.subs.mergeNativeAudioTracks?.(v.audioTracks);
+            }, { once: true });
             if (resumeAt >= 1) {
-              v.addEventListener('loadedmetadata', () => { try { v.currentTime = resumeAt; } catch (e) {} }, { once: true });
+              onV('loadedmetadata', () => {
+                if (this._destroyed || this.video !== v) return;
+                try { v.currentTime = resumeAt; } catch (e) {}
+              }, { once: true });
             }
             if (this.wantPlaying) this.tryPlay();
           } else {
@@ -2239,6 +2292,8 @@ export class Html5Adapter {
             this.watchdogTimer = setTimeout(checkUniversalStall, stallWindowMs);
           } else if (isHls && canHlsJsNow() && !this.hls && !triedHlsFallback) {
           triedHlsFallback = true;
+          useNativeHls = false;
+          this.useNativeHls = false;
           v.removeAttribute('src');
           attachHlsJs(this.currentUrl || url);
           this.watchdogTimer = setTimeout(checkUniversalStall, stallWindowMs);
@@ -3026,12 +3081,18 @@ export class Html5Adapter {
         try { if (v.readyState >= 1) v.currentTime = target; } catch (_) {}
         if (!this._pendingMetaSeekBound) {
           this._pendingMetaSeekBound = true;
-          v.addEventListener('loadedmetadata', () => {
+          const onPendingMetaSeek = () => {
             this._pendingMetaSeekBound = false;
-            if (this.video === v && this.initialSeekPending > 0.5 && Math.abs((v.currentTime || 0) - this.initialSeekPending) > 1.2) {
+            if (this._destroyed || this.video !== v) return;
+            if (this.initialSeekPending > 0.5 && Math.abs((v.currentTime || 0) - this.initialSeekPending) > 1.2) {
               try { v.currentTime = this.initialSeekPending; } catch (e) { /* ignore */ }
             }
-          }, { once: true });
+          };
+          v.addEventListener('loadedmetadata', onPendingMetaSeek, { once: true });
+          this._vCleanups?.push(() => {
+            this._pendingMetaSeekBound = false;
+            try { v.removeEventListener('loadedmetadata', onPendingMetaSeek); } catch (_) {}
+          });
         }
       } else {
         // Media is seekable: clear initialSeekPending and perform one clean seek (never trap manual scrubs in enforceInitialSeek loop)
@@ -3294,6 +3355,7 @@ export class Html5Adapter {
       if (!this.abr.manualLocked) {
         try {
           clearTimeout(this._abrRestoreAutoTimer);
+          clearTimeout(this._fastSwitchCapTimer);
           this.hls.autoLevelCapping = cap;
           if (!isAsc) {
             if (capIdx >= 0) {
@@ -3382,6 +3444,7 @@ export class Html5Adapter {
     const n = Number(idx);
     if (this.hls) {
       clearTimeout(this._abrRestoreAutoTimer);
+      clearTimeout(this._fastSwitchCapTimer);
       if (n < 0) {
         const res = this.abr?.setAutoMode();
         this.hls.autoLevelCapping = res?.capHlsIndex ?? -1;
@@ -3793,6 +3856,7 @@ export class Html5Adapter {
     clearTimeout(this._hlsRetryTimer);
     clearInterval(this._abrTickTimer);
     clearTimeout(this._abrRestoreAutoTimer);
+    clearTimeout(this._fastSwitchCapTimer);
     if (this._netChangeHandler && typeof navigator !== 'undefined') {
       const c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
       try { c?.removeEventListener?.('change', this._netChangeHandler); } catch (_) {}

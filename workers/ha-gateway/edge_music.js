@@ -202,7 +202,20 @@ export async function handleEdgeMusicRoute(request, url, safePath) {
       }
       payload = { provider: "music", category: category || "all", categories: MUSIC_CATEGORIES, items: items.slice(0, 48), similarItems: [], shelves };
     }
-    if (payload.items.length) _musicCache.set(ckey, { ts: Date.now(), data: payload });
+    if (payload.items.length) {
+      const nowMs = Date.now();
+      if (_musicCache.size >= 100) {
+        for (const [k, v] of _musicCache) {
+          if (!v || nowMs - v.ts >= 600_000) _musicCache.delete(k);
+        }
+        while (_musicCache.size >= 100) {
+          const oldest = _musicCache.keys().next().value;
+          if (oldest === undefined) break;
+          _musicCache.delete(oldest);
+        }
+      }
+      _musicCache.set(ckey, { ts: nowMs, data: payload });
+    }
     return musicJson(payload);
   }
 
@@ -224,11 +237,13 @@ export async function handleEdgeMusicRoute(request, url, safePath) {
       if (lr?.syncedLyrics) vtt = parseLrcToVtt(lr.syncedLyrics);
       else if (lr?.plainLyrics) vtt = plainLyricsToVtt(lr.plainLyrics);
     }
+    let isFallbackVtt = false;
     if (!vtt || !vtt.includes("-->")) {
+      isFallbackVtt = true;
       const label = [artist, title].filter(Boolean).join(" — ") || "[Enstrümantal / Sözsüz Parça]";
       vtt = `WEBVTT\n\n1\n00:00:01.000 --> 00:03:30.000\n🎵 ${label}\n`;
     }
-    return new Response(vtt, { status: 200, headers: { "Content-Type": "text/vtt; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": "public, max-age=3600, s-maxage=86400" } });
+    return new Response(vtt, { status: 200, headers: { "Content-Type": "text/vtt; charset=utf-8", "Access-Control-Allow-Origin": "*", "Cache-Control": isFallbackVtt ? "no-store" : "public, max-age=3600, s-maxage=86400" } });
   }
 
   if (safePath === "/api/rave/music-resolve" || safePath === "/api/rave/resolve-music") {

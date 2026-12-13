@@ -211,6 +211,10 @@ body.in-room:not(.mesh-minimized) .bg-img { display: none !important; }
   overflow: hidden;
   box-sizing: border-box;
 }
+body.vortex-fs #app,
+body.vortex-fs .app {
+  z-index: 100100 !important;
+}
 
 /* Glass primitives */
 .glass { background: var(--transparent-black); backdrop-filter: var(--blur); -webkit-backdrop-filter: var(--blur); }
@@ -7767,12 +7771,12 @@ body:has(#popup-root:not(:empty)) .wl-cookie-banner,
     transform: none !important;
     width: 100% !important;
     max-width: 100vw !important;
-    height: var(--dock-mobile-h, 60px) !important;
-    min-height: var(--dock-mobile-h, 60px) !important;
-    max-height: var(--dock-mobile-h, 60px) !important;
+    height: auto !important;
+    min-height: 56px !important;
+    max-height: none !important;
     padding: 4px max(8px, env(safe-area-inset-right, 0px)) var(--bottom-safe-offset, 8px) max(8px, env(safe-area-inset-left, 0px)) !important;
     display: grid !important;
-    grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
     align-items: center !important;
     gap: 4px !important;
     background: rgba(8, 11, 19, 0.98) !important;
@@ -7809,7 +7813,7 @@ body:has(#popup-root:not(:empty)) .wl-cookie-banner,
   }
 }
 
-@media (orientation: landscape) and (max-height: 520px) {
+@media (orientation: landscape) and (max-height: 560px) {
   .top-nav-capsule,
   .top-nav-capsule.navbar,
   header.navbar.top-nav-capsule {
@@ -7835,23 +7839,29 @@ body:has(#popup-root:not(:empty)) .wl-cookie-banner,
     height: calc(var(--app-height, 100dvh) - 40px - env(safe-area-inset-top, 0px)) !important;
     max-height: calc(var(--app-height, 100dvh) - 40px - env(safe-area-inset-top, 0px)) !important;
   }
+  body:not(.in-room) #home-root > .floating-dock,
   body:not(.in-room) .floating-dock,
+  #home-root > .floating-dock,
   .floating-dock,
   .home-rail {
     --dock-mobile-h: calc(40px + env(safe-area-inset-bottom, 0px));
     height: var(--dock-mobile-h) !important;
     min-height: var(--dock-mobile-h) !important;
     max-height: var(--dock-mobile-h) !important;
+    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
     padding: 3px max(10px, env(safe-area-inset-right, 0px)) max(3px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px)) !important;
   }
+  body:not(.in-room) #home-root > .floating-dock .dock-btn,
   body:not(.in-room) .floating-dock .dock-btn,
+  #home-root > .floating-dock .dock-btn,
   .floating-dock .dock-btn {
     flex-direction: row !important;
     height: 32px !important;
     min-height: 32px !important;
-    padding: 0 6px !important;
-    gap: 5px !important;
+    padding: 0 4px !important;
+    gap: 4px !important;
     font-size: 0.7rem !important;
+    overflow: visible !important;
   }
   .wl-cmdk-dropdown {
     max-height: min(180px, max(110px, calc(var(--app-height, 100dvh) - 264px))) !important;
@@ -8136,6 +8146,9 @@ body.in-room:not(.mesh-minimized) .floating-dock {
   body:not(.in-room) #home-root > .floating-dock,
   body.mesh-minimized #home-root > .floating-dock {
     display: grid !important;
+    grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
+    width: 100% !important;
+    max-width: 100vw !important;
     visibility: visible !important;
     opacity: 1 !important;
     position: fixed !important;
