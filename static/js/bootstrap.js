@@ -202,3 +202,73 @@
     });
   });
 })();
+
+(function () {
+  function initSiteSplash() {
+    var el = document.getElementById('wl-site-splash');
+    if (!el) return;
+    var hash = String(location.hash || '');
+    var reduced = false;
+    try {
+      reduced = Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    } catch (_) {}
+    var seen = false;
+    try {
+      seen = sessionStorage.getItem('wl_splash_seen') === '1';
+    } catch (_) {}
+    if (seen || reduced || hash.indexOf('#/mesh/') === 0) {
+      if (el.parentNode) el.parentNode.removeChild(el);
+      return;
+    }
+    try {
+      sessionStorage.setItem('wl_splash_seen', '1');
+    } catch (_) {}
+
+    el.removeAttribute('hidden');
+    var done = false;
+    var timer = 0;
+    function dismiss() {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener('keydown', onKey);
+      el.classList.add('is-leaving');
+      setTimeout(function () {
+        if (el.parentNode) el.parentNode.removeChild(el);
+      }, 300);
+    }
+    function onKey(ev) {
+      if (ev && ev.key === 'Escape') dismiss();
+    }
+
+    el.addEventListener('click', dismiss);
+    document.addEventListener('keydown', onKey);
+    timer = setTimeout(dismiss, 1800);
+
+    var vid = el.querySelector('video');
+    if (!vid) {
+      dismiss();
+      return;
+    }
+    vid.muted = true;
+    vid.playsInline = true;
+    vid.addEventListener('ended', dismiss, { once: true });
+    vid.addEventListener('error', dismiss, { once: true });
+    try {
+      var p = vid.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(function () {
+          setTimeout(dismiss, 450);
+        });
+      }
+    } catch (_) {
+      setTimeout(dismiss, 450);
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initSiteSplash, { once: true });
+  } else {
+    initSiteSplash();
+  }
+})();
