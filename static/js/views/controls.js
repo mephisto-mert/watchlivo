@@ -1,19 +1,19 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261213_v360';
-import { api, qs as buildQs } from '../api.js?v=20261213_v360';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261213_v360';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261213_v360';
-import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261213_v360';
-import { getProvider } from '../providers.js?v=20261213_v360';
-import { expectedPosition } from '../sync.js?v=20261213_v360';
-import { thumbFor } from './lobby.js?v=20261213_v360';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261213_v360';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261213_v360';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261213_v360';
-import { avatar } from '../profile.js?v=20261213_v360';
-import { unlockSfxAudio } from './chat.js?v=20261213_v360';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261213_v361';
+import { api, qs as buildQs } from '../api.js?v=20261213_v361';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261213_v361';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261213_v361';
+import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261213_v361';
+import { getProvider } from '../providers.js?v=20261213_v361';
+import { expectedPosition } from '../sync.js?v=20261213_v361';
+import { thumbFor } from './lobby.js?v=20261213_v361';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261213_v361';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261213_v361';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261213_v361';
+import { avatar } from '../profile.js?v=20261213_v361';
+import { unlockSfxAudio } from './chat.js?v=20261213_v361';
 
-import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261213_v360';
+import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261213_v361';
 
 const SN_ICONS = {
   fit: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M7 9h3M7 9v3M17 15h-3M17 15v-3"/></svg>',
@@ -685,12 +685,16 @@ export function buildControls(frame, ctx) {
   const danmakuLayer = h('div', { class: 'danmaku-layer', id: 'danmaku-layer' });
   const ambilightCanvas = h('canvas', { class: 'ambilight-canvas', width: '32', height: '18' });
   const brightnessVeil = h('div', { class: 'wl-brightness-veil', id: 'wl-brightness-veil', 'aria-hidden': 'true' });
-  const rawSavedBrightStr = localStorage.getItem('vortex_brightness');
-  const savedBrightRaw = (rawSavedBrightStr !== null && rawSavedBrightStr !== '') ? Number(rawSavedBrightStr) : NaN;
-  let currentBrightness = Number.isFinite(savedBrightRaw) && savedBrightRaw >= 0 && savedBrightRaw <= 100 ? Math.round(savedBrightRaw) : 100;
-  let curFilter = localStorage.getItem('vortex_video_filter') || 'normal';
+  try {
+    const oldB = localStorage.getItem('vortex_brightness');
+    if (oldB !== null && Number(oldB) < 100) localStorage.removeItem('vortex_brightness');
+    const oldF = localStorage.getItem('vortex_video_filter');
+    if (oldF && oldF !== 'normal') localStorage.removeItem('vortex_video_filter');
+  } catch (e) { /* ignore */ }
+  let currentBrightness = 100;
+  let curFilter = 'normal';
   let danmakuEnabled = localStorage.getItem('vortex_danmaku') !== 'off';
-  let ambilightEnabled = localStorage.getItem('vortex_ambilight') === 'on';
+  let ambilightEnabled = false;
   let lastAmbilightAt = 0;
   let lastTickPctStr = '';
   let lastTickBufStr = '';
@@ -702,7 +706,7 @@ export function buildControls(frame, ctx) {
 
   function applyVideoFilter() {
     const rawB = Number(currentBrightness);
-    const b = Math.max(0, Math.min(100, Math.round(Number.isFinite(rawB) ? rawB : 100)));
+    const b = Math.max(35, Math.min(100, Math.round(Number.isFinite(rawB) ? rawB : 100)));
     currentBrightness = b;
     frame.style.setProperty('--video-brightness', `${b}%`);
     frame.dataset.brightness = String(b);
@@ -738,7 +742,7 @@ export function buildControls(frame, ctx) {
 
   function setBrightness(nextPct, { showHud = false, persist = true } = {}) {
     const rawB = Number(nextPct);
-    const b = Math.max(0, Math.min(100, Math.round(Number.isFinite(rawB) ? rawB : 100)));
+    const b = Math.max(35, Math.min(100, Math.round(Number.isFinite(rawB) ? rawB : 100)));
     currentBrightness = b;
     if (persist) {
       try { localStorage.setItem('vortex_brightness', String(b)); } catch (e) { /* ignore */ }
@@ -895,7 +899,7 @@ export function buildControls(frame, ctx) {
         const eps = Array.isArray(sData.episodes) ? sData.episodes : [];
         const seasons = Array.isArray(sData.seasons) ? sData.seasons : [];
         const hasNextSeason = seasons.some((s) => Number(s.season) === Number(sNum) + 1);
-        seasonMetaCache.set(cacheKey, { epCount: eps.length, hasNextSeason, episodes: eps, isFallback: Boolean(sData.isFallback) });
+        seasonMetaCache.set(cacheKey, { epCount: eps.length, hasNextSeason, seasons, episodes: eps, isFallback: Boolean(sData.isFallback) });
         update();
       })
       .catch(() => {})
@@ -1311,9 +1315,7 @@ export function buildControls(frame, ctx) {
     if (isSwiping) {
       if (e.cancelable) e.preventDefault();
       const deltaPct = -(dy / (rect.height * 0.75)) * 100;
-      if (swipeMode === 'brightness') {
-        setBrightness(startBrightness + deltaPct, { showHud: true });
-      } else if (swipeMode === 'volume') {
+      if (swipeMode === 'volume') {
         setRealVolume(startVolume + deltaPct, { showHud: true });
       }
     }
@@ -2381,11 +2383,20 @@ export function buildControls(frame, ctx) {
 
     const loadSeason = async (sNum) => {
       activeSeason = sNum;
-      epList.replaceChildren(h('div', { style: { padding: '24px', textAlign: 'center', color: '#94a3b8' } }, 'Yükleniyor...'));
-      let d = null;
-      try {
-        d = await api(`/api/rave/seasons?${buildQs({ id: m.id || '', tmdbId: /^\d+$/.test(String(m.tmdbId || '')) ? String(m.tmdbId) : '', title: cleanOrigTitle, mediaType: 'tv', season: sNum })}`, { timeout: 8000 });
-      } catch (_) {}
+      const modalCacheKey = `${normSeriesIdKey(m, cleanTitle)}:${sNum}`;
+      let d = seasonMetaCache.get(modalCacheKey) || null;
+      if (!d || d.isFallback || !Array.isArray(d.episodes) || !d.episodes.length || !Array.isArray(d.seasons) || !d.seasons.length) {
+        epList.replaceChildren(h('div', { style: { padding: '24px', textAlign: 'center', color: '#94a3b8' } }, 'Yükleniyor...'));
+        try {
+          const freshD = await api(`/api/rave/seasons?${buildQs({ id: m.id || '', tmdbId: /^\d+$/.test(String(m.tmdbId || '')) ? String(m.tmdbId) : '', title: cleanOrigTitle, mediaType: 'tv', season: sNum })}`, { timeout: 8000 });
+          if (freshD) {
+            const fEps = Array.isArray(freshD.episodes) ? freshD.episodes : [];
+            const fSeasons = Array.isArray(freshD.seasons) ? freshD.seasons : [];
+            d = { epCount: fEps.length, hasNextSeason: fSeasons.some((sx) => Number(sx.season) === Number(sNum) + 1), seasons: fSeasons, episodes: fEps, isFallback: Boolean(freshD.isFallback) };
+            seasonMetaCache.set(modalCacheKey, d);
+          }
+        } catch (_) {}
+      }
       const seasons = Array.isArray(d?.seasons) && d.seasons.length ? d.seasons : [{ season: activeSeason, name: `${activeSeason}. Sezon` }];
       seasonsTabs.replaceChildren(...seasons.map((s) => {
         const sn = Number(s.season || s.season_number || 1);

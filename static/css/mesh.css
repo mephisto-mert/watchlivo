@@ -449,6 +449,84 @@ body.vortex-fs .video-frame .ctl-fs-reactions { display: inline-flex; }
 /* Selection panel (Rave Selection / WebSelection) */
 .sel-search { display: flex; align-items: center; gap: .4em; margin: 0 .7em .5em; padding: .25em .4em .25em .9em; border-radius: 10px; background: var(--transparent-black-strong); border: 1px solid var(--border-soft); }
 .sel-search input { flex: 1 1 160px; min-width: 120px; background: none; border: none; outline: none; padding: .55em 0; user-select: text; }
+/* v361: Stage container, flush backdrop, fullscreen declutter & responsive bottom bar */
+#mesh-root .video-frame {
+  container-type: inline-size;
+  container-name: wl-stage;
+  background: #000 !important;
+  overflow: hidden;
+}
+#mesh-root .video-frame .stage-backdrop {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  border: none !important;
+  border-radius: 0 !important;
+  margin: 0 !important;
+}
+#mesh-root .video-frame .ctl-fs-reactions,
+#video-frame:fullscreen .ctl-fs-reactions,
+#video-frame:-webkit-full-screen .ctl-fs-reactions,
+.video-frame.fullscreen .ctl-fs-reactions,
+body.vortex-fs .video-frame .ctl-fs-reactions {
+  display: none !important;
+}
+#mesh-root .video-frame .ctl-bar-row {
+  justify-content: space-between !important;
+  overflow: visible !important;
+}
+#mesh-root .video-frame .ctl-cluster-left,
+#mesh-root .video-frame .ctl-cluster-right {
+  display: flex !important;
+  align-items: center !important;
+  min-width: 0 !important;
+  flex-shrink: 1 !important;
+}
+@container wl-stage (max-width: 820px) {
+  #mesh-root .video-frame .vol-wrap:not(:hover) input[type=range] {
+    width: 0 !important;
+    opacity: 0 !important;
+    margin: 0 !important;
+  }
+  #mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn {
+    padding: 0 7px !important;
+    font-size: 11px !important;
+    gap: 4px !important;
+  }
+  #mesh-root .video-frame .ctl-bar-row #ctl-play,
+  #mesh-root .video-frame .ctl-bar-row #ctl-back10,
+  #mesh-root .video-frame .ctl-bar-row #ctl-fwd10,
+  #mesh-root .video-frame .ctl-bar-row #ctl-vol,
+  #mesh-root .video-frame .ctl-bar-row #ctl-theater,
+  #mesh-root .video-frame .ctl-bar-row #ctl-fs {
+    height: 30px !important;
+    width: 30px !important;
+    min-width: 30px !important;
+    min-height: 30px !important;
+    flex: 0 0 30px !important;
+  }
+  #mesh-root .video-frame .ctl-time {
+    font-size: 11px !important;
+    margin-left: 3px !important;
+  }
+}
+@container wl-stage (max-width: 640px) {
+  #mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn .ctl-btn-lbl {
+    display: none !important;
+  }
+  #mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn {
+    padding: 0 7px !important;
+    height: 28px !important;
+  }
+}
+@container wl-stage (max-width: 460px) {
+  #mesh-root .video-frame .ctl-bar-row #ctl-back10,
+  #mesh-root .video-frame .ctl-bar-row #ctl-fwd10 {
+    display: none !important;
+  }
+}
 @media (max-width: 680px) {
   .sel-search {
     flex-wrap: wrap !important;
@@ -4028,6 +4106,84 @@ body > .ctl-menu.acrylic.is-body-portal .ctl-menu-close,
     transform: translate(-50%, 0);
   }
 }
+/* v361: Stage container, flush backdrop, fullscreen declutter & responsive bottom bar */
+#mesh-root .video-frame {
+  container-type: inline-size;
+  container-name: wl-stage;
+  background: #000 !important;
+  overflow: hidden;
+}
+#mesh-root .video-frame .stage-backdrop {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  border: none !important;
+  border-radius: 0 !important;
+  margin: 0 !important;
+}
+#mesh-root .video-frame .ctl-fs-reactions,
+#video-frame:fullscreen .ctl-fs-reactions,
+#video-frame:-webkit-full-screen .ctl-fs-reactions,
+.video-frame.fullscreen .ctl-fs-reactions,
+body.vortex-fs .video-frame .ctl-fs-reactions {
+  display: none !important;
+}
+#mesh-root .video-frame .ctl-bar-row {
+  justify-content: space-between !important;
+  overflow: visible !important;
+}
+#mesh-root .video-frame .ctl-cluster-left,
+#mesh-root .video-frame .ctl-cluster-right {
+  display: flex !important;
+  align-items: center !important;
+  min-width: 0 !important;
+  flex-shrink: 1 !important;
+}
+@container wl-stage (max-width: 820px) {
+  #mesh-root .video-frame .vol-wrap:not(:hover) input[type=range] {
+    width: 0 !important;
+    opacity: 0 !important;
+    margin: 0 !important;
+  }
+  #mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn {
+    padding: 0 7px !important;
+    font-size: 11px !important;
+    gap: 4px !important;
+  }
+  #mesh-root .video-frame .ctl-bar-row #ctl-play,
+  #mesh-root .video-frame .ctl-bar-row #ctl-back10,
+  #mesh-root .video-frame .ctl-bar-row #ctl-fwd10,
+  #mesh-root .video-frame .ctl-bar-row #ctl-vol,
+  #mesh-root .video-frame .ctl-bar-row #ctl-theater,
+  #mesh-root .video-frame .ctl-bar-row #ctl-fs {
+    height: 30px !important;
+    width: 30px !important;
+    min-width: 30px !important;
+    min-height: 30px !important;
+    flex: 0 0 30px !important;
+  }
+  #mesh-root .video-frame .ctl-time {
+    font-size: 11px !important;
+    margin-left: 3px !important;
+  }
+}
+@container wl-stage (max-width: 640px) {
+  #mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn .ctl-btn-lbl {
+    display: none !important;
+  }
+  #mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn {
+    padding: 0 7px !important;
+    height: 28px !important;
+  }
+}
+@container wl-stage (max-width: 460px) {
+  #mesh-root .video-frame .ctl-bar-row #ctl-back10,
+  #mesh-root .video-frame .ctl-bar-row #ctl-fwd10 {
+    display: none !important;
+  }
+}
 @media (max-width: 680px) {
   .ctl-top-right {
     gap: 4px !important;
@@ -4160,6 +4316,84 @@ body > .ctl-menu.acrylic.is-body-portal .ctl-menu-close,
 @keyframes raveNotifIn {
   from { opacity: 0; transform: translateY(14px) scale(0.96); }
   to { opacity: 1; transform: translateY(0) scale(1); }
+}
+/* v361: Stage container, flush backdrop, fullscreen declutter & responsive bottom bar */
+#mesh-root .video-frame {
+  container-type: inline-size;
+  container-name: wl-stage;
+  background: #000 !important;
+  overflow: hidden;
+}
+#mesh-root .video-frame .stage-backdrop {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  border: none !important;
+  border-radius: 0 !important;
+  margin: 0 !important;
+}
+#mesh-root .video-frame .ctl-fs-reactions,
+#video-frame:fullscreen .ctl-fs-reactions,
+#video-frame:-webkit-full-screen .ctl-fs-reactions,
+.video-frame.fullscreen .ctl-fs-reactions,
+body.vortex-fs .video-frame .ctl-fs-reactions {
+  display: none !important;
+}
+#mesh-root .video-frame .ctl-bar-row {
+  justify-content: space-between !important;
+  overflow: visible !important;
+}
+#mesh-root .video-frame .ctl-cluster-left,
+#mesh-root .video-frame .ctl-cluster-right {
+  display: flex !important;
+  align-items: center !important;
+  min-width: 0 !important;
+  flex-shrink: 1 !important;
+}
+@container wl-stage (max-width: 820px) {
+  #mesh-root .video-frame .vol-wrap:not(:hover) input[type=range] {
+    width: 0 !important;
+    opacity: 0 !important;
+    margin: 0 !important;
+  }
+  #mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn {
+    padding: 0 7px !important;
+    font-size: 11px !important;
+    gap: 4px !important;
+  }
+  #mesh-root .video-frame .ctl-bar-row #ctl-play,
+  #mesh-root .video-frame .ctl-bar-row #ctl-back10,
+  #mesh-root .video-frame .ctl-bar-row #ctl-fwd10,
+  #mesh-root .video-frame .ctl-bar-row #ctl-vol,
+  #mesh-root .video-frame .ctl-bar-row #ctl-theater,
+  #mesh-root .video-frame .ctl-bar-row #ctl-fs {
+    height: 30px !important;
+    width: 30px !important;
+    min-width: 30px !important;
+    min-height: 30px !important;
+    flex: 0 0 30px !important;
+  }
+  #mesh-root .video-frame .ctl-time {
+    font-size: 11px !important;
+    margin-left: 3px !important;
+  }
+}
+@container wl-stage (max-width: 640px) {
+  #mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn .ctl-btn-lbl {
+    display: none !important;
+  }
+  #mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn {
+    padding: 0 7px !important;
+    height: 28px !important;
+  }
+}
+@container wl-stage (max-width: 460px) {
+  #mesh-root .video-frame .ctl-bar-row #ctl-back10,
+  #mesh-root .video-frame .ctl-bar-row #ctl-fwd10 {
+    display: none !important;
+  }
 }
 @media (max-width: 680px) {
   .cam-dock:not(.stage-grid):not(.grid-mode):not(.strip-mode) .cam-bubble:not(.is-screen-share):not(.expanded):not(.spotlight):not(.rect-mode) {
@@ -7521,20 +7755,27 @@ body.vortex-fs .video-frame .player-host video:not(.wl-ios-pip-standby):not(.mus
 #mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn.active-sub {
   color: #00f5d4 !important;
 }
+.wl-nf-modal-root {
+  position: absolute;
+  inset: 0;
+  z-index: 65;
+  pointer-events: none;
+}
 .wl-nf-modal-bg {
   position: absolute;
   inset: 0;
-  z-index: 60;
+  z-index: 65;
+  pointer-events: auto;
   background: rgba(0, 0, 0, 0.68);
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: center;
-  padding: 18px;
+  padding: 20px 18px 72px;
 }
 .wl-nf-modal-card {
   width: 100%;
-  max-width: 720px;
-  max-height: 76%;
+  max-width: 680px;
+  max-height: 100%;
   background: #0d101a;
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 20px;
@@ -7776,6 +8017,84 @@ body.vortex-fs .video-frame .player-host video:not(.wl-ios-pip-standby):not(.mus
   background: #e50914;
   border-color: #e50914;
   color: #fff;
+}
+/* v361: Stage container, flush backdrop, fullscreen declutter & responsive bottom bar */
+#mesh-root .video-frame {
+  container-type: inline-size;
+  container-name: wl-stage;
+  background: #000 !important;
+  overflow: hidden;
+}
+#mesh-root .video-frame .stage-backdrop {
+  position: absolute !important;
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  object-fit: cover !important;
+  border: none !important;
+  border-radius: 0 !important;
+  margin: 0 !important;
+}
+#mesh-root .video-frame .ctl-fs-reactions,
+#video-frame:fullscreen .ctl-fs-reactions,
+#video-frame:-webkit-full-screen .ctl-fs-reactions,
+.video-frame.fullscreen .ctl-fs-reactions,
+body.vortex-fs .video-frame .ctl-fs-reactions {
+  display: none !important;
+}
+#mesh-root .video-frame .ctl-bar-row {
+  justify-content: space-between !important;
+  overflow: visible !important;
+}
+#mesh-root .video-frame .ctl-cluster-left,
+#mesh-root .video-frame .ctl-cluster-right {
+  display: flex !important;
+  align-items: center !important;
+  min-width: 0 !important;
+  flex-shrink: 1 !important;
+}
+@container wl-stage (max-width: 820px) {
+  #mesh-root .video-frame .vol-wrap:not(:hover) input[type=range] {
+    width: 0 !important;
+    opacity: 0 !important;
+    margin: 0 !important;
+  }
+  #mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn {
+    padding: 0 7px !important;
+    font-size: 11px !important;
+    gap: 4px !important;
+  }
+  #mesh-root .video-frame .ctl-bar-row #ctl-play,
+  #mesh-root .video-frame .ctl-bar-row #ctl-back10,
+  #mesh-root .video-frame .ctl-bar-row #ctl-fwd10,
+  #mesh-root .video-frame .ctl-bar-row #ctl-vol,
+  #mesh-root .video-frame .ctl-bar-row #ctl-theater,
+  #mesh-root .video-frame .ctl-bar-row #ctl-fs {
+    height: 30px !important;
+    width: 30px !important;
+    min-width: 30px !important;
+    min-height: 30px !important;
+    flex: 0 0 30px !important;
+  }
+  #mesh-root .video-frame .ctl-time {
+    font-size: 11px !important;
+    margin-left: 3px !important;
+  }
+}
+@container wl-stage (max-width: 640px) {
+  #mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn .ctl-btn-lbl {
+    display: none !important;
+  }
+  #mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn {
+    padding: 0 7px !important;
+    height: 28px !important;
+  }
+}
+@container wl-stage (max-width: 460px) {
+  #mesh-root .video-frame .ctl-bar-row #ctl-back10,
+  #mesh-root .video-frame .ctl-bar-row #ctl-fwd10 {
+    display: none !important;
+  }
 }
 @media (max-width: 680px) {
   .wl-nf-two-col {

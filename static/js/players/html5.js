@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
-import { SubtitleDubController } from './subtitles.js?v=20261213_v360';
-import { api } from '../api.js?v=20261213_v360';
-import { expectedPosition } from '../sync.js?v=20261213_v360';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261213_v360';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261213_v360';
-import { ensureHlsJs } from './hls-loader.js?v=20261213_v360';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261213_v360';
+import { SubtitleDubController } from './subtitles.js?v=20261213_v361';
+import { api } from '../api.js?v=20261213_v361';
+import { expectedPosition } from '../sync.js?v=20261213_v361';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261213_v361';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261213_v361';
+import { ensureHlsJs } from './hls-loader.js?v=20261213_v361';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261213_v361';
 
 function isAutoPipEnabledForDevice() {
   try {
@@ -922,11 +922,27 @@ export class Html5Adapter {
     alts.sort((a, b) => (isHevcUrl(a) ? 1 : 0) - (isHevcUrl(b) ? 1 : 0));
     this._pushFallbackAlt = pushAlt;
 
+    this._userLockedAudioUrl = '';
     let nativeAltIdx = 0;
     let triedProxySegs = false;
+    const urlLoadCounts = new Map();
     const extractStreamSid = (u) => {
       const m = String(u || '').match(/[?&]sid=([^&#]+)/);
       return m ? m[1] : '';
+    };
+    const isAltAudioMismatch = (candUrl) => {
+      if (!this._userLockedAudioUrl || !Array.isArray(this.subs?.audioTracks)) return false;
+      const lockedKey = normDedupeKey(this._userLockedAudioUrl);
+      const candKey = normDedupeKey(candUrl);
+      if (!lockedKey || !candKey || lockedKey === candKey) return false;
+      const lockedTrk = this.subs.audioTracks.find((t) => t?.url && normDedupeKey(t.url) === lockedKey);
+      const candTrk = this.subs.audioTracks.find((t) => t?.url && normDedupeKey(t.url) === candKey);
+      if (lockedTrk && candTrk) {
+        const lLang = lockedTrk.audioLang || lockedTrk.lang || lockedTrk.id;
+        const cLang = candTrk.audioLang || candTrk.lang || candTrk.id;
+        if (lLang && cLang && lLang !== cLang) return true;
+      }
+      return false;
     };
     const popNextFallbackAlt = () => {
       const curSid = extractStreamSid(this.currentUrl);
@@ -934,7 +950,7 @@ export class Html5Adapter {
       while (nativeAltIdx < alts.length) {
         const idx = nativeAltIdx++;
         const cand = alts[idx];
-        if (!cand) continue;
+        if (!cand || isAltAudioMismatch(cand)) continue;
         const candSid = extractStreamSid(cand);
         if (curSid && candSid && candSid === curSid) {
           if (deferredIdx < 0) deferredIdx = idx;
@@ -1188,6 +1204,22 @@ export class Html5Adapter {
     const loadCandidateUrl = (nextUrl, doneCb, overrideResumePos = null, opts = null) => {
       if (!nextUrl || this._destroyed || this.video !== v) return;
       if (!String(nextUrl).includes('proxy_segs=1')) this._switchedToProxySegs = false;
+      const candCountKey = normDedupeKey(nextUrl) || String(nextUrl);
+      const nowLoadCntMs = Date.now();
+      if (opts?.isUserSwitch) {
+        this._userLockedAudioUrl = nextUrl;
+        urlLoadCounts.set(candCountKey, { count: 1, ts: nowLoadCntMs });
+      } else {
+        const prevEntry = urlLoadCounts.get(candCountKey);
+        const withinWin = prevEntry && (nowLoadCntMs - prevEntry.ts < 30000);
+        const nextCnt = withinWin ? (prevEntry.count + 1) : 1;
+        if (withinWin && prevEntry.count >= 2) {
+          clearBuf();
+          doneCb?.();
+          return;
+        }
+        urlLoadCounts.set(candCountKey, { count: nextCnt, ts: withinWin ? prevEntry.ts : nowLoadCntMs });
+      }
       const expT = expectedPosition(state.mesh?.media);
       const liveVTime = Number(v.currentTime || 0);
       const curNow = (v.readyState >= 1 && Number.isFinite(liveVTime) && liveVTime > 0.5)
@@ -1351,14 +1383,26 @@ export class Html5Adapter {
       this.hls.on(window.Hls.Events.MANIFEST_PARSED, (_e, data) => {
         markHlsActivity();
         const initCap = this.abr?.setLevels(data?.levels || [], { now: Date.now(), netSnap }) ?? -1;
+        let switchCapTimerActive = false;
         if (this._fastSwitchOnce) {
           this._fastSwitchOnce = false;
           if (data?.levels?.length > 1 && !this.abr?.manualLocked) {
-            this.hls.startLevel = 0;
+            const fastLvl = Math.min(1, data.levels.length - 1);
+            this.hls.startLevel = fastLvl;
             this.hls.nextLevel = -1;
+            this.hls.autoLevelCapping = fastLvl;
+            switchCapTimerActive = true;
+            const hlsRef = this.hls;
+            clearTimeout(this._fastSwitchCapTimer);
+            this._fastSwitchCapTimer = setTimeout(() => {
+              if (this._destroyed || this.hls !== hlsRef) return;
+              try {
+                hlsRef.autoLevelCapping = (initCap >= 0 && initCap < data.levels.length) ? initCap : -1;
+              } catch (_) {}
+            }, 3500);
           }
         }
-        if (data?.levels?.length > 1) {
+        if (data?.levels?.length > 1 && !switchCapTimerActive) {
           if (this.abr?.manualLocked && this.abr.manualHlsIndex >= 0 && this.abr.manualHlsIndex < data.levels.length) {
             this.hls.autoLevelCapping = -1;
             this.hls.currentLevel = this.abr.manualHlsIndex;
@@ -1436,7 +1480,9 @@ export class Html5Adapter {
         if (!Array.isArray(tracks) || !tracks.length) return '';
         return `${tracks.length}:${tracks.map((t, i) => `${t?.id ?? i}|${t?.groupId || ''}|${t?.lang || ''}|${t?.name || ''}`).join(',')}`;
       };
+      this._lastLevelSwitchedAt = 0;
       this.hls.on(window.Hls.Events.LEVEL_SWITCHED, () => {
+        this._lastLevelSwitchedAt = Date.now();
         if (this.hls?.audioTracks?.length > 1) {
           const sig = getHlsAudioTracksSig(this.hls.audioTracks);
           if (sig !== this._lastHlsAudioSig) {
@@ -1459,6 +1505,7 @@ export class Html5Adapter {
       let mediaRetries = 0;
       let totalMediaErrors = 0;
       let lastMediaErrPos = -1;
+      let lastMediaRecoverAt = 0;
       let singleLevelStalls = 0;
       let firstSingleStallAt = 0;
       let lastSingleStallAt = 0;
@@ -1606,7 +1653,15 @@ export class Html5Adapter {
             return;
           }
           if ((data?.details === 'bufferAppendError' || data?.details === 'fragParsingError' || data?.details === 'bufferIncompatibleCodecsError')) {
+            const nowME = Date.now();
+            if (v.seeking || (this._lastLevelSwitchedAt && nowME - this._lastLevelSwitchedAt < 1200)) {
+              return;
+            }
+            if (lastMediaRecoverAt && nowME - lastMediaRecoverAt < 2500) {
+              return;
+            }
             totalMediaErrors += 1;
+            lastMediaRecoverAt = nowME;
             const curME = Number(v.currentTime || 0);
             lastMediaErrPos = curME;
             if (totalMediaErrors === 1) {
@@ -1616,17 +1671,18 @@ export class Html5Adapter {
               } catch (_) {}
               return;
             }
-            if (totalMediaErrors === 2) {
+            if (totalMediaErrors <= 3) {
               try {
-                this.hls?.swapAudioCodec?.();
+                if (totalMediaErrors === 2) this.hls?.swapAudioCodec?.();
                 this.hls?.recoverMediaError?.();
                 this.hls?.startLoad?.(Math.max(0, curME + 0.4));
               } catch (_) {}
               return;
             }
-            if (totalMediaErrors >= 3) {
-              if (nativeAltIdx < alts.length) {
-                loadCandidateUrl(alts[nativeAltIdx++], doneCb);
+            if (totalMediaErrors >= 4 && v.readyState < 3) {
+              const nextAlt = popNextFallbackAlt();
+              if (nextAlt) {
+                loadCandidateUrl(nextAlt, doneCb);
                 return;
               }
               handleExhaustedCandidates(srcUrl, doneCb);
@@ -2893,7 +2949,19 @@ export class Html5Adapter {
         // Media is seekable: clear initialSeekPending and perform one clean seek (never trap manual scrubs in enforceInitialSeek loop)
         this._clearInitSeekListeners?.();
         this.initialSeekPending = 0;
+        const unbufferedSeek = Boolean(this.hls && !this.useNativeHls && !this.isBuffered(target));
+        if (unbufferedSeek) {
+          try {
+            if (this.hls.levels?.length > 1 && !this.abr?.manualLocked) {
+              this.hls.nextLoadLevel = Math.min(1, this.hls.levels.length - 1);
+            }
+            this.hls.stopLoad?.();
+          } catch (_) {}
+        }
         try { v.currentTime = target; } catch (e) { /* ignore */ }
+        if (unbufferedSeek) {
+          try { this.hls.startLoad?.(target); } catch (_) {}
+        }
       }
     }
     this.subs?.clearActiveCue?.();

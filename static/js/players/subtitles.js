@@ -1,5 +1,5 @@
 // Rave VideoPlayerControlsFC Subtitle (selectTextTrack / VTTCue) & Studio Multi-Audio HLS (audioTracks) Engine.
-import { applyElementVolume, isIosWebKit, releaseMediaBoost } from './audio-gain.js?v=20261213_v360';
+import { applyElementVolume, isIosWebKit, releaseMediaBoost } from './audio-gain.js?v=20261213_v361';
 
 const DEFAULT_PREFS = {
   color: 'white',       // 'white' | 'yellow' | 'cyan' | 'green' | 'pink'
@@ -1034,7 +1034,7 @@ export class SubtitleDubController {
       setTimeout(() => {
         if (this._destroyed || this._mediaSeq !== seq) return;
         this._loadCuesForTrack(autoTrWarm, false).catch(() => {});
-      }, 1500);
+      }, 500);
     }
   }
 
@@ -1168,7 +1168,7 @@ export class SubtitleDubController {
       setTimeout(() => {
         if (this._destroyed || this._mediaSeq !== seq) return;
         this._loadCuesForTrack(autoTrWarm, false).catch(() => {});
-      }, 1500);
+      }, 500);
     }
   }
 
@@ -1232,7 +1232,7 @@ export class SubtitleDubController {
       setTimeout(() => {
         if (this._destroyed || this._mediaSeq !== seq) return;
         this._loadCuesForTrack(autoTrWarm, false).catch(() => {});
-      }, 1500);
+      }, 500);
     }
   }
 

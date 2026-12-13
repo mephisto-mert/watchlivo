@@ -3780,7 +3780,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     const qTitle = (url.searchParams.get("title") || "").trim();
     const rawSParam = (url.searchParams.get("season") ?? url.searchParams.get("s") ?? "").trim();
     const sNum = /^\d+$/.test(rawSParam) ? Math.max(0, Number(rawSParam)) : 1;
-    const cacheKey = `seasons:v3:${tid || rawId || qTitle.toLowerCase()}:${sNum}`;
+    const cacheKey = `seasons:v4:${tid || rawId || qTitle.toLowerCase()}:${sNum}`;
     if (env?.WATCHLIVO_KV) {
       const cached = await env.WATCHLIVO_KV.get(cacheKey, "json").catch(() => null);
       if (cached && !cached.isFallback && Array.isArray(cached.seasons) && cached.seasons.length && Array.isArray(cached.episodes) && cached.episodes.length) {
@@ -3825,7 +3825,11 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
         const tvJson = tvResp?.ok ? await tvResp.json().catch(() => ({})) : {};
         let seaJson = seaResp?.ok ? await seaResp.json().catch(() => ({})) : {};
         let enJson = null;
-        const needEnFallback = !Array.isArray(seaJson.episodes) || !seaJson.episodes.length || seaJson.episodes.some((ep) => !ep?.overview || /^bölüm\s*\d+$/i.test(String(ep?.name || "").trim()));
+        const isGenericEpName = (nm) => {
+          const s = String(nm || "").trim();
+          return !s || /^(?:\d+\.\s*bölüm|bölüm\s*\d+|episode\s*\d+|ep\.?\s*\d+|part\s*\d+)(?:\s*\([^)]*\))?$/i.test(s);
+        };
+        const needEnFallback = !Array.isArray(seaJson.episodes) || !seaJson.episodes.length || seaJson.episodes.some((ep) => !ep?.overview || isGenericEpName(ep?.name));
         if (needEnFallback) {
           const enResp = await fetch(`https://api.themoviedb.org/3/tv/${tid}/season/${sNum}?api_key=${encodeURIComponent(apiKey)}&language=en-US`, { signal: AbortSignal.timeout(2500) }).catch(() => null);
           if (enResp && enResp.ok) {
@@ -3870,7 +3874,9 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
           });
         episodes = (seaJson.episodes || []).map((ep) => {
           const enEp = enEpMap.get(Number(ep.episode_number));
-          const epName = String(ep.name || "").trim() || String(enEp?.name || "").trim() || `${ep.episode_number}. Bölüm`;
+          const trEpName = String(ep.name || "").trim();
+          const enEpName = String(enEp?.name || "").trim();
+          const epName = (!isGenericEpName(trEpName) ? trEpName : (!isGenericEpName(enEpName) ? enEpName : (trEpName || `${ep.episode_number}. Bölüm`)));
           const epOv = String(ep.overview || "").trim() || String(enEp?.overview || "").trim();
           return {
             episode: ep.episode_number,
