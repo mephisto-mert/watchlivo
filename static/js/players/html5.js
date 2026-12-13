@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
-import { SubtitleDubController } from './subtitles.js?v=20261213_v357';
-import { api } from '../api.js?v=20261213_v357';
-import { expectedPosition } from '../sync.js?v=20261213_v357';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261213_v357';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261213_v357';
-import { ensureHlsJs } from './hls-loader.js?v=20261213_v357';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261213_v357';
+import { SubtitleDubController } from './subtitles.js?v=20261213_v358';
+import { api } from '../api.js?v=20261213_v358';
+import { expectedPosition } from '../sync.js?v=20261213_v358';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261213_v358';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261213_v358';
+import { ensureHlsJs } from './hls-loader.js?v=20261213_v358';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261213_v358';
 
 function isAutoPipEnabledForDevice() {
   try {
@@ -1193,13 +1193,21 @@ export class Html5Adapter {
         ? liveVTime
         : Math.max(Number(this.getTime() || 0), Number(this.highestPlayedPos || 0));
       const baseResumePos = curNow > 0.5 ? curNow : ((Number.isFinite(expT) && expT > 0.5) ? expT : (startAt || 0));
-      const resumePos = (Number.isFinite(overrideResumePos) && overrideResumePos >= 0.5) ? overrideResumePos : baseResumePos;
+      let resumePos = (Number.isFinite(overrideResumePos) && overrideResumePos >= 0.5) ? overrideResumePos : baseResumePos;
+      const knownMediaDur = Number(media?.duration || 0);
+      if (knownMediaDur > 10 && resumePos >= knownMediaDur - 1.5) {
+        resumePos = 0;
+      }
+      this._hlsKnownDuration = 0;
+      this._clampedOvershootForUrl = '';
       this.highestPlayedPos = resumePos;
       if (resumePos >= 0.5) {
         this.lastSeekTarget = resumePos;
         this.lastSeekAt = Date.now();
         this.initialSeekPending = resumePos;
         this.loadedAtMs = Date.now();
+      } else {
+        this.initialSeekPending = 0;
       }
       const canonStreamUrl = (u) => {
         const raw = String(u || '').trim();
@@ -1369,6 +1377,39 @@ export class Html5Adapter {
           clearBuf();
           this.events.onReady?.();
           fireDoneOnce();
+        }
+      });
+      this.hls.on(window.Hls.Events.LEVEL_LOADED, (_e, data) => {
+        markHlsActivity();
+        const det = data?.details;
+        const totalDur = Number(det?.totalduration || 0);
+        if (!det || det.live || !Number.isFinite(totalDur) || totalDur < 10) return;
+        this._hlsKnownDuration = totalDur;
+        if (media && (!Number(media.duration) || Number(media.duration) < 10)) {
+          media.duration = totalDur;
+        }
+        if (state.mesh?.media && (!Number(state.mesh.media.duration) || Number(state.mesh.media.duration) < 10)) {
+          state.mesh.media.duration = totalDur;
+        }
+        const pendingPos = Math.max(
+          Number(this.initialSeekPending || 0),
+          Number(this.hls?.config?.startPosition || 0),
+          Number(effStart || 0),
+        );
+        if (pendingPos >= totalDur - 1.5 && v.readyState < 2 && this._clampedOvershootForUrl !== srcUrl) {
+          this._clampedOvershootForUrl = srcUrl;
+          this.initialSeekPending = 0;
+          this.highestPlayedPos = 0;
+          this.lastSeekTarget = 0;
+          this._clearInitSeekListeners?.();
+          try {
+            if (this.hls?.config) this.hls.config.startPosition = 0;
+            this.hls?.stopLoad?.();
+            this.hls?.startLoad?.(0);
+            if (v.readyState >= 1) v.currentTime = 0;
+            if (this.wantPlaying) this.tryPlay();
+          } catch (_) {}
+          this.events?.onDurationReset?.({ duration: totalDur, resetTo: 0 });
         }
       });
       this.hls.on(window.Hls.Events.FRAG_LOADED, (_e, data) => {
@@ -2786,8 +2827,12 @@ export class Html5Adapter {
   }
   isEnded() { return Boolean(this.hasEnded || this._activeMediaEl()?.ended); }
   seek(t) {
-    const target = Math.max(0, Number(t) || 0);
+    let target = Math.max(0, Number(t) || 0);
     const dur = this.getDuration();
+    const vPre = this._activeMediaEl();
+    if (dur > 10 && target >= dur - 0.5 && vPre && vPre.readyState < 2) {
+      target = 0;
+    }
     if (!dur || target < dur - 2) {
       this.hasEnded = false;
     }
@@ -2847,6 +2892,8 @@ export class Html5Adapter {
   updateInitialSeek(targetPos) {
     const target = Math.max(0, Number(targetPos) || 0);
     if (target < 0.5) return;
+    const knownDur = Number(this._hlsKnownDuration || this.getDuration() || 0);
+    if (knownDur > 10 && target >= knownDur - 1.5) return;
     const v = this._activeMediaEl();
     if (!v || v.readyState < 2) {
       const prevTarget = Number(this.initialSeekPending || 0);
@@ -2896,7 +2943,11 @@ export class Html5Adapter {
     }
     return Number(v.currentTime || 0);
   }
-  getDuration() { const d = Number(this._activeMediaEl()?.duration || this.video?.duration || 0); return Number.isFinite(d) ? d : 0; }
+  getDuration() {
+    const d = Number(this._activeMediaEl()?.duration || this.video?.duration || 0);
+    if (Number.isFinite(d) && d > 0) return d;
+    return Number.isFinite(this._hlsKnownDuration) && this._hlsKnownDuration > 0 ? this._hlsKnownDuration : 0;
+  }
   getBuffered() {
     const v = this._activeMediaEl();
     if (!v || !v.buffered.length) return 0;

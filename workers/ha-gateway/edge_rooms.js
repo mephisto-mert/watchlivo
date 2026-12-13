@@ -1547,6 +1547,11 @@ function applyRoomAction(rm, cid, body, opts = {}) {
     const prevRate = Number(rm.media.rate) || 1;
     const prevExp = prevPlaying ? (Number(rm.media.currentTime) || 0) + prevElapsed * prevRate : (Number(rm.media.currentTime) || 0);
     const rawPos = Math.max(0, Number(body.currentTime) || 0);
+    const incDur = Number(body.activeMedia?.duration || 0);
+    if (incDur > 10 && Number.isFinite(incDur) && !rm.media.live && (!Number(rm.media.duration) || Number(rm.media.duration) < 10)) {
+      rm.media.duration = incDur;
+      dirty = true;
+    }
     const prevDur = Number(rm.media.duration || 0);
     const clampedRawPos = (prevDur > 30 && !rm.media.live) ? Math.min(rawPos, prevDur) : rawPos;
     if (body.playing !== undefined) rm.media.playing = Boolean(body.playing);

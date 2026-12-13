@@ -1,17 +1,17 @@
 // Mesh controller: connection, server messages, playback actions, play-mode rules (Rave Mesh parity).
-import { h, popup, toast, setBackground } from '../ui.js?v=20261213_v357';
-import { api } from '../api.js?v=20261213_v357';
-import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat, safeStorageSet } from '../store.js?v=20261213_v357';
-import { resolveMusicItem } from './selection-kinds.js?v=20261213_v357';
-import { MeshConnection } from '../realtime.js?v=20261213_v357';
-import { PlayerHost, mediaKey } from '../players/host.js?v=20261213_v357';
-import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261213_v357';
-import { buildLayout } from './mesh-layout.js?v=20261213_v357';
-import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261213_v357';
-import { Voice } from '../voice.js?v=20261213_v357';
-import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261213_v357';
-import { ensureHlsJs } from '../players/hls-loader.js?v=20261213_v357';
-import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261213_v357';
+import { h, popup, toast, setBackground } from '../ui.js?v=20261213_v358';
+import { api } from '../api.js?v=20261213_v358';
+import { state, set, isLeader, isHostOnly, isCreatorSelf, isActiveTimeKeeper, isRoomMediaPlaying, normalizeRoomMediaState, saveWatchProgress, saveMusicHistory, getMusicHistory, pushPresenceHeartbeat, safeStorageSet } from '../store.js?v=20261213_v358';
+import { resolveMusicItem } from './selection-kinds.js?v=20261213_v358';
+import { MeshConnection } from '../realtime.js?v=20261213_v358';
+import { PlayerHost, mediaKey } from '../players/host.js?v=20261213_v358';
+import { SyncEngine, clock, expectedPosition } from '../sync.js?v=20261213_v358';
+import { buildLayout } from './mesh-layout.js?v=20261213_v358';
+import { thumbFor, rememberRoom, getRememberedRoom, forgetRoom } from './lobby.js?v=20261213_v358';
+import { Voice } from '../voice.js?v=20261213_v358';
+import { playRoomSfx, playEmojiSfx } from './chat.js?v=20261213_v358';
+import { ensureHlsJs } from '../players/hls-loader.js?v=20261213_v358';
+import { closeSharedAudioContext } from '../players/audio-gain.js?v=20261213_v358';
 
 let ctx = null;
 
@@ -1396,9 +1396,13 @@ const actions = {
     const rawAdTime = Number(ad?.getTime?.() ?? NaN);
     const expPos = Math.max(0, Number(expectedPosition(state.mesh?.media) || 0));
     const adReady = ad?.video ? ad.video.readyState >= 2 : true;
+    const adDur = Number(ad?.getDuration?.() || state.mesh?.media?.duration || 0);
     const suspiciousZero = (!adReady || (Number.isFinite(rawAdTime) && rawAdTime < 1.5)) && expPos > 8;
-    const t = (Number.isFinite(rawAdTime) && !suspiciousZero) ? rawAdTime : expPos;
-    if (suspiciousZero && t > 2) {
+    let t = (Number.isFinite(rawAdTime) && !suspiciousZero) ? rawAdTime : expPos;
+    if (adDur > 10 && t >= adDur - 1.5) {
+      t = 0;
+      ad?.seek?.(0);
+    } else if (suspiciousZero && t > 2) {
       ad?.updateInitialSeek?.(t);
     }
     ad?.play?.();
@@ -1957,7 +1961,7 @@ function ensureMeshCss() {
     const link = document.createElement('link');
     link.id = 'wl-mesh-css';
     link.rel = 'stylesheet';
-    link.href = '/static/css/mesh.css?v=20261213_v357';
+    link.href = '/static/css/mesh.css?v=20261213_v358';
     link.onload = () => resolve();
     link.onerror = () => resolve();
     const lg = document.querySelector('link[rel="stylesheet"][href*="/static/css/liquid-glass.css"]');
@@ -2218,6 +2222,38 @@ function onPlayerEvent(ev, arg) {
         actions.heartbeat(ctx.host.adapter?.getTime?.(), true);
       }
     }
+    return;
+  }
+  if (ev === 'duration-reset' && arg) {
+    const nextDur = Number(arg.duration || 0);
+    const resetPos = Math.max(0, Number(arg.resetTo || 0));
+    if (state.mesh?.media && nextDur > 10) {
+      state.mesh.media.duration = nextDur;
+    }
+    if (isTimeKeeper() && state.mesh?.media && !state.mesh.curated) {
+      localState({
+        meshStateStatus: ctx.userPaused ? 'PAUSED' : 'PLAYING',
+        meshStatePosition: resetPos,
+      });
+      if (ctx.sync) {
+        ctx.sync.lastLeaderBroadcast = performance.now();
+        ctx.sync.didInitialSync = true;
+      }
+      ctx.conn?.send('heartbeat', {
+        currentTime: resetPos,
+        playing: !ctx.userPaused,
+        atTime: clock.now(),
+        anchor: true,
+        privacy: state.mesh?.privacy || undefined,
+        activeMedia: {
+          url: state.mesh.media.url || '',
+          provider: state.mesh.media.provider || 'hls',
+          streamType: state.mesh.media.streamType || 'hls',
+          duration: nextDur,
+        },
+      });
+    }
+    ctx.layout?.update?.();
     return;
   }
   if (ev === 'autoplay-blocked') ctx.layout.showUnmute(true);
