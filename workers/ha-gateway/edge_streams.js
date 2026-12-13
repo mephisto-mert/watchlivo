@@ -1321,6 +1321,24 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       if (matchedChosenSrv) chosenStreamType = matchedChosenSrv.streamType;
       const primarySubSource = matchedChosenSrv?.source || trServers[0]?.source || trRes.source || "";
       const trSubs = formatStreamSubTracks(trRes.subs || [], primarySubSource);
+      if (!trSubs.some((sb) => String(sb?.lang || "").toLowerCase() === "tr") && trSubs.length > 0) {
+        const srcSub = trSubs.find((sb) => String(sb?.lang || "").toLowerCase() === "en") || trSubs[0];
+        let rawSrcUrl = String(srcSub?.url || "").trim();
+        try {
+          const parsedU = new URL(rawSrcUrl, "https://watchlivo.local");
+          const innerU = parsedU.searchParams.get("url");
+          if (innerU) rawSrcUrl = innerU;
+        } catch {}
+        if (rawSrcUrl && /^https?:\/\//i.test(rawSrcUrl)) {
+          trSubs.unshift({
+            id: "auto-tr",
+            lang: "tr",
+            label: "🇹🇷 Türkçe (Otomatik Çeviri)",
+            url: `/api/rave/subtitle.vtt?url=${encodeURIComponent(rawSrcUrl)}&lang=tr&translate=tr&mt=${encodeURIComponent(mtype)}`,
+            source: "auto-translate",
+          });
+        }
+      }
       const effDisp = dispTitleOverride || reqDisplayTitle || reqTitle;
       const effOrig = origTitleOverride || reqOrigTitle || reqTitle;
       // v318: For Turkish TV series with only 1 server (e.g. rate-limited single-bitrate vod.mntplayer.com), attach Official YouTube Full Episode as Server 2 (never for Kanal D native HLS).
@@ -2024,7 +2042,7 @@ export async function handleEdgeHlsManifest(url, env, ctx = null) {
   if (plHash && segList.length >= 2 && !/mntplayer\.com/i.test(target)) {
     storePlaylistSegList(plHash, ref, segList, cacheOrigin, edgeCache, ctx);
     if (startParam < 2 && ctx && edgeCache) {
-      triggerEdgeLookaheadPrefetch(plHash, -1, cacheOrigin, edgeCache, ctx, 3);
+      triggerEdgeLookaheadPrefetch(plHash, -1, cacheOrigin, edgeCache, ctx, 4);
     }
   }
   let finalBody = out.join("\n");
@@ -2477,7 +2495,7 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
   const edgeCache = getStreamEdgeCache();
   const cacheOrigin = getOnZoneCacheOrigin(url);
   if (phParam && Number.isInteger(siParam) && siParam >= 0 && isUnrangedGet && isHlsMediaSeg && edgeCache && ctx && !/mntplayer\.com/i.test(target)) {
-    triggerEdgeLookaheadPrefetch(phParam, siParam, cacheOrigin, edgeCache, ctx, 3);
+    triggerEdgeLookaheadPrefetch(phParam, siParam, cacheOrigin, edgeCache, ctx, 4);
   }
   // v320: Background 2-chunk Edge Cache lookahead prefetch for synthetic Google Drive MPEG-TS HLS segments!
   if (hasSyntheticBr && nbrParam && reqMethod === "GET" && edgeCache && ctx?.waitUntil) {
@@ -3308,7 +3326,7 @@ async function fetchAndNormalizeSubtitle(subUrl, ref, timeoutMs = 10000) {
   return { ok: Boolean(vtt && cues > 0), status: vtt && cues > 0 ? 200 : 502, vtt, cues };
 }
 
-async function translateVttCues(vtt, targetLang) {
+export async function translateVttCues(vtt, targetLang) {
   const tlCode = String(targetLang || "").trim().toLowerCase().replace(/[^a-z-]/g, "").slice(0, 5);
   if (!tlCode) return { vtt, translatedCount: 0, totalCues: countVttCues(vtt) };
   const rawBlocks = String(vtt || "").split(/\n{2,}/);
@@ -3341,7 +3359,7 @@ async function translateVttCues(vtt, targetLang) {
   for (const cm of cueMeta) {
     if (curTexts.length > 0 && (curLen + cm.queryText.length > 1700 || curTexts.length >= 30)) {
       batches.push({ texts: curTexts, indices: curIndices });
-      if (batches.length >= 40) {
+      if (batches.length >= 90) {
         truncated = true;
         break;
       }
@@ -3349,7 +3367,7 @@ async function translateVttCues(vtt, targetLang) {
       curIndices = [];
       curLen = 0;
     }
-    if (batches.length >= 40) {
+    if (batches.length >= 90) {
       truncated = true;
       break;
     }
@@ -3357,9 +3375,9 @@ async function translateVttCues(vtt, targetLang) {
     curIndices.push(cm.blockIdx);
     curLen += cm.queryText.length + 7;
   }
-  if (curTexts.length > 0 && batches.length < 40) {
+  if (curTexts.length > 0 && batches.length < 90) {
     batches.push({ texts: curTexts, indices: curIndices });
-  } else if (curTexts.length > 0 && batches.length >= 40) {
+  } else if (curTexts.length > 0 && batches.length >= 90) {
     truncated = true;
   }
 
@@ -3387,7 +3405,33 @@ async function translateVttCues(vtt, targetLang) {
       const joined = segs.map((s) => (Array.isArray(s) && typeof s[0] === "string" ? s[0] : "")).join("");
       const parts = joined.split(/\s*\|\|\|\s*/);
       if (parts.length !== batch.indices.length) {
-        failedBatches += 1;
+        if (batch.indices.length > 6) {
+          const mid = Math.ceil(batch.indices.length / 2);
+          await runBatch({ texts: batch.texts.slice(0, mid), indices: batch.indices.slice(0, mid) });
+          await runBatch({ texts: batch.texts.slice(mid), indices: batch.indices.slice(mid) });
+          return;
+        }
+        // Small sub-batch fallback: translate line-by-line sequentially/parallel so delimiters never drop cues
+        let okAny = false;
+        await Promise.allSettled(batch.indices.map(async (bIdx, k) => {
+          try {
+            const singleU = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(tlCode)}&dt=t&q=${encodeURIComponent(batch.texts[k])}`;
+            const sr = await fetch(singleU, {
+              headers: { "User-Agent": UA_CHROME, Accept: "application/json,*/*" },
+              signal: AbortSignal.timeout(3000),
+            });
+            if (!sr.ok) { sr.body?.cancel?.(); return; }
+            const sd = await sr.json().catch(() => null);
+            const sSegs = Array.isArray(sd?.[0]) ? sd[0] : null;
+            const trTxt = sSegs ? sSegs.map((s) => (Array.isArray(s) && typeof s[0] === "string" ? s[0] : "")).join("").trim() : "";
+            if (trTxt) {
+              blocks[bIdx].translated = trTxt;
+              translatedCount += 1;
+              okAny = true;
+            }
+          } catch {}
+        }));
+        if (!okAny) failedBatches += 1;
         return;
       }
       for (let i = 0; i < batch.indices.length; i++) {

@@ -1,19 +1,19 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261211_v355';
-import { api, qs as buildQs } from '../api.js?v=20261211_v355';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261211_v355';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261211_v355';
-import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261211_v355';
-import { getProvider } from '../providers.js?v=20261211_v355';
-import { expectedPosition } from '../sync.js?v=20261211_v355';
-import { thumbFor } from './lobby.js?v=20261211_v355';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261211_v355';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261211_v355';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261211_v355';
-import { avatar } from '../profile.js?v=20261211_v355';
-import { unlockSfxAudio } from './chat.js?v=20261211_v355';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261213_v356';
+import { api, qs as buildQs } from '../api.js?v=20261213_v356';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261213_v356';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261213_v356';
+import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261213_v356';
+import { getProvider } from '../providers.js?v=20261213_v356';
+import { expectedPosition } from '../sync.js?v=20261213_v356';
+import { thumbFor } from './lobby.js?v=20261213_v356';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261213_v356';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261213_v356';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261213_v356';
+import { avatar } from '../profile.js?v=20261213_v356';
+import { unlockSfxAudio } from './chat.js?v=20261213_v356';
 
-import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261211_v355';
+import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261213_v356';
 
 const SN_ICONS = {
   fit: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M7 9h3M7 9v3M17 15h-3M17 15v-3"/></svg>',
@@ -284,7 +284,13 @@ export function buildControls(frame, ctx) {
       clearTimeout(breakBannerTimer);
     }),
   }, '✕');
-  const breakBanner = h('div', { class: 'break-request-banner hidden', id: 'ctl-break-banner' },
+  const breakBanner = h('div', {
+    class: 'break-request-banner hidden',
+    id: 'ctl-break-banner',
+    onpointerdown: (e) => e.stopPropagation(),
+    onmousedown: (e) => e.stopPropagation(),
+    onclick: (e) => e.stopPropagation(),
+  },
     h('span', { class: 'break-banner-ico' }, '☕'),
     breakBannerText,
     h('div', { class: 'break-banner-actions' }, breakAcceptBtn, breakDismissBtn));
@@ -634,7 +640,13 @@ export function buildControls(frame, ctx) {
       showOverlay(`⏩ İntro atlandı (${fmtTime(target)})`, 2200);
     }),
   }, '⏩ İntroyu Atla');
-  const nextEpBanner = h('div', { class: 'next-ep-banner acrylic hidden', id: 'ctl-next-ep' });
+  const nextEpBanner = h('div', {
+    class: 'next-ep-banner acrylic hidden',
+    id: 'ctl-next-ep',
+    onpointerdown: (e) => e.stopPropagation(),
+    onmousedown: (e) => e.stopPropagation(),
+    onclick: (e) => e.stopPropagation(),
+  });
   const cinemaSeatsBar = h('div', { class: 'cinema-seats-bar', id: 'cinema-seats-bar' });
   const danmakuLayer = h('div', { class: 'danmaku-layer', id: 'danmaku-layer' });
   const ambilightCanvas = h('canvas', { class: 'ambilight-canvas', width: '32', height: '18' });
@@ -1008,7 +1020,13 @@ export function buildControls(frame, ctx) {
     if (!manual && autoAdvancingKey === curKey) return;
     autoAdvancingKey = curKey;
     setNextEpBusy(true);
-    nextEpBanner.classList.add('hidden');
+    if (manual) {
+      const goBtn = nextEpBanner.querySelector('.next-ep-go');
+      if (goBtn) {
+        goBtn.disabled = true;
+        goBtn.textContent = '⏳ Geçiliyor…';
+      }
+    }
     let targetSeason = curS;
     let targetEp = (curE || 1) + 1;
     let epName = '';
@@ -1098,6 +1116,7 @@ export function buildControls(frame, ctx) {
       );
       if (nextMedia) {
         switchedNext = true;
+        nextEpBanner.classList.add('hidden');
         actions.pickMedia({
           ...nextMedia,
           id: nextMedia.id || m.id || '',
@@ -1117,6 +1136,11 @@ export function buildControls(frame, ctx) {
         });
       } else {
         autoAdvancingKey = '';
+        const goBtn = nextEpBanner.querySelector('.next-ep-go');
+        if (goBtn) {
+          goBtn.disabled = false;
+          goBtn.textContent = '▶ Hemen Geç';
+        }
         toast('⚠️ Sonraki bölüm kaynağı bulunamadı');
       }
     } finally {
@@ -1522,7 +1546,7 @@ export function buildControls(frame, ctx) {
   };
 
   frame.prepend(stageBackdrop, ambilightCanvas);
-  frame.append(brightnessVeil, musicSpectrumCanvas, empty, loading, danmakuLayer, cinemaSeatsBar, subOverlay, rippleLeft, rippleRight, skipIntroBtn, nextEpBanner, breakBanner, embedTouchHudBtn, controls, miniBar, errorBox, unmute, overlayMsg);
+  frame.append(brightnessVeil, musicSpectrumCanvas, empty, loading, danmakuLayer, cinemaSeatsBar, subOverlay, rippleLeft, rippleRight, embedTouchHudBtn, controls, skipIntroBtn, nextEpBanner, breakBanner, miniBar, errorBox, unmute, overlayMsg);
 
   // v321: Drag-and-drop external .srt / .vtt subtitle file directly onto video frame
   frame.addEventListener('dragover', (e) => {
@@ -1910,10 +1934,15 @@ export function buildControls(frame, ctx) {
     }
     const activeIntro = getActiveIntro();
     skipIntroBtn.classList.toggle('hidden', !(activeIntro && p >= Number(activeIntro.start || 0) && p <= Number(activeIntro.end || 0) - 2));
-    const rem = d > 300 ? d - p : 9999;
-    const curEpKey = m ? `${m.tmdbId || m.id || m.title}_${m.season || 1}_${m.episode || 1}` : '';
+    const rem = d > 120 ? d - p : 9999;
+    const parsedEpBanner = String(m?.title || '').match(/S(\d+)\s*:\s*B(\d+)|(\d+)\.\s*Sezon\s*(\d+)\.\s*Bölüm/i);
+    const curSBanner = Number(m?.season || parsedEpBanner?.[1] || parsedEpBanner?.[3] || 1);
+    const curEBanner = Number(m?.episode || parsedEpBanner?.[2] || parsedEpBanner?.[4] || 1);
+    const isMovieBanner = m?.mediaType === 'movie' || /Tam Film/i.test(String(m?.channel || ''));
+    const isSeriesBanner = !isMovieBanner && Boolean(m?.mediaType === 'tv' || parsedEpBanner);
+    const curEpKey = m ? `${m.tmdbId || m.id || m.title}_${curSBanner}_${curEBanner}` : '';
     const queueEmpty = (state.mesh?.queue || []).length === 0;
-    const nextSpecBanner = (m?.mediaType === 'tv' && (m?.tmdbId || m?.seriesTitle || m?.title) && queueEmpty) ? computeNextEpSpec(m, Number(m.season || 1), Number(m.episode || 1)) : null;
+    const nextSpecBanner = (isSeriesBanner && (m?.tmdbId || m?.seriesTitle || m?.title) && queueEmpty) ? computeNextEpSpec(m, curSBanner, curEBanner) : null;
     // v304: Silently prefetch the next TV episode (resolve-catalog + Edge manifest/segment warmup) once playback is smooth so switching episodes is near-instant.
     if (
       !destroyed
@@ -1957,7 +1986,7 @@ export function buildControls(frame, ctx) {
         ).catch(() => { prefetchedNextEpKeys.delete(pfKey); });
       }
     }
-    if (nextSpecBanner && !nextSpecBanner.isFinale && rem <= 35 && rem > 0 && cancelledNextEpKey !== curEpKey) {
+    if (nextSpecBanner && !nextSpecBanner.isFinale && rem <= 35 && rem >= 0 && cancelledNextEpKey !== curEpKey) {
       const nextEp = nextSpecBanner.episode;
       const curSeason = nextSpecBanner.season;
       const cleanSeries = nextSpecBanner.cleanSeries;
@@ -4198,12 +4227,16 @@ export function buildControls(frame, ctx) {
           revealControls(3000);
         }
       }
-      if (ev === 'ended' && state.mesh?.media?.mediaType === 'tv' && isLeader() && (state.mesh?.queue || []).length === 0) {
-        const m = state.mesh.media;
-        const curS = Number(m.season || 1);
-        const curE = Number(m.episode || 1);
-        if (cancelledNextEpKey !== `${m.tmdbId || m.id || m.title}_${curS}_${curE}`) {
-          triggerNextEpisode();
+      if (ev === 'ended' && (state.mesh?.queue || []).length === 0) {
+        const m = state.mesh?.media;
+        const parsedEnded = String(m?.title || '').match(/S(\d+)\s*:\s*B(\d+)|(\d+)\.\s*Sezon\s*(\d+)\.\s*Bölüm/i);
+        const isMovieEnded = m?.mediaType === 'movie' || /Tam Film/i.test(String(m?.channel || ''));
+        if (m && !isMovieEnded && (m.mediaType === 'tv' || parsedEnded) && isLeader()) {
+          const curS = Number(m.season || parsedEnded?.[1] || parsedEnded?.[3] || 1);
+          const curE = Number(m.episode || parsedEnded?.[2] || parsedEnded?.[4] || 1);
+          if (cancelledNextEpKey !== `${m.tmdbId || m.id || m.title}_${curS}_${curE}`) {
+            triggerNextEpisode();
+          }
         }
       }
       if (ev === 'unmuted') {

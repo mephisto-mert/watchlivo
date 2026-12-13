@@ -4304,6 +4304,26 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
             }
           } catch {}
         }
+
+        // 4. Wyzie Subs fallback (TMDB-indexed) when TR === 0 or EN === 0
+        if (tid && ((byLang.get("tr") || []).length === 0 || (byLang.get("en") || []).length === 0)) {
+          try {
+            const wzUrl = `https://sub.wyzie.ru/search?id=${encodeURIComponent(tid)}${mtype === "tv" ? `&season=${s}&episode=${e}` : ""}`;
+            const wzArr = await fetch(wzUrl, {
+              headers: { "User-Agent": EDGE_UA, Accept: "application/json" },
+              signal: AbortSignal.timeout(2800),
+            }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+            if (Array.isArray(wzArr)) {
+              for (const it of wzArr) {
+                const rawU = String(it?.url || "").trim();
+                if (!rawU || !isPublicHttpUrl(rawU)) continue;
+                const normLang = normalizeSubLang(it.language || it.lang || "", it.display || "", rawU);
+                if (!normLang) continue;
+                pushSubCand(normLang, rawU, 16, extractFormatTag(it), "wyzie");
+              }
+            }
+          } catch {}
+        }
       }
     } catch {}
 
@@ -4490,7 +4510,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
         id: total > 1 ? `os-${c.lang}-${n}` : `os-${c.lang}`,
         lang: c.lang,
         label: formatSubLabel(c.lang, suffix),
-        url: `/api/rave/subtitle.vtt?url=${encodeURIComponent(c.rawUrl)}`,
+        url: `/api/rave/subtitle.vtt?url=${encodeURIComponent(c.rawUrl)}&lang=${encodeURIComponent(c.lang)}&mt=${encodeURIComponent(mtype)}`,
         source: c.source,
         ...(c.lastEndSec ? { spanSec: Math.round(c.lastEndSec) } : {}),
         ...(typeof c.firstCueSec === "number" && c.firstCueSec >= 0 ? { firstCueSec: Math.round(c.firstCueSec) } : {}),
@@ -4498,6 +4518,24 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     });
 
     const finalOutSubs = await mergeVaultSubs(outSubs);
+    if (!finalOutSubs.some((x) => String(x?.lang || "").toLowerCase() === "tr") && finalOutSubs.length > 0) {
+      const srcSub = finalOutSubs.find((x) => String(x?.lang || "").toLowerCase() === "en") || finalOutSubs[0];
+      let rawSrcUrl = String(srcSub?.url || "").trim();
+      try {
+        const parsedU = new URL(rawSrcUrl, "https://watchlivo.local");
+        const innerU = parsedU.searchParams.get("url");
+        if (innerU) rawSrcUrl = innerU;
+      } catch {}
+      if (rawSrcUrl && isPublicHttpUrl(rawSrcUrl)) {
+        finalOutSubs.unshift({
+          id: "auto-tr",
+          lang: "tr",
+          label: "🇹🇷 Türkçe (Otomatik Çeviri)",
+          url: `/api/rave/subtitle.vtt?url=${encodeURIComponent(rawSrcUrl)}&lang=tr&translate=tr&mt=${encodeURIComponent(mtype)}`,
+          source: "auto-translate",
+        });
+      }
+    }
     const payload = { ok: true, subtitleTracks: finalOutSubs, subtitles: finalOutSubs, audioTracks: [], intro: null, mode: "cf-autonomous-edge" };
     if (outSubs.length && env?.WATCHLIVO_KV) {
       await env.WATCHLIVO_KV.put(subKey, JSON.stringify(payload), { expirationTtl: 1800 }).catch(() => {});

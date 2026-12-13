@@ -1,16 +1,16 @@
 // Provider selection views by kind (Rave YouTubeSelection / WebSelection / Catalog / upload).
-import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261211_v355';
-import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261211_v355';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261211_v355';
-import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261211_v355';
-import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261211_v355';
-import { profileSetup } from '../profile.js?v=20261211_v355';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261211_v355';
+import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261213_v356';
+import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261213_v356';
+import { parseVideoUrl, getProvider } from '../providers.js?v=20261213_v356';
+import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261213_v356';
+import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261213_v356';
+import { profileSetup } from '../profile.js?v=20261213_v356';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261213_v356';
 import {
   getFavorites, isFavoriteMedia, toggleFavoriteMedia, getMusicHistory, saveMusicHistory, clearMusicHistory,
   getWatchHistory, clearWatchHistory, saveWatchProgress, findSavedProgress,
   getYtPrefs, recordYtSearchQuery, fetchPersonalizedYtFeed, subscribe, state,
-} from '../store.js?v=20261211_v355';
+} from '../store.js?v=20261213_v356';
 
 const _resolveMemCache = new Map();
 const _resolveInflight = new Map();
@@ -608,15 +608,37 @@ export function renderLinkKind(p, body, pickFromUrl) {
   setTimeout(() => input.focus(), 30);
 }
 
+let _lastLocalBlobUrl = '';
+
 export function renderUploadKind(body, pick) {
   const file = h('input', { type: 'file', accept: 'video/mp4,video/webm,video/quicktime,audio/*', style: { display: 'none' } });
-  const status = h('div', { class: 'sel-note' }, 'MP4 / WebM / MOV dosyanı seç. Dosya sunucuya yüklenir ve odadaki herkes aynı anda izler.');
+  const status = h('div', { class: 'sel-note' }, 'MP4 / WebM / MOV / ses dosyanı seç. Cihazından anında yerel olarak oynatılır (arkadaşlarla senkron izlemek için Google Drive veya doğrudan bağlantı kullanabilirsiniz).');
   const drop = h('div', { class: 'sel-desktop', style: { cursor: 'pointer', borderStyle: 'dashed' }, onclick: () => file.click() },
     h('span', { html: icons.upload, style: { display: 'flex', fontSize: '2em' } }), h('b', {}, 'Dosya seç veya buraya bırak'));
+  const playLocally = async (f) => {
+    if (_lastLocalBlobUrl) {
+      try { URL.revokeObjectURL(_lastLocalBlobUrl); } catch (_) {}
+      _lastLocalBlobUrl = '';
+    }
+    const blobUrl = URL.createObjectURL(f);
+    _lastLocalBlobUrl = blobUrl;
+    const isAudio = /^audio\//i.test(String(f.type || '')) || /\.(?:mp3|m4a|aac|ogg|wav|flac)$/i.test(String(f.name || ''));
+    status.textContent = `Yerel oynatma hazır: ${f.name} (${(f.size / 1048576).toFixed(1)} MB)`;
+    toast('🎬 Dosya cihazından yerel olarak başlatılıyor (ortak senkron için Drive/bağlantı kullanın).');
+    await pick({
+      provider: isAudio ? 'audio' : 'mp4',
+      url: blobUrl,
+      isLocalBlob: true,
+      isMusic: isAudio,
+      title: f.name.replace(/\.[^.]+$/, ''),
+      channel: 'Yerel dosya',
+      thumbnail: '',
+    });
+  };
   const upload = async (f) => {
     if (!f) return;
     if (f.size > 1024 * 1024 * 1024) { toast('Dosya 1 GB sınırını aşıyor'); return; }
-    status.textContent = `Yükleniyor: ${f.name} (${(f.size / 1048576).toFixed(1)} MB)...`;
+    status.textContent = `Hazırlanıyor: ${f.name} (${(f.size / 1048576).toFixed(1)} MB)...`;
     const fd = new FormData();
     fd.append('file', f);
     try {
@@ -625,13 +647,28 @@ export function renderUploadKind(body, pick) {
       const res = await fetch('/api/upload', { method: 'POST', headers: upHeaders, body: fd });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        const errMsg = data.error || (res.status === 401 ? 'Dosya yüklemek için giriş yapmalısınız' : (res.status === 501 ? 'Dosya yükleme özelliği şu an kullanılamıyor' : 'Dosya yüklenemedi'));
+        if (res.status === 501 || res.status === 404 || res.status === 405 || res.status === 503 || data?.error === 'not_implemented_on_edge') {
+          await playLocally(f);
+          return;
+        }
+        const errMsg = data.error || (res.status === 401 ? 'Sunucuya yüklemek için giriş yapmalısınız — yerel oynatma başlatılıyor...' : 'Dosya yüklenemedi');
+        if (res.status === 401) {
+          toast(errMsg);
+          await playLocally(f);
+          return;
+        }
         toast(errMsg);
         throw new Error(errMsg);
       }
       status.textContent = 'Yüklendi.';
       await pick({ provider: 'upload', url: data.url, title: f.name.replace(/\.[^.]+$/, ''), channel: 'Yüklenen dosya', thumbnail: '' });
-    } catch (e) { status.textContent = `Hata: ${e.message || 'Dosya yüklenemedi'}`; }
+    } catch (e) {
+      if (e instanceof TypeError) {
+        await playLocally(f);
+        return;
+      }
+      status.textContent = `Hata: ${e.message || 'Dosya yüklenemedi'}`;
+    }
   };
   file.addEventListener('change', () => upload(file.files[0]));
   drop.addEventListener('dragover', (e) => { e.preventDefault(); });

@@ -507,7 +507,7 @@ export async function resolveEmbedHtmlToHls(embedUrl, fetchPublicFn) {
   } catch {
     return null;
   }
-  if (/(?:filemoon|byse)\.[a-z0-9-]+/i.test(u.hostname)) {
+  if (/(?:filemoon|byse[a-z0-9-]*)\.[a-z0-9-]+/i.test(u.hostname)) {
     return await extractFilemoonStream(raw, u, fetchPublicFn);
   }
   if (isBlockedAdHost(u.hostname)) return null;
@@ -516,18 +516,27 @@ export async function resolveEmbedHtmlToHls(embedUrl, fetchPublicFn) {
   // 1. Vidmoly (.biz / vmbox / vmnow / vmpx / vmget)
   if (/(?:vidmoly|vmbox|vmnow|vmpx|vmget)\.[a-z]+/i.test(u.hostname)) {
     const vmUrl = raw.replace(/(?:vidmoly|vmbox|vmnow|vmpx|vmget)\.[a-z]+/i, "vidmoly.biz");
-    const refHdr = low.includes("webteizle") ? "https://webteizle.info/" : "https://www.dizibox.live/";
-    const html = await fetchTextSafe(
-      vmUrl,
+    const refHdr = low.includes("webteizle") ? "https://webteizle.info/" : (low.includes("cizgimax") ? "https://cizgimax.online/" : "https://www.dizibox.live/");
+    let html = await fetchTextSafe(
+      raw,
       { "User-Agent": UA_EDGE, Referer: refHdr, "Accept-Language": "tr-TR,tr;q=0.9" },
       fetchPublicFn,
-      4500
+      5000
     );
-    const m = html.match(/https?:\/\/[^\s'"<>]+\.m3u8[^\s'"<>]*/i);
+    let m = html ? html.match(/https?:\/\/[^\s'"<>]+\.m3u8[^\s'"<>]*/i) : null;
+    if (!m && vmUrl !== raw) {
+      html = await fetchTextSafe(
+        vmUrl,
+        { "User-Agent": UA_EDGE, Referer: refHdr, "Accept-Language": "tr-TR,tr;q=0.9" },
+        fetchPublicFn,
+        4500
+      );
+      m = html ? html.match(/https?:\/\/[^\s'"<>]+\.m3u8[^\s'"<>]*/i) : null;
+    }
     if (m) {
       try {
         if (!isBlockedAdHost(new URL(m[0]).hostname)) {
-          return { url: m[0], referer: "https://vidmoly.biz/", subs: [], tag: "hls" };
+          return { url: m[0], referer: `${u.origin}/`, subs: [], tag: "hls" };
         }
       } catch {}
     }
@@ -3115,7 +3124,10 @@ export async function extractSezonlukDizi({ title, displayTitle, originalTitle, 
   const pushSlug = (sl) => { if (sl && !slugCands.includes(sl)) slugCands.push(sl); };
   for (const sl of rawSlugs) {
     pushSlug(sl);
-    if (sl === "adventure-time") pushSlug("adventure-time-with-finn-jake");
+    if (sl === "adventure-time" || sl === "macera-zamani") {
+      pushSlug("adventure-time");
+      pushSlug("adventure-time-with-finn-jake");
+    }
     if (sl === "gumball" || sl === "gumballin-muhtesem-dunyasi") pushSlug("the-amazing-world-of-gumball");
     if (sl === "surekli-dizi") pushSlug("regular-show");
     if (sl === "sungerbob-karepantolon") pushSlug("spongebob-squarepants");
@@ -3779,7 +3791,7 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
     const directHits = await Promise.all(
       rawSlugs.slice(0, 3).map(async (sl) => {
         const u = `${CM_ORIGIN}/${sl}-${Number(s || 1)}-sezon-${Number(e || 1)}-bolum-izle/`;
-        const h = await fetchTextSafe(u, docHdrs, fetchPublicFn, 2800);
+        const h = await fetchTextSafe(u, docHdrs, fetchPublicFn, 5000);
         return h && h.includes("var servers") ? { u, h } : null;
       })
     );
@@ -3923,8 +3935,8 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
   };
   dedupSrvs.sort((a, b) => srvPriority(a) - srvPriority(b));
 
-  const dubPool = dedupSrvs.filter(isDubSrv).slice(0, 3);
-  const subPool = dedupSrvs.filter(isSubSrv).slice(0, 1);
+  const dubPool = dedupSrvs.filter(isDubSrv).slice(0, 4);
+  const subPool = dedupSrvs.filter(isSubSrv).slice(0, 2);
   const picked = [...dubPool, ...subPool];
   if (!picked.length) return null;
 
@@ -3935,7 +3947,7 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
       const r = await fetch(fullU, {
         headers: { "User-Agent": UA_EDGE, Referer: epUrl, "Accept-Language": "tr-TR,tr;q=0.9" },
         redirect: "manual",
-        signal: AbortSignal.timeout(3400),
+        signal: AbortSignal.timeout(4500),
       });
       const loc = r.headers.get("location") || "";
       r.body?.cancel?.();
@@ -4018,7 +4030,7 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
         const probeR = await fetch(dlUrl, {
           headers: { "User-Agent": UA_EDGE, Range: "bytes=0-8191" },
           redirect: "follow",
-          signal: AbortSignal.timeout(2400),
+          signal: AbortSignal.timeout(4000),
         });
         if (!probeR.ok) {
           probeR.body?.cancel?.();
@@ -4471,7 +4483,7 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
         isDirectFhd ? extractFullhdMoviePage(src, fetchPublicFn) : Promise.resolve(null),
         isDirectHdfc ? extractHdfcPage(src, mtype, s, e, fetchPublicFn) : Promise.resolve(null),
       ];
-      const wave1Vals = await settleWithFastClean(wave1Tasks, 650, 2000);
+      const wave1Vals = await settleWithFastClean(wave1Tasks, 650, 3800);
       const firstMerged = mergeResolvedResults(wave1Vals);
       const hasCleanStream = Boolean(firstMerged?.streams?.some((st) => !isVmpxOrVidmolyUrl(st?.url)));
       const hasNonVidzeeMovie = Boolean(firstMerged?.streams?.some((st) => st?.source && st.source !== "vidzee" && !isVmpxOrVidmolyUrl(st?.url)));
@@ -4501,7 +4513,7 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
         extractDizipalRest({ ...tInfo, year, mtype: "tv", s, e }, fetchPublicFn),
         extractCizgiMax({ ...tInfo, year, mtype: "tv", s, e }, fetchPublicFn),
         extractVidzee({ tmdbId, mtype: "tv", s, e }, fetchPublicFn),
-      ], 600, 2000);
+      ], 600, 4200);
       const firstMerged = mergeResolvedResults([kdVal, dbxVal, dlVal, dnVal, dylVal, dpVal, cmVal, vzVal]);
       const hasCleanTv = Boolean(firstMerged?.streams?.some((st) => !isVmpxOrVidmolyUrl(st?.url)));
       const hasNonVidzeeTv = Boolean(firstMerged?.streams?.some((st) => st?.source && st.source !== "vidzee" && !isVmpxOrVidmolyUrl(st?.url)));
