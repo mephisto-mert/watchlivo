@@ -1,9 +1,9 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
-import { toast } from './ui.js?v=20261213_v362';
-import { state, isLeader } from './store.js?v=20261213_v362';
-import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261213_v362';
-import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261213_v362';
-import { SfuVoice } from './voice-sfu.js?v=20261213_v362';
+import { toast } from './ui.js?v=20261213_v363';
+import { state, isLeader } from './store.js?v=20261213_v363';
+import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261213_v363';
+import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261213_v363';
+import { SfuVoice } from './voice-sfu.js?v=20261213_v363';
 
 // Mesh (P2P) is capped at 8 active mic/cam participants and 12 total peer connections (see
 // _canActivateVoip and peer() below) because P2P cost grows O(n^2). Past this size we hand off

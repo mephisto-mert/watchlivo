@@ -7437,12 +7437,12 @@ body.vortex-fs #mesh-root .video-frame .ctl-bottom {
   gap: 6px !important;
   align-items: center !important;
 }
-#mesh-root .video-frame .ctl-bar-row #ctl-play,
-#mesh-root .video-frame .ctl-bar-row #ctl-back10,
-#mesh-root .video-frame .ctl-bar-row #ctl-fwd10,
-#mesh-root .video-frame .ctl-bar-row #ctl-vol,
-#mesh-root .video-frame .ctl-bar-row #ctl-theater,
-#mesh-root .video-frame .ctl-bar-row #ctl-fs {
+#mesh-root #video-frame .ctl-bar-row #ctl-play:not(#__wl_none),
+#mesh-root #video-frame .ctl-bar-row #ctl-back10:not(#__wl_none),
+#mesh-root #video-frame .ctl-bar-row #ctl-fwd10:not(#__wl_none),
+#mesh-root #video-frame .ctl-bar-row #ctl-vol:not(#__wl_none),
+#mesh-root #video-frame .ctl-bar-row #ctl-theater:not(#__wl_none),
+#mesh-root #video-frame .ctl-bar-row #ctl-fs:not(#__wl_none) {
   height: 34px !important;
   width: 34px !important;
   min-width: 34px !important;
@@ -7456,12 +7456,12 @@ body.vortex-fs #mesh-root .video-frame .ctl-bottom {
   box-shadow: none !important;
   opacity: 0.94 !important;
 }
-#mesh-root .video-frame .ctl-bar-row #ctl-play:hover,
-#mesh-root .video-frame .ctl-bar-row #ctl-back10:hover,
-#mesh-root .video-frame .ctl-bar-row #ctl-fwd10:hover,
-#mesh-root .video-frame .ctl-bar-row #ctl-vol:hover,
-#mesh-root .video-frame .ctl-bar-row #ctl-theater:hover,
-#mesh-root .video-frame .ctl-bar-row #ctl-fs:hover {
+#mesh-root #video-frame .ctl-bar-row #ctl-play:not(#__wl_none):hover,
+#mesh-root #video-frame .ctl-bar-row #ctl-back10:not(#__wl_none):hover,
+#mesh-root #video-frame .ctl-bar-row #ctl-fwd10:not(#__wl_none):hover,
+#mesh-root #video-frame .ctl-bar-row #ctl-vol:not(#__wl_none):hover,
+#mesh-root #video-frame .ctl-bar-row #ctl-theater:not(#__wl_none):hover,
+#mesh-root #video-frame .ctl-bar-row #ctl-fs:not(#__wl_none):hover {
   background: rgba(255, 255, 255, 0.11) !important;
   border-color: rgba(255, 255, 255, 0.16) !important;
   color: #ffffff !important;
@@ -7507,7 +7507,7 @@ body.vortex-fs #mesh-root .video-frame .ctl-bottom {
   backdrop-filter: blur(12px) !important;
   -webkit-backdrop-filter: blur(12px) !important;
 }
-#mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn {
+#mesh-root #video-frame .ctl-bar-row .wl-nf-strip-pill .ctl-action.wl-nf-btn:not(#__wl_none) {
   display: inline-flex !important;
   align-items: center !important;
   justify-content: center !important;
@@ -7528,20 +7528,20 @@ body.vortex-fs #mesh-root .video-frame .ctl-bottom {
   white-space: nowrap !important;
   opacity: 0.94 !important;
 }
-#mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn:hover {
-  background: rgba(255, 255, 255, 0.12) !important;
-  border-color: rgba(255, 255, 255, 0.16) !important;
+#mesh-root #video-frame .ctl-bar-row .wl-nf-strip-pill .ctl-action.wl-nf-btn:not(#__wl_none):hover {
+  background: rgba(255, 255, 255, 0.14) !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
   opacity: 1 !important;
 }
-#mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn svg {
+#mesh-root #video-frame .ctl-bar-row .wl-nf-strip-pill .ctl-action.wl-nf-btn svg {
   width: 15px !important;
   height: 15px !important;
   flex-shrink: 0;
 }
-#mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn .ctl-btn-lbl {
+#mesh-root #video-frame .ctl-bar-row .wl-nf-strip-pill .ctl-action.wl-nf-btn .ctl-btn-lbl {
   display: inline !important;
 }
-#mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn.active-sub {
+#mesh-root #video-frame .ctl-bar-row .wl-nf-strip-pill .ctl-action.wl-nf-btn.active-sub {
   color: #00f5d4 !important;
 }
 .wl-nf-modal-root {
@@ -7879,10 +7879,128 @@ body.vortex-fs .video-frame .ctl-fs-reactions {
     height: 28px !important;
   }
 }
-@container wl-stage (max-width: 460px) {
-  #mesh-root .video-frame .ctl-bar-row #ctl-back10,
-  #mesh-root .video-frame .ctl-bar-row #ctl-fwd10 {
+@container wl-stage (max-width: 480px) {
+  #mesh-root #video-frame .ctl-bar-row #ctl-back10:not(#__wl_none),
+  #mesh-root #video-frame .ctl-bar-row #ctl-fwd10:not(#__wl_none),
+  #mesh-root #video-frame .ctl-bar-row #ctl-theater:not(#__wl_none) {
     display: none !important;
+  }
+}
+@media (max-width: 760px) {
+  #mesh-root .video-frame {
+    container-type: normal !important;
+  }
+  #mesh-root #video-frame:not(.fullscreen):not(:fullscreen):not(:-webkit-full-screen) .ctl-top {
+    padding: 8px 12px 16px !important;
+  }
+  #mesh-root #video-frame:not(.fullscreen):not(:fullscreen):not(:-webkit-full-screen) .ctl-title {
+    font-size: 12.5px !important;
+    line-height: 1.25 !important;
+  }
+  #mesh-root #video-frame:not(.fullscreen):not(:fullscreen):not(:-webkit-full-screen) .ctl-bottom {
+    padding: 16px 10px 8px !important;
+    gap: 4px !important;
+  }
+  #mesh-root #video-frame .timeline {
+    height: 18px !important;
+    min-height: 18px !important;
+    margin: 0 !important;
+  }
+  #mesh-root #video-frame .timeline .track {
+    height: 3px !important;
+  }
+  #mesh-root #video-frame .ctl-bar-row {
+    gap: 4px !important;
+    padding: 0 !important;
+    flex-wrap: nowrap !important;
+  }
+  #mesh-root #video-frame .ctl-cluster-left {
+    gap: 2px !important;
+    flex: 0 1 auto !important;
+    min-width: 0 !important;
+  }
+  #mesh-root #video-frame .ctl-cluster-right {
+    gap: 4px !important;
+    flex: 0 0 auto !important;
+  }
+  #mesh-root #video-frame:not(.fullscreen):not(:fullscreen):not(:-webkit-full-screen) .ctl-bar-row #ctl-back10:not(#__wl_none),
+  #mesh-root #video-frame:not(.fullscreen):not(:fullscreen):not(:-webkit-full-screen) .ctl-bar-row #ctl-fwd10:not(#__wl_none),
+  #mesh-root #video-frame:not(.fullscreen):not(:fullscreen):not(:-webkit-full-screen) .ctl-bar-row #ctl-theater:not(#__wl_none),
+  #mesh-root #video-frame .vol-wrap input[type=range] {
+    display: none !important;
+    width: 0 !important;
+    opacity: 0 !important;
+    margin: 0 !important;
+  }
+  #mesh-root #video-frame .ctl-bar-row #ctl-play:not(#__wl_none),
+  #mesh-root #video-frame .ctl-bar-row #ctl-vol:not(#__wl_none),
+  #mesh-root #video-frame .ctl-bar-row #ctl-fs:not(#__wl_none) {
+    width: 28px !important;
+    height: 28px !important;
+    min-width: 28px !important;
+    min-height: 28px !important;
+    flex: 0 0 28px !important;
+    padding: 0 !important;
+  }
+  #mesh-root #video-frame .ctl-time {
+    font-size: 10.5px !important;
+    margin-left: 3px !important;
+    padding: 0 !important;
+    letter-spacing: -0.01em !important;
+    white-space: nowrap !important;
+    flex-shrink: 0 !important;
+  }
+  #mesh-root #video-frame .wl-nf-strip-pill {
+    padding: 2px 3px !important;
+    gap: 1px !important;
+    background: rgba(13, 16, 26, 0.86) !important;
+    border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  }
+  #mesh-root #video-frame .ctl-bar-row .wl-nf-strip-pill .ctl-action.wl-nf-btn:not(#__wl_none) {
+    width: 28px !important;
+    height: 26px !important;
+    min-width: 28px !important;
+    min-height: 26px !important;
+    padding: 0 !important;
+    gap: 0 !important;
+    flex: 0 0 28px !important;
+  }
+  #mesh-root #video-frame .ctl-bar-row .wl-nf-strip-pill .ctl-action.wl-nf-btn svg {
+    width: 15px !important;
+    height: 15px !important;
+  }
+  #mesh-root #video-frame .ctl-bar-row .wl-nf-strip-pill .ctl-action.wl-nf-btn .ctl-btn-lbl {
+    display: none !important;
+  }
+  body:not(.vortex-fs) #mesh-root #video-frame:not(.fullscreen):not(:fullscreen):not(:-webkit-full-screen) .wl-nf-modal-root {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 99998 !important;
+    pointer-events: none;
+  }
+  body:not(.vortex-fs) #mesh-root #video-frame:not(.fullscreen):not(:fullscreen):not(:-webkit-full-screen) .wl-nf-modal-bg {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 99999 !important;
+    align-items: flex-end !important;
+    justify-content: center !important;
+    padding: 0 !important;
+    background: rgba(0, 0, 0, 0.72) !important;
+  }
+  body:not(.vortex-fs) #mesh-root #video-frame:not(.fullscreen):not(:fullscreen):not(:-webkit-full-screen) .wl-nf-modal-card {
+    max-width: 100% !important;
+    width: 100% !important;
+    max-height: 76dvh !important;
+    border-radius: 20px 20px 0 0 !important;
+    border-bottom: none !important;
+    padding-bottom: env(safe-area-inset-bottom, 12px) !important;
+  }
+  body:not(.vortex-fs) #mesh-root #video-frame:not(.fullscreen):not(:fullscreen):not(:-webkit-full-screen) .wl-nf-modal-body {
+    padding: 12px 16px 18px !important;
+  }
+  body:not(.vortex-fs) #mesh-root #video-frame:not(.fullscreen):not(:fullscreen):not(:-webkit-full-screen) .wl-nf-track-list,
+  body:not(.vortex-fs) #mesh-root #video-frame:not(.fullscreen):not(:fullscreen):not(:-webkit-full-screen) .wl-nf-ep-list {
+    max-height: 48dvh !important;
   }
 }
 @media (max-width: 680px) {

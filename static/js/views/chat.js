@@ -1,12 +1,12 @@
 // Chat panel (Rave Chat/Message/ChatBar + onboarding chat cards: invite, quick search, select privacy).
-import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261213_v362';
-import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261213_v362';
-import { avatar } from '../profile.js?v=20261213_v362';
-import { api, qs, humanApiError } from '../api.js?v=20261213_v362';
-import { resolveMusicItem } from './selection-kinds.js?v=20261213_v362';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261213_v362';
-import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261213_v362';
-import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261213_v362';
+import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261213_v363';
+import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261213_v363';
+import { avatar } from '../profile.js?v=20261213_v363';
+import { api, qs, humanApiError } from '../api.js?v=20261213_v363';
+import { resolveMusicItem } from './selection-kinds.js?v=20261213_v363';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261213_v363';
+import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261213_v363';
+import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261213_v363';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
 const RECENT_EMOJIS_KEY = 'wl_recent_emojis';

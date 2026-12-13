@@ -1,7 +1,7 @@
 // Rave Account Login, In-App WebSelection Auth & TV Season/Episode Selector.
-import { h, toast, popup, proxyPosterUrl, healPosterError } from './ui.js?v=20261213_v362';
-import { api, qs } from './api.js?v=20261213_v362';
-import { state, set, setView, findSavedProgress } from './store.js?v=20261213_v362';
+import { h, toast, popup, proxyPosterUrl, healPosterError } from './ui.js?v=20261213_v363';
+import { api, qs } from './api.js?v=20261213_v363';
+import { state, set, setView, findSavedProgress } from './store.js?v=20261213_v363';
 
 const LS_KEY = 'vortex_accounts_v7';
 

@@ -52,4 +52,7 @@ test('v361: mesh.css centers modals cleanly, hides fullscreen reactions, and pre
   assert.equal(stageContainerMatches.length, 1, 'mesh.css must contain exactly one wl-stage block');
   assert.match(meshCss, /#mesh-root \.video-frame \.ctl-top[\s\S]*?margin:\s*0\s*!important;[\s\S]*?width:\s*100%\s*!important;/);
   assert.match(meshCss, /#mesh-root \.video-frame \.ctl-bottom[\s\S]*?margin:\s*0\s*!important;[\s\S]*?width:\s*100%\s*!important;/);
+  assert.match(meshCss, /#mesh-root #video-frame \.ctl-bar-row \.wl-nf-strip-pill \.ctl-action\.wl-nf-btn:not\(#__wl_none\)/);
+  assert.match(meshCss, /#mesh-root #video-frame \.timeline[\s\S]*?min-height:\s*18px\s*!important;/);
+  assert.match(meshCss, /max-height:\s*76dvh\s*!important;/);
 });
