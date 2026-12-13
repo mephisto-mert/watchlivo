@@ -2215,8 +2215,9 @@ export class Html5Adapter {
             if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = 0;
           } catch (e) { /* ignore */ }
           this.watchdogTimer = setTimeout(checkUniversalStall, stallWindowMs);
-        } else {
-          handleExhaustedCandidates(this.currentUrl);
+          } else {
+            handleExhaustedCandidates(this.currentUrl);
+          }
         }
       } else if (isStuck) {
         handleExhaustedCandidates(this.currentUrl);
