@@ -89,5 +89,5 @@ test('v365 inferStreamReferer, mergeResolvedResults ranking, and edge_autonomous
   assert.equal(merged.url, 'https://ha.vixolity.com/vs/tt1375666', 'Dual-audio Vidmody must outrank Vidzee');
 
   const autoSrc = fs.readFileSync(path.join(ROOT, 'workers/ha-gateway/edge_autonomous.js'), 'utf8');
-  assert.ok(autoSrc.includes('canli.m3u') && /\/__wl_edge_cache__\/v36[5-9]\/res\?/.test(autoSrc));
+  assert.ok(autoSrc.includes('canli.m3u') && (/\/__wl_edge_cache__\/(?:v36[5-9]|\$\{EDGE_RES_CACHE_VER\})\/res\?/.test(autoSrc) && (!autoSrc.includes('EDGE_RES_CACHE_VER') || /EDGE_RES_CACHE_VER\s*=\s*["']v36[5-9]["']/.test(autoSrc))));
 });

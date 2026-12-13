@@ -1,6 +1,6 @@
 // Port of Rave's VideoPlayerSync (common.deobf.js @587800/@730900), adapter-agnostic.
 // Mesh state is authoritative: {meshStateStatus, meshStatePosition, meshStateTime, meshStatePlaybackSpeed}.
-import { isRoomMediaPlaying } from './store.js?v=20261213_v366';
+import { isRoomMediaPlaying } from './store.js?v=20261213_v367';
 
 const CYCLE_MS = 1000;
 const JUMP_DELTA = 3.5;
@@ -415,7 +415,7 @@ export class SyncEngine {
         return 1200;
       }
       const fwdBuf = (Number(ad.getBuffered?.() || 0)) - curr;
-      if (!stateChanged && delta < 0 && abs <= JUMP_DELTA && fwdBuf > 4.0) {
+      if (!stateChanged && delta < 0 && abs <= 10.0 && fwdBuf > 4.0) {
         // Viewer is slightly ahead of Host: never distort playbackRate (resampling causes A/V stutter on phones/viewers).
         // Let natural drift settle unless > 10s ahead.
         this.deferStartedAt = 0;

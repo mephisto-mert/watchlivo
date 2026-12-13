@@ -1006,9 +1006,6 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
         seCandidates.push([s + 1, e]);
         if (s === 2 && e > 7) seCandidates.push([3, e - 7]);
         if (s === 3) seCandidates.push([2, e + 7]);
-        seCandidates.push([s - 1, e]);
-      } else if (s >= 2) {
-        seCandidates.push([s - 1, e], [s + 1, e]);
       }
       const seenSe = new Set();
       for (const [cs, ce] of seCandidates) {
@@ -2542,7 +2539,11 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
   const brStart = brMatch ? Number(brMatch[1]) : -1;
   const brEnd = brMatch ? Number(brMatch[2]) : -1;
   const hasSyntheticBr = Boolean(brMatch && brStart >= 0 && brEnd >= brStart && (brEnd - brStart) <= 8_000_000);
-  const tspParam = hasSyntheticBr ? (url.searchParams.get("tsp") || "").trim() : "";
+  const br = hasSyntheticBr ? `${brStart}-${brEnd}` : "";
+  const inflightKey = br ? `${target}|br=${br}` : target;
+  const tspRaw = (url.searchParams.get("tsp") || "").trim();
+  const tspParam = hasSyntheticBr ? tspRaw : "";
+  const tspCacheQ = tspRaw ? `&tsp=${encodeURIComponent(tspRaw.slice(0, 80))}` : "";
   const nbrParam = hasSyntheticBr ? (url.searchParams.get("nbr") || "").trim() : "";
   const rangeHdr = hasSyntheticBr ? `bytes=${brStart}-${brEnd}` : request?.headers?.get("Range");
   const isUnrangedGet = reqMethod === "GET" && (!request?.headers?.get("Range") || hasSyntheticBr);
@@ -2588,7 +2589,7 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
           if (ne < ns || ne - ns > 8_000_000) continue;
           const nKeyStr = `${target}|br=${ns}-${ne}`;
           if (_INFLIGHT_PREFETCH.has(nKeyStr) || _INFLIGHT_PREFETCH.size >= 40) continue;
-          const nCacheKey = new Request(`${cacheOrigin}/__wl_edge_cache__/v237/seg?u=${encodeURIComponent(target)}&br=${ns}-${ne}${tspParam ? "&p=1" : ""}`, { method: "GET" });
+          const nCacheKey = new Request(`${cacheOrigin}/__wl_edge_cache__/v237/seg?u=${encodeURIComponent(target)}&br=${ns}-${ne}${tspCacheQ}`, { method: "GET" });
           try {
             if (await edgeCache.match(nCacheKey)) continue;
           } catch {}
@@ -2629,14 +2630,14 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
   }
   // Key segment cache by upstream target URL on active Cloudflare zone (ignoring per-user sig/exp) so Host + all Guests hit Edge Cache!
   const segCacheKey = (edgeCache && isUnrangedGet && isHlsMediaSeg)
-    ? new Request(`${cacheOrigin}/__wl_edge_cache__/v237/seg?u=${encodeURIComponent(target)}${hasSyntheticBr ? `&br=${brStart}-${brEnd}${tspParam ? "&p=1" : ""}` : ""}`, { method: "GET" })
+    ? new Request(`${cacheOrigin}/__wl_edge_cache__/v237/seg?u=${encodeURIComponent(target)}${hasSyntheticBr ? `&br=${brStart}-${brEnd}${tspCacheQ}` : ""}`, { method: "GET" })
     : null;
   if (segCacheKey) {
     try {
       const cachedSeg = await edgeCache.match(segCacheKey);
       if (cachedSeg) return cachedSeg;
       // Coalesce with an already-running Edge prefetch or concurrent peer segment fetch so 10+ room viewers don't stampede origin!
-      const inflightP = _INFLIGHT_PREFETCH.get(target);
+      const inflightP = _INFLIGHT_PREFETCH.get(inflightKey);
       if (inflightP) {
         await Promise.race([inflightP, new Promise((r) => setTimeout(r, 2200))]).catch(() => {});
         const coalescedHit = await edgeCache.match(segCacheKey);
@@ -2646,11 +2647,11 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
   }
 
   let releaseInflight = null;
-  if (segCacheKey && !_INFLIGHT_PREFETCH.has(target) && _INFLIGHT_PREFETCH.size < 40) {
+  if (segCacheKey && !_INFLIGHT_PREFETCH.has(inflightKey) && _INFLIGHT_PREFETCH.size < 40) {
     const p = new Promise((resolve) => { releaseInflight = resolve; });
-    _INFLIGHT_PREFETCH.set(target, p);
+    _INFLIGHT_PREFETCH.set(inflightKey, p);
     p.finally(() => {
-      if (_INFLIGHT_PREFETCH.get(target) === p) _INFLIGHT_PREFETCH.delete(target);
+      if (_INFLIGHT_PREFETCH.get(inflightKey) === p) _INFLIGHT_PREFETCH.delete(inflightKey);
     });
   }
   const doneInflight = () => {
@@ -2840,7 +2841,7 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
         }
       }
       segHdrs.set("Content-Length", String(finalBuf.length));
-      if (segCacheKey) {
+      if (segCacheKey && (!tspRaw || sigOk)) {
         const cacheHdrs = new Headers(segHdrs);
         cacheHdrs.set("X-Watchlivo-Seg-Cache", "HIT");
         handedOffToCachePut = true;
@@ -3463,7 +3464,14 @@ export async function translateVttCues(vtt, targetLang) {
 
   let translatedCount = 0;
   let failedBatches = 0;
+  let subreqCount = 0;
+  const SUBREQ_CAP = 28;
   const runBatch = async (batch) => {
+    if (subreqCount >= SUBREQ_CAP) {
+      failedBatches += 1;
+      return;
+    }
+    subreqCount += 1;
     try {
       const q = batch.texts.join("\n ||| \n");
       const gtxUrl = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(tlCode)}&dt=t&q=${encodeURIComponent(q)}`;
@@ -3496,6 +3504,8 @@ export async function translateVttCues(vtt, targetLang) {
         // Small sub-batch fallback: translate line-by-line sequentially/parallel so delimiters never drop cues
         let okAny = false;
         await Promise.allSettled(batch.indices.map(async (bIdx, k) => {
+          if (subreqCount >= SUBREQ_CAP) return;
+          subreqCount += 1;
           try {
             const singleU = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(tlCode)}&dt=t&q=${encodeURIComponent(batch.texts[k])}`;
             const sr = await fetch(singleU, {
@@ -3530,6 +3540,7 @@ export async function translateVttCues(vtt, targetLang) {
   };
 
   for (let i = 0; i < batches.length; i += 8) {
+    if (subreqCount >= SUBREQ_CAP) break;
     const wave = batches.slice(i, i + 8);
     await Promise.allSettled(wave.map((b) => runBatch(b)));
   }

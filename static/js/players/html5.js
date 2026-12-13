@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
-import { SubtitleDubController } from './subtitles.js?v=20261213_v366';
-import { api } from '../api.js?v=20261213_v366';
-import { expectedPosition } from '../sync.js?v=20261213_v366';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261213_v366';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261213_v366';
-import { ensureHlsJs } from './hls-loader.js?v=20261213_v366';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261213_v366';
+import { SubtitleDubController } from './subtitles.js?v=20261213_v367';
+import { api } from '../api.js?v=20261213_v367';
+import { expectedPosition } from '../sync.js?v=20261213_v367';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261213_v367';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261213_v367';
+import { ensureHlsJs } from './hls-loader.js?v=20261213_v367';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261213_v367';
 
 function isAutoPipEnabledForDevice() {
   try {
@@ -889,7 +889,9 @@ export class Html5Adapter {
       const mSid = raw.match(/[?&]sid=([^&#]+)/);
       if (mSid && (raw.includes('/api/rave/stream') || raw.includes('/api/rave/stream_manifest') || raw.includes('/api/rave/stream_chunk'))) {
         const mAud = raw.match(/[?&]aud=([^&#]+)/);
-        return `sid:${mSid[1]}${mAud ? `:aud:${mAud[1]}` : ''}`;
+        const mMaxH = raw.match(/[?&]max_h=([^&#]+)/);
+        const mLow = raw.match(/[?&]low_start=([^&#]+)/);
+        return `sid:${mSid[1]}${mAud ? `:aud:${mAud[1]}` : ''}${mMaxH ? `:maxh:${mMaxH[1]}` : ''}${mLow ? `:low:${mLow[1]}` : ''}`;
       }
       return raw.replace(/&ext=\.m3u8\b/i, '');
     };
@@ -1222,7 +1224,13 @@ export class Html5Adapter {
         const nextCnt = withinWin ? (prevEntry.count + 1) : 1;
         if (withinWin && prevEntry.count >= 2) {
           clearBuf();
-          doneCb?.();
+          if (typeof doneCb === 'function') {
+            doneCb();
+          } else {
+            const nextAlt = popNextFallbackAlt();
+            if (nextAlt) loadCandidateUrl(nextAlt);
+            else handleExhaustedCandidates(nextUrl);
+          }
           return;
         }
         urlLoadCounts.set(candCountKey, { count: nextCnt, ts: withinWin ? prevEntry.ts : nowLoadCntMs });
@@ -1764,6 +1772,7 @@ export class Html5Adapter {
                   // v306: Jump single missing/evicted long-movie segment gaps up to 10.5s (e.g. 5s video / 10s audio HLS chunks).
                   if (bStart > cur + 0.05 && bStart - cur <= 10.5 && bEnd > bStart + 1.2) {
                     this._lastGapJumpAt = nowMs;
+                    this._authorizeInternalSeek(bStart + 0.06);
                     v.currentTime = bStart + 0.06;
                     return;
                   }
@@ -1926,7 +1935,7 @@ export class Html5Adapter {
         if (isMediaElementBoundToWebAudio(v)) {
           this._forbidWebAudioRetry = true;
           this._reusedVideo = null;
-          this.setMedia({ ...this.media, url: this.currentUrl }, Math.max(Number(v.currentTime || 0), this.highestPlayedPos || 0), this.wantPlaying);
+          this.load({ ...this.media, url: this.currentUrl }, Math.max(Number(v.currentTime || 0), this.highestPlayedPos || 0), this.wantPlaying);
           return;
         }
         v._retriedNoCors = true;
@@ -2456,6 +2465,7 @@ export class Html5Adapter {
                     // Stage 1 (~3.5s): Jump past stuck GOP / segment seam (1.25s or buffered hole end) + kick loader
                     const targetV = holeJump > curT ? clampSafeSeek(holeJump) : clampSafeSeek(curT + 1.25);
                     this._videoFreezeNudged = true;
+                    this._authorizeInternalSeek(targetV);
                     v.currentTime = targetV;
                     this.hls?.startLoad?.(targetV);
                     if (this.wantPlaying && v.paused) this.tryPlay();
@@ -2474,6 +2484,7 @@ export class Html5Adapter {
                       } catch (_) {}
                       this.hls.recoverMediaError();
                       this.hls.startLoad(targetV);
+                      this._authorizeInternalSeek(targetV);
                       v.currentTime = targetV;
                     } else if (this.currentUrl) {
                       loadCandidateUrl(this.currentUrl);
@@ -2523,7 +2534,9 @@ export class Html5Adapter {
           const jumpT = findBufferedJumpAhead(v.buffered, curT, 11.5);
           if (jumpT > curT) {
             this._lastGapJumpAt = Date.now();
-            try { v.currentTime = clampSafeSeek(jumpT); } catch (_) {}
+            const safeJumpT = clampSafeSeek(jumpT);
+            this._authorizeInternalSeek(safeJumpT);
+            try { v.currentTime = safeJumpT; } catch (_) {}
             consecutiveMidStalls = 0;
             return;
           }
@@ -2539,7 +2552,9 @@ export class Html5Adapter {
             }
             // v308: If data IS buffered ahead (any readyState: 2/3/4!) yet playback froze (e.g. iOS AVPlayer VideoToolbox/PTS seam), do an immediate gentle micro-kick!
             if (!isStuckSeek && bufNow >= 0.4) {
-              v.currentTime = clampSafeSeek(curT + 0.35);
+              const nudgeT = clampSafeSeek(curT + 0.35);
+              this._authorizeInternalSeek(nudgeT);
+              v.currentTime = nudgeT;
               if (this.wantPlaying && v.paused) this.tryPlay();
             }
             // v307 + v319: If seek is stuck OR buffer ran dry with idle/silent HLS loader (>4.5s silent), immediately abort & retry load at tick 2 (~4s) instead of waiting 8-10s!
@@ -3139,9 +3154,13 @@ export class Html5Adapter {
   getAudioTracks() { return this.subs.audioTracks; }
   getSelectedAudioId() { return this.subs.selectedAudioId; }
   setAudioTrack(id) { return this.subs.setAudioTrack(id); }
+  _authorizeInternalSeek(targetPos) {
+    this.lastSeekAt = Date.now();
+    if (Number.isFinite(targetPos)) this._lastAuthorizedPos = targetPos;
+  }
   switchStreamSource(newUrl, shouldPlay = null) {
     if (!newUrl || !this.video) return;
-    if (shouldPlay === true || (shouldPlay === null && (this.wantPlaying || !this.video.paused || isRoomMediaPlaying(state?.room?.media)))) {
+    if (shouldPlay === true || (shouldPlay === null && (this.wantPlaying || !this.video.paused || isRoomMediaPlaying(state?.mesh?.media)))) {
       this.wantPlaying = true;
     }
     if (this.currentUrl && this.currentUrl !== newUrl) {
@@ -3220,7 +3239,7 @@ export class Html5Adapter {
     this._nativeAbrLastSwitchAt = Date.now();
     this._nativeAbrSmoothSince = Date.now();
     if (direction === 'down') this.abrGraceUntil = performance.now() + 10000;
-    this._loadCandidateUrl(targetUrl);
+    this._loadCandidateUrl(targetUrl, null, null, { isUserSwitch: true });
     const tag = nextMaxH > 0 ? `${nextMaxH}p` : 'HD';
     this.events.onQualityAutoChanged?.({ changed: true, direction, reason, height: nextMaxH, tag });
     this.events.onTracksChanged?.();
@@ -3353,7 +3372,7 @@ export class Html5Adapter {
       this._nativeAbrCapHeight = targetH || (isLowBandwidthMode() ? 480 : 0);
       const nextUrl = withEdgeAbrParams(this.currentUrl, { maxHeight: this._nativeAbrCapHeight, lowStart: targetH === 0 });
       if (nextUrl !== this.currentUrl && typeof this._loadCandidateUrl === 'function') {
-        this._loadCandidateUrl(nextUrl);
+        this._loadCandidateUrl(nextUrl, null, null, { isUserSwitch: true });
       }
       this.events.onTracksChanged?.();
     }
@@ -3471,7 +3490,10 @@ export class Html5Adapter {
             try { pv.pause(); } catch (_) {}
             pv.muted = true;
             if (this.video) {
-              if (exitT > 0.5) { try { this.video.currentTime = exitT; } catch (_) {} }
+              if (exitT > 0.5) {
+                this._authorizeInternalSeek(exitT);
+                try { this.video.currentTime = exitT; } catch (_) {}
+              }
               try { this.hls?.startLoad?.(exitT >= 0.5 ? exitT : -1); } catch (_) {}
               this.subs?.syncVideoVolume?.();
               if (keepPlaying) { this.wantPlaying = true; this.tryPlay(); }

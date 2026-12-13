@@ -1733,21 +1733,21 @@ function applyRoomAction(rm, cid, body, opts = {}) {
           ts: t,
         };
         const nextChatList = [...(rm.chat || []).slice(-149), msg];
-        // Retain at most the 8 newest inline base64 snapshots and 6 newest inline audioNote.dataUrl payloads
+        // Retain at most the 4 newest inline base64 snapshots and 3 newest inline audioNote.dataUrl payloads
         let inlineSnapCount = 0;
         let inlineAudioCount = 0;
         for (let ci = nextChatList.length - 1; ci >= 0; ci -= 1) {
           const item = nextChatList[ci];
           if (item && typeof item.snapshot === "string" && item.snapshot.startsWith("data:")) {
             inlineSnapCount += 1;
-            if (inlineSnapCount > 8) {
+            if (inlineSnapCount > 4) {
               item.snapshot = null;
               item.snapshotExpired = true;
             }
           }
           if (item && item.audioNote && typeof item.audioNote === "object" && typeof item.audioNote.dataUrl === "string" && item.audioNote.dataUrl.startsWith("data:")) {
             inlineAudioCount += 1;
-            if (inlineAudioCount > 6) {
+            if (inlineAudioCount > 3) {
               delete item.audioNote.dataUrl;
               if (!item.audioNote.url) {
                 item.audioNote.audioExpired = true;
@@ -1756,7 +1756,46 @@ function applyRoomAction(rm, cid, body, opts = {}) {
           }
         }
         rm.chat = nextChatList;
-        pushEv({ type: "chat", message: msg, ...msg });
+        const evMsg = {
+          ...msg,
+          audioNote: msg.audioNote && typeof msg.audioNote === "object" ? { ...msg.audioNote } : msg.audioNote,
+        };
+        pushEv({ type: "chat", message: evMsg });
+        if (Array.isArray(rm.events) && rm.events.length > 2) {
+          let evMediaCount = 0;
+          for (let ei = rm.events.length - 1; ei >= 0; ei -= 1) {
+            const ev = rm.events[ei];
+            if (!ev || typeof ev !== "object") continue;
+            const m = ev.message && typeof ev.message === "object" ? ev.message : null;
+            const hasSnap = (m && typeof m.snapshot === "string" && m.snapshot.startsWith("data:"))
+              || (typeof ev.snapshot === "string" && ev.snapshot.startsWith("data:"));
+            const hasAudio = (m && m.audioNote && typeof m.audioNote === "object" && typeof m.audioNote.dataUrl === "string" && m.audioNote.dataUrl.startsWith("data:"))
+              || (ev.audioNote && typeof ev.audioNote === "object" && typeof ev.audioNote.dataUrl === "string" && ev.audioNote.dataUrl.startsWith("data:"));
+            if (hasSnap || hasAudio) {
+              evMediaCount += 1;
+              if (evMediaCount > 2) {
+                if (m) {
+                  if (typeof m.snapshot === "string" && m.snapshot.startsWith("data:")) {
+                    m.snapshot = null;
+                    m.snapshotExpired = true;
+                  }
+                  if (m.audioNote && typeof m.audioNote === "object" && typeof m.audioNote.dataUrl === "string" && m.audioNote.dataUrl.startsWith("data:")) {
+                    delete m.audioNote.dataUrl;
+                    if (!m.audioNote.url) m.audioNote.audioExpired = true;
+                  }
+                }
+                if (typeof ev.snapshot === "string" && ev.snapshot.startsWith("data:")) {
+                  ev.snapshot = null;
+                  ev.snapshotExpired = true;
+                }
+                if (ev.audioNote && typeof ev.audioNote === "object" && typeof ev.audioNote.dataUrl === "string" && ev.audioNote.dataUrl.startsWith("data:")) {
+                  delete ev.audioNote.dataUrl;
+                  if (!ev.audioNote.url) ev.audioNote.audioExpired = true;
+                }
+              }
+            }
+          }
+        }
       }
     }
   } else if (act === "msg_react" && body.msgId && body.emoji) {

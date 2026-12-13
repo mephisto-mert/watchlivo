@@ -1,19 +1,19 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261213_v366';
-import { api, qs as buildQs } from '../api.js?v=20261213_v366';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261213_v366';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261213_v366';
-import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261213_v366';
-import { getProvider } from '../providers.js?v=20261213_v366';
-import { expectedPosition } from '../sync.js?v=20261213_v366';
-import { thumbFor } from './lobby.js?v=20261213_v366';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261213_v366';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261213_v366';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261213_v366';
-import { avatar } from '../profile.js?v=20261213_v366';
-import { unlockSfxAudio } from './chat.js?v=20261213_v366';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261213_v367';
+import { api, qs as buildQs } from '../api.js?v=20261213_v367';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261213_v367';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261213_v367';
+import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261213_v367';
+import { getProvider } from '../providers.js?v=20261213_v367';
+import { expectedPosition } from '../sync.js?v=20261213_v367';
+import { thumbFor } from './lobby.js?v=20261213_v367';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261213_v367';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261213_v367';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261213_v367';
+import { avatar } from '../profile.js?v=20261213_v367';
+import { unlockSfxAudio } from './chat.js?v=20261213_v367';
 
-import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261213_v366';
+import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261213_v367';
 
 const SN_ICONS = {
   fit: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M7 9h3M7 9v3M17 15h-3M17 15v-3"/></svg>',
@@ -959,6 +959,7 @@ export function buildControls(frame, ctx) {
       return;
     }
     if (nextEpBusy) return;
+    const startRoomId = state.mesh?.id || '';
     const cleanTitle = String(m.seriesTitle || m.title || 'Dizi').replace(/\s*(?:[—–-]\s*)?(?:S\d+\s*:\s*B\d+|\d+\.\s*Sezon\s*\d+\.\s*Bölüm).*$/i, '').trim() || 'Dizi';
     setNextEpBusy(true);
     nextEpBanner.classList.add('hidden');
@@ -1009,6 +1010,7 @@ export function buildControls(frame, ctx) {
         epName,
         { applySavedResume: false },
       );
+      if (destroyed || (state.mesh?.id || '') !== startRoomId) return;
       if (prevMedia) {
         switchedPrev = true;
         actions.pickMedia({
@@ -1051,6 +1053,7 @@ export function buildControls(frame, ctx) {
     }
     if (!manual && (state.mesh?.queue || []).length > 0) return;
     if (nextEpBusy) return;
+    const startRoomId = state.mesh?.id || '';
     const cleanTitle = String(m.seriesTitle || m.title || 'Dizi').replace(/\s*(?:[—–-]\s*)?(?:S\d+\s*:\s*B\d+|\d+\.\s*Sezon\s*\d+\.\s*Bölüm).*$/i, '').trim() || 'Dizi';
     const seriesIdKey = m.tmdbId || m.id || cleanTitle;
     if (!seriesIdKey) return;
@@ -1153,6 +1156,7 @@ export function buildControls(frame, ctx) {
         epName,
         { applySavedResume: false },
       );
+      if (destroyed || (state.mesh?.id || '') !== startRoomId) return;
       if (nextMedia) {
         switchedNext = true;
         nextEpBanner.classList.add('hidden');
@@ -1969,7 +1973,10 @@ export function buildControls(frame, ctx) {
     // v321: A-B Loop enforcement & Sleep Timer (episode-end pause)
     if (abLoopA !== null && abLoopB !== null && p >= abLoopB && abLoopB > abLoopA + 0.8) {
       if (isLeader()) actions.seek?.(abLoopA);
-      else if (host.adapter?.video) host.adapter.video.currentTime = abLoopA;
+      else if (host.adapter?.video) {
+        host.adapter._authorizeInternalSeek?.(abLoopA);
+        host.adapter.video.currentTime = abLoopA;
+      }
     }
     if (sleepMode === 'episode' && d > 30 && (d - p) <= 1.5 && (d - p) > 0) {
       sleepMode = 'off';
@@ -2062,7 +2069,7 @@ export function buildControls(frame, ctx) {
                   title: `${st}/5 yıldız ver`,
                   onclick: (ev) => {
                     ev.stopPropagation();
-                    actions.chat?.(`⭐ ${'★'.repeat(st)}${'☆'.repeat(5 - st)} (${st}/5) — ${cleanSeries} S${m.season || 1}:B${m.episode || 1}`);
+                    actions.sendChat?.(`⭐ ${'★'.repeat(st)}${'☆'.repeat(5 - st)} (${st}/5) — ${cleanSeries} S${m.season || 1}:B${m.episode || 1}`);
                     toast(`⭐ ${st}/5 puanın sohbete paylaşıldı!`);
                     ev.currentTarget.parentElement?.remove?.();
                   },
@@ -2421,6 +2428,7 @@ export function buildControls(frame, ctx) {
         return h('div', {
           class: `wl-nf-ep-row ${isCur ? 'active' : ''}`,
           onclick: async () => {
+            const startRoomId = state.mesh?.id || '';
             closeNfModal();
             loading.classList.remove('hidden');
             showOverlay(`📺 S${activeSeason}:B${epN} yükleniyor…`, 3500);
@@ -2433,6 +2441,7 @@ export function buildControls(frame, ctx) {
                 epTitle,
                 { applySavedResume: false },
               );
+              if (destroyed || (state.mesh?.id || '') !== startRoomId) return;
               const pickFn = actions?.pickMedia || ctx.actions?.pickMedia || ctx.pickMedia;
               if (nextMedia && typeof pickFn === 'function') {
                 await pickFn({
@@ -4434,6 +4443,14 @@ export function buildControls(frame, ctx) {
       clearTimeout(tapTimer);
       clearTimeout(rippleTimer);
       clearTimeout(desktopClickTimer);
+      if (sleepTimerId) {
+        clearTimeout(sleepTimerId);
+        sleepTimerId = null;
+      }
+      if (errorBox?._autoRetryTimer) {
+        clearTimeout(errorBox._autoRetryTimer);
+        errorBox._autoRetryTimer = null;
+      }
       for (const tid of viewportTimers) clearTimeout(tid);
       viewportTimers.clear();
       closeMenu();
@@ -4465,6 +4482,7 @@ export function buildControls(frame, ctx) {
       menu.remove();
       nfModalRoot.remove();
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('touchstart', onGlobalTouchStamp, { capture: true });
       window.removeEventListener('touchend', onGlobalTouchStamp, { capture: true });
       clearTimeout(iosFsFallbackTimer);
@@ -4475,7 +4493,9 @@ export function buildControls(frame, ctx) {
       window.removeEventListener('orientationchange', onViewportChange);
       document.body.classList.remove('vortex-fs');
       if (typeof window !== 'undefined') {
-        if (window.__vortexCloseControlsMenu === closeMenu) window.__vortexCloseControlsMenu = null;
+        if (window.__vortexCloseControlsMenu === closeAllMenusAndModals || window.__vortexCloseControlsMenu === closeMenu) {
+          window.__vortexCloseControlsMenu = null;
+        }
         if (window.vortexCaptureSceneToChat === onCaptureSceneToChat) window.vortexCaptureSceneToChat = null;
         if (window.vortexGetVideoPosition === onGetVideoPosition) window.vortexGetVideoPosition = null;
         if (window.vortexSeekToTimestamp === onSeekToTimestamp) window.vortexSeekToTimestamp = null;

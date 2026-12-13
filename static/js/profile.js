@@ -1,12 +1,12 @@
 // Watchlivo Auth, Account & Profile System (Supabase Auth + Watchlivo Cloud — Zero Guest Mode).
-import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261213_v366';
-import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261213_v366';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from './voice-note.js?v=20261213_v366';
+import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261213_v367';
+import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261213_v367';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal, isAnyVoiceNotePlaying } from './voice-note.js?v=20261213_v367';
 import {
   state, set, setUiPref, getFriends, isFriend, getWatchHistory,
   syncCloudUserMedia, resetCloudSyncState, pushYtPrefsAction, invalidateYtFeedCache, pushCloudUserPrefs,
   syncSocialState, searchUsersServer, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
-} from './store.js?v=20261213_v366';
+} from './store.js?v=20261213_v367';
 
 const KEY = 'vortex_profile_v2';
 const VAULT_KEY = 'watchlivo_accounts_vault';
@@ -1130,7 +1130,7 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
       const liveWatchingBox = h('div', { id: 'wl-profile-watching-box', style: { marginTop: '6px' } });
       const liveFriendsBox = h('div', { id: 'wl-profile-friends-box', style: { marginTop: '6px' } });
 
-      const refreshLiveCard = () => {
+      const refreshLiveCardHeader = () => {
         liveAvatarWrap.replaceChildren(
           avatar({ ...profObj, name: nameInp.value.trim() || profObj.name, color, avatarUrl: selectedAvatarUrl }, 64, { online: true }),
           h('span', {
@@ -1149,6 +1149,10 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
         const bioTxt = bioInp.value.trim();
         liveBioBox.textContent = bioTxt || 'Henüz biyografi eklenmedi. Aşağıdan biyografini yazabilirsin ✨';
         liveBioBox.style.opacity = bioTxt ? '1' : '0.6';
+      };
+
+      const refreshLiveCard = () => {
+        refreshLiveCardHeader();
 
         // Refresh "Şu An İzliyor" box
         liveWatchingBox.replaceChildren();
@@ -1601,10 +1605,10 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
       });
       liveAvatarWrap.onclick = () => fileInp.click();
 
-      nameInp.addEventListener('input', refreshLiveCard);
-      handleInp.addEventListener('input', refreshLiveCard);
-      bioInp.addEventListener('input', refreshLiveCard);
-      statusInp.addEventListener('input', refreshLiveCard);
+      nameInp.addEventListener('input', refreshLiveCardHeader);
+      handleInp.addEventListener('input', refreshLiveCardHeader);
+      bioInp.addEventListener('input', refreshLiveCardHeader);
+      statusInp.addEventListener('input', refreshLiveCardHeader);
       avatarInp.addEventListener('input', () => {
         const rawVal = avatarInp.value.trim();
         if (!rawVal) {
@@ -3184,7 +3188,7 @@ export async function openDmModal(initialPeerId = null) {
         (socialData.threads || []).map((t) => `${t.peer?.uid}:${t.unreadCount || 0}:${t.lastMessage?.id || ''}`),
         activeMessages.map((m) => `${m.id}:${m.readAt || 0}:${JSON.stringify(m.reactions || {})}`),
       ]);
-      const isPlayingDmAudio = Array.from(msgListEl.querySelectorAll('audio')).some((el) => !el.paused);
+      const isPlayingDmAudio = isAnyVoiceNotePlaying() || Array.from(msgListEl.querySelectorAll('audio')).some((el) => !el.paused);
       if ((sig !== lastRenderSig || forceScroll) && !isRecordingDmVoice && !isPlayingDmAudio) {
         const hadFocus = document.activeElement === dmInp;
         lastRenderSig = sig;

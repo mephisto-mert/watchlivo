@@ -134,7 +134,6 @@ function isEphemeralStoreKey(key) {
     k.startsWith("music:") ||
     k.startsWith("ac_tmdb_v2:") ||
     k.startsWith("ac_ep:") ||
-    k.startsWith("vn:") ||
     k.startsWith("analytics:")
   );
 }
@@ -2138,7 +2137,7 @@ async function queueSocialNotification(env, targetUid, notif) {
   let cur = null;
   if (env?.ROOMS_DB) {
     const d1Raw = await d1KvGet(env.ROOMS_DB, key).catch(() => null);
-    if (d1Raw?.ok && d1Raw.value) {
+    if (d1Raw?.found && d1Raw.value) {
       try { cur = JSON.parse(d1Raw.value); } catch {}
     }
   }
@@ -2840,6 +2839,7 @@ function xmlEscapeEdge(v) {
 }
 
 export async function handleAutonomousEdge(request, url, safePath, env, ctx = null) {
+  const EDGE_RES_CACHE_VER = "v367";
   if ((env?.ROOM_DO || env?.ROOMS_DB) && !env._durableWrapped) {
     env = { ...env, WATCHLIVO_KV: createDurableKvAdapter(env), _durableWrapped: true };
   }
@@ -3451,6 +3451,9 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     return edgeJson(res);
   }
   if (safePath === "/api/rave/report-broken-source" && request.method === "POST") {
+    if (request.headers.get("Origin") && !(await isEdgeOriginAllowed(request, env, false))) {
+      return edgeJson({ ok: false, error: "Forbidden" }, 403);
+    }
     let body = {};
     try { body = await request.json(); } catch {}
     const mt = body?.mediaType === "tv" ? "tv" : "movie";
@@ -3462,7 +3465,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     if (recorded && tid && typeof caches !== "undefined" && caches?.default) {
       const origin = (url.hostname === "watchlivo.online" || url.hostname === "www.watchlivo.online") ? "https://watchlivo.online" : `${url.protocol}//${url.host}`;
       for (const audV of ["", "tr", "orig"]) {
-        const k = new Request(`${origin}/__wl_edge_cache__/v320/res?mt=${mt}&id=${encodeURIComponent(tid)}&s=${s}&e=${e}&a=${audV}`, { method: "GET" });
+        const k = new Request(`${origin}/__wl_edge_cache__/${EDGE_RES_CACHE_VER}/res?mt=${mt}&id=${encodeURIComponent(tid)}&s=${s}&e=${e}&a=${audV}`, { method: "GET" });
         caches.default.delete(k).catch(() => {});
       }
     }
@@ -4074,7 +4077,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     const resCacheAud = (url.searchParams.get("aud") || "").trim().toLowerCase();
     const resCacheOrigin = (url.hostname === "watchlivo.online" || url.hostname === "www.watchlivo.online") ? "https://watchlivo.online" : `${url.protocol}//${url.host}`;
     const resCacheKey = (resEdgeCache && resCacheId)
-      ? new Request(`${resCacheOrigin}/__wl_edge_cache__/v366/res?mt=${reqMt}&id=${encodeURIComponent(resCacheId)}&s=${resCacheS}&e=${resCacheE}&a=${encodeURIComponent(resCacheAud)}`, { method: "GET" })
+      ? new Request(`${resCacheOrigin}/__wl_edge_cache__/${EDGE_RES_CACHE_VER}/res?mt=${reqMt}&id=${encodeURIComponent(resCacheId)}&s=${resCacheS}&e=${resCacheE}&a=${encodeURIComponent(resCacheAud)}`, { method: "GET" })
       : null;
     if (resCacheKey) {
       try {
@@ -4106,6 +4109,9 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     return await handleEdgeStreamProxy(request, url, env, ctx);
   }
   if (safePath === "/api/rave/subtitle.vtt") {
+    if (request.headers.get("Origin") && !(await isEdgeOriginAllowed(request, env, false))) {
+      return edgeJson({ ok: false, error: "Forbidden" }, 403);
+    }
     return await handleEdgeSubtitle(url, env, ctx);
   }
   if (safePath === "/api/rave/subtitles") {
@@ -4714,7 +4720,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
   }
 
   // 7. Durable DO/KV-backed Auth & Per-User Lists
-  if ((safePath === "/api/auth/register" || safePath === "/api/auth/login" || safePath === "/api/auth/oauth" || safePath === "/api/auth/handoff-exchange") && request.method === "POST") {
+  if ((safePath === "/api/auth/register" || safePath === "/api/auth/login" || safePath === "/api/auth/oauth" || safePath === "/api/auth/handoff-exchange" || safePath === "/api/auth/email-action" || safePath === "/api/auth/reset-password") && request.method === "POST") {
     const ip = (request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown").split(",")[0].trim();
     const bucket = Math.floor(Date.now() / 60000);
     const ipHash = (await sha256Hex(ip)).slice(0, 16);
@@ -4762,7 +4768,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     if (!rec || !rec.token || Number(rec.exp || 0) < Math.floor(Date.now() / 1000)) {
       return edgeJson({ ok: false, error: "Kod süresi dolmuş veya kullanılmış." }, 401);
     }
-    if (rec.state && reqState && rec.state !== reqState) {
+    if (rec.state && rec.state !== reqState) {
       return edgeJson({ ok: false, error: "Oturum durumu eşleşmiyor." }, 403);
     }
     return edgeJson({ ok: true, authToken: rec.token, user: rec.user }, 200, {
@@ -5301,20 +5307,30 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       return edgeJson({ ok: false, error: "Lütfen geçerli bir e-posta adresi girin." }, 400);
     }
     if (action === "reset_password") {
+      const uniformMsg = `Eğer ${email} adresine bağlı bir hesap varsa şifre sıfırlama bağlantısı gönderildi.`;
       const existing = env?.WATCHLIVO_KV ? await env.WATCHLIVO_KV.get(`acct:${email}`, "json").catch(() => null) : null;
-      if (!existing) {
-        return edgeJson({ ok: true, message: `Eğer ${email} adresine bağlı bir hesap varsa şifre sıfırlama bağlantısı gönderildi.` });
+      if (existing) {
+        await callFb("accounts:signUp", { email, password: `Wl!${makeNonce()}${makeNonce()}`, returnSecureToken: true }).catch(() => null);
+        await callFb("accounts:sendOobCode", { requestType: "PASSWORD_RESET", email }).catch(() => null);
       }
-      await callFb("accounts:signUp", { email, password: `Wl!${makeNonce()}${makeNonce()}`, returnSecureToken: true });
-      const res = await callFb("accounts:sendOobCode", { requestType: "PASSWORD_RESET", email });
-      if (res?.email) {
-        return edgeJson({ ok: true, message: `Şifre sıfırlama bağlantısı ${email} adresine gönderildi.` });
-      }
-      return edgeJson({ ok: false, error: "Sıfırlama e-postası gönderilemedi. Lütfen adresi kontrol edin." }, 400);
+      return edgeJson({ ok: true, message: uniformMsg });
     }
     if (action === "magic_link") {
-      const rawOrigin = String(b.origin || "https://watchlivo.online").replace(/\/+$/, "");
-      const contUrl = `${rawOrigin}/?magic_email=${encodeURIComponent(email)}`;
+      let safeOrigin = "https://watchlivo.online";
+      const candOrigin = String(b.origin || "").trim().replace(/\/+$/, "");
+      if (candOrigin) {
+        try {
+          const uo = new URL(candOrigin);
+          const h = uo.hostname.toLowerCase();
+          if (
+            (uo.protocol === "https:" && (h === "watchlivo.online" || h === "www.watchlivo.online")) ||
+            (uo.protocol === "http:" && (h === "localhost" || h === "127.0.0.1"))
+          ) {
+            safeOrigin = uo.origin;
+          }
+        } catch {}
+      }
+      const contUrl = `${safeOrigin}/?magic_email=${encodeURIComponent(email)}`;
       const res = await callFb("accounts:sendOobCode", {
         requestType: "EMAIL_SIGNIN",
         email,
@@ -6048,7 +6064,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
         let items = null;
         if (env?.ROOMS_DB) {
           const d1Raw = await d1KvGet(env.ROOMS_DB, `soc:ntf:${k}`).catch(() => null);
-          if (d1Raw?.ok && d1Raw.value) {
+          if (d1Raw?.found && d1Raw.value) {
             try { items = JSON.parse(d1Raw.value); } catch {}
           }
         }
@@ -7761,7 +7777,25 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
   }
 
   if (safePath === "/api/rave/ice-servers") {
-    const iceHdrs = { "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store" };
+    const reqOrigin = (request.headers.get("Origin") || "").trim();
+    let allowOrigin = "";
+    if (reqOrigin) {
+      if (/^(?:android-app|capacitor|ionic):\/\//i.test(reqOrigin)) {
+        allowOrigin = reqOrigin;
+      } else {
+        try {
+          const h = new URL(reqOrigin).hostname.toLowerCase();
+          if (h === "watchlivo.online" || h === "www.watchlivo.online" || h === "localhost" || h === "127.0.0.1") {
+            allowOrigin = reqOrigin;
+          }
+        } catch {}
+      }
+    }
+    const iceHdrs = { "Cache-Control": "no-store" };
+    if (allowOrigin) {
+      iceHdrs["Access-Control-Allow-Origin"] = allowOrigin;
+      iceHdrs["Vary"] = "Origin";
+    }
     const defaultIce = [
       { urls: "stun:stun.cloudflare.com:3478" },
       { urls: "stun:stun.l.google.com:19302" },
@@ -7772,20 +7806,34 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     const cfKeyId = String(env?.CF_TURN_KEY_ID || "").trim();
     const cfApiTok = String(env?.CF_TURN_API_TOKEN || "").trim();
     if (cfKeyId && cfApiTok) {
-      try {
-        const tr = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(cfKeyId)}/credentials/generate-ice-servers`, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${cfApiTok}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ ttl: 43200 }),
-          signal: AbortSignal.timeout(3500),
-        });
-        if (tr.ok) {
-          const td = await tr.json().catch(() => null);
-          if (td?.iceServers) {
-            turnServers = Array.isArray(td.iceServers) ? td.iceServers : [td.iceServers];
+      const edgeTok = (request.headers.get("X-Watchlivo-Token") || "").trim();
+      const hasValidEdgeToken = edgeTok ? await verifyEdgeClientToken(edgeTok, env) : false;
+      const hasAuth = Boolean(extractSessionToken(request, null));
+      const originAllowed = await isEdgeOriginAllowed(request, env, false);
+      let canMintTurn = originAllowed || hasValidEdgeToken || hasAuth;
+      if (canMintTurn) {
+        const iceIp = (request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown").split(",")[0].trim();
+        const bucket = Math.floor(Date.now() / 60000);
+        const ipHash = (await sha256Hex(iceIp)).slice(0, 16);
+        const rlRes = await bumpAuthRateLimit(env, `ice:${ipHash}:${bucket}`, _authRateLimitMap, 20);
+        if (rlRes.limited) canMintTurn = false;
+      }
+      if (canMintTurn) {
+        try {
+          const tr = await fetch(`https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(cfKeyId)}/credentials/generate-ice-servers`, {
+            method: "POST",
+            headers: { Authorization: `Bearer ${cfApiTok}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ ttl: 43200 }),
+            signal: AbortSignal.timeout(3500),
+          });
+          if (tr.ok) {
+            const td = await tr.json().catch(() => null);
+            if (td?.iceServers) {
+              turnServers = Array.isArray(td.iceServers) ? td.iceServers : [td.iceServers];
+            }
           }
-        }
-      } catch {}
+        } catch {}
+      }
     }
     return edgeJson({ ok: true, hasTurn: turnServers.length > 0, iceServers: [...defaultIce, ...turnServers] }, 200, iceHdrs);
   }

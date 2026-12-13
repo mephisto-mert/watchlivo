@@ -1,16 +1,16 @@
 // Provider selection views by kind (Rave YouTubeSelection / WebSelection / Catalog / upload).
-import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261213_v366';
-import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261213_v366';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261213_v366';
-import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261213_v366';
-import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261213_v366';
-import { profileSetup } from '../profile.js?v=20261213_v366';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261213_v366';
+import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261213_v367';
+import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261213_v367';
+import { parseVideoUrl, getProvider } from '../providers.js?v=20261213_v367';
+import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261213_v367';
+import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261213_v367';
+import { profileSetup } from '../profile.js?v=20261213_v367';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261213_v367';
 import {
   getFavorites, isFavoriteMedia, toggleFavoriteMedia, getMusicHistory, saveMusicHistory, clearMusicHistory,
   getWatchHistory, clearWatchHistory, saveWatchProgress, findSavedProgress,
   getYtPrefs, recordYtSearchQuery, fetchPersonalizedYtFeed, subscribe, state,
-} from '../store.js?v=20261213_v366';
+} from '../store.js?v=20261213_v367';
 
 const _resolveMemCache = new Map();
 const _resolveInflight = new Map();
@@ -1087,7 +1087,7 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
           hasMorePages = false;
         } else if (added.length) {
           const gridEl = contentArea.querySelector('#cat-archive-grid');
-          const toAppend = activeCat === 'all' ? added : added.filter((it) => itemMatchesCat(it, activeCat));
+          const toAppend = (activeCat === 'all' ? added : added.filter((it) => itemMatchesCat(it, activeCat))).filter(passesAdvFilter);
           if (gridEl && toAppend.length) {
             gridEl.append(...toAppend.map(makePoster));
             const headTitle = gridEl.closest('.cat-section')?.querySelector('.cat-sec-head h3');
