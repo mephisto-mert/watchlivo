@@ -306,11 +306,19 @@ body.vortex-fs .panel-video {
   opacity: 1 !important;
   visibility: visible !important;
 }
-video::cue {
+video:fullscreen::cue,
+video:-webkit-full-screen::cue {
   color: #ffffff;
   background-color: rgba(0, 0, 0, 0.72);
   font-weight: 700;
   text-shadow: 0 2px 6px rgba(0, 0, 0, 0.95);
+}
+#mesh-root .video-frame video:not(:fullscreen):not(:-webkit-full-screen)::cue {
+  color: transparent !important;
+  background-color: transparent !important;
+  text-shadow: none !important;
+  opacity: 0 !important;
+  font-size: 0 !important;
 }
 .video-frame.fullscreen .rave-subtitle-overlay:not(.hidden),
 .video-frame:fullscreen .rave-subtitle-overlay:not(.hidden),
@@ -7871,12 +7879,13 @@ body.vortex-fs .video-frame .ctl-fs-reactions {
   }
 }
 @container wl-stage (max-width: 640px) {
-  #mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn .ctl-btn-lbl {
+  #mesh-root #video-frame .ctl-bar-row .wl-nf-strip-pill .ctl-action.wl-nf-btn:not(#__wl_none) .ctl-btn-lbl {
     display: none !important;
   }
-  #mesh-root .video-frame .ctl-bar-row .wl-nf-strip-pill .wl-nf-btn {
+  #mesh-root #video-frame .ctl-bar-row .wl-nf-strip-pill .ctl-action.wl-nf-btn:not(#__wl_none) {
     padding: 0 7px !important;
     height: 28px !important;
+    gap: 0 !important;
   }
 }
 @container wl-stage (max-width: 480px) {
@@ -7886,7 +7895,7 @@ body.vortex-fs .video-frame .ctl-fs-reactions {
     display: none !important;
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 760px), (orientation: landscape) and (max-height: 540px) {
   #mesh-root .video-frame {
     container-type: normal !important;
   }
@@ -7913,6 +7922,8 @@ body.vortex-fs .video-frame .ctl-fs-reactions {
     gap: 4px !important;
     padding: 0 !important;
     flex-wrap: nowrap !important;
+    overflow: hidden !important;
+    max-width: 100% !important;
   }
   #mesh-root #video-frame .ctl-cluster-left {
     gap: 2px !important;
@@ -7921,7 +7932,8 @@ body.vortex-fs .video-frame .ctl-fs-reactions {
   }
   #mesh-root #video-frame .ctl-cluster-right {
     gap: 4px !important;
-    flex: 0 0 auto !important;
+    flex: 0 1 auto !important;
+    min-width: 0 !important;
   }
   #mesh-root #video-frame:not(.fullscreen):not(:fullscreen):not(:-webkit-full-screen) .ctl-bar-row #ctl-back10:not(#__wl_none),
   #mesh-root #video-frame:not(.fullscreen):not(:fullscreen):not(:-webkit-full-screen) .ctl-bar-row #ctl-fwd10:not(#__wl_none),
@@ -8003,7 +8015,7 @@ body.vortex-fs .video-frame .ctl-fs-reactions {
     max-height: 48dvh !important;
   }
 }
-@media (max-width: 680px) {
+@media (max-width: 680px), (orientation: landscape) and (max-height: 540px) {
   .wl-nf-two-col {
     grid-template-columns: 1fr;
     gap: 10px;
@@ -8021,5 +8033,15 @@ body.vortex-fs .video-frame .ctl-fs-reactions {
   .vol-wrap:not(.is-fixed-vol) input[type=range] {
     width: 0 !important;
     opacity: 0 !important;
+  }
+}
+@media (orientation: landscape) and (max-height: 540px) {
+  body:not(.vortex-fs) #mesh-root #video-frame:not(.fullscreen):not(:fullscreen):not(:-webkit-full-screen) .wl-nf-modal-card {
+    max-height: 88dvh !important;
+    max-width: 560px !important;
+  }
+  body:not(.vortex-fs) #mesh-root #video-frame:not(.fullscreen):not(:fullscreen):not(:-webkit-full-screen) .wl-nf-track-list,
+  body:not(.vortex-fs) #mesh-root #video-frame:not(.fullscreen):not(:fullscreen):not(:-webkit-full-screen) .wl-nf-ep-list {
+    max-height: 58dvh !important;
   }
 }
