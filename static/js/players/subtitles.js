@@ -1,5 +1,5 @@
 // Rave VideoPlayerControlsFC Subtitle (selectTextTrack / VTTCue) & Studio Multi-Audio HLS (audioTracks) Engine.
-import { applyElementVolume, isIosWebKit, releaseMediaBoost } from './audio-gain.js?v=20261213_v364';
+import { applyElementVolume, isIosWebKit, releaseMediaBoost } from './audio-gain.js?v=20261213_v366';
 
 const DEFAULT_PREFS = {
   color: 'white',       // 'white' | 'yellow' | 'cyan' | 'green' | 'pink'
@@ -271,7 +271,7 @@ const CLIENT_SUB_LABELS = {
   hi: '🇮🇳 Hintçe', he: '🇮🇱 İbranice', id: '🇮🇩 Endonezce', vi: '🇻🇳 Vietnamca',
 };
 
-const STREAM_SUB_SOURCES = new Set(['stream', 'fansub', 'dl_embed', 'sinemacc', 'fhd_embed', 'hfnl_embed', 'diziyou_net', 'diziyou_love', 'dylove', 'filmmodu', 'ddizimag', 'hls_filemoon']);
+const STREAM_SUB_SOURCES = new Set(['stream', 'fansub', 'dl_embed', 'sinemacc', 'fhd_embed', 'hfnl_embed', 'diziyou_net', 'diziyou_love', 'dylove', 'filmmodu', 'ddizimag', 'hls_filemoon', 'vidzee', 'vidmody', 'vidlink', 'cizgimax', 'sezonlukdizi', 'dizipal_rest', 'animecix', 'kanald_hls', 'kanald_hls_abr']);
 
 export function normalizeClientSubLang(rawLang, rawLabel = '') {
   const clean = (v) => String(v || '').replace(/İ/g, 'i').replace(/I/g, 'i').trim().toLowerCase();
@@ -447,6 +447,17 @@ export class SubtitleDubController {
     return `vortex_sub_sync_series:${idPart}:${trkPart}`;
   }
 
+  _hasSavedSyncPrefs(media = this.media, trackId = this.selectedSubId) {
+    try {
+      if (typeof localStorage === 'undefined') return false;
+      if (localStorage.getItem(this._syncStorageKey(media, trackId))) return true;
+      const seriesKey = this._seriesSyncStorageKey(media, trackId);
+      return Boolean(seriesKey && localStorage.getItem(seriesKey));
+    } catch (_) {
+      return false;
+    }
+  }
+
   _loadMediaSyncPrefs(media, trackId = this.selectedSubId) {
     this.offsetSec = 0;
     this.fpsScale = 1.0;
@@ -597,6 +608,13 @@ export class SubtitleDubController {
       if (txt.includes('filmmodu')) return 'filmmodu';
       if (txt.includes('dizimag') || txt.includes('ddizimag')) return 'ddizimag';
       if (txt.includes('webteizle') || txt.includes('filemoon')) return 'hls_filemoon';
+      if (txt.includes('cizgimax') || txt.includes('çizgimax')) return 'cizgimax';
+      if (txt.includes('sezonlukdizi')) return 'sezonlukdizi';
+      if (txt.includes('dizipal')) return 'dizipal_rest';
+      if (txt.includes('vidzee') || txt.includes('rezesubs')) return 'vidzee';
+      if (txt.includes('vidmody') || txt.includes('vixolity')) return 'vidmody';
+      if (txt.includes('vidlink')) return 'vidlink';
+      if (txt.includes('animecix')) return 'animecix';
       return '';
     };
     const targetNorm = normCmp(targetUrl);
@@ -1907,10 +1925,11 @@ export class SubtitleDubController {
         isInit
         && track.source !== 'local'
         && !matchesActiveServer
-        && dur > 900
+        && !isStreamEmbeddedFansub
+        && dur >= 300
         && curSpanInit > 60
         && (
-          curSpanInit > dur * 1.025
+          curSpanInit > Math.min(dur * 1.015, dur + 12)
           || curSpanInit < dur * 0.86
           || (dur > 2400 && curSpanInit < dur * 0.945)
         )
@@ -1928,9 +1947,9 @@ export class SubtitleDubController {
         const alts = this.subtitleTracks.filter((t) => t.id !== track.id && normalizeClientSubLang(t.lang, t.label) === targetLangForFallback);
         const durFitScore = (arr) => {
           const sp = getSpan(arr);
-          if (!arr?.length || dur <= 900) return arr?.length || 0;
+          if (!arr?.length || dur < 300) return arr?.length || 0;
           const r = sp / dur;
-          if (r > 1.025) return -50 - (r - 1.025) * 100;
+          if (sp > dur + 8 || r > 1.015) return -50 - Math.max(r - 1.015, (sp - dur) / dur) * 120;
           if (r < 0.85) return -40 - (0.85 - r) * 100;
           return 100 - Math.abs(r - 0.97) * 120;
         };
@@ -1954,7 +1973,7 @@ export class SubtitleDubController {
             cues = altCues;
             break;
           }
-          if (hasDurationMismatch && dur > 900 && altCues.length >= 40) {
+          if (hasDurationMismatch && dur >= 300 && altCues.length >= 35) {
             const altFit = durFitScore(altCues);
             if (altFit > bestFit + 6) {
               track = alt;
@@ -1993,19 +2012,59 @@ export class SubtitleDubController {
       this.adapter?._syncYtNativeCaptions?.();
       this.onTimeUpdate(this.adapter.getTime(), true);
       this.adapter.events.onTracksChanged?.();
+      if (!isStreamSyncedSub(track) && track.source !== 'local' && track.source !== 'youtube-native' && cues.length >= 20 && !this._hasSavedSyncPrefs(this.media, track.id)) {
+        this._autoAlignWithStreamRef(cues, track, seq, myTrackSeq).catch(() => {});
+      }
       return track;
     } finally {
       if (this._subTrackSeq === myTrackSeq) this._loadingSubTrack = false;
     }
   }
 
+  async _autoAlignWithStreamRef(cues, track, seq = this._mediaSeq, myTrackSeq = this._subTrackSeq) {
+    const refTrack = this.subtitleTracks.find((t) => t && t.id !== track.id && t.url && isStreamSyncedSub(t));
+    if (!refTrack) return false;
+    const refCues = await this._loadCuesForTrack(refTrack, false);
+    if (this._destroyed || this._mediaSeq !== seq || this._subTrackSeq !== myTrackSeq) return false;
+    if (!Array.isArray(refCues) || refCues.length < 20) return false;
+    const trimBody = (arr) => {
+      const f = arr.filter((c) => c && c.start >= 2.0 && c.end > c.start);
+      return f.length >= 15 ? f : arr;
+    };
+    const rList = trimBody(refCues);
+    const sList = trimBody(cues);
+    const pct = (arr, p, key) => arr[Math.min(arr.length - 1, Math.max(0, Math.floor((arr.length - 1) * p)))][key];
+    const refP10 = pct(rList, 0.1, 'start');
+    const refP90 = pct(rList, 0.9, 'end');
+    const subP10 = pct(sList, 0.1, 'start');
+    const subP90 = pct(sList, 0.9, 'end');
+    const spanRef = refP90 - refP10;
+    const spanSub = subP90 - subP10;
+    if (spanRef < 120 || spanSub < 120) return false;
+    let autoScale = 1.0;
+    const ratio = spanSub / spanRef;
+    if (spanRef >= 600 && Math.abs(ratio - 1.042709) < 0.008) autoScale = 1.042709;
+    else if (spanRef >= 600 && Math.abs(ratio - 0.95904) < 0.008) autoScale = 0.95904;
+    if (Math.abs((spanSub / autoScale) - spanRef) > Math.max(10, spanRef * 0.03)) return false;
+    const delta = refP10 - (subP10 / autoScale);
+    if (autoScale === 1.0 && (Math.abs(delta) < 1.5 || Math.abs(delta) > 90)) return false;
+    if (Math.abs(delta) > 120) return false;
+    this.fpsScale = autoScale;
+    this.offsetSec = Math.round(delta * 10) / 10;
+    this._lastFastCueStart = 0;
+    this._lastFastCueEnd = 0;
+    this._rebuildNativeTrackCues();
+    this.onTimeUpdate(this.adapter?.getTime?.() || 0, true);
+    return true;
+  }
+
   onVideoDurationKnown(durSec) {
     const dur = Number(durSec || 0);
-    if (!Number.isFinite(dur) || dur <= 900 || this._destroyed || this._loadingSubTrack) return;
+    if (!Number.isFinite(dur) || dur < 300 || this._destroyed || this._loadingSubTrack) return;
     if (this._userPickedSubForMedia || this._durationValidatedForMedia) return;
     if (!this.selectedSubId || this.selectedSubId === 'off' || !this.subCues.length) return;
     const curTrack = this.subtitleTracks.find((t) => t.id === this.selectedSubId);
-    if (!curTrack || curTrack.source === 'local' || curTrack.source === 'youtube-native') return;
+    if (!curTrack || curTrack.source === 'local' || curTrack.source === 'youtube-native' || isStreamSyncedSub(curTrack)) return;
     const activeSrc = this._getActiveStreamSource?.() || '';
     if (activeSrc && curTrack.source === activeSrc) {
       this._durationValidatedForMedia = true;
@@ -2013,7 +2072,7 @@ export class SubtitleDubController {
     }
     const lastEnd = this.subCues[this.subCues.length - 1]?.end || 0;
     const ratio = lastEnd / dur;
-    const suspicious = ratio > 1.025 || ratio < 0.86 || (dur > 2400 && ratio < 0.945);
+    const suspicious = lastEnd > Math.min(dur * 1.015, dur + 12) || ratio < 0.86 || (dur > 2400 && ratio < 0.945);
     this._durationValidatedForMedia = true;
     if (!suspicious) return;
     const curLang = normalizeClientSubLang(curTrack.lang, curTrack.label);

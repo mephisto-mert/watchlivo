@@ -3075,6 +3075,10 @@ const STREAM_SOURCE_NAMES = {
   vidzee: "Vidzee",
   dizipal_rest: "Dizipal",
   cizgimax: "ÇizgiMax",
+  sezonlukdizi: "SezonlukDizi",
+  vidmody: "Vidmody",
+  vidlink: "Vidlink",
+  animecix: "Animecix",
   kanald_hls: "DirectHD",
   kanald_hls_abr: "DirectABR",
 };
@@ -3085,6 +3089,7 @@ export function formatStreamSubTracks(rawList, primarySource = "") {
   for (const t of (Array.isArray(rawList) ? rawList : [])) {
     const rawU = String(t?.url || "").trim();
     if (!rawU || !isPublicHttpUrl(rawU) || seen.has(rawU)) continue;
+    if (/opensubtitles\.org\/[^?#]*\/src-api\/?$/i.test(rawU)) continue;
     seen.add(rawU);
     const lang = normalizeSubLang(t.lang, t.label, rawU);
     const src = String(t.source || "stream").trim();

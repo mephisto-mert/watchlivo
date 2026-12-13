@@ -4226,7 +4226,8 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       return cur;
     };
     const reqDurSec = Number(url.searchParams.get("duration") || url.searchParams.get("dur") || 0) || 0;
-    const subKey = `subs:v4:${mtype}:${tid || imdbId || normalizeSearchText(reqTitleSub).slice(0, 32)}:${s}:${e}`;
+    const durBucket = reqDurSec >= 300 ? `:d${Math.round(reqDurSec / 30)}` : "";
+    const subKey = `subs:v5:${mtype}:${tid || imdbId || normalizeSearchText(reqTitleSub).slice(0, 32)}:${s}:${e}${durBucket}`;
     if (!bypassSubCache && (tid || imdbId) && env?.WATCHLIVO_KV) {
       const cachedSubs = await env.WATCHLIVO_KV.get(subKey, "json").catch(() => null);
       if (cachedSubs && Array.isArray(cachedSubs.subtitleTracks) && cachedSubs.subtitleTracks.length) {
@@ -4246,8 +4247,9 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       const rawSubFps = Number(it.SubFPS || 0);
       const effFps = rawFpsMilli > 0 ? (rawFpsMilli / 1000) : rawSubFps;
       if (/\b(?:forced|foreign[\s._-]*only|signs[\s._&-]*songs?|trailer|teaser|fragman|promo|sample|cd\s*1|cd\s*2|disc\s*1|disc\s*2|part\s*1|korsub|hc)\b/i.test(fn)) sc -= 80;
-      if (/(?:bluray|bdrip|brrip|web[-.]?dl|webrip|\bweb\b|amzn|nf\b|dsnp|hmax)/i.test(`${fmt} ${fn}`)) sc += 30;
-      else if (/(?:hdtv|dvdrip|\bdvd\b)/i.test(`${fmt} ${fn}`)) sc += 12;
+      if (/(?:web[-.]?dl|webrip|\bweb\b|amzn|nf\b|dsnp|hmax|atvp|pcok)/i.test(`${fmt} ${fn}`)) sc += 38;
+      else if (/(?:bluray|bdrip|brrip)/i.test(`${fmt} ${fn}`)) sc += 22;
+      else if (/(?:hdtv|dvdrip|\bdvd\b)/i.test(`${fmt} ${fn}`)) sc += 6;
       if (/(?:telesync|\bts\b|\bcam\b|hdcam|\btc\b|hdts)/i.test(`${fmt} ${fn}`)) sc -= 28;
       if (effFps >= 23.9 && effFps <= 24.05) sc += 14;
       else if (effFps >= 24.9 && effFps <= 25.1) sc -= 26; // PAL 25fps speedup causes 4.27% drift (3-7 min off)
@@ -4255,8 +4257,8 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       if (/(?:\b25\s*fps\b|\bpal\b)/i.test(fn)) sc -= 24;
       if (/utf-?8/i.test(String(it.SubEncoding || ""))) sc += 4;
       const dlCnt = Number(it.SubDownloadsCnt || 0);
-      if (dlCnt >= 1000) sc += 12;
-      else if (dlCnt >= 100) sc += 6;
+      if (dlCnt >= 1000) sc += 10;
+      else if (dlCnt >= 100) sc += 5;
       if (String(it.SubAutoTranslation || "") === "1") sc -= 25;
       return sc;
     };
@@ -4527,15 +4529,15 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
 
     // Cross-track duration & PAL 25fps / wrong-cut / TV-recap alignment scoring
     const fullSpans = selected
-      .filter((c) => !c.dead && !c.isTrailerStub && Number(c.cueCount || 0) >= minFullCues && Number(c.lastEndSec || 0) >= 600)
+      .filter((c) => !c.dead && !c.isTrailerStub && Number(c.cueCount || 0) >= minFullCues && Number(c.lastEndSec || 0) >= 300)
       .map((c) => c.lastEndSec)
       .sort((a, b) => a - b);
-    const refSpanSec = reqDurSec >= 600
+    const refSpanSec = reqDurSec >= 300
       ? reqDurSec
-      : (fullSpans.length >= 2 ? fullSpans[Math.floor(fullSpans.length * 0.65)] : (fullSpans[0] || 0));
-    if (refSpanSec >= 600) {
+      : (fullSpans.length >= 2 ? fullSpans[Math.floor(fullSpans.length * 0.4)] : (fullSpans[0] || 0));
+    if (refSpanSec >= 300) {
       for (const c of selected) {
-        if (c.dead || c.isTrailerStub || !c.lastEndSec || c.lastEndSec < 300) continue;
+        if (c.dead || c.isTrailerStub || !c.lastEndSec || c.lastEndSec < 240) continue;
         const ratio = c.lastEndSec / refSpanSec;
         if (ratio < 0.68) {
           c.score -= 95; // Half-length CD1/Disc1 split (e.g. Godfather 5594s on 10629s movie)
@@ -4543,22 +4545,30 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
           c.score -= 85; // Forced foreign-dialogue-only track on a full-length movie (e.g. Avatar Na'vi-only)
         } else if (ratio < 0.85 || ratio > 1.15) {
           c.score -= 48; // Wrong cut / wrong episode / wrong movie duration
-        } else if (reqDurSec >= 600 && ratio > 1.025) {
-          c.score -= 32; // Longer than actual video (e.g. includes unplayed TV recap)
-        } else if (refSpanSec >= 2400 && ratio < 0.962 && ratio >= 0.915) {
+        } else if (reqDurSec >= 300 && (c.lastEndSec > reqDurSec + 8 || ratio > 1.015)) {
+          c.score -= 35; // Longer than actual video (e.g. includes unplayed TV recap / pre-roll shifting cues late)
+        } else if (refSpanSec >= 2400 && ((reqDurSec >= 300 && ratio < 0.962 && ratio >= 0.915) || (reqDurSec < 300 && ratio >= 0.953 && ratio <= 0.966))) {
           c.score -= 22; // Likely 25fps PAL speedup (~0.959x) relative to 23.976fps reference
-        } else if (ratio >= 0.965 && ratio <= 1.015) {
+        } else if (ratio >= 0.965 && ratio <= 1.012) {
           c.score += 10; // Strong match to reference runtime
         }
       }
       if (mtype === "tv") {
         for (const langKey of ["tr", "en"]) {
-          const langFull = selected.filter((c) => !c.dead && !c.isTrailerStub && c.lang === langKey && c.lastEndSec >= 600);
+          const langFull = selected.filter((c) => !c.dead && !c.isTrailerStub && c.lang === langKey && c.lastEndSec >= 300);
           const hasNoRecapStart = langFull.some((c) => Number(c.firstCueSec || 0) >= 45 && c.lastEndSec <= refSpanSec * 1.015);
           if (hasNoRecapStart) {
             for (const c of langFull) {
               if (Number(c.firstCueSec || 0) < 8 && c.lastEndSec > refSpanSec + 45) {
                 c.score -= 28; // Likely includes "Previously on..." recap absent in stream
+              }
+            }
+          }
+          const hasEarlyStart = langFull.some((c) => Number(c.firstCueSec || 0) > 0 && Number(c.firstCueSec || 0) <= 15 && c.lastEndSec <= refSpanSec * 1.015);
+          if (hasEarlyStart && reqDurSec < 300) {
+            for (const c of langFull) {
+              if (Number(c.firstCueSec || 0) >= 22 && c.lastEndSec > refSpanSec + 15) {
+                c.score -= 18; // Likely has pre-roll/intro offset relative to main-cut tracks
               }
             }
           }
@@ -4631,7 +4641,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     }
     const payload = { ok: true, subtitleTracks: finalOutSubs, subtitles: finalOutSubs, audioTracks: [], intro: null, mode: "cf-autonomous-edge" };
     if (outSubs.length && env?.WATCHLIVO_KV) {
-      await env.WATCHLIVO_KV.put(subKey, JSON.stringify(payload), { expirationTtl: 1800 }).catch(() => {});
+      await env.WATCHLIVO_KV.put(subKey, JSON.stringify(payload), { expirationTtl: reqDurSec >= 300 ? 1800 : 180 }).catch(() => {});
     }
     return edgeJson(payload);
   }
