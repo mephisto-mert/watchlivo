@@ -1344,6 +1344,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
             label: "🇹🇷 Türkçe (Otomatik Çeviri)",
             url: `/api/rave/subtitle.vtt?url=${encodeURIComponent(rawSrcUrl)}&lang=tr&translate=tr&mt=${encodeURIComponent(mtype)}`,
             source: "auto-translate",
+            synced: Boolean(srcSub?.synced),
           });
         }
       }
@@ -3380,6 +3381,13 @@ async function fetchAndNormalizeSubtitle(subUrl, ref, timeoutMs = 10000) {
   if (!r.ok && ref) {
     r.body?.cancel?.();
     ({ resp: r } = await fetchPublicWithRedirects(subUrl, { "User-Agent": subUa, Accept: "*/*" }, 4, Math.min(timeoutMs, 8000)));
+  }
+  if (!r.ok) {
+    const osIdM = subUrl.match(/opensubtitles\.org\/[^?#]*\/file\/(\d+)/i);
+    if (osIdM) {
+      r.body?.cancel?.();
+      ({ resp: r } = await fetchPublicWithRedirects(`https://subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/${osIdM[1]}`, { "User-Agent": UA_CHROME, Accept: "*/*" }, 4, Math.min(timeoutMs, 8000)));
+    }
   }
   if (!r.ok) {
     r.body?.cancel?.();

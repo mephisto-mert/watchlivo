@@ -2046,7 +2046,7 @@ export class SubtitleDubController {
     if (spanRef >= 600 && Math.abs(ratio - 1.042709) < 0.008) autoScale = 1.042709;
     else if (spanRef >= 600 && Math.abs(ratio - 0.95904) < 0.008) autoScale = 0.95904;
     if (Math.abs((spanSub / autoScale) - spanRef) > Math.max(10, spanRef * 0.03)) return false;
-    const delta = refP10 - (subP10 / autoScale);
+    const delta = (refP10 * autoScale) - subP10;
     if (autoScale === 1.0 && (Math.abs(delta) < 1.5 || Math.abs(delta) > 90)) return false;
     if (Math.abs(delta) > 120) return false;
     this.fpsScale = autoScale;

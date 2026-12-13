@@ -34,6 +34,7 @@ const { SubtitleDubController } = await import('../static/js/players/subtitles.j
 const { formatStreamSubTracks } = await import('../workers/ha-gateway/edge_streams.js');
 
 const edgeAutoSrc = fs.readFileSync(path.join(rootDir, 'workers/ha-gateway/edge_autonomous.js'), 'utf8');
+const edgeStreamsSrc = fs.readFileSync(path.join(rootDir, 'workers/ha-gateway/edge_streams.js'), 'utf8');
 
 let passed = 0;
 async function test(name, fn) {
@@ -66,6 +67,8 @@ await test('edge_autonomous uses subs:v5 duration-bucketed cache and WEB-DL > Bl
   assert.ok(edgeAutoSrc.includes('durBucket'), 'expected duration bucket in cache key');
   assert.ok(edgeAutoSrc.includes('Math.floor(fullSpans.length * 0.4)'), 'expected 0.4 lower-median refSpanSec');
   assert.ok(edgeAutoSrc.includes('c.lastEndSec > reqDurSec + 8'), 'expected strict reqDurSec + 8 overrun penalty');
+  assert.ok(edgeStreamsSrc.includes('synced: Boolean(srcSub?.synced)'), 'expected auto-tr to inherit stream synced flag');
+  assert.ok(edgeStreamsSrc.includes('subs5.strem.io/en/download/subencoding-stremio-utf8/src-api/file/'), 'expected OpenSubtitles subs5 fallback');
 });
 
 await test('SubtitleDubController _autoAlignWithStreamRef fixes +12s delayed OpenSubtitles track against stream-en', async () => {
@@ -96,7 +99,7 @@ await test('SubtitleDubController _autoAlignWithStreamRef fixes +12s delayed Ope
   assert.equal(ctrl.offsetSec, -12);
 });
 
-await test('SubtitleDubController _autoAlignWithStreamRef detects PAL 25fps vs 23.976fps scale', async () => {
+await test('SubtitleDubController _autoAlignWithStreamRef detects PAL 25fps vs 23.976fps scale + intro shift', async () => {
   storageMap.clear();
   const adapter = {
     currentUrl: 'https://watchlivo.online/api/rave/stream?source=dl_embed',
@@ -107,7 +110,7 @@ await test('SubtitleDubController _autoAlignWithStreamRef detects PAL 25fps vs 2
   };
   const ctrl = new SubtitleDubController(adapter);
   const streamEn = makeCues(100, 10.0, 25.0, 2.0); // span ~2475s
-  const osTrPal = makeCues(100, 10.427, 25.0 * 1.042709, 2.0); // 1.042709x slower
+  const osTrPal = makeCues(100, (10.0 * 1.042709) + 20.0, 25.0 * 1.042709, 2.0); // 1.042709x slower + 20s late
 
   ctrl.media = { tmdbId: '1396', mediaType: 'tv', season: 1, episode: 1, title: 'Breaking Bad' };
   ctrl.subtitleTracks = [
@@ -120,6 +123,7 @@ await test('SubtitleDubController _autoAlignWithStreamRef detects PAL 25fps vs 2
   await ctrl.setSubtitleTrack('os-tr-1', true);
   await new Promise((r) => setTimeout(r, 20));
   assert.ok(Math.abs(ctrl.fpsScale - 1.042709) < 0.0001, `expected PAL scale, got ${ctrl.fpsScale}`);
+  assert.equal(ctrl.offsetSec, -20);
 });
 
 await test('SubtitleDubController _autoAlignWithStreamRef respects manual user sync prefs', async () => {

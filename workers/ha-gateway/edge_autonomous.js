@@ -4074,7 +4074,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     const resCacheAud = (url.searchParams.get("aud") || "").trim().toLowerCase();
     const resCacheOrigin = (url.hostname === "watchlivo.online" || url.hostname === "www.watchlivo.online") ? "https://watchlivo.online" : `${url.protocol}//${url.host}`;
     const resCacheKey = (resEdgeCache && resCacheId)
-      ? new Request(`${resCacheOrigin}/__wl_edge_cache__/v365/res?mt=${reqMt}&id=${encodeURIComponent(resCacheId)}&s=${resCacheS}&e=${resCacheE}&a=${encodeURIComponent(resCacheAud)}`, { method: "GET" })
+      ? new Request(`${resCacheOrigin}/__wl_edge_cache__/v366/res?mt=${reqMt}&id=${encodeURIComponent(resCacheId)}&s=${resCacheS}&e=${resCacheE}&a=${encodeURIComponent(resCacheAud)}`, { method: "GET" })
       : null;
     if (resCacheKey) {
       try {
