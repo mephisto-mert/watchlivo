@@ -396,7 +396,7 @@ function parseRapidvidHtml(rhtml) {
 
 const _EXTRACTOR_HOST_FAILS = new Map();
 const _EXTRACTOR_HOST_OPEN_UNTIL = new Map();
-const _CIRCUIT_ELIGIBLE_RE = /(?:sezonlukdizi\.|dizibox\.|diziyou\.|ddizimag\.|filmmodu\.|fullhdfilmizlesene\.|hdfilmcehennemi\.)/i;
+const _CIRCUIT_ELIGIBLE_RE = /(?:sezonlukdizi\.|dizibox\.|diziyou\.|ddizimag\.|filmmodu\.|fullhdfilmizlesene\.|hdfilmcehennemi\.|webteizle\.)/i;
 
 async function fetchTextSafe(targetUrl, hdrs, fetchPublicFn, timeoutMs = 4500) {
   let hostKey = "";
@@ -611,9 +611,10 @@ export async function resolveEmbedHtmlToHls(embedUrl, fetchPublicFn) {
   // 2. HDFilmcehennemi rplayer / mobi
   if (low.includes("hdfilmcehennemi.mobi/video/embed/") || /hdfilmcehennemi\.[a-z]+\/rplayer\//i.test(low)) {
     const isMobi = low.includes("hdfilmcehennemi.mobi");
+    const hdfcOrigin = isMobi ? "https://www.hdfilmcehennemi.land" : u.origin;
     const html = await fetchTextSafe(
       raw,
-      { "User-Agent": UA_EDGE, Referer: "https://www.hdfilmcehennemi.nl/", "Accept-Language": "tr-TR,tr;q=0.9" },
+      { "User-Agent": UA_EDGE, Referer: `${hdfcOrigin}/`, "Accept-Language": "tr-TR,tr;q=0.9" },
       fetchPublicFn,
       4500
     );
@@ -622,7 +623,7 @@ export async function resolveEmbedHtmlToHls(embedUrl, fetchPublicFn) {
     if (dec) {
       return {
         url: dec,
-        referer: isMobi ? "https://hdfilmcehennemi.mobi/" : "https://www.hdfilmcehennemi.nl/",
+        referer: isMobi ? "https://hdfilmcehennemi.mobi/" : `${hdfcOrigin}/`,
         subs: parseEmbedVttTracks(html, "hfnl_embed"),
         tag: "hls_hfnl_multi",
       };
@@ -752,15 +753,34 @@ export async function extractFullhdSearchMovie({ title, displayTitle, originalTi
     }
   }
 
+  const fhdHost = "www.fullhdfilmizlesene.now";
+  if (Number(_EXTRACTOR_HOST_OPEN_UNTIL.get(fhdHost) || 0) > Date.now()) return null;
+
   let bestUrl = "";
   let bestScore = 0;
   for (const q of qList.slice(0, 3)) {
-    const html = await fetchTextSafe(
-      `${FHD_ORIGIN}/arama/${encodeURIComponent(q)}`,
-      { "User-Agent": UA_EDGE, Referer: `${FHD_ORIGIN}/`, "Accept-Language": "tr-TR,tr;q=0.9" },
-      fetchPublicFn,
-      4000
-    );
+    let html = "";
+    try {
+      const { resp } = await fetchPublicFn(
+        `${FHD_ORIGIN}/arama/${encodeURIComponent(q)}`,
+        { "User-Agent": UA_EDGE, Referer: `${FHD_ORIGIN}/`, "Accept-Language": "tr-TR,tr;q=0.9" },
+        4,
+        4000
+      );
+      if (!resp || !resp.ok) {
+        const st = Number(resp?.status || 0);
+        resp?.body?.cancel?.();
+        if (st === 403 || st === 429 || (st >= 520 && st <= 530)) {
+          _EXTRACTOR_HOST_OPEN_UNTIL.set(fhdHost, Date.now() + 300_000);
+          break;
+        }
+        continue;
+      }
+      _EXTRACTOR_HOST_FAILS.delete(fhdHost);
+      html = await resp.text();
+    } catch {
+      continue;
+    }
     if (!html) continue;
     const itemRe = /<li[^>]+class=["'][^"']*\bfilm\b[^"']*["'][^>]*>([\s\S]*?)<\/li>/gi;
     let m;
@@ -788,14 +808,18 @@ export async function extractFullhdSearchMovie({ title, displayTitle, originalTi
 }
 
 async function extractHdfcPage(pageUrl, mtype, s, e, fetchPublicFn) {
-  let targetUrl = String(pageUrl || "").trim();
+  let targetUrl = String(pageUrl || "").trim().replace(/^(https?:\/\/(?:www\.)?)hdfilmcehennemi\.nl\b/i, "$1hdfilmcehennemi.land");
   if (!targetUrl.startsWith("http")) return null;
   if (mtype === "tv" && /\/dizi\/[^/]+\/?$/i.test(targetUrl)) {
     targetUrl = `${targetUrl.replace(/\/+$/, "")}/sezon-${s}/bolum-${e}/`;
   }
+  let hdfcOrigin = "https://www.hdfilmcehennemi.land";
+  try {
+    hdfcOrigin = new URL(targetUrl).origin;
+  } catch {}
   const baseHdrs = {
     "User-Agent": UA_EDGE,
-    Referer: "https://www.hdfilmcehennemi.nl/",
+    Referer: `${hdfcOrigin}/`,
     "Accept-Language": "tr-TR,tr;q=0.9",
   };
   const html = await fetchTextSafe(targetUrl, baseHdrs, fetchPublicFn, 4500);
@@ -816,11 +840,11 @@ async function extractHdfcPage(pageUrl, mtype, s, e, fetchPublicFn) {
     const vid = bm[1];
     try {
       const ajJson = await fetchTextSafe(
-        `https://www.hdfilmcehennemi.nl/video/${vid}/`,
+        `${hdfcOrigin}/video/${vid}/`,
         {
           "User-Agent": UA_EDGE,
           Referer: targetUrl,
-          Origin: "https://www.hdfilmcehennemi.nl",
+          Origin: hdfcOrigin,
           Accept: "*/*",
           "X-Requested-With": "fetch",
         },
@@ -835,12 +859,20 @@ async function extractHdfcPage(pageUrl, mtype, s, e, fetchPublicFn) {
     } catch {}
   }
 
-  // 2. Also collect inline iframe src/data-src in page HTML as backup.
+  // 2. Also collect inline iframe src/data-src in page HTML as backup (including .land WP oldmovie iframes).
   const cleanPage = html.replace(/\\\//g, "/");
   for (const mInl of cleanPage.matchAll(
-    /https:\/\/(?:www\.hdfilmcehennemi\.nl\/rplayer\/|hdfilmcehennemi\.mobi\/video\/embed\/)[^\s"'<>]+/gi
+    /https:\/\/(?:www\.hdfilmcehennemi\.(?:nl|land)\/rplayer\/|hdfilmcehennemi\.mobi\/video\/embed\/)[^\s"'<>]+/gi
   )) {
     if (!embedUrls.includes(mInl[0])) embedUrls.push(mInl[0]);
+  }
+  if (!embedUrls.length) {
+    for (const mIfr of cleanPage.matchAll(/<iframe[^>]+(?:data-src|src)=["'](https?:\/\/[^"']+)["']/gi)) {
+      const u = mIfr[1];
+      if (!/(?:youtube\.com|youtu\.be|googletagmanager|facebook\.com)/i.test(u) && !embedUrls.includes(u)) {
+        embedUrls.push(u);
+      }
+    }
   }
 
   for (const eu of embedUrls) {
@@ -972,7 +1004,9 @@ function titlesMatchScore(candRaw, reqTitles, reqYear = "") {
 
 async function postWebteizleForm(path, bodyStr, referer, timeoutMs = 4500) {
   const u = new URL(`https://webteizle.info${path}`);
-  if (!WT_ALLOWED_HOST_RE.test(u.hostname)) return "";
+  const hostKey = u.hostname.toLowerCase();
+  if (!WT_ALLOWED_HOST_RE.test(hostKey)) return "";
+  if (Number(_EXTRACTOR_HOST_OPEN_UNTIL.get(hostKey) || 0) > Date.now()) return null;
   try {
     const r = await fetch(u.toString(), {
       method: "POST",
@@ -986,9 +1020,15 @@ async function postWebteizleForm(path, bodyStr, referer, timeoutMs = 4500) {
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!r.ok) {
+      const st = Number(r.status || 0);
       r.body?.cancel?.();
+      if (st === 403 || st === 429 || (st >= 520 && st <= 530)) {
+        _EXTRACTOR_HOST_OPEN_UNTIL.set(hostKey, Date.now() + 300_000);
+        return null;
+      }
       return "";
     }
+    _EXTRACTOR_HOST_FAILS.delete(hostKey);
     const buf = await r.arrayBuffer();
     return decodeTurkishLegacyText(buf);
   } catch {
@@ -1041,6 +1081,7 @@ async function extractWebteizleMovie({ title, displayTitle, originalTitle, year 
   let bestScore = -1;
   for (const q of searchQueries.slice(0, 4)) {
     const raw = await postWebteizleForm("/ajax/arama.asp", `q=${encodeURIComponent(q)}`, "https://webteizle.info/");
+    if (raw === null) break;
     if (!raw) continue;
     let items = [];
     try {
@@ -1113,6 +1154,7 @@ async function extractWebteizleMovie({ title, displayTitle, originalTitle, year 
     ].filter((c) => c.alt?.id);
     for (const cand of candidates) {
       const embRaw = await postWebteizleForm("/ajax/dataEmbed.asp", `id=${cand.alt.id}`, izUrl);
+      if (!embRaw) continue;
       let embedTarget = "";
       if (cand.kind === "vidmoly") {
         const vmId =
@@ -2116,11 +2158,15 @@ async function extractFilmmoduMovie({ title, displayTitle, originalTitle, year }
       const pre = t.split(":")[0].trim();
       if (pre.length >= 3 && !qList.includes(pre)) qList.push(pre);
     }
+    if (/^(?:the|a|an)\s+/i.test(t)) {
+      const noArt = t.replace(/^(?:the|a|an)\s+/i, "").trim();
+      if (noArt.length >= 3 && !qList.includes(noArt)) qList.push(noArt);
+    }
   }
 
   let pageHtml = "";
   let pageUrl = "";
-  for (const q of qList.slice(0, 2)) {
+  for (const q of qList.slice(0, 3)) {
     let resp, finalUrl;
     try {
       ({ resp, finalUrl } = await fetchPublicFn(
@@ -2154,7 +2200,7 @@ async function extractFilmmoduMovie({ title, displayTitle, originalTitle, year }
     // Parse search result cards (both relative and absolute hrefs ending in -film-izle)
     let bestUrl = "";
     let bestScore = 0;
-    const linkRe = /<a[^>]+href=["']((?:https?:\/\/www\.filmmodu\.one)?\/[a-z0-9-]+-film-izle)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    const linkRe = /<a[^>]+href=["']((?:https?:\/\/(?:www\.)?filmmodu\.one)?\/[a-z0-9-]+-film-izle)["'][^>]*>([\s\S]*?)<\/a>/gi;
     let m;
     while ((m = linkRe.exec(html)) !== null) {
       const href = m[1].startsWith("http") ? m[1] : `${FM_ORIGIN}${m[1]}`;
@@ -3149,43 +3195,7 @@ export async function extractDiziyouNet({ title, displayTitle, originalTitle, ye
         };
       }
 
-      if (/yabancidizim\.com\/psource\//i.test(ifrUrl)) {
-        const embHtml = await fetchTextSafe(
-          ifrUrl,
-          { "User-Agent": UA_EDGE, Referer: epUrl, "Accept-Language": "tr-TR,tr;q=0.9" },
-          fetchPublicFn,
-          3800
-        );
-        if (!embHtml) continue;
-        const m3M = embHtml.match(/https?:\/\/[^\s'"<>\\]+\.m3u8[^\s'"<>\\]*/i);
-        if (!m3M?.[0]) continue;
-        const masterUrl = m3M[0].replace(/\\\//g, "/");
-        let host = "";
-        try {
-          host = new URL(masterUrl).hostname.toLowerCase();
-          if (isBlockedAdHost(host)) continue;
-        } catch {
-          continue;
-        }
-        const streamRef = host.includes("twimg.com") ? "" : "https://yabancidizim.com/";
-        const hdrs = { "User-Agent": UA_EDGE, Accept: "*/*" };
-        if (streamRef) hdrs.Referer = streamRef;
-        const m3Txt = await fetchTextSafe(masterUrl, hdrs, fetchPublicFn, 3200);
-        if (!m3Txt || !m3Txt.includes("#EXTM3U")) continue;
-        const yzAudio = detectM3u8AudioLangs(m3Txt);
-        const yzLabel = yzAudio.hasTr && yzAudio.hasOrig
-          ? "📡 DiziyouNet · Türkçe Dublaj + Orijinal (HLS)"
-          : yzAudio.hasTr
-          ? "📡 DiziyouNet · Türkçe Dublaj (HLS)"
-          : "📡 DiziyouNet · Orijinal / Altyazılı (HLS)";
-        return {
-          url: masterUrl,
-          referer: streamRef,
-          subs: [],
-          streams: [{ url: masterUrl, referer: streamRef, label: yzLabel, audioLangs: yzAudio.langs.length ? yzAudio.langs : ["orig"] }],
-          tag: "hls_dynet",
-        };
-      }
+      if (/yabancidizim\./i.test(ifrUrl)) continue;
     }
     return null;
   };
