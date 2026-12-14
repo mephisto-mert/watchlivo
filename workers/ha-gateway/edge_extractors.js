@@ -4764,7 +4764,7 @@ export async function extractVidlink({ tmdbId = "", mtype = "movie", s = 1, e = 
   } else if (st.qualities && typeof st.qualities === "object") {
     const qEntries = Object.entries(st.qualities)
       .map(([k, q]) => ({ res: Number(k) || 0, url: String(q?.url || "").trim(), codec: String(q?.codecName || "").toLowerCase(), type: String(q?.type || "").toLowerCase() }))
-      .filter((x) => x.url.startsWith("http") && (x.type === "hls" || /\.m3u8(\?|$)|\.mp4(\?|$)|hakunaymatata\.com/i.test(x.url)) && !/fzmovies\.cms/i.test(x.url));
+      .filter((x) => x.url.startsWith("http") && (x.type === "hls" || /\.m3u8(\?|$)|\.mp4(\?|$)/i.test(x.url)) && !/(?:fzmovies\.cms|hakunaymatata\.com)/i.test(x.url));
     const h264Only = qEntries.filter((x) => !x.codec.includes("hevc") && !x.codec.includes("h265"));
     const pool = h264Only.length ? h264Only : qEntries;
     pool.sort((a, b) => b.res - a.res);
@@ -4790,11 +4790,12 @@ export async function extractVidlink({ tmdbId = "", mtype = "movie", s = 1, e = 
     }
   }
 
+  const streamRef = /hakunaymatata\.com/i.test(streamUrl) ? "" : ref;
   return {
     url: streamUrl,
-    referer: ref,
+    referer: streamRef,
     subs,
-    streams: [{ url: streamUrl, referer: ref, label: "📡 VidLink · Orijinal Ses (Global HD)", audioLangs: ["orig"], streamType, source: "vidlink", tag: "hls_vidlink" }],
+    streams: [{ url: streamUrl, referer: streamRef, label: "📡 VidLink · Orijinal Ses (Global HD)", audioLangs: ["orig"], streamType, source: "vidlink", tag: "hls_vidlink" }],
     tag: "hls_vidlink",
     source: "vidlink",
   };

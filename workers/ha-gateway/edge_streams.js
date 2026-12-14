@@ -971,6 +971,154 @@ export function buildEdgeAudioTracks(servers, primaryUrl = "", reqOrigLang = "")
   ];
 }
 
+async function enrichMissingResolveSubtitles({ tmdbId = "", imdbId = "", mtype = "movie", s = 1, e = 1, origLang = "", existingSubs = [], env = null }) {
+  const cur = Array.isArray(existingSubs) ? [...existingSubs] : [];
+  if (cur.some((x) => String(x?.lang || "").toLowerCase().startsWith("tr"))) return cur;
+  const tid = String(tmdbId || "").trim();
+  let iid = String(imdbId || "").trim();
+  if (!/^\d+$/.test(tid) && !/^tt\d{5,10}$/i.test(iid)) return cur;
+
+  const mergeAndSignSubs = async (extra) => {
+    const merged = [...cur];
+    const seenU = new Set(merged.map((x) => String(x?.url || "").trim()).filter(Boolean));
+    for (const item of (Array.isArray(extra) ? extra : [])) {
+      const u = String(item?.url || "").trim();
+      if (!u || seenU.has(u)) continue;
+      seenU.add(u);
+      merged.push(item);
+    }
+    const langRank = (x) => {
+      const l = String(x?.lang || "").toLowerCase();
+      if (l.startsWith("tr")) return 0;
+      if (l.startsWith("en")) return 1;
+      return 2;
+    };
+    merged.sort((a, b) => langRank(a) - langRank(b));
+    return await signSubtitleTracks(merged, env);
+  };
+
+  try {
+    if (env?.WATCHLIVO_KV) {
+      const kvKey = `subs:v5:${mtype}:${tid || iid}:${s}:${e}`;
+      const cached = await env.WATCHLIVO_KV.get(kvKey, "json").catch(() => null);
+      if (cached && Array.isArray(cached.subtitleTracks) && cached.subtitleTracks.length) {
+        return await mergeAndSignSubs(cached.subtitleTracks);
+      }
+    }
+
+    if (!iid && /^\d+$/.test(tid)) {
+      const mapKey = `tmdb:imdb:${mtype}:${tid}`;
+      if (env?.WATCHLIVO_KV) {
+        const cachedImdb = await env.WATCHLIVO_KV.get(mapKey, "text").catch(() => null);
+        if (cachedImdb && /^tt\d{5,10}$/i.test(String(cachedImdb).trim())) {
+          iid = String(cachedImdb).trim();
+        }
+      }
+      if (!iid) {
+        const apiKey = String(env?.TMDB_API_KEY || DEFAULT_TMDB_KEY).trim();
+        const extR = await fetch(
+          `https://api.themoviedb.org/3/${mtype}/${tid}/external_ids?api_key=${encodeURIComponent(apiKey)}`,
+          { signal: AbortSignal.timeout(1800) }
+        ).catch(() => null);
+        if (extR?.ok) {
+          const extJ = await extR.json().catch(() => null);
+          if (extJ?.imdb_id && /^tt\d{5,10}$/i.test(String(extJ.imdb_id).trim())) {
+            iid = String(extJ.imdb_id).trim();
+            if (env?.WATCHLIVO_KV) {
+              await env.WATCHLIVO_KV.put(mapKey, iid, { expirationTtl: 604800 }).catch(() => {});
+            }
+          }
+        } else {
+          extR?.body?.cancel?.();
+        }
+      }
+    }
+    if (!iid) return cur;
+
+    const stremioUrl = mtype === "tv"
+      ? `https://opensubtitles-v3.strem.io/subtitles/series/${encodeURIComponent(iid)}:${s}:${e}.json`
+      : `https://opensubtitles-v3.strem.io/subtitles/movie/${encodeURIComponent(iid)}.json`;
+    const stR = await fetch(stremioUrl, {
+      headers: { "User-Agent": UA_CHROME },
+      signal: AbortSignal.timeout(2200),
+    }).catch(() => null);
+    if (!stR?.ok) {
+      stR?.body?.cancel?.();
+      return cur;
+    }
+    const stJ = await stR.json().catch(() => null);
+    const rawSubs = Array.isArray(stJ?.subtitles) ? stJ.subtitles : [];
+    if (!rawSubs.length) return cur;
+
+    const scoreCandidate = (it) => {
+      let sc = 0;
+      const fn = String(it?.subtitleFileName || it?.movieReleaseName || "").toLowerCase();
+      const fmt = String(it?.releaseFormat || "").toLowerCase();
+      const fps = Number(it?.fpsMilli || 0) > 0 ? Number(it.fpsMilli) / 1000 : Number(it?.SubFPS || 0);
+      if (/\b(?:forced|foreign[\s._-]*only|trailer|sample|cd\s*1|cd\s*2)\b|\b25\s*fps\b|\bpal\b/i.test(fn)) sc -= 80;
+      if (/(?:web[-.]?dl|webrip|\bweb\b|amzn|nf\b|dsnp|bluray|bdrip)/i.test(`${fmt} ${fn}`)) sc += 30;
+      if (fps >= 23.9 && fps <= 24.05) sc += 14;
+      else if (fps >= 24.9 && fps <= 25.1) sc -= 26;
+      return sc;
+    };
+
+    const trCands = [];
+    const enCands = [];
+    const seenRaw = new Set();
+    for (const it of rawSubs) {
+      const rawU = String(it?.url || "").trim();
+      if (!rawU || !isPublicHttpUrl(rawU) || seenRaw.has(rawU)) continue;
+      const lRaw = String(it?.lang || "").trim().toLowerCase();
+      let normLang = "";
+      if (lRaw === "tr" || lRaw === "tur" || lRaw === "turkish") normLang = "tr";
+      else if (lRaw === "en" || lRaw === "eng" || lRaw === "english") normLang = "en";
+      if (!normLang) continue;
+      seenRaw.add(rawU);
+      const entry = { rawU, sc: scoreCandidate(it) };
+      if (normLang === "tr") trCands.push(entry);
+      else enCands.push(entry);
+    }
+
+    trCands.sort((a, b) => b.sc - a.sc);
+    enCands.sort((a, b) => b.sc - a.sc);
+    const topTr = trCands.slice(0, 3);
+    const topEn = enCands.slice(0, 2);
+    if (!topTr.length && !topEn.length) return cur;
+
+    const built = [];
+    for (let i = 0; i < topTr.length; i++) {
+      built.push({
+        id: `os-tr-${i + 1}`,
+        lang: "tr",
+        label: `🇹🇷 Türkçe (Seçenek ${i + 1})`,
+        url: await buildSignedSubtitlePath(topTr[i].rawU, "", { lang: "tr", mt: mtype }, env),
+        source: "opensubtitles",
+      });
+    }
+    if (!topTr.length && topEn.length && String(origLang || "").toLowerCase() !== "tr") {
+      built.push({
+        id: "os-tr-auto",
+        lang: "tr",
+        label: "🇹🇷 Türkçe (Otomatik Çeviri)",
+        url: await buildSignedSubtitlePath(topEn[0].rawU, "", { lang: "tr", translate: "tr", mt: mtype }, env),
+        source: "auto-translate",
+      });
+    }
+    for (let i = 0; i < topEn.length; i++) {
+      built.push({
+        id: `os-en-${i + 1}`,
+        lang: "en",
+        label: `🇬🇧 İngilizce (Seçenek ${i + 1})`,
+        url: await buildSignedSubtitlePath(topEn[i].rawU, "", { lang: "en", mt: mtype }, env),
+        source: "opensubtitles",
+      });
+    }
+    return await mergeAndSignSubs(built);
+  } catch {
+    return cur;
+  }
+}
+
 export async function handleEdgeResolveCatalog(url, env, jsonResp) {
   const id = (url.searchParams.get("id") || "").trim();
   const rawIdM = id.match(/^tmdb-(?:tv|movie)-(\d+)$/i);
@@ -1415,6 +1563,18 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       if (matchedChosenSrv) chosenStreamType = matchedChosenSrv.streamType;
       const primarySubSource = matchedChosenSrv?.source || trServers[0]?.source || trRes.source || "";
       let trSubs = formatStreamSubTracks(trRes.subs || [], primarySubSource);
+      if (!trSubs.some((sb) => String(sb?.lang || "").toLowerCase().startsWith("tr"))) {
+        trSubs = await enrichMissingResolveSubtitles({
+          tmdbId,
+          imdbId: (url.searchParams.get("imdbId") || url.searchParams.get("imdb_id") || "").trim(),
+          mtype,
+          s,
+          e,
+          origLang: effOrigLang,
+          existingSubs: trSubs,
+          env,
+        });
+      }
       if (!trSubs.some((sb) => String(sb?.lang || "").toLowerCase() === "tr") && trSubs.length > 0) {
         const srcSub = trSubs.find((sb) => String(sb?.lang || "").toLowerCase() === "en") || trSubs[0];
         let rawSrcUrl = String(srcSub?.url || "").trim();
@@ -1617,12 +1777,22 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
     servers.push({ id: `srv-${i + 1}`, label: `📡 Sunucu ${i + 1} · Cloudflare 7/24 (${isMp4 ? "MP4 HD" : "1080p HLS"})`, url: proxied, streamType: isMp4 ? "mp4" : "hls", _rawUrl: rawU });
   }
 
-  const subs = await signSubtitleTracks(formatStreamSubTracks(hit.subs || []), env);
+  let subs = await signSubtitleTracks(formatStreamSubTracks(hit.subs || []), env);
 
   if (!urls.length) {
     return jsonResp({ ok: false, error: "Bu içerik için güvenli doğrudan akış kaynağı bulunamadı." }, 404);
   }
   const vaultServers = servers.slice(0, 8);
+  const enrichSubsP = enrichMissingResolveSubtitles({
+    tmdbId: tmdbId || hit.tmdbId || "",
+    imdbId: (url.searchParams.get("imdbId") || url.searchParams.get("imdb_id") || hit.imdbId || "").trim(),
+    mtype: hit.mediaType || mtype,
+    s,
+    e,
+    origLang: (url.searchParams.get("origLang") || hit.origLang || "").trim(),
+    existingSubs: subs,
+    env,
+  });
   // Inspect primary static-vault HLS manifest (e.g. Dune: Part Two) to expose embedded Dual TR+EN audio tracks
   const primarySrv = vaultServers[0];
   if (primarySrv && primarySrv.streamType === "hls" && primarySrv._rawUrl && isPublicHttpUrl(primarySrv._rawUrl)) {
@@ -1652,6 +1822,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
     } catch {}
   }
   for (const sv of vaultServers) delete sv._rawUrl;
+  subs = await enrichSubsP;
 
   const primary = urls[0];
   const resolvedTitle = reqDisplayTitle || reqTitle || hit.title || "";
@@ -2807,8 +2978,14 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
     }
   };
 
-  const hdrs = new Headers({ "User-Agent": UA_CHROME, Accept: "*/*" });
-  if (ref) {
+  const isHakuna = /hakunaymatata\.com/i.test(target);
+  const hdrs = new Headers({
+    "User-Agent": isHakuna
+      ? "com.community.oneroom/50020115 (Linux; U; Android 15; en_US; OPPO CPH2579; Build/AP3A.240905.015.A2; Cronet/140.0.7339.51)"
+      : UA_CHROME,
+    Accept: "*/*",
+  });
+  if (ref && !isHakuna) {
     hdrs.set("Referer", ref);
     try { hdrs.set("Origin", new URL(ref).origin); } catch {}
   }

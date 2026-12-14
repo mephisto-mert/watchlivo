@@ -728,7 +728,7 @@ export default {
           if (hasAutonomousEdge(env) && (env.EDGE_PRIMARY === "1" || Date.now() < tunnelOfflineUntil || env.FORCE_SECONDARY === "1")) {
             const edgeResp = await runAutonomousFallback(request, url, safePath, null, env, ctx);
             // v318: Fast 8.5s single-attempt failover to Secondary Origin on 429 (never hangs 35s+ on sleeping Render!).
-            if (edgeResp.status === 502 && edgeResp.headers.get("X-Watchlivo-Upstream-Status") === "429" && env.SECONDARY_ORIGIN) {
+            if (edgeResp.status === 502 && ["427", "429"].includes(edgeResp.headers.get("X-Watchlivo-Upstream-Status") || "") && env.SECONDARY_ORIGIN) {
               try {
                 const secResp = await fetchSecondaryFast429(request, url, null, env, "render-eu-429-failover", 8500);
                 if (secResp) {
