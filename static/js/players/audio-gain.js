@@ -5,6 +5,7 @@ const _mediaNodes = new WeakMap();
 const _streamNodes = new WeakMap();
 const _activeMediaEls = new Set();
 let _visResumeBound = false;
+let _gestureResumeBound = false;
 const _NATIVE_CREATE_GAIN = (typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext)?.prototype?.createGain) || null;
 
 function _hasActivePlayingMedia() {
@@ -22,6 +23,21 @@ function _hasActivePlayingMedia() {
   return false;
 }
 
+function _restoreActiveMediaGains(ctx) {
+  if (!ctx || ctx.state !== 'running') return;
+  for (const el of _activeMediaEls) {
+    if (!el || el.muted) continue;
+    const graph = _mediaNodes.get(el);
+    const desired = Number(el._wlDesiredGain);
+    if (graph?.gain && Number.isFinite(desired) && desired > 0 && graph.gain.gain.value === 0) {
+      try {
+        graph.gain.gain.cancelScheduledValues?.(ctx.currentTime);
+        graph.gain.gain.value = Math.max(0, Math.min(2.0, desired));
+      } catch (_) {}
+    }
+  }
+}
+
 function _bindAudioCtxAutoResume(ctx) {
   if (!ctx || ctx._wlAutoResumeBound) return;
   ctx._wlAutoResumeBound = true;
@@ -29,7 +45,11 @@ function _bindAudioCtxAutoResume(ctx) {
     if (!ctx || ctx.state === 'closed') return;
     if (typeof document !== 'undefined' && document.hidden) return;
     if ((ctx.state === 'interrupted' || ctx.state === 'suspended') && _hasActivePlayingMedia()) {
-      try { ctx.resume().catch(() => {}); } catch (_) {}
+      try {
+        ctx.resume().then(() => _restoreActiveMediaGains(ctx)).catch(() => {});
+      } catch (_) {}
+    } else if (ctx.state === 'running') {
+      _restoreActiveMediaGains(ctx);
     }
   };
   try {
@@ -40,6 +60,18 @@ function _bindAudioCtxAutoResume(ctx) {
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) tryAutoResume();
     });
+  }
+  if (!_gestureResumeBound && typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    _gestureResumeBound = true;
+    const onGestureResume = () => {
+      if (_audioCtx && (_audioCtx.state === 'suspended' || _audioCtx.state === 'interrupted') && _hasActivePlayingMedia()) {
+        try {
+          _audioCtx.resume().then(() => _restoreActiveMediaGains(_audioCtx)).catch(() => {});
+        } catch (_) {}
+      }
+    };
+    window.addEventListener('pointerdown', onGestureResume, { passive: true, capture: true });
+    window.addEventListener('keydown', onGestureResume, { passive: true, capture: true });
   }
 }
 

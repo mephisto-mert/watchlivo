@@ -1,5 +1,5 @@
 // Minimal reactive store (mirrors Rave's redux slices: self, view, mesh, selection, uiPrefs/theme schemas).
-import { api, getEdgeToken, refreshEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261216_v405';
+import { api, getEdgeToken, refreshEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261216_v406';
 const _STORE_SINGLETON = (typeof window !== 'undefined' && window.__wlStoreSingleton) || null;
 const listeners = _STORE_SINGLETON ? _STORE_SINGLETON.listeners : new Set();
 const UI_PREFS_KEY = 'vortex_ui_prefs_v1';

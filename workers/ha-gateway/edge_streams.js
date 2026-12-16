@@ -3552,8 +3552,8 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
     }
   }
   let handedOffToCachePut = false;
-  const segFirstTimeoutMs = isHlsMediaSeg ? 9000 : 18000;
-  const segRetryTimeoutMs = isHlsMediaSeg ? 11000 : 18000;
+  const segFirstTimeoutMs = isHlsMediaSeg ? 6500 : 18000;
+  const segRetryTimeoutMs = isHlsMediaSeg ? 8000 : 18000;
   try {
     const cfOpts = (isUnrangedGet && isHlsMediaSeg && !hasSyntheticBr) ? { cacheEverything: true, cacheTtl: 1800 } : undefined;
     let up;
@@ -3574,18 +3574,18 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
       }
     }
     const isTransientSegErr = (st) =>
-      (isHlsMediaSeg && (st === 429 || (st >= 500 && st <= 504))) ||
+      (isHlsMediaSeg && (st === 429 || (st >= 500 && st <= 504) || (st >= 520 && st <= 526))) ||
       (st === 404 && isHlsMediaSeg && /sprintcdn|r66nv9ed|owphbf24|filemoon|byse|vmbox/i.test(target)) ||
       (st === 400 && /okcdn\.ru/i.test(target));
-    // v317: On 429 rate-limit bursts (e.g. vod.mntplayer.com:8443 1080p Turkish series), retry up to 3x with jittered backoff before failing over!
-    const segMaxRetries = (up.status === 429 || /mntplayer\.com/i.test(target)) ? 3 : 1;
+    // v317 + v406: Retry transient HLS segment errors up to 2x (3x on 429 / mntplayer.com) and reuse effectiveTarget!
+    const segMaxRetries = (up.status === 429 || /mntplayer\.com/i.test(target)) ? 3 : (isHlsMediaSeg ? 2 : 1);
     for (let sTry = 0; sTry < segMaxRetries && isTransientSegErr(up.status); sTry++) {
       const was429 = up.status === 429;
       up.body?.cancel?.();
       const baseWait = was429 ? ([420, 1050, 1900][sTry] || 1900) : (/mntplayer\.com/i.test(target) ? 320 * (sTry + 1) : 180);
       const jitter = Math.floor(Math.random() * 160);
       await new Promise((r) => setTimeout(r, baseWait + jitter));
-      ({ resp: up } = await fetchPublicWithRedirects(target, hdrs, 4, segRetryTimeoutMs, undefined, true, reqMethod));
+      ({ resp: up } = await fetchPublicWithRedirects(effectiveTarget, hdrs, 4, segRetryTimeoutMs, undefined, true, reqMethod));
     }
     const upCt = (up.headers.get("Content-Type") || "").toLowerCase();
     if (!up.ok && (up.status === 429 || upCt.includes("html") || upCt.includes("javascript") || upCt.includes("ecmascript") || upCt.includes("xml") || upCt.includes("text/plain"))) {
