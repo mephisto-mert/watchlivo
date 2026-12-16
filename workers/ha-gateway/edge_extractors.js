@@ -2242,7 +2242,40 @@ async function extractFilmmoduMovie({ title, displayTitle, originalTitle, year }
 
   let pageHtml = "";
   let pageUrl = "";
-  for (const q of qList.slice(0, 3)) {
+  const directSlugs = [];
+  for (const t of reqTitles) {
+    const sl = slugifyAscii(t);
+    if (sl && sl.length >= 2 && !directSlugs.includes(sl)) directSlugs.push(sl);
+  }
+  const directUrls = [];
+  for (const sl of directSlugs.slice(0, 2)) {
+    directUrls.push(`${FM_ORIGIN}/${sl}-hd-film-izle`, `${FM_ORIGIN}/${sl}-film-izle`);
+  }
+  if (directUrls.length) {
+    const reqYPre = year && /^\d{4}/.test(String(year)) ? Number(String(year).slice(0, 4)) : 0;
+    const directHits = await Promise.all(
+      directUrls.slice(0, 4).map(async (du) => {
+        const h = await fetchTextSafe(
+          du,
+          { "User-Agent": UA_EDGE, Referer: `${FM_ORIGIN}/`, "Accept-Language": "tr-TR,tr;q=0.9" },
+          fetchPublicFn,
+          3500
+        );
+        if (!h || !/videoId/i.test(h)) return null;
+        if (reqYPre) {
+          const ym = h.match(/<a[^>]+href="[^"]*\/yil\/(\d{4})"[^>]*>/i) || h.match(/"datePublished"\s*:\s*"(\d{4})/i);
+          if (ym && Math.abs(Number(ym[1]) - reqYPre) > 2) return null;
+        }
+        return { u: du, h };
+      })
+    );
+    const dHit = directHits.find(Boolean);
+    if (dHit) {
+      pageHtml = dHit.h;
+      pageUrl = dHit.u;
+    }
+  }
+  for (const q of (pageHtml ? [] : qList.slice(0, 3))) {
     let resp, finalUrl;
     try {
       ({ resp, finalUrl } = await fetchPublicFn(
@@ -2316,7 +2349,7 @@ async function extractFilmmoduMovie({ title, displayTitle, originalTitle, year }
   if (year && /^\d{4}/.test(String(year))) {
     const reqY = Number(String(year).slice(0, 4));
     const ym = pageHtml.match(/<a[^>]+href="[^"]*\/yil\/(\d{4})"[^>]*>/i) || pageHtml.match(/"datePublished"\s*:\s*"(\d{4})/i);
-    if (ym && Math.abs(Number(ym[1]) - reqY) > 1) return null;
+    if (ym && Math.abs(Number(ym[1]) - reqY) > 2) return null;
   }
 
   const vidM = pageHtml.match(/var\s+videoId\s*=\s*['"](\d+)['"]/i) || pageHtml.match(/videoId['"]?\s*[:=]\s*['"]?(\d+)/i);
@@ -2782,7 +2815,7 @@ export async function extractSinemaccMovie({ title, displayTitle, originalTitle,
     }
 
     const playerCands = [];
-    const seenHashes = new Set();
+    const candByHash = new Map();
     for (const bm of pageHtml.matchAll(/aHR0c[A-Za-z0-9+/=]{16,}/g)) {
       try {
         let b64 = bm[0];
@@ -2793,13 +2826,25 @@ export async function extractSinemaccMovie({ title, displayTitle, originalTitle,
         const hm = pu.pathname.match(/^\/(?:video|embed)\/([a-z0-9_-]{6,})/i);
         if (!hm) continue;
         const hash = hm[1];
-        if (seenHashes.has(hash)) continue;
-        seenHashes.add(hash);
+        const afterBtnM = pageHtml.slice(bm.index, Math.min(pageHtml.length, bm.index + 260)).match(/^[^<]*>([^<]{2,60})<\/button>/i);
+        const beforeCtx = pageHtml.slice(Math.max(0, bm.index - 180), bm.index).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+        const labelHint = (afterBtnM?.[1] || beforeCtx.slice(-120)).trim();
+        const btnTextDub = /(?:türkçe\s*dublaj|türkçe\s*dub\b|tr\s*dublaj)/i.test(labelHint);
+        const btnTextSub = /(?:türkçe\s*altyaz|tr\s*altyaz|orijinal\s*dil)/i.test(labelHint);
         const isNumericLegacy = /^\d+$/.test(hash);
-        const isDub = decoded.includes("lng=tur");
-        const isSub = decoded.includes("lng=trsub") || decoded.includes("lng=orig") || decoded.includes("lng=eng");
+        const isDub = decoded.includes("lng=tur") || (btnTextDub && !btnTextSub);
+        const isSub = decoded.includes("lng=trsub") || decoded.includes("lng=orig") || decoded.includes("lng=eng") || (btnTextSub && !btnTextDub);
         const isTur = isDub || isSub;
-        playerCands.push({ url: decoded, origin: pu.origin, hash, isNumericLegacy, isTur, isDub, isSub });
+        const existing = candByHash.get(hash);
+        if (existing) {
+          if (isDub) existing.isDub = true;
+          if (isSub) existing.isSub = true;
+          if (isTur) existing.isTur = true;
+          continue;
+        }
+        const entry = { url: decoded, origin: pu.origin, hash, isNumericLegacy, isTur, isDub, isSub };
+        candByHash.set(hash, entry);
+        playerCands.push(entry);
       } catch {}
     }
     if (!playerCands.length) return null;

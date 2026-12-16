@@ -988,7 +988,7 @@ export function buildEdgeAudioTracks(servers, primaryUrl = "", reqOrigLang = "")
 
 async function enrichMissingResolveSubtitles({ tmdbId = "", imdbId = "", mtype = "movie", s = 1, e = 1, origLang = "", existingSubs = [], env = null }) {
   const cur = Array.isArray(existingSubs) ? [...existingSubs] : [];
-  if (cur.some((x) => String(x?.lang || "").toLowerCase().startsWith("tr"))) return cur;
+  if (cur.some((x) => String(x?.lang || "").toLowerCase().startsWith("tr") && !/sinemacc|vidzee/i.test(String(x?.source || "")))) return cur;
   const tid = String(tmdbId || "").trim();
   let iid = String(imdbId || "").trim();
   if (!/^\d+$/.test(tid) && !/^tt\d{5,10}$/i.test(iid)) return cur;
@@ -1014,7 +1014,7 @@ async function enrichMissingResolveSubtitles({ tmdbId = "", imdbId = "", mtype =
 
   try {
     if (env?.WATCHLIVO_KV) {
-      const kvKey = `subs:v5:${mtype}:${tid || iid}:${s}:${e}`;
+      const kvKey = `subs:v6:${mtype}:${tid || iid}:${s}:${e}`;
       const cached = await env.WATCHLIVO_KV.get(kvKey, "json").catch(() => null);
       if (cached && Array.isArray(cached.subtitleTracks) && cached.subtitleTracks.length) {
         return await mergeAndSignSubs(cached.subtitleTracks);
@@ -1033,7 +1033,7 @@ async function enrichMissingResolveSubtitles({ tmdbId = "", imdbId = "", mtype =
         const apiKey = String(env?.TMDB_API_KEY || DEFAULT_TMDB_KEY).trim();
         const extR = await fetch(
           `https://api.themoviedb.org/3/${mtype}/${tid}/external_ids?api_key=${encodeURIComponent(apiKey)}`,
-          { signal: AbortSignal.timeout(1800) }
+          { signal: AbortSignal.timeout(2800) }
         ).catch(() => null);
         if (extR?.ok) {
           const extJ = await extR.json().catch(() => null);
@@ -1055,7 +1055,7 @@ async function enrichMissingResolveSubtitles({ tmdbId = "", imdbId = "", mtype =
       : `https://opensubtitles-v3.strem.io/subtitles/movie/${encodeURIComponent(iid)}.json`;
     const stR = await fetch(stremioUrl, {
       headers: { "User-Agent": UA_CHROME },
-      signal: AbortSignal.timeout(2200),
+      signal: AbortSignal.timeout(3800),
     }).catch(() => null);
     if (!stR?.ok) {
       stR?.body?.cancel?.();
@@ -1096,7 +1096,7 @@ async function enrichMissingResolveSubtitles({ tmdbId = "", imdbId = "", mtype =
 
     trCands.sort((a, b) => b.sc - a.sc);
     enCands.sort((a, b) => b.sc - a.sc);
-    const topTr = trCands.slice(0, 3);
+    const topTr = trCands.slice(0, 4);
     const topEn = enCands.slice(0, 2);
     if (!topTr.length && !topEn.length) return cur;
 
@@ -1286,7 +1286,7 @@ function buildDubKvKey({ mtype, tmdbId, title, origTitle, id, s, e }) {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, 64) || "unknown";
-  return `dub_v5:${mt}:${tmdbId || slug}:${s}:${e}`;
+  return `dub_v6:${mt}:${tmdbId || slug}:${s}:${e}`;
 }
 
 function isVercelVidmolyEmbed(rawUrl) {
@@ -1807,7 +1807,9 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
   return null;
 }
 
-  const hitRaw = bypassCache ? null : await lookupVaultStream(lookupKeys, env, mtype);
+  const SKIP_VAULT_MOVIE_TMDB = new Set(["438631"]);
+  const skipStaticVault = mtype === "movie" && SKIP_VAULT_MOVIE_TMDB.has(String(tmdbId || "").trim());
+  const hitRaw = (bypassCache || skipStaticVault) ? null : await lookupVaultStream(lookupKeys, env, mtype);
   const hitStreams = Array.isArray(hitRaw?.streams) ? hitRaw.streams : [];
   const isDeadShardPair = (pair) => {
     const u = String(Array.isArray(pair) ? pair[0] : pair?.url || "").toLowerCase();
@@ -2075,7 +2077,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       if (matchedChosenSrv) chosenStreamType = matchedChosenSrv.streamType;
       const primarySubSource = matchedChosenSrv?.source || trServers[0]?.source || trRes.source || "";
       let trSubs = formatStreamSubTracks(trRes.subs || [], primarySubSource);
-      if (!trSubs.some((sb) => String(sb?.lang || "").toLowerCase().startsWith("tr"))) {
+      if (!trSubs.some((sb) => String(sb?.lang || "").toLowerCase().startsWith("tr") && !/sinemacc|vidzee/i.test(String(sb?.source || "")))) {
         trSubs = await enrichMissingResolveSubtitles({
           tmdbId,
           imdbId: (url.searchParams.get("imdbId") || url.searchParams.get("imdb_id") || "").trim(),
@@ -3960,6 +3962,10 @@ export function decodeSubtitleBytes(buf) {
     for (let i = 0; i < u8.length; i++) winStr += trMap[u8[i]] || String.fromCharCode(u8[i]);
   }
   const utf8TrChars = (utf8Str.match(/[çğıöşüÇĞİÖŞÜ]/g) || []).length;
+  const winFffdMojibake = (winStr.match(/ï¿½/g) || []).length;
+  if (winFffdMojibake >= 3) {
+    return utf8Str;
+  }
   const winMojibake = (winStr.match(/Ä±|Ä°|ÄŸ|Äž|Ã§|Ã‡|Ã¶|Ã–|Ã¼|Ãœ|ÅŸ|Åž/g) || []).length;
   if (utf8TrChars >= 6 && winMojibake >= Math.max(4, replCount * 2)) {
     return utf8Str.replace(/\uFFFD/g, "");
@@ -4035,7 +4041,7 @@ export function formatStreamSubTracks(rawList, primarySource = "") {
       id: n === 1 ? `stream-${item.lang}` : `stream-${item.lang}-${n}`,
       lang: item.lang,
       label: formatSubLabel(item.lang, suffix),
-      url: `/api/rave/subtitle.vtt?url=${encodeURIComponent(item.rawUrl)}${item.referer ? `&ref=${b64UrlEncode(item.referer)}` : ""}`,
+      url: `/api/rave/subtitle.vtt?url=${encodeURIComponent(item.rawUrl)}${item.referer ? `&ref=${b64UrlEncode(item.referer)}` : ""}&sv=405`,
       source: item.source || "stream",
       synced: true,
     };
@@ -4063,7 +4069,7 @@ function decodeBasicHtmlEntities(s) {
   });
 }
 
-const SUB_SPAM_UNAMBIGUOUS_RE = /(?:ai\.opensubtitles\.com|opensubtitles\.(?:org|com)|osdb\.link|\bopensubtitles\b|advertise your product or brand here|support us and become vip|do you want subtitles for any video|çevrimiçi filmleri ve dizileri ücretsiz izleyin|subtitles downloaded from|synced and corrected by|yutukluklar\.xyz|turkcealtyazi\.org|(?:www\.)?altyazi\.org|\bsubscene(?:\.com)?\b|\byify(?:\s*subtitles)?\b|yifysubtitles|yts-subs|podnapisi\.net|addic7ed\.com|forumiptv(?:\.[a-z]{2,5})?|\b1xbet\b|\bmelbet\b|\bmostbet\b|\bbetwinner\b|\bmarsbahis\b|\bbets10\b|\bmobilbahis\b|\btipobet\b|\bsuperbetin\b|\bgrandpashabet\b|\bjojobet\b|\bholiganbet\b|\bmatadorbet\b|\bcasibom\b|\bpashagaming\b|dizipal\d*|dizibox|hdfilmcehennemi|fullhdfilmizlesene|dizilla|dizigom|sezonlukdizi|yabancidizi|jetfilmizle|filmmodu|tbcpl\.lol|flickystream\.[a-z]+|visit\s+[a-z0-9-]+\.(?:lol|xyz|top|site|to|dad)\s+for\s+free|watch\s+free\s+movies\s*(?:&|and)\s*tv\s+shows\s+at\s+\S+|para\s+yat[ıi]rma\s+bonusu|ho[şs]geldin\s+bonusu|deneme\s*bonusu|yat[ıi]r[ıi]m\s+bonusu|kay[ıi]p\s+bonusu|canl[ıi]\s+bahis|\bfreespin\b|g[üu]ncel\s+giri[şs]\s+adresi|(?:^|\s)(?:çeviri|senkron)\s*:|iyi seyirler dileriz)/i;
+const SUB_SPAM_UNAMBIGUOUS_RE = /(?:ai\.opensubtitles\.com|opensubtitles\.(?:org|com)|osdb\.link|\bopensubtitles\b|advertise your product or brand here|support us and become vip|do you want subtitles for any video|çevrimiçi filmleri ve dizileri ücretsiz izleyin|subtitles downloaded from|synced and corrected by|yutukluklar\.xyz|turkcealtyazi\.org|(?:www\.)?altyazi\.org|\bsubscene(?:\.com)?\b|\byify(?:\s*subtitles)?\b|yifysubtitles|yts-subs|podnapisi\.net|addic7ed\.com|forumiptv(?:\.[a-z]{2,5})?|\b1xbet\b|\bmelbet\b|\bmostbet\b|\bbetwinner\b|\bmarsbahis\b|\bbets10\b|\bmobilbahis\b|\btipobet\b|\bsuperbetin\b|\bgrandpashabet\b|\bjojobet\b|\bholiganbet\b|\bmatadorbet\b|\bcasibom\b|\bpashagaming\b|dizipal\d*|dizibox|hdfilmcehennemi|fullhdfilmizlesene|dizilla|dizigom|sezonlukdizi|yabancidizi|jetfilmizle|filmmodu|tbcpl\.lol|flickystream\.[a-z]+|meowtv\.ru|visit\s+[a-z0-9-]+\.(?:lol|xyz|top|site|to|dad)\s+for\s+free|watch\s+free\s+movies\s*(?:&|and)\s*tv\s+shows\s+at\s+\S+|para\s+yat[ıi]rma\s+bonusu|ho[şs]geldin\s+bonusu|deneme\s*bonusu|yat[ıi]r[ıi]m\s+bonusu|kay[ıi]p\s+bonusu|canl[ıi]\s+bahis|\bfreespin\b|g[üu]ncel\s+giri[şs]\s+adresi|(?:^|\s)(?:çeviri|senkron)\s*:|iyi seyirler dileriz)/i;
 
 const SUB_SPAM_CONTEXT_RE = /(?:(?:bahis|casino|poker|slot|betting|\bbet\b|iptv|telegram|t\.me\/|whatsapp)[\s\S]{0,120}?(?:https?:\/\/|www\.|@[a-z0-9_]{3,}|\.(?:com|net|org|xyz|bet|io|tv|cc|vip|club|pro|live)|bonus|freespin|g[üu]ncel\s*giri[şs]|kay[ıi]t\s*ol|hemen\s*kazan|[üu]ye\s*ol|%\d{2,3}|\btl\b)|(?:https?:\/\/|www\.|t\.me\/|bonus|freespin|g[üu]ncel\s*giri[şs]|%\d{2,3}|\d+\s*tl)[\s\S]{0,120}?(?:bahis|casino|poker|slot|betting|\bbet\b|iptv))/i;
 
@@ -4334,6 +4340,10 @@ async function fetchAndNormalizeSubtitle(subUrl, ref, timeoutMs = 10000, subreqR
   const raw = decodeSubtitleBytes(buf);
   const vtt = normalizeSubtitleToVtt(raw);
   const cues = countVttCues(vtt);
+  const corruptCount = (vtt.match(/\uFFFD|ï¿½/g) || []).length;
+  if (cues >= 50 && corruptCount >= Math.max(30, Math.floor(cues * 0.25))) {
+    return { ok: false, status: 502, vtt: "", cues: 0 };
+  }
   return { ok: Boolean(vtt && cues > 0), status: vtt && cues > 0 ? 200 : 502, vtt, cues };
 }
 
@@ -4569,7 +4579,7 @@ export async function handleEdgeSubtitle(url, env, ctx = null) {
   const cacheOrigin = getOnZoneCacheOrigin(url);
   const subCacheKey = edgeCache
     ? new Request(
-        `${cacheOrigin}/__wl_edge_cache__/v240/sub?u=${encodeURIComponent(target)}&fb=${encodeURIComponent(fb)}&tr=${encodeURIComponent(reqTranslate)}&l=${encodeURIComponent(lang)}&mt=${encodeURIComponent(mtype)}&r=${encodeURIComponent(ref)}`,
+        `${cacheOrigin}/__wl_edge_cache__/v405/sub?u=${encodeURIComponent(target)}&fb=${encodeURIComponent(fb)}&tr=${encodeURIComponent(reqTranslate)}&l=${encodeURIComponent(lang)}&mt=${encodeURIComponent(mtype)}&r=${encodeURIComponent(ref)}`,
         { method: "GET" }
       )
     : null;
@@ -4659,7 +4669,7 @@ export async function handleEdgeSubtitle(url, env, ctx = null) {
     "Content-Type": "text/vtt; charset=utf-8",
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Expose-Headers": "X-Watchlivo-Sub-Lang, X-Watchlivo-Sub-Translated, X-Watchlivo-Sub-Fallback",
-    "Cache-Control": translationFallback ? "no-store" : (translatedOk ? "public, max-age=86400, s-maxage=604800" : "public, max-age=3600, s-maxage=86400"),
+    "Cache-Control": translationFallback ? "no-store" : (translatedOk ? "public, max-age=86400, s-maxage=604800" : "public, max-age=60, s-maxage=86400"),
     "X-Content-Type-Options": "nosniff",
   };
   if (detectedLang) respHdrs["X-Watchlivo-Sub-Lang"] = detectedLang;

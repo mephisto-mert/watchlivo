@@ -1,10 +1,10 @@
 // PlayerHost: chooses an adapter per media (Rave VideoPlayerFC techOrder parity) and exposes it to SyncEngine.
-import { YouTubeAdapter } from './youtube.js?v=20261216_v402';
-import { Html5Adapter } from './html5.js?v=20261216_v402';
-import { VimeoAdapter } from './vimeo.js?v=20261216_v402';
-import { EmbedAdapter, isTrustedEmbedUrl } from './embed.js?v=20261216_v402';
-import { WebviewAdapter, isAllowedWebviewUrl } from './webview.js?v=20261216_v402';
-import { resumeSharedAudioContext, suspendSharedAudioContext, canControlElementVolume, isIosWebKit, ensureIosPlaybackAudioSession, hasWebAudioGraph, invalidatePendingWebAudio } from './audio-gain.js?v=20261216_v402';
+import { YouTubeAdapter } from './youtube.js?v=20261216_v405';
+import { Html5Adapter } from './html5.js?v=20261216_v405';
+import { VimeoAdapter } from './vimeo.js?v=20261216_v405';
+import { EmbedAdapter, isTrustedEmbedUrl } from './embed.js?v=20261216_v405';
+import { WebviewAdapter, isAllowedWebviewUrl } from './webview.js?v=20261216_v405';
+import { resumeSharedAudioContext, suspendSharedAudioContext, canControlElementVolume, isIosWebKit, ensureIosPlaybackAudioSession, hasWebAudioGraph, invalidatePendingWebAudio } from './audio-gain.js?v=20261216_v405';
 
 const DRM_PROVS = new Set([
   'netflix', 'disney', 'prime', 'max', 'apple', 'mubi', 'hulu', 'paramount', 'peacock',

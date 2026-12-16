@@ -1,5 +1,5 @@
 // Rave VideoPlayerControlsFC Subtitle (selectTextTrack / VTTCue) & Studio Multi-Audio HLS (audioTracks) Engine.
-import { applyElementVolume, isIosWebKit, releaseMediaBoost } from './audio-gain.js?v=20261216_v402';
+import { applyElementVolume, isIosWebKit, releaseMediaBoost } from './audio-gain.js?v=20261216_v405';
 
 const DEFAULT_PREFS = {
   color: 'white',       // 'white' | 'yellow' | 'cyan' | 'green' | 'pink'
@@ -2362,7 +2362,15 @@ export class SubtitleDubController {
           : isDurationSuspicious(curSpanInit, dur, effIsMovie, this.subtitleTracks))
       );
       const effMovieDur = dur >= 3600 ? dur : (this.media?.mediaType === 'movie' && curSpanInit >= 3600 ? curSpanInit : 0);
-      const isMovieForcedSub = Boolean(effMovieDur >= 3600 && cues.length > 0 && cues.length < 180 && (cues.length / (effMovieDur / 60)) < 1.8);
+      const isMovieShortForced = Boolean(
+        this.media?.mediaType === 'movie'
+        && cues.length > 0
+        && (cues.length < 75 || (curSpanInit > 0 && curSpanInit < 1800 && cues.length < 180))
+      );
+      const isMovieForcedSub = Boolean(
+        isMovieShortForced
+        || (effMovieDur >= 3600 && cues.length > 0 && cues.length < 180 && (cues.length / (effMovieDur / 60)) < 1.8)
+      );
       const isForcedOrTruncated = track.source === 'local'
         ? false
         : (isInit
@@ -2370,7 +2378,17 @@ export class SubtitleDubController {
             ? (cues.length < 20)
             : (cues.length < 35 || (cues.length < 45 && curSpanInit < minEnd))))
           : false);
-      if (wrongAutoLang || isForcedOrTruncated || hasDurationMismatch || cues.length === 0) {
+      const isCorruptCueArr = (arr) => {
+        if (!Array.isArray(arr) || arr.length < 20) return false;
+        let corrupt = 0;
+        for (let i = 0; i < arr.length; i++) {
+          const m = String(arr[i]?.text || '').match(/\uFFFD|ï¿½/g);
+          if (m) corrupt += m.length;
+        }
+        return corrupt >= Math.max(20, Math.floor(arr.length * 0.2));
+      };
+      const isCorruptEncoding = track.source === 'local' ? false : isCorruptCueArr(cues);
+      if (wrongAutoLang || isForcedOrTruncated || hasDurationMismatch || isCorruptEncoding || cues.length === 0) {
         const idealRatio = effIsMovie ? 0.955 : 0.980;
         const alts = this.subtitleTracks
           .filter((t) => t.id !== track.id && normalizeClientSubLang(t.lang, t.label) === targetLangForFallback)
@@ -2396,8 +2414,24 @@ export class SubtitleDubController {
           const altCues = await this._loadCuesForTrack(alt, !isInit);
           if (this._destroyed || this._mediaSeq !== seq || this._subTrackSeq !== myTrackSeq) return null;
           if (isInit && alt._detectedLang && targetLangForFallback && alt._detectedLang !== targetLangForFallback) continue;
+          if (isCorruptCueArr(altCues)) continue;
           const curSpan = getSpan(cues);
           const altSpan = getSpan(altCues);
+          const altIsMovieForced = Boolean(
+            this.media?.mediaType === 'movie'
+            && altCues.length > 0
+            && (
+              altCues.length < 75
+              || (altSpan > 0 && altSpan < 1800 && altCues.length < 180)
+              || (effMovieDur >= 3600 && altCues.length < 180 && (altCues.length / (effMovieDur / 60)) < 1.8)
+            )
+          );
+          if (altIsMovieForced) continue;
+          if (isCorruptEncoding && altCues.length >= 35) {
+            track = alt;
+            cues = altCues;
+            break;
+          }
           if (isMovieForcedSub) {
             if (altCues.length >= Math.max(250, cues.length * 3) && (dur <= 900 || altSpan >= dur * 0.72)) {
               track = alt;
