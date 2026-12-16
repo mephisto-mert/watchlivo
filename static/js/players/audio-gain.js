@@ -65,6 +65,10 @@ export function ensureIosPlaybackAudioSession(force = false) {
   } catch (e) { /* ignore */ }
 }
 
+export function invalidatePendingWebAudio(el) {
+  if (el) el._wlAttachToken = (el._wlAttachToken || 0) + 1;
+}
+
 export function hasWebAudioGraph(el) {
   return Boolean(el && _mediaNodes.has(el));
 }
@@ -159,8 +163,10 @@ function _attachElementGraph(el, opts = {}, initialGain = 1.0) {
   if (!ctx) return null;
   if (ctx.state !== 'running') {
     if ((ctx.state === 'suspended' || ctx.state === 'interrupted') && !(typeof document !== 'undefined' && document.hidden)) {
+      const attachTok = (el._wlAttachToken = (el._wlAttachToken || 0) + 1);
       try {
         ctx.resume().then(() => {
+          if (el._wlAttachToken !== attachTok) return;
           if (ctx.state === 'running' && !_mediaNodes.has(el) && el.isConnected !== false && !el.muted) {
             const latestGain = Number.isFinite(el._wlDesiredGain) ? el._wlDesiredGain : initialGain;
             _attachElementGraph(el, opts, latestGain);
@@ -170,6 +176,8 @@ function _attachElementGraph(el, opts = {}, initialGain = 1.0) {
     }
     return null;
   }
+  if (el.isConnected === false) return null;
+  el._wlAttachToken = (el._wlAttachToken || 0) + 1;
   try {
     const source = ctx.createMediaElementSource(el);
     const eqLow = ctx.createBiquadFilter();
@@ -331,6 +339,7 @@ export function applyElementVolume(el, effectivePct, muted = false, opts = {}) {
 
 export function releaseMediaBoost(el) {
   if (!el) return;
+  invalidatePendingWebAudio(el);
   _activeMediaEls.delete(el);
   const entry = _mediaNodes.get(el);
   if (!entry) return;

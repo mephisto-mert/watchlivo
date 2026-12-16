@@ -31,7 +31,7 @@
   --color-danger: oklch(52% 0.20 25);
   --color-danger-ink: oklch(98% 0.004 80);
 
-  --font-display: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-display: "Bricolage Grotesque", system-ui, sans-serif;
   --font-body: "DM Sans", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, monospace;
 
@@ -1143,7 +1143,9 @@ span.avatar {
     height: 24px !important;
     object-fit: contain !important;
   }
+}
 
+@media (max-width: 960px) and (min-height: 561px) {
   .top-nav-capsule .nav-icon,
   #nav-account-btn,
   #btn-create-room,
@@ -1182,11 +1184,22 @@ span.avatar {
     height: 36px !important;
     min-height: 36px !important;
     max-height: 36px !important;
+    min-width: 0 !important;
     box-sizing: border-box !important;
     flex-direction: row !important;
     gap: var(--space-2xs) !important;
     padding: var(--space-2xs) var(--space-xs) !important;
-    overflow: visible !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+  }
+
+  body:not(.in-room) #home-root > .floating-dock .dock-btn .dock-lbl,
+  body:not(.in-room) .floating-dock .dock-btn .dock-lbl,
+  #home-root > .floating-dock .dock-btn .dock-lbl,
+  .floating-dock .dock-btn .dock-lbl {
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    min-width: 0 !important;
   }
 }
 

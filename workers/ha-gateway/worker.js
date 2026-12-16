@@ -8,10 +8,29 @@
  */
 
 import { handleAutonomousEdge, runScheduledCleanup } from "./edge_autonomous.js";
+import { handleEdgeResolveDub, isEdgeDubOriginAllowed, isBlockedTmdbDub } from "./edge_streams.js";
 export { WatchlivoRoomDO } from "./edge_rooms.js";
 
 const DEFAULT_SECONDARY_ORIGIN = "https://watchlivo-origin-eu.onrender.com";
 const DEFAULT_STREAM_PROXY_ORIGIN = "https://watchlivo-stream-proxy.watchlivo-edge.workers.dev";
+const VERCEL_VM_ORIGIN = "https://rave-web-platform.vercel.app";
+const VM_BRIDGE_HOST_RE = /(?:^|\.)(?:vidmoly|vmeas|vmpx|vmbox|vmnow|vmget)\.[a-z0-9-]+$/i;
+
+function decodeB64UrlStr(raw) {
+  let b64 = String(raw || "").trim().replace(/-/g, "+").replace(/_/g, "/");
+  while (b64.length % 4) b64 += "=";
+  const bin = atob(b64);
+  return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+}
+
+function isVmBridgeUrl(rawUrl) {
+  try {
+    const u = new URL(String(rawUrl || "").trim());
+    return u.protocol === "https:" && VM_BRIDGE_HOST_RE.test(u.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 const BYPASS_WORKER_HOSTS = [
   "hakunaymatata.com",
   "vidmoly.",
@@ -74,6 +93,10 @@ const BYPASS_WORKER_HOSTS = [
   "mntplayer.com",
   "dizipal1.rest",
   "cizgimax.online",
+  "streamruby.net",
+  "nuvorel.top",
+  "pixeldrain.com",
+  "sibnet.ru",
   "okcdn.ru",
   "dzen.ru",
   "fpgvjbo5k8c8rd.org",
@@ -668,8 +691,71 @@ export default {
       if (isBinaryDownload || isStreamProxyPath) {
         const rawSig = (url.searchParams.get("sig") || "").trim();
         const hasSigParam = Boolean(rawSig);
+        if (isStreamProxyPath && !isEdgeFetchPath) {
+          const rawTargetVm = (url.searchParams.get("url") || url.searchParams.get("u") || "").trim();
+          let rawHostVm = "";
+          try {
+            rawHostVm = new URL(rawTargetVm).hostname.toLowerCase();
+          } catch {}
+          if (url.searchParams.get("vm_v") === "1" || (rawHostVm && VM_BRIDGE_HOST_RE.test(rawHostVm))) {
+            if (!isVmBridgeUrl(rawTargetVm)) {
+              return new Response("Blocked target URL", { status: 403, headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
+            }
+            const edgeCache = request.method === "GET" ? getEdgeCache() : null;
+            const rangeHdr = request.headers.get("Range") || "";
+            const segCacheKey = edgeCache
+              ? new Request(`${url.origin}/__wl_vm_seg__/v1?u=${encodeURIComponent(rawTargetVm)}&r=${encodeURIComponent(rangeHdr)}`, { method: "GET" })
+              : null;
+            if (segCacheKey) {
+              try {
+                const hit = await edgeCache.match(segCacheKey);
+                if (hit) return hit;
+              } catch {}
+            }
+            const cleanParams = new URLSearchParams(url.searchParams);
+            cleanParams.delete("vm_v");
+            const fwdHdrs = {
+              "User-Agent": request.headers.get("User-Agent") || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
+              Referer: "https://watchlivo.online/",
+              Origin: "https://watchlivo.online",
+              Accept: "*/*",
+            };
+            if (rangeHdr) fwdHdrs.Range = rangeHdr;
+            try {
+              const sr = await fetch(`${VERCEL_VM_ORIGIN}/api/rave/stream-proxy?${cleanParams.toString()}`, {
+                method: request.method,
+                headers: fwdHdrs,
+                signal: AbortSignal.timeout(16000),
+              });
+              if (!sr.ok && sr.status !== 206) {
+                const st = sr.status;
+                sr.body?.cancel?.();
+                return new Response(`Upstream ${st}`, {
+                  status: 502,
+                  headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*", "X-Watchlivo-Upstream-Status": String(st) },
+                });
+              }
+              const outH = new Headers();
+              for (const k of ["Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"]) {
+                const val = sr.headers.get(k);
+                if (val) outH.set(k, val);
+              }
+              outH.set("Access-Control-Allow-Origin", "*");
+              outH.set("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges");
+              outH.set("Cache-Control", "public, max-age=1800, s-maxage=1800");
+              outH.set("X-Watchlivo-Origin", "vercel-vm-seg");
+              const outResp = new Response(request.method === "HEAD" ? null : sr.body, { status: sr.status, headers: outH });
+              if (segCacheKey && (sr.status === 200 || sr.status === 206)) {
+                ctx?.waitUntil?.(edgeCache.put(segCacheKey, outResp.clone()).catch(() => {}));
+              }
+              return outResp;
+            } catch {
+              return new Response("Upstream segment fetch failed", { status: 502, headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
+            }
+          }
+        }
         const cfFallback = url.searchParams.get("cf_fb") === "1" && (hasSigParam || isAdminEdge(request, env));
-        let bypassWorker = cfFallback || Boolean(url.searchParams.get("br")) || rawSig.startsWith("p1.");
+        let bypassWorker = cfFallback || Boolean(url.searchParams.get("br")) || Boolean(url.searchParams.get("cvd_k")) || rawSig.startsWith("p1.");
         if (!bypassWorker && isStreamProxyPath && !isEdgeFetchPath) {
           const rawTarget = (url.searchParams.get("url") || url.searchParams.get("u") || "").trim();
           let rawHost = "";
@@ -677,7 +763,7 @@ export default {
             rawHost = new URL(rawTarget).hostname.toLowerCase();
           } catch {}
           if (rawHost) {
-            bypassWorker = rawHost.endsWith(".shop") || BYPASS_WORKER_HOSTS.some((h) => {
+            bypassWorker = rawHost === "video.cizgivedizi.net" || rawHost.endsWith(".shop") || BYPASS_WORKER_HOSTS.some((h) => {
               const pat = String(h || "").toLowerCase();
               if (!pat) return false;
               return pat.endsWith(".") ? rawHost.includes(pat) : (rawHost === pat || rawHost.endsWith(`.${pat}`) || rawHost.includes(pat));
@@ -688,6 +774,8 @@ export default {
             !bypassWorker &&
             (rawTarget.includes("/sheila_") ||
               rawTarget.includes("/file/tau-video/") ||
+              reqRef.includes("cizgivedizi.net") ||
+              reqRef.includes("sibnet.ru") ||
               reqRef.includes("rapidvid.org") ||
               reqRef.includes("molystream.org") ||
               reqRef.includes("tau-video.xyz") ||
@@ -890,9 +978,103 @@ export default {
         }
       }
 
+      // 6a. Phase 2 background TR dubbing resolver (Edge-native with fresh subrequest budget)
+      if (request.method === "GET" && safePath === "/api/rave/resolve-dub") {
+        if (!(await isEdgeDubOriginAllowed(request, env, true))) {
+          return new Response(JSON.stringify({ ok: false, error: "Forbidden: cross-site origin, missing client token, or automated crawler not allowed" }), {
+            status: 403,
+            headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store, private", ...EDGE_SECURITY_HEADERS },
+          });
+        }
+        const rawReqId = (url.searchParams.get("id") || "").trim();
+        const rawReqIdMatch = rawReqId.match(/^(?:tmdb-(?:tv|movie)-)?(\d+)$/i);
+        const reqTid = (url.searchParams.get("tmdbId") || (rawReqIdMatch ? rawReqIdMatch[1] : rawReqId)).trim();
+        const reqMt = (url.searchParams.get("type") || url.searchParams.get("mediaType") || url.searchParams.get("mtype") || "movie").trim().toLowerCase() === "tv" ? "tv" : "movie";
+        if (await isBlockedTmdbDub(reqTid, reqMt, env)) {
+          return new Response(JSON.stringify({ ok: false, error: "Bu içerik kaldırma talebi nedeniyle erişime kapatıldı." }), {
+            status: 404,
+            headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store, private", ...EDGE_SECURITY_HEADERS },
+          });
+        }
+        return await handleEdgeResolveDub(url, env, ctx);
+      }
+
+      // 6a-bis. Vercel fra1 VidMoly HLS manifest bridge (bypasses CF ASN 13335 blocks)
+      const isStreamManifestRoute =
+        (request.method === "GET" || request.method === "HEAD") &&
+        (safePath === "/api/rave/stream" || safePath === "/api/rave/stream-manifest" || safePath === "/api/rave/stream_manifest") &&
+        (url.searchParams.get("vm_v") === "1" || url.searchParams.get("ref") === "vm");
+      if (isStreamManifestRoute) {
+        const sidRaw = (url.searchParams.get("sid") || "").trim();
+        let sidTarget = "";
+        try { sidTarget = sidRaw ? decodeB64UrlStr(sidRaw) : (url.searchParams.get("url") || url.searchParams.get("u") || "").trim(); } catch {}
+        if (sidTarget && isVmBridgeUrl(sidTarget)) {
+          const qs = new URLSearchParams();
+          for (const k of ["provider", "tmdbId", "s", "e", "aud"]) {
+            const v = url.searchParams.get(k);
+            if (v) qs.set(k, v);
+          }
+          if (sidRaw) qs.set("sid", sidRaw);
+          else qs.set("url", sidTarget);
+          qs.set("proxy_segs", "1");
+          qs.set("ref", "vm");
+          qs.set("ext", ".m3u8");
+          try {
+            const vr = await fetch(`${VERCEL_VM_ORIGIN}/api/rave/stream?${qs.toString()}`, {
+              method: "GET",
+              headers: {
+                "User-Agent": request.headers.get("User-Agent") || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36",
+                Referer: "https://watchlivo.online/",
+                Origin: "https://watchlivo.online",
+                Accept: "*/*",
+              },
+              signal: AbortSignal.timeout(12000),
+            });
+            if (!vr.ok) {
+              const st = vr.status;
+              vr.body?.cancel?.();
+              return new Response(`Upstream HLS ${st}`, {
+                status: 502,
+                headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*", "X-Watchlivo-Upstream-Status": String(st) },
+              });
+            }
+            const rawM3u8 = await vr.text();
+            if (!rawM3u8.trimStart().startsWith("#EXTM3U")) {
+              return new Response("Upstream returned invalid HLS", { status: 502, headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
+            }
+            const rewritten = rawM3u8
+              .split(/\r?\n/)
+              .map((line) => {
+                const tr = line.trim();
+                if (!tr || tr.startsWith("#")) return line;
+                let outLine = tr.replace(/https?:\/\/[^/\s]+\/api\/rave\/stream-proxy\?/i, "/api/rave/stream-proxy?vm_v=1&");
+                if (/\/api\/rave\/stream\?/i.test(outLine) && !/[?&]vm_v=1\b/.test(outLine)) {
+                  outLine = outLine.includes("&ext=.m3u8")
+                    ? outLine.replace("&ext=.m3u8", "&vm_v=1&ext=.m3u8")
+                    : `${outLine}&vm_v=1`;
+                }
+                return outLine;
+              })
+              .join("\n");
+            return new Response(request.method === "HEAD" ? null : rewritten, {
+              status: 200,
+              headers: {
+                "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+                "Cache-Control": "no-store",
+                "Access-Control-Allow-Origin": "*",
+                "X-Watchlivo-Origin": "vercel-vm-bridge",
+              },
+            });
+          } catch {
+            return new Response("Upstream HLS fetch failed", { status: 502, headers: { "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
+          }
+        }
+      }
+
       // 6b. Stateful Origin Affinity (rooms, voice-relay, uploads, stream/catalog caches) -> Render EU primary with instant Vercel fallback
       const isStreamOrResolveRoute =
         safePath === "/api/rave/resolve-catalog" ||
+        safePath === "/api/rave/resolve-dub" ||
         safePath === "/api/rave/resolve-stream" ||
         safePath === "/api/rave/stream" ||
         safePath === "/api/rave/stream-manifest" ||

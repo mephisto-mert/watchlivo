@@ -32,12 +32,31 @@ public final class NetflixDashBuilder {
 
         int adaptId = 0;
 
-        // 1. Video tracks
+        // 1. Video tracks (prefer single compatible codec family — H.264 first — so Widevine uses one consistent DRM session)
         JSONArray videoTracks = manifest.optJSONArray("video_tracks");
         if (videoTracks != null) {
+            boolean hasH264 = false;
             for (int i = 0; i < videoTracks.length(); i++) {
                 JSONObject vt = videoTracks.optJSONObject(i);
                 if (vt == null) continue;
+                String vp = vt.optString("profile", "").toLowerCase(Locale.ROOT);
+                JSONArray sts = vt.optJSONArray("streams");
+                if (vp.contains("h264") && sts != null && sts.length() > 0) {
+                    for (int j = 0; j < sts.length(); j++) {
+                        JSONObject st = sts.optJSONObject(j);
+                        if (st != null && hasAnyHttpUrl(st.optJSONArray("urls"))) {
+                            hasH264 = true;
+                            break;
+                        }
+                    }
+                    if (hasH264) break;
+                }
+            }
+            for (int i = 0; i < videoTracks.length(); i++) {
+                JSONObject vt = videoTracks.optJSONObject(i);
+                if (vt == null) continue;
+                String vProfile = vt.optString("profile", "");
+                if (hasH264 && !vProfile.toLowerCase(Locale.ROOT).contains("h264")) continue;
                 JSONArray streams = vt.optJSONArray("streams");
                 if (streams == null || streams.length() == 0) continue;
 
@@ -45,7 +64,6 @@ public final class NetflixDashBuilder {
                 JSONObject drmHdr = vt.optJSONObject("drmHeader");
                 String pssh = drmHdr != null ? drmHdr.optString("bytes", "") : "";
                 String keyIdB64 = drmHdr != null ? drmHdr.optString("keyId", "") : "";
-                String vProfile = vt.optString("profile", "");
 
                 sb.append("<AdaptationSet id=\"").append(adaptId++).append("\" mimeType=\"video/mp4\" contentType=\"video\" segmentAlignment=\"true\">");
                 if (hasDrm || !pssh.isEmpty()) {

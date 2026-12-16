@@ -1,16 +1,16 @@
 // Provider selection views by kind (Rave YouTubeSelection / WebSelection / Catalog / upload).
-import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261213_v368';
-import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261213_v368';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261213_v368';
-import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261213_v368';
-import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261213_v368';
-import { profileSetup } from '../profile.js?v=20261213_v368';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261213_v368';
+import { h, fill, icons, toast, popup, openThemeModal, proxyPosterUrl, healPosterError } from '../ui.js?v=20261216_v402';
+import { api, qs, isEdgeUnavailable, humanApiError } from '../api.js?v=20261216_v402';
+import { parseVideoUrl, getProvider } from '../providers.js?v=20261216_v402';
+import { videoCard, ytToMedia, resolveMedia, openYtPersonalizeModal } from './selection.js?v=20261216_v402';
+import { renderAccountBar, renderSeriesPicker, getAccount, openProviderLoginModal } from '../accounts.js?v=20261216_v402';
+import { profileSetup } from '../profile.js?v=20261216_v402';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261216_v402';
 import {
   getFavorites, isFavoriteMedia, toggleFavoriteMedia, getMusicHistory, saveMusicHistory, clearMusicHistory,
   getWatchHistory, clearWatchHistory, saveWatchProgress, findSavedProgress,
   getYtPrefs, recordYtSearchQuery, fetchPersonalizedYtFeed, subscribe, state,
-} from '../store.js?v=20261213_v368';
+} from '../store.js?v=20261216_v402';
 
 const _resolveMemCache = new Map();
 const _resolveInflight = new Map();
@@ -803,7 +803,7 @@ function itemMatchesCat(it, catId) {
   return false;
 }
 
-export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
+export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl, initialCat = '') {
   if (window.vortexDesktop?.isElectron && !p.freeNoAuth && p.id !== 'cinema') { renderDesktopKind(p, body, pick); return; }
   const authHolder = h('div', {});
   const input = h('input', { id: 'hub-search-q', placeholder: p.placeholder || `${p.name} içinde binlerce dizi veya film ara...`, value: presetQuery || '', 'aria-label': `${p.name} içinde ara` });
@@ -847,8 +847,7 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
   let seq = 0;
   let catSeq = 0;
   let catalogLoaded = false;
-  let activeCat = p._initialCat || 'all';
-  delete p._initialCat;
+  let activeCat = initialCat || 'all';
   let currentItems = [];
   let allCatalogItems = [];
   let queryAllItems = [];
@@ -1081,7 +1080,7 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
       if (more.length) {
         currentPage = nextPg;
         hasMorePages = catData.hasMore !== false;
-        const prevLen = currentItems.length;
+        const prevKeys = new Set(currentItems.map((it) => `${it.mediaType}:${it.tmdbId || it.id}`));
         currentItems = mergeUniqueItems(currentItems, more, activeCat);
         if (activeCat === 'all' && !reqQ) {
           allCatalogItems = mergeUniqueItems(allCatalogItems, more, 'all');
@@ -1090,7 +1089,7 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
           queryAllItems = mergeUniqueItems(queryAllItems, more, 'all');
           updateCategoryBadges();
         }
-        const added = currentItems.slice(prevLen);
+        const added = currentItems.filter((it) => !prevKeys.has(`${it.mediaType}:${it.tmdbId || it.id}`));
         if (!added.length && !hasMorePages) {
           hasMorePages = false;
         } else if (added.length) {
@@ -1404,7 +1403,7 @@ export function renderCatalogKind(p, body, presetQuery, pick, pickFromUrl) {
     contentArea.replaceChildren(spinner());
     const catData = await api(`/api/rave/catalog?${qs({ provider: p.id, q: raw, page: 1, category: activeCat === 'favs' ? 'all' : activeCat })}`, { timeout: 14000 }).catch(() => ({ items: [] }));
     if (mine !== seq || reqCatSeq !== catSeq || reqCat !== activeCat || !body.isConnected) return;
-    currentItems = catData.items || [];
+    currentItems = mergeUniqueItems([], catData.items || [], activeCat);
     if (raw) {
       if (catData.totalAvailable !== undefined) {
         catalogTotals = {

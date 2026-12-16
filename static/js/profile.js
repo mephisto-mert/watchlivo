@@ -1,12 +1,12 @@
 // Watchlivo Auth, Account & Profile System (Supabase Auth + Watchlivo Cloud — Zero Guest Mode).
-import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261213_v368';
-import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261213_v368';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal, isAnyVoiceNotePlaying } from './voice-note.js?v=20261213_v368';
+import { h, icons, popup, confirmPopup, toast, openThemeModal } from './ui.js?v=20261216_v402';
+import { api, getEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261216_v402';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal, isAnyVoiceNotePlaying } from './voice-note.js?v=20261216_v402';
 import {
   state, set, setUiPref, getFriends, isFriend, getWatchHistory,
   syncCloudUserMedia, resetCloudSyncState, pushYtPrefsAction, invalidateYtFeedCache, pushCloudUserPrefs,
   syncSocialState, searchUsersServer, sendFriendRequest, updateFriendAction, sendRoomInvite, pushPresenceHeartbeat,
-} from './store.js?v=20261213_v368';
+} from './store.js?v=20261216_v402';
 
 const KEY = 'vortex_profile_v2';
 const VAULT_KEY = 'watchlivo_accounts_vault';
@@ -194,8 +194,8 @@ export async function provisionGuestWithRecovery(guestProfile, { storage = 'loca
   if (d.uid) { guestProfile.uid = String(d.uid); guestProfile.id = String(d.uid); }
   if (d.handle) guestProfile.handle = String(d.handle);
   if (d.guestToken) guestProfile.guestToken = String(d.guestToken);
-  persistGuest(guestProfile);
-  if (state.self?.isGuest) {
+  if (state.self?.isGuest && !state.self?.token) {
+    persistGuest(guestProfile);
     const nextSelf = { ...state.self, ...guestProfile, uid: guestProfile.uid, id: guestProfile.id, handle: guestProfile.handle, guestToken: guestProfile.guestToken || state.self.guestToken };
     try { set({ self: nextSelf }); } catch (_) {}
   }
@@ -2617,7 +2617,12 @@ export function profileSetup({ current = null, initialTab = null, dismissable = 
 // ============================================================================
 // RAVE.IO PARITY: Direct Messages (DMThreads / DirectMessageView) & Friendships
 // ============================================================================
+let _activeDmModal = null;
+
 export async function openDmModal(initialPeerId = null) {
+  if (_activeDmModal && document.querySelector('.popup-backdrop:not(.is-closing) .wl-dm-split')) {
+    return _activeDmModal;
+  }
   const me = state.self || loadProfile() || { id: 'guest_default', uid: 'guest_default', name: 'İzleyici', handle: 'izleyici', color: '#27dcc8' };
   const myUid = me.uid || me.id || 'guest_default';
   let socialData = { friends: [], requests: [], outgoingRequests: [], threads: [], totalUnread: 0 };
@@ -3311,9 +3316,8 @@ export async function openDmModal(initialPeerId = null) {
   );
   root.append(topBarWrap, requestsWrap, h('div', { class: 'wl-dm-split' }, threadsCol, rightCol));
 
-  await refreshAll(activePeerId, true);
-
   const cleanupDmModal = () => {
+    _activeDmModal = null;
     dmPollingStopped = true;
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
     if (dmVisHandler && typeof document !== 'undefined') {
@@ -3328,6 +3332,8 @@ export async function openDmModal(initialPeerId = null) {
     stopActiveVoiceNoteGlobal();
   };
 
+  msgListEl.replaceChildren(h('div', { class: 'wl-dm-empty-placeholder' }, '⏳ Mesajlar yükleniyor...'));
+
   dmModal = popup({
     title: '💬 Özel Mesajlar (DM) & Arkadaş Sohbeti',
     content: root,
@@ -3336,6 +3342,9 @@ export async function openDmModal(initialPeerId = null) {
     onClose: cleanupDmModal,
     options: [{ label: 'Kapat', class: 'btn' }],
   });
+  _activeDmModal = dmModal;
+
+  await refreshAll(activePeerId, true);
 
   const scheduleNextDmPoll = (delayMs = 2800) => {
     clearTimeout(pollTimer);
@@ -3474,223 +3483,274 @@ if (typeof window !== 'undefined') {
 export function openUserProfileModal(targetUser) {
   if (!targetUser) return;
   const me = state.self || loadProfile() || {};
+  const targetCleanHandle = String(targetUser.handle || '').replace(/^@+/, '').trim().toLowerCase();
+  const meCleanHandle = String(me.handle || '').replace(/^@+/, '').trim().toLowerCase();
   const isMe = Boolean(
     (targetUser.id && (targetUser.id === state.clientId || targetUser.id === me.id)) ||
-    (targetUser.uid && me.uid && targetUser.uid === me.uid)
+    (targetUser.uid && me.uid && targetUser.uid === me.uid) ||
+    (targetCleanHandle && meCleanHandle && targetCleanHandle === meCleanHandle)
   );
   if (isMe) {
     profileSetup({ current: me, initialTab: 'account', dismissable: true });
     return;
   }
-  const uName = targetUser.name || 'İzleyici';
-  const uHandle = normalizeHandle(targetUser.handle || '', uName);
-  const safeSocialUid = String(targetUser.uid || (/^(u_wl_|guest_|u_)/i.test(String(targetUser.id || '')) ? targetUser.id : '') || '').trim();
-  const uBio = String(targetUser.bio || '').trim();
-  const uStatusEmoji = targetUser.statusEmoji || '🍿';
-  const uStatusText = String(targetUser.statusText || '').trim();
-  const uHideWatching = asBool(targetUser.hideWatching);
-  const uHideFriends = asBool(targetUser.hideFriends);
-  const uMedal = targetUser.medal || '🍿 İzleyici';
-  const uMins = Math.max(0, Number(targetUser.watchMinutes || 0));
-  const inCurrentMesh = Boolean(state.mesh && Array.isArray(state.mesh.participants) && state.mesh.participants.some((p) =>
-    (targetUser.id && p.id === targetUser.id) || (safeSocialUid && p.uid && p.uid === safeSocialUid)
-  ));
-  const activeMediaTitle = targetUser.nowWatching || targetUser.watchingRoom?.mediaTitle || targetUser.mediaTitle || (inCurrentMesh ? (state.mesh?.media?.title || '') : '');
-  const friendList = Array.isArray(targetUser.friendsPreview) ? targetUser.friendsPreview : [];
+  const root = h('div', { class: 'wl-auth-modal', style: { width: '100%' } });
+  let userModal = null;
+  const needsHydration = Boolean(
+    targetCleanHandle &&
+    !targetUser.uid &&
+    !targetUser.bio &&
+    targetUser.watchMinutes === undefined &&
+    !targetUser.friendsPreview
+  );
 
-  const root = h('div', { class: 'wl-auth-modal', style: { width: '100%' } },
-    h('div', { class: 'wl-user-header' },
-      avatar(targetUser, 62, { online: true }),
-      h('div', { class: 'wl-user-meta', style: { flex: '1' } },
-        h('div', { class: 'wl-user-title-row' },
-          h('strong', {}, uName),
-          h('span', { class: 'wl-verified-pill', style: { background: 'rgba(245,158,11,0.18)', color: '#fbbf24', borderColor: 'rgba(245,158,11,0.4)' } }, uMedal)),
-        h('div', { class: 'wl-user-handle' }, `@${uHandle} · ⏱️ ${uMins} dk izleme`),
-        (uStatusText || uStatusEmoji) ? h('div', {
-          style: {
-            display: 'inline-flex', alignItems: 'center', gap: '5px', marginTop: '4px',
-            padding: '3px 9px', borderRadius: '99px', fontSize: '.74rem', fontWeight: '600',
-            background: 'rgba(39,220,200,0.14)', border: '1px solid rgba(39,220,200,0.35)', color: '#5eead4',
-          },
-        }, `${uStatusEmoji} ${uStatusText || 'Odada aktif'}`) : null)),
-    h('div', {
-      style: {
-        fontSize: '.82rem', color: 'rgba(255,255,255,0.88)', lineHeight: '1.45',
-        background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)',
-        borderRadius: '11px', padding: '9px 11px',
-      },
-    }, uBio || 'Bu kullanıcı henüz biyografi eklemedi.'),
-    uHideWatching
-      ? h('div', {
-          style: {
-            padding: '8px 11px', borderRadius: '11px', background: 'rgba(255,255,255,0.03)',
-            border: '1px dashed rgba(255,255,255,0.14)', fontSize: '.78rem', color: 'rgba(255,255,255,0.58)',
-          },
-        }, '🔒 Kullanıcı "Şu An İzliyor" durumunu gizledi.')
-      : h('div', {
-          style: {
-            display: 'flex', alignItems: 'center', gap: '10px', padding: '9px 11px',
-            borderRadius: '12px', background: 'linear-gradient(135deg, rgba(39,220,200,0.1), rgba(99,102,241,0.1))',
-            border: '1px solid rgba(39,220,200,0.3)',
-          },
+  const renderProfileCard = (u, isLoading = false) => {
+    const uName = u.name || 'İzleyici';
+    const uHandle = normalizeHandle(u.handle || '', uName);
+    const safeSocialUid = String(u.uid || (/^(u_wl_|guest_|u_)/i.test(String(u.id || '')) ? u.id : '') || '').trim();
+    const uBio = String(u.bio || '').trim();
+    const uStatusEmoji = u.statusEmoji || '🍿';
+    const uStatusText = String(u.statusText || u.status || '').trim();
+    const uHideWatching = asBool(u.hideWatching);
+    const uHideFriends = asBool(u.hideFriends);
+    const uMedal = u.medal || '🍿 İzleyici';
+    const uMins = Math.max(0, Number(u.watchMinutes || 0));
+    const inCurrentMesh = Boolean(state.mesh && Array.isArray(state.mesh.participants) && state.mesh.participants.some((p) =>
+      (u.id && p.id === u.id) || (safeSocialUid && p.uid && p.uid === safeSocialUid)
+    ));
+    const activeMediaTitle = u.nowWatching || u.watchingRoom?.mediaTitle || u.mediaTitle || (inCurrentMesh ? (state.mesh?.media?.title || '') : '');
+    const friendList = Array.isArray(u.friendsPreview) ? u.friendsPreview : [];
+
+    root.replaceChildren(
+      h('div', { class: 'wl-user-header' },
+        avatar(u, 62, { online: Boolean(u.online || inCurrentMesh) }),
+        h('div', { class: 'wl-user-meta', style: { flex: '1' } },
+          h('div', { class: 'wl-user-title-row' },
+            h('strong', {}, uName),
+            h('span', { class: 'wl-verified-pill', style: { background: 'rgba(245,158,11,0.18)', color: '#fbbf24', borderColor: 'rgba(245,158,11,0.4)' } }, uMedal)),
+          h('div', { class: 'wl-user-handle' }, `@${uHandle} · ⏱️ ${uMins} dk izleme`),
+          (uStatusText || uStatusEmoji) ? h('div', {
+            style: {
+              display: 'inline-flex', alignItems: 'center', gap: '5px', marginTop: '4px',
+              padding: '3px 9px', borderRadius: '99px', fontSize: '.74rem', fontWeight: '600',
+              background: 'rgba(39,220,200,0.14)', border: '1px solid rgba(39,220,200,0.35)', color: '#5eead4',
+            },
+          }, `${uStatusEmoji} ${uStatusText || 'Odada aktif'}`) : null)),
+      h('div', {
+        style: {
+          fontSize: '.82rem', color: 'rgba(255,255,255,0.88)', lineHeight: '1.45',
+          background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)',
+          borderRadius: '11px', padding: '9px 11px',
         },
-        h('span', { style: { fontSize: '1.2rem' } }, '🎬'),
-        h('div', { style: { flex: '1', minWidth: '0' } },
-          h('div', { style: { fontSize: '.68rem', fontWeight: '800', color: '#27dcc8', textTransform: 'uppercase' } }, 'ŞU AN İZLİYOR'),
-          h('div', { style: { fontSize: '.84rem', fontWeight: '700', color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, activeMediaTitle || 'Lobide geziyor'))),
-    uHideFriends
-      ? h('div', {
-          style: {
-            padding: '8px 11px', borderRadius: '11px', background: 'rgba(255,255,255,0.03)',
-            border: '1px dashed rgba(255,255,255,0.14)', fontSize: '.78rem', color: 'rgba(255,255,255,0.58)',
+      }, isLoading ? '⏳ Profil bilgileri sunucudan yükleniyor...' : (uBio || 'Bu kullanıcı henüz biyografi eklemedi.')),
+      uHideWatching
+        ? h('div', {
+            style: {
+              padding: '8px 11px', borderRadius: '11px', background: 'rgba(255,255,255,0.03)',
+              border: '1px dashed rgba(255,255,255,0.14)', fontSize: '.78rem', color: 'rgba(255,255,255,0.58)',
+            },
+          }, '🔒 Kullanıcı "Şu An İzliyor" durumunu gizledi.')
+        : h('div', {
+            style: {
+              display: 'flex', alignItems: 'center', gap: '10px', padding: '9px 11px',
+              borderRadius: '12px', background: 'linear-gradient(135deg, rgba(39,220,200,0.1), rgba(99,102,241,0.1))',
+              border: '1px solid rgba(39,220,200,0.3)',
+            },
           },
-        }, '🔒 Kullanıcı arkadaş listesini gizledi.')
-      : h('div', {
-          style: {
-            padding: '9px 11px', borderRadius: '12px', background: 'rgba(255,255,255,0.035)',
-            border: '1px solid rgba(255,255,255,0.08)',
+          h('span', { style: { fontSize: '1.2rem' } }, '🎬'),
+          h('div', { style: { flex: '1', minWidth: '0' } },
+            h('div', { style: { fontSize: '.68rem', fontWeight: '800', color: '#27dcc8', textTransform: 'uppercase' } }, 'ŞU AN İZLİYOR'),
+            h('div', { style: { fontSize: '.84rem', fontWeight: '700', color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, activeMediaTitle || 'Lobide geziyor'))),
+      uHideFriends
+        ? h('div', {
+            style: {
+              padding: '8px 11px', borderRadius: '11px', background: 'rgba(255,255,255,0.03)',
+              border: '1px dashed rgba(255,255,255,0.14)', fontSize: '.78rem', color: 'rgba(255,255,255,0.58)',
+            },
+          }, '🔒 Kullanıcı arkadaş listesini gizledi.')
+        : h('div', {
+            style: {
+              padding: '9px 11px', borderRadius: '12px', background: 'rgba(255,255,255,0.035)',
+              border: '1px solid rgba(255,255,255,0.08)',
+            },
           },
-        },
-        h('div', { style: { fontSize: '.76rem', fontWeight: '700', color: 'rgba(255,255,255,0.85)', marginBottom: '6px' } }, `👥 Arkadaşları (${friendList.length})`),
-        friendList.length
-          ? h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
-              friendList.map((f) => h('span', {
-                style: {
-                  display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '3px 8px',
-                  borderRadius: '99px', background: 'rgba(255,255,255,0.06)', fontSize: '.74rem',
-                },
-              }, avatar(f, 18), f.name)))
-          : h('div', { style: { fontSize: '.75rem', color: 'rgba(255,255,255,0.5)' } }, 'Açık arkadaş listesi boş.')),
-    h('div', { style: { display: 'flex', gap: '8px', marginTop: '4px', flexWrap: 'wrap' } },
-      (() => {
-        const matchedFriend = (state.social?.friends || []).find((f) =>
-          (safeSocialUid && f.uid === safeSocialUid) ||
-          (f.handle && normalizeHandle(f.handle) === uHandle)
-        );
-        const matchedOutReq = (state.social?.outgoingRequests || []).find((o) =>
-          (safeSocialUid && o.toUid === safeSocialUid) ||
-          (o.toHandle && normalizeHandle(o.toHandle) === uHandle)
-        );
-        const matchedInReq = (state.social?.requests || []).find((req) =>
-          (safeSocialUid && req.fromUid === safeSocialUid) ||
-          (req.fromHandle && normalizeHandle(req.fromHandle) === uHandle)
-        );
-        let targetUid = safeSocialUid || matchedFriend?.uid || matchedOutReq?.toUid || matchedInReq?.fromUid || '';
-        let isMutual = Boolean(matchedFriend) || isFriend(targetUser);
-        let isPendingOut = Boolean(matchedOutReq);
-        let isPendingIn = Boolean(matchedInReq);
-        const friendActionBtn = h('button', {
+          h('div', { style: { fontSize: '.76rem', fontWeight: '700', color: 'rgba(255,255,255,0.85)', marginBottom: '6px' } }, `👥 Arkadaşları (${friendList.length})`),
+          friendList.length
+            ? h('div', { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
+                friendList.map((f) => h('span', {
+                  style: {
+                    display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '3px 8px',
+                    borderRadius: '99px', background: 'rgba(255,255,255,0.06)', fontSize: '.74rem',
+                  },
+                }, avatar(f, 18), f.name)))
+            : h('div', { style: { fontSize: '.75rem', color: 'rgba(255,255,255,0.5)' } }, 'Açık arkadaş listesi boş.')),
+      h('div', { style: { display: 'flex', gap: '8px', marginTop: '4px', flexWrap: 'wrap' } },
+        (() => {
+          const matchedFriend = (state.social?.friends || []).find((f) =>
+            (safeSocialUid && f.uid === safeSocialUid) ||
+            (f.handle && normalizeHandle(f.handle) === uHandle)
+          );
+          const matchedOutReq = (state.social?.outgoingRequests || []).find((o) =>
+            (safeSocialUid && o.toUid === safeSocialUid) ||
+            (o.toHandle && normalizeHandle(o.toHandle) === uHandle)
+          );
+          const matchedInReq = (state.social?.requests || []).find((req) =>
+            (safeSocialUid && req.fromUid === safeSocialUid) ||
+            (req.fromHandle && normalizeHandle(req.fromHandle) === uHandle)
+          );
+          let targetUid = safeSocialUid || matchedFriend?.uid || matchedOutReq?.toUid || matchedInReq?.fromUid || '';
+          let isMutual = Boolean(matchedFriend) || u.friendshipState === 'FRIENDS' || isFriend(u);
+          let isPendingOut = Boolean(matchedOutReq) || u.friendshipState === 'OUTGOING_PENDING';
+          let isPendingIn = Boolean(matchedInReq) || u.friendshipState === 'INCOMING_PENDING';
+          const friendActionBtn = h('button', {
+            type: 'button',
+            class: `btn ${isMutual || isPendingOut ? '' : 'primary'}`,
+            style: { flex: '1', justifyContent: 'center' },
+            onclick: async (e) => {
+              const btn = e.currentTarget;
+              if (isMutual && targetUid) {
+                const res = await updateFriendAction('remove', { targetUid });
+                if (res?.ok !== false) {
+                  isMutual = false;
+                  isPendingOut = false;
+                  btn.classList.add('primary');
+                  btn.textContent = '👥 + Arkadaş Ekle';
+                  toast(`${uName} arkadaş listesinden çıkarıldı`);
+                } else {
+                  toast(res?.error || 'Arkadaş listesinden çıkarılamadı.');
+                }
+                return;
+              }
+              if (isPendingOut && targetUid) {
+                const res = await updateFriendAction('cancel', { targetUid });
+                if (res?.ok !== false) {
+                  isPendingOut = false;
+                  isMutual = false;
+                  btn.classList.add('primary');
+                  btn.textContent = '👥 + Arkadaş Ekle';
+                  toast('Arkadaşlık isteği geri çekildi');
+                } else {
+                  toast(res?.error || 'Arkadaşlık isteği geri çekilemedi.');
+                }
+                return;
+              }
+              if (isPendingIn && targetUid) {
+                const res = await updateFriendAction('accept', { requestId: matchedInReq?.id, targetUid });
+                if (res?.ok !== false) {
+                  isPendingIn = false;
+                  isMutual = true;
+                  isPendingOut = false;
+                  btn.classList.remove('primary');
+                  btn.textContent = '✓ Arkadaşsınız';
+                  toast(`🎉 ${uName} ile artık arkadaşsınız!`);
+                } else {
+                  toast(res?.error || 'İstek kabul edilemedi.');
+                }
+                return;
+              }
+              const r = await sendFriendRequest(targetUid || `@${uHandle}`);
+              if (r?.ok) {
+                if (r.friend?.uid || r.target?.uid) targetUid = r.friend?.uid || r.target?.uid || targetUid;
+                isMutual = r.status === 'FRIENDS';
+                isPendingOut = r.status !== 'FRIENDS';
+                btn.classList.remove('primary');
+                btn.textContent = isMutual ? '✓ Arkadaşsınız' : '⏳ Onay Bekleniyor';
+                toast(isMutual ? `🎉 ${uName} ile artık arkadaşsınız!` : `📩 ${uName} kişisine arkadaşlık isteği gönderildi`);
+              } else {
+                toast(r?.error || 'İstek gönderilemedi');
+              }
+            },
+          }, isMutual ? '✓ Arkadaşsınız' : (isPendingOut ? '⏳ Onay Bekleniyor' : (isPendingIn ? '✓ İsteği Kabul Et' : '👥 + Arkadaş Ekle')));
+          return friendActionBtn;
+        })(),
+        state.mesh?.id ? h('button', {
           type: 'button',
-          class: `btn ${isMutual || isPendingOut ? '' : 'primary'}`,
-          style: { flex: '1', justifyContent: 'center' },
+          class: 'btn',
+          style: { flex: '1', justifyContent: 'center', background: 'rgba(39,220,200,0.14)', border: '1px solid rgba(39,220,200,0.35)', color: '#5eead4' },
           onclick: async (e) => {
             const btn = e.currentTarget;
-            if (isMutual && targetUid) {
-              const res = await updateFriendAction('remove', { targetUid });
-              if (res?.ok !== false) {
-                isMutual = false;
-                isPendingOut = false;
-                btn.classList.add('primary');
-                btn.textContent = '👥 + Arkadaş Ekle';
-                toast(`${uName} arkadaş listesinden çıkarıldı`);
-              } else {
-                toast(res?.error || 'Arkadaş listesinden çıkarılamadı.');
-              }
-              return;
-            }
-            if (isPendingOut && targetUid) {
-              const res = await updateFriendAction('cancel', { targetUid });
-              if (res?.ok !== false) {
-                isPendingOut = false;
-                isMutual = false;
-                btn.classList.add('primary');
-                btn.textContent = '👥 + Arkadaş Ekle';
-                toast('Arkadaşlık isteği geri çekildi');
-              } else {
-                toast(res?.error || 'Arkadaşlık isteği geri çekilemedi.');
-              }
-              return;
-            }
-            if (isPendingIn && targetUid) {
-              const res = await updateFriendAction('accept', { requestId: matchedInReq?.id, targetUid });
-              if (res?.ok !== false) {
-                isPendingIn = false;
-                isMutual = true;
-                isPendingOut = false;
-                btn.classList.remove('primary');
-                btn.textContent = '✓ Arkadaşsınız';
-                toast(`🎉 ${uName} ile artık arkadaşsınız!`);
-              } else {
-                toast(res?.error || 'İstek kabul edilemedi.');
-              }
-              return;
-            }
-            const r = await sendFriendRequest(targetUid || `@${uHandle}`);
+            const r = await sendRoomInvite(safeSocialUid || `@${uHandle}`, 'send');
             if (r?.ok) {
-              if (r.friend?.uid || r.target?.uid) targetUid = r.friend?.uid || r.target?.uid || targetUid;
-              isMutual = r.status === 'FRIENDS';
-              isPendingOut = r.status !== 'FRIENDS';
-              btn.classList.remove('primary');
-              btn.textContent = isMutual ? '✓ Arkadaşsınız' : '⏳ Onay Bekleniyor';
-              toast(isMutual ? `🎉 ${uName} ile artık arkadaşsınız!` : `📩 ${uName} kişisine arkadaşlık isteği gönderildi`);
+              btn.textContent = '✓ Odaya Davet Edildi';
+              toast(`📩 ${uName} kişisine oda daveti gönderildi!`);
             } else {
-              toast(r?.error || 'İstek gönderilemedi');
+              toast(r?.error || 'Davet gönderilemedi');
             }
           },
-        }, isMutual ? '✓ Arkadaşsınız' : (isPendingOut ? '⏳ Onay Bekleniyor' : (isPendingIn ? '✓ İsteği Kabul Et' : '👥 + Arkadaş Ekle')));
-        return friendActionBtn;
-      })(),
-      state.mesh?.id ? h('button', {
-        type: 'button',
-        class: 'btn',
-        style: { flex: '1', justifyContent: 'center', background: 'rgba(39,220,200,0.14)', border: '1px solid rgba(39,220,200,0.35)', color: '#5eead4' },
-        onclick: async (e) => {
-          const btn = e.currentTarget;
-          const r = await sendRoomInvite(safeSocialUid || `@${uHandle}`, 'send');
-          if (r?.ok) {
-            btn.textContent = '✓ Odaya Davet Edildi';
-            toast(`📩 ${uName} kişisine oda daveti gönderildi!`);
-          } else {
-            toast(r?.error || 'Davet gönderilemedi');
-          }
-        },
-      }, '📩 Odaya Davet Et') : null,
-      h('button', {
-        type: 'button',
-        class: 'btn',
-        style: { flex: '1', justifyContent: 'center' },
-        onclick: () => {
-          userModal?.close?.();
-          openDmModal(safeSocialUid || `@${uHandle}`);
-        },
-      }, '💬 Özel Mesaj'),
-      h('button', {
-        type: 'button',
-        class: 'btn danger',
-        style: { flex: '1', justifyContent: 'center' },
-        onclick: async () => {
-          const r = await updateFriendAction('block', { targetUid: safeSocialUid || `@${uHandle}`, targetName: uName });
-          if (!r?.ok) { toast(r?.error || 'Kullanıcı engellenemedi.'); return; }
-          toast(`🚫 ${uName} engellendi`);
-          userModal?.close?.();
-        },
-      }, '🚫 Engelle'),
-      h('button', {
-        type: 'button',
-        class: 'btn ghost',
-        style: { flex: '1', justifyContent: 'center' },
-        onclick: () => {
-          userModal?.close?.();
-          openReportModal({ targetType: 'user', targetId: safeSocialUid || targetUser.id || uHandle, targetLabel: `${uName} (@${uHandle})` });
-        },
-      }, '🚩 Bildir')));
+        }, '📩 Odaya Davet Et') : null,
+        h('button', {
+          type: 'button',
+          class: 'btn',
+          style: { flex: '1', justifyContent: 'center' },
+          onclick: () => {
+            userModal?.close?.();
+            openDmModal(safeSocialUid || `@${uHandle}`);
+          },
+        }, '💬 Özel Mesaj'),
+        h('button', {
+          type: 'button',
+          class: 'btn danger',
+          style: { flex: '1', justifyContent: 'center' },
+          onclick: async () => {
+            const r = await updateFriendAction('block', { targetUid: safeSocialUid || `@${uHandle}`, targetName: uName });
+            if (!r?.ok) { toast(r?.error || 'Kullanıcı engellenemedi.'); return; }
+            toast(`🚫 ${uName} engellendi`);
+            userModal?.close?.();
+          },
+        }, '🚫 Engelle'),
+        h('button', {
+          type: 'button',
+          class: 'btn ghost',
+          style: { flex: '1', justifyContent: 'center' },
+          onclick: () => {
+            userModal?.close?.();
+            openReportModal({ targetType: 'user', targetId: safeSocialUid || u.id || uHandle, targetLabel: `${uName} (@${uHandle})` });
+          },
+        }, '🚩 Bildir'))
+    );
+  };
 
-  const userModal = popup({
-    title: `${uName} (@${uHandle})`,
+  renderProfileCard(targetUser, needsHydration);
+
+  const initialName = targetUser.name || 'İzleyici';
+  const initialHandle = normalizeHandle(targetUser.handle || '', initialName);
+  userModal = popup({
+    title: `${initialName} (@${initialHandle})`,
     dismissable: true,
     content: root,
     options: [{ label: 'Kapat' }],
   });
+
+  if (needsHydration) {
+    searchUsersServer(`@${targetCleanHandle}`).then((users) => {
+      if (!root.isConnected) return;
+      const match = Array.isArray(users)
+        ? users.find((u) => String(u?.handle || '').replace(/^@+/, '').trim().toLowerCase() === targetCleanHandle)
+        : null;
+      if (match) {
+        const hydrated = {
+          ...targetUser,
+          ...match,
+          id: match.uid || targetUser.id,
+          uid: match.uid || targetUser.uid,
+          name: match.name || targetUser.name,
+          handle: match.handle || targetUser.handle,
+          avatar: match.avatarUrl || targetUser.avatar || '',
+          nowWatching: match.watchingRoom?.mediaTitle || match.nowWatching || '',
+          statusText: match.status || match.statusText || '',
+        };
+        renderProfileCard(hydrated, false);
+        const titleEl = root.closest('.popup')?.querySelector('.popup-head h3, .popup-title');
+        if (titleEl) {
+          titleEl.textContent = `${hydrated.name || 'İzleyici'} (@${normalizeHandle(hydrated.handle || '', hydrated.name || '')})`;
+        }
+      } else {
+        renderProfileCard(targetUser, false);
+      }
+    }).catch(() => {
+      if (root.isConnected) renderProfileCard(targetUser, false);
+    });
+  }
 }
 if (typeof window !== 'undefined') {
   window.vortexOpenUserProfile = openUserProfileModal;

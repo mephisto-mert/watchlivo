@@ -3,6 +3,8 @@
  * Replaces popup-ad iframe fallbacks (vidlink.pro -> 1xbet redirects) with direct ad-free HLS/MP4 resolution.
  */
 
+import { extractCizgivediziImpl, extractTurkceCizgiImpl } from "./edge_extractors_dub.js";
+
 const UA_EDGE =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36";
 
@@ -396,7 +398,7 @@ function parseRapidvidHtml(rhtml) {
 
 const _EXTRACTOR_HOST_FAILS = new Map();
 const _EXTRACTOR_HOST_OPEN_UNTIL = new Map();
-const _CIRCUIT_ELIGIBLE_RE = /(?:sezonlukdizi\.|dizibox\.|diziyou\.|ddizimag\.|filmmodu\.|fullhdfilmizlesene\.|hdfilmcehennemi\.|webteizle\.)/i;
+const _CIRCUIT_ELIGIBLE_RE = /(?:sezonlukdizi\.|dizibox\.|diziyou\.|ddizimag\.|filmmodu\.|fullhdfilmizlesene\.|hdfilmcehennemi\.|webteizle\.|dizi\d*\.(?:life|plus)|dizipal\d+\.)/i;
 
 async function fetchTextSafe(targetUrl, hdrs, fetchPublicFn, timeoutMs = 4500) {
   let hostKey = "";
@@ -641,8 +643,12 @@ export async function resolveEmbedHtmlToHls(embedUrl, fetchPublicFn) {
     );
     if (!html) return null;
     const parsed = parseRapidvidHtml(html);
-    if (parsed.url && !isBlockedAdHost(new URL(parsed.url).hostname)) {
-      return { url: parsed.url, referer: "https://rapidvid.org/", subs: parsed.subs, tag: "hls_fhd_multi" };
+    if (parsed.url) {
+      try {
+        if (!isBlockedAdHost(new URL(parsed.url).hostname)) {
+          return { url: parsed.url, referer: "https://rapidvid.org/", subs: parsed.subs, tag: "hls_fhd_multi" };
+        }
+      } catch {}
     }
     return null;
   }
@@ -1002,13 +1008,14 @@ function titlesMatchScore(candRaw, reqTitles, reqYear = "") {
   return best;
 }
 
-async function postWebteizleForm(path, bodyStr, referer, timeoutMs = 4500) {
+async function postWebteizleForm(path, bodyStr, referer, timeoutMs = 4500, fetchPublicFn = null) {
   const u = new URL(`https://webteizle.info${path}`);
   const hostKey = u.hostname.toLowerCase();
   if (!WT_ALLOWED_HOST_RE.test(hostKey)) return "";
   if (Number(_EXTRACTOR_HOST_OPEN_UNTIL.get(hostKey) || 0) > Date.now()) return null;
+  const doFetch = typeof fetchPublicFn === "function" ? fetchPublicFn : fetch;
   try {
-    const r = await fetch(u.toString(), {
+    const r = await doFetch(u.toString(), {
       method: "POST",
       headers: {
         "User-Agent": UA_EDGE,
@@ -1080,7 +1087,7 @@ async function extractWebteizleMovie({ title, displayTitle, originalTitle, year 
   let pickedPath = "";
   let bestScore = -1;
   for (const q of searchQueries.slice(0, 4)) {
-    const raw = await postWebteizleForm("/ajax/arama.asp", `q=${encodeURIComponent(q)}`, "https://webteizle.info/");
+    const raw = await postWebteizleForm("/ajax/arama.asp", `q=${encodeURIComponent(q)}`, "https://webteizle.info/", 4500, fetchPublicFn);
     if (raw === null) break;
     if (!raw) continue;
     let items = [];
@@ -1141,7 +1148,7 @@ async function extractWebteizleMovie({ title, displayTitle, originalTitle, year 
     const isDub = wl.includes("/dublaj/");
     const activeDilM = izHtml.match(/active[^>]{0,80}data-dil=["']?(\d+)["']?|data-dil=["']?(\d+)["']?[^>]{0,80}active/i);
     const dilVal = isDub ? "0" : (activeDilM?.[1] || activeDilM?.[2] || "1");
-    const altRaw = await postWebteizleForm("/ajax/dataAlternatif3.asp", `filmid=${idM[1]}&dil=${dilVal}&s=&b=&bot=0`, izUrl);
+    const altRaw = await postWebteizleForm("/ajax/dataAlternatif3.asp", `filmid=${idM[1]}&dil=${dilVal}&s=&b=&bot=0`, izUrl, 4500, fetchPublicFn);
     let alts = [];
     try {
       alts = JSON.parse(altRaw)?.data || [];
@@ -1153,7 +1160,7 @@ async function extractWebteizleMovie({ title, displayTitle, originalTitle, year 
       { alt: alts.find((a) => /vidmoly/i.test(String(a?.baslik || ""))), kind: "vidmoly" },
     ].filter((c) => c.alt?.id);
     for (const cand of candidates) {
-      const embRaw = await postWebteizleForm("/ajax/dataEmbed.asp", `id=${cand.alt.id}`, izUrl);
+      const embRaw = await postWebteizleForm("/ajax/dataEmbed.asp", `id=${cand.alt.id}`, izUrl, 4500, fetchPublicFn);
       if (!embRaw) continue;
       let embedTarget = "";
       if (cand.kind === "vidmoly") {
@@ -1333,7 +1340,7 @@ async function extractDiziboxEpisode({ title, displayTitle, originalTitle, sourc
   };
 
   const results = await Promise.allSettled(
-    slugs.slice(0, sourceUrl && /dizibox\./i.test(sourceUrl) ? 2 : 3).map((sl) => extractFromEpUrl(`https://www.dizibox.live/${sl}-${s}-sezon-${e}-bolum-izle/`, false))
+    slugs.slice(0, sourceUrl && /dizibox\./i.test(sourceUrl) ? 1 : 2).map((sl) => extractFromEpUrl(`https://www.dizibox.live/${sl}-${s}-sezon-${e}-bolum-izle/`, false))
   );
   for (const r of results) {
     if (r.status === "fulfilled" && r.value?.url) return r.value;
@@ -1538,6 +1545,13 @@ async function extractDizilife({ title, displayTitle, originalTitle, sourceUrl, 
   ];
 
   const fetchHtmlWithBase = async (targetUrl, refUrl, timeoutMs = 4500) => {
+    let dlHostKey = "";
+    try {
+      dlHostKey = new URL(targetUrl).hostname.toLowerCase();
+    } catch {}
+    if (dlHostKey && Number(_EXTRACTOR_HOST_OPEN_UNTIL.get(dlHostKey) || 0) > Date.now()) {
+      return null;
+    }
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const { resp, finalUrl } = await fetchPublicFn(
@@ -1549,15 +1563,28 @@ async function extractDizilife({ title, displayTitle, originalTitle, sourceUrl, 
         if (!resp || !resp.ok) {
           const status = resp?.status || 0;
           resp?.body?.cancel?.();
+          if (dlHostKey && (status === 403 || (status >= 520 && status <= 530))) {
+            _EXTRACTOR_HOST_OPEN_UNTIL.set(dlHostKey, Date.now() + 300_000);
+            return null;
+          }
           if (status === 429 && attempt === 0) {
             await new Promise((r) => setTimeout(r, 650));
             continue;
           }
           return status === 429 ? { rateLimited: true } : null;
         }
+        if (dlHostKey) _EXTRACTOR_HOST_FAILS.delete(dlHostKey);
         const html = await resp.text();
         return { html, baseDom: new URL(finalUrl).origin, finalUrl };
       } catch {
+        if (dlHostKey) {
+          const nextFails = (Number(_EXTRACTOR_HOST_FAILS.get(dlHostKey) || 0)) + 1;
+          _EXTRACTOR_HOST_FAILS.set(dlHostKey, nextFails);
+          if (nextFails >= 2) {
+            _EXTRACTOR_HOST_OPEN_UNTIL.set(dlHostKey, Date.now() + 300_000);
+            _EXTRACTOR_HOST_FAILS.set(dlHostKey, 0);
+          }
+        }
         return null;
       }
     }
@@ -1729,27 +1756,69 @@ async function extractDizilife({ title, displayTitle, originalTitle, sourceUrl, 
         : "📡 Sunucu · Dizilife (1080p HLS)";
 
       const baseM = workingMu.replace(/\/[^/]*$/, "");
-      const subRef = pOrigin ? `${pOrigin}/` : "";
-      const checkSub = async (lang, subUrl) => {
-        try {
-          const sr = await fetch(subUrl, {
-            method: "HEAD",
-            headers: { "User-Agent": UA_EDGE, ...(subRef ? { Referer: subRef } : {}) },
-            redirect: "manual",
-            signal: AbortSignal.timeout(1500),
-          });
-          sr.body?.cancel?.();
-          return sr.ok ? { lang, url: subUrl, source: "dl_embed" } : null;
-        } catch {
-          return null;
+      const outRef = /makesomthingup|centralodsseyproud|\/r6\//i.test(workingMu) ? "https://one.makesomthingup.click/" : `${pOrigin}/`;
+      const manifestSubMap = new Map();
+      for (const rawLine of workingM3Txt.split(/\r?\n/)) {
+        const ln = rawLine.trim();
+        if (!ln.startsWith("#EXT-X-MEDIA") || !/TYPE=SUBTITLES/i.test(ln)) continue;
+        const uriM = ln.match(/URI=["']([^"']+)["']/i);
+        if (!uriM?.[1]) continue;
+        const langM = ln.match(/LANGUAGE=["']([^"']+)["']/i);
+        const nameM = ln.match(/NAME=["']([^"']+)["']/i);
+        const lang = inferExtractorSubLang(langM?.[1] || "", nameM?.[1] || "", uriM[1]);
+        if (lang !== "tr" && lang !== "en") continue;
+        if (!manifestSubMap.has(lang)) {
+          try {
+            manifestSubMap.set(lang, new URL(uriM[1], workingMu).toString());
+          } catch {}
         }
+      }
+      const checkSub = async (lang, subUrl) => {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const sr = await fetch(subUrl, {
+              method: "HEAD",
+              headers: { "User-Agent": UA_EDGE, Referer: outRef },
+              redirect: "manual",
+              signal: AbortSignal.timeout(2200),
+            });
+            sr.body?.cancel?.();
+            if (sr.ok) return { lang, url: subUrl, source: "dl_embed" };
+            if (sr.status >= 500 && attempt === 0) {
+              await new Promise((r) => setTimeout(r, 250));
+              continue;
+            }
+            return null;
+          } catch {
+            if (attempt === 0) {
+              await new Promise((r) => setTimeout(r, 250));
+              continue;
+            }
+            return null;
+          }
+        }
+        return null;
+      };
+      const resolveDlSub = async (lang, directVttUrl) => {
+        const directHit = await checkSub(lang, directVttUrl);
+        if (directHit) return directHit;
+        const plUrl = manifestSubMap.get(lang);
+        if (!plUrl) return null;
+        try {
+          const plTxt = await fetchTextSafe(plUrl, { "User-Agent": UA_EDGE, Referer: outRef }, fetchPublicFn, 2200);
+          const vttRel = plTxt ? plTxt.split(/\r?\n/).find((l) => l.trim() && !l.trim().startsWith("#")) : "";
+          if (vttRel) {
+            const vttAbs = new URL(vttRel.trim(), plUrl).toString();
+            return await checkSub(lang, vttAbs);
+          }
+        } catch {}
+        return null;
       };
       const subChecks = await Promise.all([
-        checkSub("tr", `${baseM}/sub_turkish/turkish.vtt`),
-        checkSub("en", `${baseM}/sub_english/english.vtt`),
+        resolveDlSub("tr", `${baseM}/sub_turkish/turkish.vtt`),
+        resolveDlSub("en", `${baseM}/sub_english/english.vtt`),
       ]);
       const subs = subChecks.filter(Boolean);
-      const outRef = /makesomthingup|centralodsseyproud|\/r6\//i.test(workingMu) ? "https://one.makesomthingup.click/" : `${pOrigin}/`;
       return {
         url: workingMu,
         referer: outRef,
@@ -2018,6 +2087,8 @@ export function inferStreamSubSource(st) {
   if (tag === "hls_wt_vm" || /webteizle|filemoon|byse/.test(u) || lbl.includes("webteizle") || lbl.includes("filemoon")) return "hls_filemoon";
   if (tag === "hls_vidzee" || /planetaryodyssey\.xyz|vidzee\.wtf/.test(u) || lbl.includes("vidzee")) return "vidzee";
   if (tag === "hls_dizipal_rest" || /vod\.mntplayer\.com|dizipal1\.rest/.test(u) || lbl.includes("dizipal")) return "dizipal_rest";
+  if (tag === "mp4_cizgivedizi" || /video\.cizgivedizi\.net|cizgivedizi\.net/.test(u) || lbl.includes("çizgivedizi") || lbl.includes("cizgivedizi")) return "cizgivedizi";
+  if (tag === "hls_turkcecizgi" || tag === "mp4_turkcecizgi" || /turkcecizgifilmarsivi\.online/.test(u) || lbl.includes("türkçeçizgi") || lbl.includes("turkcecizgi")) return "turkcecizgi";
   if (tag === "hls_cizgimax" || /cizgimax\.online|okcdn\.ru|drive\.usercontent\.google\.com/.test(u) || lbl.includes("çizgimax") || lbl.includes("cizgimax")) return "cizgimax";
   if (tag === "hls_kanald" || /duhnet\.tv|kanald\.com\.tr/.test(u)) return "kanald_hls";
   if (tag === "hls_vidmody" || /vixolity\.com/.test(u)) return "vidmody";
@@ -2049,6 +2120,7 @@ export function mergeResolvedResults(resultList) {
         ...(st.source ? { source: st.source } : {}),
         ...(st.streamType ? { streamType: st.streamType } : {}),
         ...(st.tsHls ? { tsHls: st.tsHls } : {}),
+        ...(st.cvdKey ? { cvdKey: st.cvdKey } : {}),
       };
       stObj.source = inferStreamSubSource(stObj);
       rawStreams.push(stObj);
@@ -2068,9 +2140,9 @@ export function mergeResolvedResults(resultList) {
     : rawStreams;
 
   const isTopFastHost = (u) =>
-    /ha\.vixolity\.com|kanaldvod\.duhnet\.tv|dbx\.molystream\.org|player\.filmizle\.in|storage\.diziyou\.love|video\.twimg\.com/.test(u);
+    /ha\.vixolity\.com|kanaldvod\.duhnet\.tv|dbx\.molystream\.org|player\.filmizle\.in|storage\.diziyou\.love|video\.twimg\.com|pixeldrain\.com|cizgimax\.online/.test(u);
   const isFastReliableHost = (u) =>
-    isTopFastHost(u) || /vod\.mntplayer\.com|okcdn\.ru|ksdpictures\.site|sprintcdn|owphbf24|r66nv9ed/.test(u);
+    isTopFastHost(u) || /vod\.mntplayer\.com|okcdn\.ru|ksdpictures\.site|sprintcdn|owphbf24|r66nv9ed|vmeas\.cloud/.test(u);
   const fastDualSources = new Set();
   const byFastSource = new Map();
   for (const st of filtered) {
@@ -2104,13 +2176,15 @@ export function mergeResolvedResults(resultList) {
     let hostRank = 4;
     if (/vmbox\./.test(u)) hostRank = 0;
     else if (isTopFastHost(u)) hostRank = 0;
+    else if (st.source === "turkcecizgi") hostRank = 0.05;
     else if (isCizgiSprintTr) hostRank = 0.1;
     else if (/vod\.mntplayer\.com/.test(u)) hostRank = (Array.isArray(st.audioLangs) && st.audioLangs.includes("tr")) ? 0.2 : 3.2;
     else if (st.source === "cizgimax" && Array.isArray(st.audioLangs) && st.audioLangs.includes("tr")) hostRank = 0.25;
     else if (/ksdpictures\.site/.test(u)) hostRank = 0.5;
     else if (/okcdn\.ru/.test(u)) hostRank = 0.8;
     else if (/sprintcdn|r66nv9ed|owphbf24|filemoon|byse|cdnimg|rapidvid/.test(u)) hostRank = 1;
-    else if (/makesomthingup|centralodsseyproud|\/r6\//.test(u)) hostRank = 2;
+    else if (st.source === "cizgivedizi" || /video\.cizgivedizi\.net/.test(u)) hostRank = 2.5;
+    else if (/makesomthingup|centralodsseyproud|\/r6\//.test(u)) hostRank = 4.5;
     else if (/tau-video|irtau1/.test(u)) hostRank = 2;
     else if (/imgsapi\.pro|pilavyer/.test(u)) hostRank = 3;
     else if (st.source === "vidlink" || /vidlink\.pro/.test(u)) hostRank = 3.4;
@@ -2135,6 +2209,7 @@ export function mergeResolvedResults(resultList) {
     });
   }
 
+  const pairedHit = resultList.find((r) => r && (r.pairedHalf === 1 || r.pairedHalf === 2));
   return {
     url: filtered[0].url,
     referer: filtered[0].referer,
@@ -2142,6 +2217,7 @@ export function mergeResolvedResults(resultList) {
     subs,
     streams: filtered,
     tag: filtered[0].tag || resultList.find((r) => r?.tag)?.tag || "hls_edge",
+    ...(pairedHit ? { pairedHalf: pairedHit.pairedHalf, pairedDurationSec: pairedHit.pairedDurationSec } : {}),
   };
 }
 
@@ -4139,9 +4215,11 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
   const srvPriority = (srv) => {
     const lbl = String(srv?.label || "").toLowerCase();
     let p = isDubSrv(srv) ? 0 : 10;
-    if (/ruby|byse|filemoon|dzen/i.test(lbl) || srv?.fallbackSrc) p += 0;
+    if (srv?.type === "media" && srv?.streamUrl) p += 0;
+    else if (/dzen|byse|filemoon/i.test(lbl) || srv?.fallbackSrc) p += 0.2;
     else if (/drive/i.test(lbl)) p += 1;
-    else if (/vidmoly/i.test(lbl)) p += 3;
+    else if (/vidmoly/i.test(lbl)) p += 2;
+    else if (/sibnet/i.test(lbl)) p += 3;
     else p += 5;
     return p;
   };
@@ -4172,6 +4250,43 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
 
   const resolveOneSrv = async (srv) => {
     const dub = isDubSrv(srv);
+    if (srv?.type === "media" && srv?.streamUrl) {
+      const mediaPath = String(srv.streamUrl || "").trim();
+      if (mediaPath) {
+        const mediaUrl = mediaPath.startsWith("http")
+          ? mediaPath
+          : `${CM_ORIGIN}${mediaPath.startsWith("/") ? "" : "/"}${mediaPath}`;
+        const m3Txt = await fetchTextSafe(
+          mediaUrl,
+          { "User-Agent": UA_EDGE, Referer: epUrl, Accept: "*/*" },
+          fetchPublicFn,
+          3500
+        );
+        if (m3Txt && m3Txt.includes("#EXTM3U")) {
+          const cmAud = detectM3u8AudioLangs(m3Txt);
+          const audioLangs = cmAud.hasTr && cmAud.hasOrig
+            ? cmAud.langs
+            : cmAud.hasTr
+            ? ["tr"]
+            : !cmAud.hasTr && cmAud.hasOrig
+            ? cmAud.langs
+            : dub
+            ? ["tr"]
+            : ["orig"];
+          return {
+            stream: {
+              url: mediaUrl,
+              referer: epUrl,
+              label: dub ? "📡 ÇizgiMax · Türkçe Dublaj (HD HLS)" : "📡 ÇizgiMax · Orijinal / Altyazılı (HD HLS)",
+              audioLangs,
+              source: "cizgimax",
+              tag: "hls_cizgimax",
+            },
+            subs: [],
+          };
+        }
+      }
+    }
     const candPaths = [srv?.src, srv?.fallbackSrc].map((x) => String(x || "").trim()).filter((x, i, a) => x && a.indexOf(x) === i);
     if (!candPaths.length) return null;
     const resolveTargetPath = async (targetPath) => {
@@ -4389,36 +4504,61 @@ export async function extractCizgiMax({ title, displayTitle, originalTitle, year
       return null;
     }
 
-    // 4. VidMoly embed fallback on ÇizgiMax (e.g. Adventure Time S3/S7 episodes)
-    if (/(?:^|\.)vidmoly\./i.test(lu.hostname)) {
-      const vm = await resolveEmbedHtmlToHls(loc, fetchPublicFn).catch(() => null);
-      if (!vm?.url) return null;
-      const vmRef = vm.referer || `${lu.origin}/`;
-      const m3Txt = await fetchTextSafe(vm.url, { "User-Agent": UA_EDGE, Referer: vmRef, Accept: "*/*" }, fetchPublicFn, 2500);
-      const vmAud = detectM3u8AudioLangs(m3Txt);
-      let audioLangs = dub ? ["tr"] : ["orig"];
-      let label = dub ? "📡 ÇizgiMax · Türkçe Dublaj (VidMoly HD)" : "📡 ÇizgiMax · Orijinal (VidMoly HD)";
-      if (vmAud.hasTr && vmAud.hasOrig) {
-        audioLangs = vmAud.langs;
-        label = "📡 ÇizgiMax · Türkçe Dublaj + Orijinal (VidMoly HD)";
-      } else if (!vmAud.hasTr && vmAud.hasOrig) {
-        audioLangs = vmAud.langs;
-        label = "📡 ÇizgiMax · Orijinal (VidMoly HD)";
-      } else if (vmAud.hasTr) {
-        audioLangs = ["tr"];
-        label = "📡 ÇizgiMax · Türkçe Dublaj (VidMoly HD)";
-      }
+    // 4. VidMoly embed fallback on ÇizgiMax (e.g. Adventure Time S3/S7 episodes) via Vercel fra1 bridge
+    if (/(?:^|\.)(?:vidmoly|vmbox|vmnow|vmpx|vmget)\.[a-z0-9-]+$/i.test(lu.hostname)) {
+      const vmEmbed = await verifyVidmolyViaVercel(loc, "cizgimax", fetchPublicFn);
+      if (!vmEmbed) return null;
       return {
         stream: {
-          url: vm.url,
-          referer: vmRef,
-          label,
-          audioLangs,
+          url: vmEmbed,
+          referer: "https://vidmoly.biz/",
+          label: dub ? "📡 ÇizgiMax · Türkçe Dublaj (VidMoly HD)" : "📡 ÇizgiMax · Orijinal (VidMoly HD)",
+          audioLangs: dub ? ["tr"] : ["orig"],
           source: "cizgimax",
           tag: "hls_cizgimax",
         },
-        subs: (vm.subs || []).map((sb) => ({ ...sb, source: "cizgimax" })),
+        subs: [],
       };
+    }
+
+    // 5. Sibnet.ru MP4 fallback on ÇizgiMax
+    if (/(?:^|\.)sibnet\.ru$/i.test(lu.hostname)) {
+      const sibHtml = await fetchTextSafe(
+        loc,
+        { "User-Agent": UA_EDGE, Referer: `${CM_ORIGIN}/`, Accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
+        fetchPublicFn,
+        3500
+      );
+      const srcM = sibHtml ? sibHtml.match(/player\.src\(\s*\[\s*\{\s*src\s*:\s*["'](\/v\/[^"']+)["']/i) : null;
+      if (srcM?.[1]) {
+        const sibMp4 = `https://video.sibnet.ru${srcM[1]}`;
+        try {
+          const { resp } = await fetchPublicFn(
+            sibMp4,
+            { "User-Agent": UA_EDGE, Range: "bytes=0-0", Referer: "https://video.sibnet.ru/" },
+            2,
+            3000
+          );
+          const ok = Boolean(resp && (resp.ok || resp.status === 206));
+          const ct = String(resp?.headers?.get("content-type") || "").toLowerCase();
+          resp?.body?.cancel?.();
+          if (ok && (!ct || ct.includes("video/") || ct.includes("octet-stream"))) {
+            return {
+              stream: {
+                url: sibMp4,
+                referer: "https://video.sibnet.ru/",
+                streamType: "mp4",
+                label: dub ? "📡 ÇizgiMax · Türkçe Dublaj (Sibnet MP4)" : "📡 ÇizgiMax · Orijinal (Sibnet MP4)",
+                audioLangs: dub ? ["tr"] : ["orig"],
+                source: "cizgimax",
+                tag: "hls_cizgimax",
+              },
+              subs: [],
+            };
+          }
+        } catch {}
+      }
+      return null;
     }
 
     return null;
@@ -4801,13 +4941,85 @@ export async function extractVidlink({ tmdbId = "", mtype = "movie", s = 1, e = 
   };
 }
 
-export async function resolveTurkishCatalogStream({ title, displayTitle, originalTitle, sourceUrl, year = "", mtype, s, e, tmdbId = "", imdbId = "", origLang = "", seasonCounts = [], fetchPublicFn }) {
+async function verifyVidmolyViaVercel(rawEmbedUrl, providerTag, fetchPublicFn) {
+  const vmEmbed = String(rawEmbedUrl || "")
+    .trim()
+    .replace(/(?:vidmoly|vmbox|vmnow|vmpx|vmget)\.[a-z0-9-]+/i, "vidmoly.biz");
+  if (!/^https:\/\/vidmoly\.biz\/(?:embed-|w\/)[a-z0-9_-]+/i.test(vmEmbed)) return "";
+  try {
+    const bytes = new TextEncoder().encode(vmEmbed);
+    let bin = "";
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    const sid = btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    const bridgeUrl = `https://rave-web-platform.vercel.app/api/rave/stream?provider=${encodeURIComponent(providerTag || "cizgimax")}&sid=${sid}&ref=vm&proxy_segs=1&ext=.m3u8`;
+    const m3Txt = await fetchTextSafe(
+      bridgeUrl,
+      {
+        "User-Agent": UA_EDGE,
+        Referer: "https://watchlivo.online/",
+        Origin: "https://watchlivo.online",
+        Accept: "*/*",
+      },
+      fetchPublicFn,
+      4200
+    );
+    return m3Txt && m3Txt.trimStart().startsWith("#EXTM3U") ? vmEmbed : "";
+  } catch {
+    return "";
+  }
+}
+
+const DUB_EXTRACTOR_DEPS = {
+  fetchTextSafe,
+  slugifyAscii,
+  titlesMatchScore,
+  decodeHtmlEntitiesBasic,
+  extractFilemoonStream,
+  resolveEmbedHtmlToHls,
+  verifyVidmolyViaVercel,
+  detectM3u8AudioLangs,
+  UA_EDGE,
+};
+
+export async function extractCizgivedizi(params, fetchPublicFn) {
+  return await extractCizgivediziImpl(params, fetchPublicFn, DUB_EXTRACTOR_DEPS);
+}
+
+export async function extractTurkceCizgi(params, fetchPublicFn) {
+  return await extractTurkceCizgiImpl(params, fetchPublicFn, DUB_EXTRACTOR_DEPS);
+}
+
+function isAnimationLike(isAnimation, genres) {
+  if (isAnimation) return true;
+  if (!Array.isArray(genres)) return false;
+  return genres.some((g) => {
+    if (typeof g === "number" || typeof g === "string") {
+      return Number(g) === 16 || /animat|animasyon|cartoon|çizgi/i.test(String(g));
+    }
+    return Number(g?.id) === 16 || /animat|animasyon|cartoon|çizgi/i.test(String(g?.name || ""));
+  });
+}
+
+function buildExcludeSet(excludeSources) {
+  const out = new Set();
+  if (!excludeSources) return out;
+  const list = Array.isArray(excludeSources)
+    ? excludeSources
+    : typeof excludeSources === "string"
+    ? excludeSources.split(",")
+    : Array.from(excludeSources);
+  for (const item of list) {
+    const k = String(item || "").trim().toLowerCase();
+    if (k) out.add(k);
+  }
+  return out;
+}
+
+function createBudgetedFetcher(fetchPublicFn, hardCap = 42) {
   const ac = typeof AbortController !== "undefined" ? new AbortController() : null;
   let subreqCount = 0;
-  const SUBREQ_HARD_CAP = 42;
   const fetchBudgeted = async (targetUrl, hdrs, maxRedirects = 4, timeoutMs = 4500, ...rest) => {
-    if (ac?.signal?.aborted || subreqCount >= SUBREQ_HARD_CAP) {
-      if (ac && !ac.signal.aborted) ac.abort();
+    if (ac?.signal?.aborted || subreqCount >= hardCap) {
       throw new Error("subrequest_budget_exhausted");
     }
     subreqCount += 1;
@@ -4820,6 +5032,95 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
     }
     return await fetchPublicFn(targetUrl, hdrs, maxRedirects, timeoutMs, ...rest);
   };
+  return {
+    ac,
+    fetchBudgeted,
+    getCount: () => subreqCount,
+  };
+}
+
+function settleWithFastClean(promises, graceMs = 1500, singleLangGraceMs = 2400) {
+  const results = new Array(promises.length).fill(null);
+  let remaining = promises.length;
+  if (!remaining) return Promise.resolve(results);
+  return new Promise((resolve) => {
+    let done = false;
+    let graceTimer = null;
+    let graceMode = "";
+    const finish = () => {
+      if (done) return;
+      done = true;
+      if (graceTimer !== null) clearTimeout(graceTimer);
+      resolve(results);
+    };
+    const scheduleGrace = (ms, mode) => {
+      if (done) return;
+      if (graceMode === "both") return;
+      if (graceTimer !== null) clearTimeout(graceTimer);
+      graceMode = mode;
+      graceTimer = setTimeout(finish, ms);
+    };
+    promises.forEach((p, idx) => {
+      Promise.resolve(p)
+        .then((val) => {
+          results[idx] = val || null;
+          if (!done && val?.url) {
+            const allClean = [];
+            for (const r of results) {
+              if (!r) continue;
+              const list = Array.isArray(r.streams) && r.streams.length ? r.streams : (r.url ? [{ url: r.url, label: "", audioLangs: r.audioLangs || [] }] : []);
+              for (const st of list) {
+                if (st?.url && !isVmpxOrVidmolyUrl(st.url)) allClean.push(st);
+              }
+            }
+            if (allClean.length) {
+              const cov = getStreamAudioCoverage(allClean);
+              const hasReliableNonDl = allClean.some((st) => !/makesomthingup|centralodsseyproud/i.test(String(st.url || "")));
+              const hasNonVidzee = allClean.some((st) => st.source && st.source !== "vidzee");
+              if (cov.hasTr && cov.hasOrig && hasReliableNonDl) {
+                scheduleGrace(graceMs, "both");
+              } else if (!graceMode) {
+                const waitMs = hasNonVidzee ? Math.max(graceMs, singleLangGraceMs) : Math.max(graceMs, singleLangGraceMs, 4800);
+                scheduleGrace(waitMs, "single");
+              }
+            }
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          remaining -= 1;
+          if (remaining <= 0) finish();
+        });
+    });
+  });
+}
+
+export async function resolveTurkishCatalogStream({
+  title,
+  displayTitle,
+  originalTitle,
+  trTitle = "",
+  sourceUrl,
+  year = "",
+  mtype,
+  s,
+  e,
+  tmdbId = "",
+  imdbId = "",
+  origLang = "",
+  genres = [],
+  isAnimation = false,
+  seasonCounts = [],
+  excludeSources = [],
+  fetchPublicFn,
+}) {
+  const budget = createBudgetedFetcher(fetchPublicFn, 42);
+  const fetchBudgeted = budget.fetchBudgeted;
+  const effIsAnim = isAnimationLike(isAnimation, genres);
+  const excl = buildExcludeSet(excludeSources);
+  const allow = (name) => !excl.has(name) && Promise.resolve(true);
+  const runIf = (name, fn) => (excl.has(name) ? Promise.resolve(null) : fn());
+
   try {
     const src = String(sourceUrl || "").trim();
     const isDirectFhd = /fullhdfilmizlesene\./i.test(src);
@@ -4831,84 +5132,39 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
       if (hdfcRes?.url) return hdfcRes;
     }
 
-    const settleWithFastClean = async (promises, graceMs = 1500, singleLangGraceMs = 2400) => {
-      const results = new Array(promises.length).fill(null);
-      let remaining = promises.length;
-      if (!remaining) return results;
-      return await new Promise((resolve) => {
-        let done = false;
-        let graceTimer = null;
-        let graceMode = "";
-        const finish = () => {
-          if (done) return;
-          done = true;
-          if (graceTimer !== null) clearTimeout(graceTimer);
-          resolve(results);
-        };
-        const scheduleGrace = (ms, mode) => {
-          if (done) return;
-          if (graceMode === "both") return;
-          if (graceTimer !== null) clearTimeout(graceTimer);
-          graceMode = mode;
-          graceTimer = setTimeout(finish, ms);
-        };
-        promises.forEach((p, idx) => {
-          Promise.resolve(p)
-            .then((val) => {
-              results[idx] = val || null;
-              if (!done && val?.url) {
-                const allClean = [];
-                for (const r of results) {
-                  if (!r) continue;
-                  const list = Array.isArray(r.streams) && r.streams.length ? r.streams : (r.url ? [{ url: r.url, label: "", audioLangs: r.audioLangs || [] }] : []);
-                  for (const st of list) {
-                    if (st?.url && !isVmpxOrVidmolyUrl(st.url)) allClean.push(st);
-                  }
-                }
-                if (allClean.length) {
-                  const cov = getStreamAudioCoverage(allClean);
-                  const hasReliableNonDl = allClean.some((st) => !/makesomthingup|centralodsseyproud/i.test(String(st.url || "")));
-                  const hasNonVidzee = allClean.some((st) => st.source && st.source !== "vidzee");
-                  if (cov.hasTr && cov.hasOrig && hasReliableNonDl) {
-                    scheduleGrace(graceMs, "both");
-                  } else if (!graceMode) {
-                    const waitMs = hasNonVidzee ? Math.max(graceMs, singleLangGraceMs) : Math.max(graceMs, singleLangGraceMs, 4800);
-                    scheduleGrace(waitMs, "single");
-                  }
-                }
-              }
-            })
-            .catch(() => {})
-            .finally(() => {
-              remaining -= 1;
-              if (remaining <= 0) finish();
-            });
-        });
-      });
-    };
-
     const runMovieWaves = async (tInfo) => {
       let scDirect = null;
-      if (isDirectSc) {
+      if (isDirectSc && !excl.has("sinemacc")) {
         scDirect = await extractSinemaccMovie({ ...tInfo, sourceUrl: src, year }, fetchBudgeted);
         if (scDirect?.url) {
           const covSc = getStreamAudioCoverage(scDirect.streams || [scDirect]);
-          // Short-circuit immediately ONLY when the direct SinemaCC stream already has both TR Dub & Original audio!
           if (covSc.hasTr && covSc.hasOrig) return scDirect;
         }
       }
 
-      const wave1Tasks = [
-        isDirectSc ? Promise.resolve(scDirect) : extractSinemaccMovie({ ...tInfo, sourceUrl: src, year }, fetchBudgeted),
-        extractVidmody({ imdbId, tmdbId, mtype: "movie", s, e }, fetchBudgeted),
-        extractWebteizleMovie({ ...tInfo, year }, fetchBudgeted),
-        extractDizilife({ ...tInfo, sourceUrl: src, year, mtype: "movie", s, e }, fetchBudgeted),
-        extractDizipalRest({ ...tInfo, origLang, year, mtype: "movie", s, e }, fetchBudgeted),
-        extractCizgiMax({ ...tInfo, year, mtype: "movie", s, e }, fetchBudgeted),
-        extractVidzee({ tmdbId, mtype: "movie", s, e }, fetchBudgeted),
-        isDirectFhd ? extractFullhdMoviePage(src, fetchBudgeted) : Promise.resolve(null),
-        isDirectHdfc ? extractHdfcPage(src, mtype, s, e, fetchBudgeted) : Promise.resolve(null),
-      ];
+      const wave1Tasks = effIsAnim
+        ? [
+            runIf("cizgimax", () => extractCizgiMax({ ...tInfo, year, mtype: "movie", s, e }, fetchBudgeted)),
+            runIf("turkcecizgi", () => extractTurkceCizgi({ ...tInfo, year, mtype: "movie", s, e }, fetchBudgeted)),
+            isDirectSc ? Promise.resolve(scDirect) : runIf("sinemacc", () => extractSinemaccMovie({ ...tInfo, sourceUrl: src, year }, fetchBudgeted)),
+            runIf("vidmody", () => extractVidmody({ imdbId, tmdbId, mtype: "movie", s, e }, fetchBudgeted)),
+            runIf("filmmodu", () => extractFilmmoduMovie({ ...tInfo, year }, fetchBudgeted)),
+            runIf("dizipal_rest", () => extractDizipalRest({ ...tInfo, origLang, year, mtype: "movie", s, e }, fetchBudgeted)),
+            runIf("vidzee", () => extractVidzee({ tmdbId, mtype: "movie", s, e }, fetchBudgeted)),
+            isDirectFhd ? extractFullhdMoviePage(src, fetchBudgeted) : Promise.resolve(null),
+            isDirectHdfc ? extractHdfcPage(src, mtype, s, e, fetchBudgeted) : Promise.resolve(null),
+          ]
+        : [
+            isDirectSc ? Promise.resolve(scDirect) : runIf("sinemacc", () => extractSinemaccMovie({ ...tInfo, sourceUrl: src, year }, fetchBudgeted)),
+            runIf("vidmody", () => extractVidmody({ imdbId, tmdbId, mtype: "movie", s, e }, fetchBudgeted)),
+            runIf("filmmodu", () => extractFilmmoduMovie({ ...tInfo, year }, fetchBudgeted)),
+            runIf("dizipal_rest", () => extractDizipalRest({ ...tInfo, origLang, year, mtype: "movie", s, e }, fetchBudgeted)),
+            runIf("fhd_embed", () => extractFullhdSearchMovie({ ...tInfo, year }, fetchBudgeted)),
+            runIf("vidzee", () => extractVidzee({ tmdbId, mtype: "movie", s, e }, fetchBudgeted)),
+            isDirectFhd ? extractFullhdMoviePage(src, fetchBudgeted) : Promise.resolve(null),
+            isDirectHdfc ? extractHdfcPage(src, mtype, s, e, fetchBudgeted) : Promise.resolve(null),
+          ];
+
       const wave1Vals = await settleWithFastClean(wave1Tasks, 650, 3800);
       const firstMerged = mergeResolvedResults(wave1Vals);
       const hasCleanStream = Boolean(firstMerged?.streams?.some((st) => !isVmpxOrVidmolyUrl(st?.url)));
@@ -4916,14 +5172,26 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
       const wave1Cov = getStreamAudioCoverage(firstMerged?.streams || []);
       if (firstMerged?.url && hasCleanStream && hasNonVidzeeMovie && wave1Cov.hasTr) return firstMerged;
 
-      const [fhdVal, fmVal, dmVal, acVal, vlVal] = await settleWithFastClean([
-        extractFullhdSearchMovie({ ...tInfo, year }, fetchBudgeted),
-        extractFilmmoduMovie({ ...tInfo, year }, fetchBudgeted),
-        extractDdizimag({ ...tInfo, sourceUrl: src, year, mtype: "movie", s, e }, fetchBudgeted),
-        extractAnimecix({ ...tInfo, tmdbId, year, mtype: "movie", s, e }, fetchBudgeted),
-        extractVidlink({ tmdbId, mtype: "movie", s, e }, fetchBudgeted),
-      ], 1200, 2200);
-      const secondMerged = mergeResolvedResults([firstMerged, fhdVal, fmVal, dmVal, acVal, vlVal]);
+      const wave2Tasks = effIsAnim
+        ? [
+            runIf("fhd_embed", () => extractFullhdSearchMovie({ ...tInfo, year }, fetchBudgeted)),
+            runIf("hls_filemoon", () => extractWebteizleMovie({ ...tInfo, year }, fetchBudgeted)),
+            runIf("dl_embed", () => extractDizilife({ ...tInfo, sourceUrl: src, year, mtype: "movie", s, e }, fetchBudgeted)),
+            runIf("ddizimag", () => extractDdizimag({ ...tInfo, sourceUrl: src, year, mtype: "movie", s, e }, fetchBudgeted)),
+            runIf("animecix", () => extractAnimecix({ ...tInfo, tmdbId, year, mtype: "movie", s, e }, fetchBudgeted)),
+            runIf("vidlink", () => extractVidlink({ tmdbId, mtype: "movie", s, e }, fetchBudgeted)),
+          ]
+        : [
+            runIf("hls_filemoon", () => extractWebteizleMovie({ ...tInfo, year }, fetchBudgeted)),
+            runIf("dl_embed", () => extractDizilife({ ...tInfo, sourceUrl: src, year, mtype: "movie", s, e }, fetchBudgeted)),
+            runIf("ddizimag", () => extractDdizimag({ ...tInfo, sourceUrl: src, year, mtype: "movie", s, e }, fetchBudgeted)),
+            runIf("cizgimax", () => extractCizgiMax({ ...tInfo, year, mtype: "movie", s, e }, fetchBudgeted)),
+            runIf("animecix", () => extractAnimecix({ ...tInfo, tmdbId, year, mtype: "movie", s, e }, fetchBudgeted)),
+            runIf("vidlink", () => extractVidlink({ tmdbId, mtype: "movie", s, e }, fetchBudgeted)),
+          ];
+
+      const wave2Vals = await settleWithFastClean(wave2Tasks, 1200, 2200);
+      const secondMerged = mergeResolvedResults([firstMerged, ...wave2Vals]);
       return secondMerged?.url ? secondMerged : null;
     };
 
@@ -4931,38 +5199,58 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
       const isTrNative =
         String(origLang || "").trim().toLowerCase() === "tr" ||
         /poyraz\s*karayel/i.test(`${tInfo.displayTitle || ""} ${tInfo.title || ""}`);
-      const [kdVal, vmVal, dbxVal, dlVal, dnVal, dylVal, dpVal, cmVal, vzVal] = await settleWithFastClean([
-        isTrNative ? extractKanalD({ ...tInfo, s, e, seasonCounts }, fetchBudgeted) : Promise.resolve(null),
-        extractVidmody({ imdbId, tmdbId, mtype: "tv", s, e }, fetchBudgeted),
-        extractDiziboxEpisode({ ...tInfo, sourceUrl: src, year, s, e }, fetchBudgeted),
-        extractDizilife({ ...tInfo, sourceUrl: src, year, mtype: "tv", s, e }, fetchBudgeted),
-        extractDiziyouNet({ ...tInfo, year, s, e }, fetchBudgeted),
-        extractDiziyouLove({ ...tInfo, year, s, e }, fetchBudgeted),
-        extractDizipalRest({ ...tInfo, origLang, year, mtype: "tv", s, e }, fetchBudgeted),
-        extractCizgiMax({ ...tInfo, year, mtype: "tv", s, e }, fetchBudgeted),
-        extractVidzee({ tmdbId, mtype: "tv", s, e }, fetchBudgeted),
-      ], 600, 4200);
-      const firstMerged = mergeResolvedResults([kdVal, vmVal, dbxVal, dlVal, dnVal, dylVal, dpVal, cmVal, vzVal]);
+
+      const wave1Tasks = effIsAnim
+        ? [
+            runIf("cizgimax", () => extractCizgiMax({ ...tInfo, year, mtype: "tv", s, e }, fetchBudgeted)),
+            runIf("turkcecizgi", () => extractTurkceCizgi({ ...tInfo, year, mtype: "tv", s, e }, fetchBudgeted)),
+            runIf("vidmody", () => extractVidmody({ imdbId, tmdbId, mtype: "tv", s, e }, fetchBudgeted)),
+            runIf("diziyou_love", () => extractDiziyouLove({ ...tInfo, year, s, e }, fetchBudgeted)),
+            runIf("dizipal_rest", () => extractDizipalRest({ ...tInfo, origLang, year, mtype: "tv", s, e }, fetchBudgeted)),
+          ]
+        : [
+            isTrNative ? runIf("kanald_hls", () => extractKanalD({ ...tInfo, s, e, seasonCounts }, fetchBudgeted)) : Promise.resolve(null),
+            runIf("vidmody", () => extractVidmody({ imdbId, tmdbId, mtype: "tv", s, e }, fetchBudgeted)),
+            runIf("diziyou_love", () => extractDiziyouLove({ ...tInfo, year, s, e }, fetchBudgeted)),
+            runIf("diziyou_net", () => extractDiziyouNet({ ...tInfo, year, s, e }, fetchBudgeted)),
+            runIf("dizipal_rest", () => extractDizipalRest({ ...tInfo, origLang, year, mtype: "tv", s, e }, fetchBudgeted)),
+            runIf("vidzee", () => extractVidzee({ tmdbId, mtype: "tv", s, e }, fetchBudgeted)),
+          ];
+
+      const wave1Vals = await settleWithFastClean(wave1Tasks, 600, 4200);
+      const firstMerged = mergeResolvedResults(wave1Vals);
       const hasCleanTv = Boolean(firstMerged?.streams?.some((st) => !isVmpxOrVidmolyUrl(st?.url)));
       const hasNonVidzeeTv = Boolean(firstMerged?.streams?.some((st) => st?.source && st.source !== "vidzee" && !isVmpxOrVidmolyUrl(st?.url)));
       const wave1TvCov = getStreamAudioCoverage(firstMerged?.streams || []);
       if (firstMerged?.url && hasCleanTv && hasNonVidzeeTv && wave1TvCov.hasTr) return firstMerged;
 
-      const [szVal, dmVal, acVal, vlVal] = await settleWithFastClean([
-        extractSezonlukDizi({ ...tInfo, year, s, e }, fetchBudgeted),
-        extractDdizimag({ ...tInfo, sourceUrl: src, year, mtype: "tv", s, e }, fetchBudgeted),
-        extractAnimecix({ ...tInfo, tmdbId, year, mtype: "tv", s, e }, fetchBudgeted),
-        extractVidlink({ tmdbId, mtype: "tv", s, e }, fetchBudgeted),
-      ], 1200, 2200);
-      const secondMerged = mergeResolvedResults([firstMerged, szVal, dmVal, acVal, vlVal]);
+      const wave2Tasks = effIsAnim
+        ? [
+            runIf("animecix", () => extractAnimecix({ ...tInfo, tmdbId, year, mtype: "tv", s, e }, fetchBudgeted)),
+            runIf("dl_embed", () => extractDizilife({ ...tInfo, sourceUrl: src, year, mtype: "tv", s, e }, fetchBudgeted)),
+            runIf("sezonlukdizi", () => extractSezonlukDizi({ ...tInfo, year, s, e }, fetchBudgeted)),
+            runIf("vidzee", () => extractVidzee({ tmdbId, mtype: "tv", s, e }, fetchBudgeted)),
+          ]
+        : [
+            runIf("dizibox", () => extractDiziboxEpisode({ ...tInfo, sourceUrl: src, year, s, e }, fetchBudgeted)),
+            runIf("dl_embed", () => extractDizilife({ ...tInfo, sourceUrl: src, year, mtype: "tv", s, e }, fetchBudgeted)),
+            runIf("sezonlukdizi", () => extractSezonlukDizi({ ...tInfo, year, s, e }, fetchBudgeted)),
+            runIf("ddizimag", () => extractDdizimag({ ...tInfo, sourceUrl: src, year, mtype: "tv", s, e }, fetchBudgeted)),
+            runIf("animecix", () => extractAnimecix({ ...tInfo, tmdbId, year, mtype: "tv", s, e }, fetchBudgeted)),
+            runIf("vidlink", () => extractVidlink({ tmdbId, mtype: "tv", s, e }, fetchBudgeted)),
+          ];
+
+      const wave2Vals = await settleWithFastClean(wave2Tasks, 1200, 2200);
+      const secondMerged = mergeResolvedResults([firstMerged, ...wave2Vals]);
       return secondMerged?.url ? secondMerged : null;
     };
 
     const cleanTail = (v) => String(v || "").replace(/[.!?…]+$/g, "").trim();
     const baseInfo = {
       title: cleanTail(title) || String(title || "").trim(),
-      displayTitle: cleanTail(displayTitle) || String(displayTitle || "").trim(),
+      displayTitle: cleanTail(trTitle || displayTitle) || String(trTitle || displayTitle || "").trim(),
       originalTitle: cleanTail(originalTitle) || String(originalTitle || "").trim(),
+      trTitle: cleanTail(trTitle) || String(trTitle || "").trim(),
     };
     const firstTry = mtype === "movie"
       ? await runMovieWaves(baseInfo)
@@ -4971,7 +5259,7 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
 
     // Bilingual TMDB title recovery on miss (e.g. "Vikings" -> "Vikingler", "Taht Oyunları" -> "Game of Thrones")
     const tidClean = String(tmdbId || "").trim();
-    if (subreqCount < 32 && (mtype === "movie" || mtype === "tv") && /^\d+$/.test(tidClean)) {
+    if (budget.getCount() < 32 && (mtype === "movie" || mtype === "tv") && /^\d+$/.test(tidClean)) {
       const kind = mtype === "tv" ? "tv" : "movie";
       const [trRaw, enRaw] = await Promise.all([
         fetchTextSafe(`https://api.themoviedb.org/3/${kind}/${tidClean}?api_key=4f042878f22ef63cb94f25e60cb4ec6e&language=tr-TR`, { "User-Agent": UA_EDGE, Accept: "application/json" }, fetchBudgeted, 2200),
@@ -4990,20 +5278,154 @@ export async function resolveTurkishCatalogStream({ title, displayTitle, origina
         enName = String(ej?.title || ej?.name || "").trim();
         if (!origName) origName = String(ej?.original_title || ej?.original_name || "").trim();
       } catch {}
-      const prevSet = new Set([title, displayTitle, originalTitle].map((x) => String(x || "").trim().toLowerCase()).filter(Boolean));
+      const prevSet = new Set([title, displayTitle, originalTitle, trTitle].map((x) => String(x || "").trim().toLowerCase()).filter(Boolean));
       const hasNewTitle = [trName, enName, origName].some((x) => x && !prevSet.has(x.toLowerCase()));
       if (hasNewTitle) {
         const altInfo = {
           title: trName || enName || title,
           displayTitle: trName || displayTitle || title,
           originalTitle: origName || enName || originalTitle,
+          trTitle: trName || trTitle || "",
         };
         const retryHit = mtype === "movie" ? await runMovieWaves(altInfo) : await runTvWaves(altInfo);
         if (retryHit?.url) return retryHit;
       }
     }
   } catch {} finally {
-    ac?.abort();
+    budget.ac?.abort();
+  }
+  return null;
+}
+
+/**
+ * Phase 2 deep Turkish-dub resolver (/api/rave/resolve-dub).
+ * Uses a fresh subrequest budget and prioritizes TR-dub sources (especially animation extractors when isAnimation is true).
+ */
+export async function resolveTurkishDubDeep({
+  title,
+  displayTitle,
+  originalTitle,
+  trTitle = "",
+  year = "",
+  mtype,
+  s,
+  e,
+  tmdbId = "",
+  imdbId = "",
+  origLang = "",
+  genres = [],
+  isAnimation = false,
+  seasonCounts = [],
+  excludeSources = [],
+  fetchPublicFn,
+}) {
+  if (mtype !== "tv" && mtype !== "movie") return null;
+  const budget = createBudgetedFetcher(fetchPublicFn, 42);
+  const fetchBudgeted = budget.fetchBudgeted;
+  const effIsAnim = isAnimationLike(isAnimation, genres);
+  const excl = buildExcludeSet(excludeSources);
+  const runIf = (name, fn) => (excl.has(name) ? Promise.resolve(null) : fn());
+
+  const hasTrDubStream = (res) => {
+    if (!res?.url) return false;
+    const list = Array.isArray(res.streams) && res.streams.length ? res.streams : [res];
+    return getStreamAudioCoverage(list).hasTr;
+  };
+
+  try {
+    const cleanTail = (v) => String(v || "").replace(/[.!?…]+$/g, "").trim();
+    const baseInfo = {
+      title: cleanTail(title) || String(title || "").trim(),
+      displayTitle: cleanTail(trTitle || displayTitle) || String(trTitle || displayTitle || "").trim(),
+      originalTitle: cleanTail(originalTitle) || String(originalTitle || "").trim(),
+      trTitle: cleanTail(trTitle) || String(trTitle || "").trim(),
+    };
+
+    const runDeepPass = async (tInfo) => {
+      if (mtype === "tv" && effIsAnim) {
+        const animWave1 = [
+          runIf("cizgimax", () => extractCizgiMax({ ...tInfo, year, mtype: "tv", s, e }, fetchBudgeted)),
+          runIf("turkcecizgi", () => extractTurkceCizgi({ ...tInfo, year, mtype: "tv", s, e }, fetchBudgeted)),
+          runIf("vidmody", () => extractVidmody({ imdbId, tmdbId, mtype: "tv", s, e }, fetchBudgeted)),
+        ];
+        const w1Vals = await settleWithFastClean(animWave1, 2200, 4800);
+        const w1Merged = mergeResolvedResults(w1Vals);
+        if (hasTrDubStream(w1Merged)) return w1Merged;
+
+        const animWave2 = [
+          runIf("diziyou_love", () => extractDiziyouLove({ ...tInfo, year, s, e }, fetchBudgeted)),
+          runIf("dizipal_rest", () => extractDizipalRest({ ...tInfo, origLang, year, mtype: "tv", s, e }, fetchBudgeted)),
+          runIf("animecix", () => extractAnimecix({ ...tInfo, tmdbId, year, mtype: "tv", s, e }, fetchBudgeted)),
+          runIf("dl_embed", () => extractDizilife({ ...tInfo, year, mtype: "tv", s, e }, fetchBudgeted)),
+        ];
+        const w2Vals = await settleWithFastClean(animWave2, 800, 3500);
+        const w2Merged = mergeResolvedResults([w1Merged, ...w2Vals]);
+        return hasTrDubStream(w2Merged) ? w2Merged : null;
+      }
+
+      let tasks = [];
+      if (mtype === "tv") {
+        tasks = [
+          runIf("diziyou_love", () => extractDiziyouLove({ ...tInfo, year, s, e }, fetchBudgeted)),
+          runIf("diziyou_net", () => extractDiziyouNet({ ...tInfo, year, s, e }, fetchBudgeted)),
+          runIf("dizipal_rest", () => extractDizipalRest({ ...tInfo, origLang, year, mtype: "tv", s, e }, fetchBudgeted)),
+          runIf("vidmody", () => extractVidmody({ imdbId, tmdbId, mtype: "tv", s, e }, fetchBudgeted)),
+          runIf("dl_embed", () => extractDizilife({ ...tInfo, year, mtype: "tv", s, e }, fetchBudgeted)),
+          runIf("dizibox", () => extractDiziboxEpisode({ ...tInfo, year, s, e }, fetchBudgeted)),
+          runIf("sezonlukdizi", () => extractSezonlukDizi({ ...tInfo, year, s, e }, fetchBudgeted)),
+          runIf("ddizimag", () => extractDdizimag({ ...tInfo, year, mtype: "tv", s, e }, fetchBudgeted)),
+          runIf("cizgimax", () => extractCizgiMax({ ...tInfo, year, mtype: "tv", s, e }, fetchBudgeted)),
+        ];
+      } else {
+        tasks = [
+          ...(effIsAnim
+            ? [
+                runIf("cizgimax", () => extractCizgiMax({ ...tInfo, year, mtype: "movie", s, e }, fetchBudgeted)),
+                runIf("turkcecizgi", () => extractTurkceCizgi({ ...tInfo, year, mtype: "movie", s, e }, fetchBudgeted)),
+              ]
+            : []),
+          runIf("sinemacc", () => extractSinemaccMovie({ ...tInfo, year }, fetchBudgeted)),
+          runIf("filmmodu", () => extractFilmmoduMovie({ ...tInfo, year }, fetchBudgeted)),
+          runIf("fhd_embed", () => extractFullhdSearchMovie({ ...tInfo, year }, fetchBudgeted)),
+          runIf("dizipal_rest", () => extractDizipalRest({ ...tInfo, origLang, year, mtype: "movie", s, e }, fetchBudgeted)),
+          runIf("vidmody", () => extractVidmody({ imdbId, tmdbId, mtype: "movie", s, e }, fetchBudgeted)),
+          runIf("hls_filemoon", () => extractWebteizleMovie({ ...tInfo, year }, fetchBudgeted)),
+          runIf("dl_embed", () => extractDizilife({ ...tInfo, year, mtype: "movie", s, e }, fetchBudgeted)),
+          runIf("ddizimag", () => extractDdizimag({ ...tInfo, year, mtype: "movie", s, e }, fetchBudgeted)),
+        ];
+      }
+
+      const vals = await settleWithFastClean(tasks, 800, 4200);
+      const merged = mergeResolvedResults(vals);
+      return hasTrDubStream(merged) ? merged : null;
+    };
+
+    const firstHit = await runDeepPass(baseInfo);
+    if (firstHit) return firstHit;
+
+    // Bilingual TMDB title recovery if trTitle was not already tried
+    const tidClean = String(tmdbId || "").trim();
+    if (!trTitle && budget.getCount() < 30 && /^\d+$/.test(tidClean)) {
+      const kind = mtype === "tv" ? "tv" : "movie";
+      const trRaw = await fetchTextSafe(
+        `https://api.themoviedb.org/3/${kind}/${tidClean}?api_key=4f042878f22ef63cb94f25e60cb4ec6e&language=tr-TR`,
+        { "User-Agent": UA_EDGE, Accept: "application/json" },
+        fetchBudgeted,
+        2200
+      );
+      let trName = "";
+      try {
+        const tj = trRaw ? JSON.parse(trRaw) : null;
+        trName = String(tj?.title || tj?.name || "").trim();
+      } catch {}
+      const prevSet = new Set([title, displayTitle, originalTitle].map((x) => String(x || "").trim().toLowerCase()).filter(Boolean));
+      if (trName && !prevSet.has(trName.toLowerCase())) {
+        const altHit = await runDeepPass({ ...baseInfo, displayTitle: trName, trTitle: trName });
+        if (altHit) return altHit;
+      }
+    }
+  } catch {} finally {
+    budget.ac?.abort();
   }
   return null;
 }

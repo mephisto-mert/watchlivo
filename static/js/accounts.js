@@ -1,7 +1,7 @@
 // Rave Account Login, In-App WebSelection Auth & TV Season/Episode Selector.
-import { h, toast, popup, proxyPosterUrl, healPosterError } from './ui.js?v=20261213_v368';
-import { api, qs } from './api.js?v=20261213_v368';
-import { state, set, setView, findSavedProgress } from './store.js?v=20261213_v368';
+import { h, toast, popup, proxyPosterUrl, healPosterError } from './ui.js?v=20261216_v402';
+import { api, qs } from './api.js?v=20261216_v402';
+import { state, set, setView, findSavedProgress } from './store.js?v=20261216_v402';
 
 const LS_KEY = 'vortex_accounts_v7';
 
@@ -189,7 +189,7 @@ export function openNetflixLoginModal(p, onReload, onOpenBrowser, onPickContent)
 
   // 5 Canonical Netflix Smileys matching Rave
   const NETFLIX_PROFILES = [
-    { id: 'p1', name: (state.self?.name && state.self?.name !== 'Misafir') ? state.self.name : 'Mertcan', color: '#0071eb', label: 'Ana Profil' },
+    { id: 'p1', name: (state.self?.name && state.self?.name !== 'Misafir') ? state.self.name : 'Profil 1', color: '#0071eb', label: 'Ana Profil' },
     { id: 'p2', name: 'Tv', color: '#ffb400', label: 'Salon TV' },
     { id: 'p3', name: 'Telefon', color: '#e50914', label: 'Mobil' },
     { id: 'p4', name: 'Bilgisayar', color: '#2bb85c', label: 'Masaüstü' },
@@ -217,7 +217,7 @@ export function openNetflixLoginModal(p, onReload, onOpenBrowser, onPickContent)
 
   // State Machine: 'login' | 'challenge' | 'profiles' | 'browse'
   let currentStep = acct.loginSatisfied ? 'browse' : 'login';
-  let loginIdentifier = acct.accountEmail || ((!state.self?.isGuest && state.self?.email) ? state.self.email : 'mertcan@gmail.com');
+  let loginIdentifier = acct.accountEmail || ((!state.self?.isGuest && state.self?.email) ? state.self.email : '');
   let challengeMode = 'otp'; // 'otp' or 'password'
   let activeProfile = acct.profileName || NETFLIX_PROFILES[0].name;
 
@@ -273,7 +273,7 @@ export function openNetflixLoginModal(p, onReload, onOpenBrowser, onPickContent)
             color: '#fff',
             overflow: 'hidden',
           },
-        }, state.self?.avatar ? h('img', { src: state.self.avatar, style: { width: '100%', height: '100%', objectFit: 'cover' } }) : 'MC'),
+        }, state.self?.avatar ? h('img', { src: state.self.avatar, style: { width: '100%', height: '100%', objectFit: 'cover' } }) : 'P1'),
         h('button', {
           type: 'button',
           style: { background: 'none', border: 'none', color: '#94a3b8', fontSize: '18px', cursor: 'pointer', padding: '2px 4px' },

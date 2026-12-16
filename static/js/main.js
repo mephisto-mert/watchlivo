@@ -1,10 +1,10 @@
 // Watchlivo entry: profile bootstrap + hash router (#/ home, #/mesh/:id) — Rave home ⇄ mesh navigation parity.
-import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261213_v368';
-import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261213_v368';
-import { renderHome, destroyHome } from './views/home.js?v=20261213_v368';
-import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261213_v368';
-import { api, humanApiError } from './api.js?v=20261213_v368';
-import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261213_v368';
+import { state, set, syncSocialState, updateFriendAction, pushPresenceHeartbeat } from './store.js?v=20261216_v402';
+import { loadProfile, saveProfile, avatar, profileSetup, openDmModal, checkRedirectAuth, verifyAndRefreshSession, preloadFirebaseAuth, provisionGuestWithRecovery } from './profile.js?v=20261216_v402';
+import { renderHome, destroyHome } from './views/home.js?v=20261216_v402';
+import { openLegalModal, openContactModal, openStatsModal } from './views/site-footer.js?v=20261216_v402';
+import { api, humanApiError } from './api.js?v=20261216_v402';
+import { h, popup, toast, initPwaInstallPrompt } from './ui.js?v=20261216_v402';
 
 const MODULE_VER = (() => {
   try { return new URL(import.meta.url).searchParams.get('v') || '20261202_v255'; } catch (_) { return '20261202_v255'; }
@@ -16,7 +16,7 @@ let _meshModPromise = null;
 function loadMeshModule() {
   if (_meshMod) return Promise.resolve(_meshMod);
   if (!_meshModPromise) {
-    _meshModPromise = import('./views/mesh.js?v=20261213_v374')
+    _meshModPromise = import('./views/mesh.js?v=20261216_v402')
       .then((mod) => {
         _meshMod = mod;
         return mod;
@@ -84,6 +84,7 @@ let activeMeshRoomId = null;
 let enteringMeshRoomId = null;
 let _skipNextHashRoute = false;
 let _lastRouteModalKey = '';
+window.__wlResetRouteModalKey = () => { _lastRouteModalKey = ''; };
 
 function openModalForRouteKey(key) {
   if (!key || document.querySelector('.popup-backdrop:not(.is-closing)')) return;
@@ -112,6 +113,7 @@ function closeOpenUiLayers() {
     const top = backs[backs.length - 1];
     if (typeof top._closePopup === 'function') top._closePopup();
     else top.remove();
+    _lastRouteModalKey = '';
     return true;
   }
   if (document.querySelector('.ctl-menu:not(.hidden)')) {
@@ -562,6 +564,10 @@ async function boot() {
           }
         } else {
           closeOpenUiLayers();
+          if (nextR.name !== 'mesh' && (!location.hash || location.hash === '#' || location.hash === '#/')) {
+            _lastRouteModalKey = '';
+            route();
+          }
         }
       });
     }
@@ -759,7 +765,8 @@ function initPresenceLifecycle() {
     try {
       const hdrs = { 'Content-Type': 'application/json' };
       const tok = s?.authToken || s?.guestToken || '';
-      if (tok) hdrs.Authorization = `Bearer ${tok}`;
+      if (!tok) return;
+      hdrs.Authorization = `Bearer ${tok}`;
       fetch('/api/rave/social/presence', {
         method: 'POST',
         headers: hdrs,

@@ -1,12 +1,22 @@
 // Chat panel (Rave Chat/Message/ChatBar + onboarding chat cards: invite, quick search, select privacy).
-import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261213_v368';
-import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261213_v368';
-import { avatar } from '../profile.js?v=20261213_v368';
-import { api, qs, humanApiError } from '../api.js?v=20261213_v368';
-import { resolveMusicItem } from './selection-kinds.js?v=20261213_v368';
-import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261213_v368';
-import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261213_v368';
-import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261213_v368';
+import { h, icons, fmtTime, toast, popup } from '../ui.js?v=20261216_v402';
+import { state, set, isLeader, isHostOnly, setView, getMusicHistory, sendFriendRequest, updateFriendAction } from '../store.js?v=20261216_v402';
+import { avatar } from '../profile.js?v=20261216_v402';
+import { api, qs, humanApiError } from '../api.js?v=20261216_v402';
+import { resolveMusicItem } from './selection-kinds.js?v=20261216_v402';
+import { startUniversalVoiceRecorder, buildUniversalAudioNotePlayer, stopActiveVoiceNoteGlobal } from '../voice-note.js?v=20261216_v402';
+import { ensureIosPlaybackAudioSession } from '../players/audio-gain.js?v=20261216_v402';
+import { SCREEN_SHARE_PROFILES } from '../voice.js?v=20261216_v402';
+import {
+  hashStickerId,
+  preloadStickersCache,
+  listStickers,
+  saveSticker,
+  toggleFavoriteSticker,
+  touchStickerUsed,
+  deleteSticker,
+  isStickerFavorited,
+} from './stickers-store.js?v=20261216_v402';
 
 const REACTIONS = ['❤️', '😂', '😮', '😢', '🔥', '👏', '🍿'];
 const RECENT_EMOJIS_KEY = 'wl_recent_emojis';
@@ -518,10 +528,10 @@ export function buildChat(ctx) {
     type: 'button',
     class: 'ctl-action',
     id: 'btn-chat-emoji',
-    'aria-label': 'Emojiler',
-    title: '160+ Emoji & Sahne Tepkileri',
+    'aria-label': 'Emojiler ve Stickerlar',
+    title: 'Emoji, GIF & Kayıtlı Stickerlar',
     onpointerdown: (e) => { if (document.activeElement === input) e.preventDefault(); },
-    onclick: (e) => { e.stopPropagation(); toggleEmojiPopover('chat'); },
+    onclick: (e) => { e.stopPropagation(); toggleEmojiPopover(trayTab === 'stickers' ? 'stickers' : 'chat'); },
   }, '😊');
   const gifBtn = h('button', { type: 'button', class: 'ctl-action', id: 'btn-chat-gif', 'aria-label': 'GIF', title: 'GIF Ara ve Gönder', onpointerdown: (e) => { if (document.activeElement === input) e.preventDefault(); }, onclick: () => toggleGif() }, h('span', { html: icons.gif, style: { display: 'contents' } }));
   const sendBtn = h('button', {
@@ -717,6 +727,74 @@ export function buildChat(ctx) {
       img.src = objUrl;
     });
   };
+  const compressStickerImage = async (file) => {
+    const fName = String(file?.name || '').toLowerCase();
+    const fType = String(file?.type || '').toLowerCase();
+    if ((fType === 'image/gif' || fName.endsWith('.gif')) && file.size <= 220 * 1024) {
+      return await new Promise((resolve, reject) => {
+        const rd = new FileReader();
+        rd.onload = () => resolve(String(rd.result || ''));
+        rd.onerror = () => reject(new Error('GIF_READ_FAILED'));
+        rd.readAsDataURL(file);
+      });
+    }
+    const encodeStickerCanvas = (src, srcW, srcH, maxDim, quality) => {
+      const scale = Math.max(srcW, srcH) > maxDim ? (maxDim / Math.max(srcW, srcH)) : 1;
+      const w = Math.max(1, Math.round(srcW * scale));
+      const hPx = Math.max(1, Math.round(srcH * scale));
+      const cv = document.createElement('canvas');
+      cv.width = w;
+      cv.height = hPx;
+      try {
+        const c2d = cv.getContext('2d');
+        if (!c2d) throw new Error('NO_CANVAS');
+        c2d.clearRect(0, 0, w, hPx);
+        c2d.drawImage(src, 0, 0, w, hPx);
+        const webpUrl = cv.toDataURL('image/webp', quality);
+        if (webpUrl && webpUrl.startsWith('data:image/webp')) return webpUrl;
+        return cv.toDataURL('image/png');
+      } finally {
+        cv.width = 0;
+        cv.height = 0;
+      }
+    };
+    const encodeSteps = (srcEl, natW, natH) => {
+      let outUrl = '';
+      for (const [dim, q] of [[360, 0.84], [280, 0.74], [220, 0.64], [180, 0.54], [140, 0.45]]) {
+        outUrl = encodeStickerCanvas(srcEl, natW, natH, dim, q);
+        if (outUrl && outUrl.length <= 145000) break;
+      }
+      return outUrl;
+    };
+    if (typeof createImageBitmap === 'function') {
+      let bmp = null;
+      try {
+        bmp = await createImageBitmap(file, { resizeWidth: 512, resizeQuality: 'medium' });
+        return encodeSteps(bmp, bmp.width || 1, bmp.height || 1);
+      } catch (_) {
+      } finally {
+        try { bmp?.close?.(); } catch (_) {}
+      }
+    }
+    return await new Promise((resolve, reject) => {
+      const objUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        try {
+          resolve(encodeSteps(img, img.naturalWidth || img.width || 1, img.naturalHeight || img.height || 1));
+        } catch (err) {
+          reject(err);
+        } finally {
+          try { URL.revokeObjectURL(objUrl); } catch (_) {}
+        }
+      };
+      img.onerror = () => {
+        try { URL.revokeObjectURL(objUrl); } catch (_) {}
+        reject(new Error('STICKER_LOAD_FAILED'));
+      };
+      img.src = objUrl;
+    });
+  };
   const sendImageOrStickerFile = async (file) => {
     if (!file) return false;
     const looksImage = (file.type && file.type.startsWith('image/'))
@@ -733,6 +811,11 @@ export function buildChat(ctx) {
         return false;
       }
       actions.sendChat('', { snapshot: dataUrl });
+      if (/^data:image\/(?:webp|png|gif);base64,/i.test(dataUrl)) {
+        touchStickerUsed(dataUrl).then(() => {
+          if (trayTab === 'stickers' && !emojiPopover.classList.contains('hidden')) renderStickerGrid();
+        }).catch(() => {});
+      }
       return true;
     } catch (_) {
       toast('⚠️ Görsel işlenemedi — farklı bir dosya deneyin');
@@ -741,6 +824,8 @@ export function buildChat(ctx) {
   };
   let _pickerWasPlaying = false;
   let _pickerCancelTimer = null;
+  let _onPickerFocusReturn = null;
+  let _activeLightboxClose = null;
   const finishGalleryPicker = () => {
     clearTimeout(_pickerCancelTimer);
     _pickerCancelTimer = null;
@@ -819,17 +904,76 @@ export function buildChat(ctx) {
             ad._hlsStoppedForBg = true;
           } catch (_) {}
         }
-        const onPickerReturn = () => {
+        if (_onPickerFocusReturn) {
+          window.removeEventListener('focus', _onPickerFocusReturn);
+        }
+        _onPickerFocusReturn = () => {
+          _onPickerFocusReturn = null;
           clearTimeout(_pickerCancelTimer);
           _pickerCancelTimer = setTimeout(() => {
             if (!photoFileInput.files?.length) finishGalleryPicker();
           }, 900);
         };
-        window.addEventListener('focus', onPickerReturn, { once: true });
+        window.addEventListener('focus', _onPickerFocusReturn, { once: true });
       }
       photoFileInput.click();
     },
   }, h('span', { html: icons.camera, style: { display: 'inline-flex', width: '13px', height: '13px', marginRight: '3px' } }), 'Fotoğraf');
+  let _stickerImporting = false;
+  const handleStickerFilesSelected = async (inputEl) => {
+    if (_stickerImporting || !inputEl) return;
+    const files = Array.from(inputEl.files || []);
+    if (!files.length) return;
+    _stickerImporting = true;
+    try {
+      await importStickerFiles(files);
+    } finally {
+      _stickerImporting = false;
+      try { inputEl.value = ''; } catch (_) {}
+    }
+  };
+  const createStickerUploadButton = (id, labelText) => {
+    const inputProps = {
+      type: 'file',
+      id: `${id}-file`,
+      class: 'wl-sticker-file-overlay',
+      tabindex: '-1',
+      multiple: true,
+      'aria-label': labelText,
+      onclick: (e) => {
+        e.stopPropagation();
+        try { e.currentTarget.value = ''; } catch (_) {}
+      },
+      onchange: (e) => handleStickerFilesSelected(e.currentTarget),
+    };
+    if (!isAndroidBrowser) inputProps.accept = 'image/webp,image/png,image/gif,image/*';
+    const fileInput = h('input', inputProps);
+    return h('div', {
+      class: 'wl-sticker-add-btn',
+      id,
+      role: 'button',
+      tabindex: '0',
+      title: 'Bilgisayar veya Telefondan Sticker Kaydet',
+      onkeydown: (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          try { fileInput.value = ''; } catch (_) {}
+          fileInput.click();
+        }
+      },
+    }, h('span', { class: 'wl-sticker-add-label' }, labelText), fileInput);
+  };
+  const stickerToolBtn = h('button', {
+    type: 'button',
+    class: 'sfx-pill',
+    id: 'btn-chat-tool-sticker',
+    title: 'Kayıtlı Stickerlarım & Sticker Ekle',
+    onclick: (e) => {
+      e.stopPropagation();
+      closeToolsPopover();
+      toggleEmojiPopover('stickers');
+    },
+  }, '🧩 Stickerlarım');
   const emojiMoreStripBtn = h('button', {
     type: 'button',
     class: 'react-emoji-btn react-more-emoji-btn',
@@ -856,13 +1000,13 @@ export function buildChat(ctx) {
         },
         'aria-label': `Tepki ${e}`,
         title: `Sahneye ${e} gönder`,
-      }, e)),
-      emojiMoreStripBtn),
+      }, e))),
+    emojiMoreStripBtn,
     breakBarBtn);
 
   toolsPopover = h('div', { class: 'chat-tools-popover acrylic hidden', id: 'chat-tools-popover' },
     h('div', { class: 'chat-tools-sec-title' }, '⚡ Oda Araçları & Hızlı Paylaşım'),
-    h('div', { class: 'reaction-tools-row' }, photoToolBtn, snapSceneBtn, stampTimeBtn, gifToolBtn, pollBtn, clearChatBtn),
+    h('div', { class: 'reaction-tools-row' }, photoToolBtn, stickerToolBtn, snapSceneBtn, stampTimeBtn, gifToolBtn, pollBtn, clearChatBtn),
     h('div', { class: 'chat-tools-sec-title' }, '🔊 Ses Efektleri (Soundboard)'),
     h('div', { class: 'reaction-tools-row' },
       ...SOUNDBOARD.map(([k, lbl]) => h('button', {
@@ -1038,6 +1182,8 @@ export function buildChat(ctx) {
     musicStrip);
 
   const gifPanel = h('div', { class: 'gif-panel acrylic hidden' });
+  let trayTab = 'emoji';
+  let stickerSubTab = 'fav';
   let emojiCat = 'popular';
   let emojiMode = 'chat';
   let emojiQuery = '';
@@ -1062,12 +1208,216 @@ export function buildChat(ctx) {
   }, '💬 Mesaja Ekle');
   const emojiCatsRow = h('div', { class: 'wl-emoji-cats' });
   const emojiGridBox = h('div', { class: 'wl-emoji-grid' });
-  const emojiPopover = h('div', { class: 'wl-emoji-popover hidden', id: 'chat-emoji-popover' },
+  const emojiPane = h('div', { class: 'wl-emoji-pane' },
     h('div', { class: 'wl-emoji-head' },
       emojiSearchInp,
       h('div', { class: 'wl-emoji-mode' }, emojiModeChatBtn, emojiModeStageBtn)),
     emojiCatsRow,
     emojiGridBox);
+
+  const stkTabRecentBtn = h('button', {
+    type: 'button',
+    class: 'wl-sticker-cat-btn',
+    id: 'btn-stk-tab-recent',
+    title: 'Son Kullanılan Stickerlar',
+    'aria-label': 'Son Kullanılanlar',
+    onclick: () => { stickerSubTab = 'recent'; renderStickerGrid(); },
+  }, '🕒');
+  const stkTabFavBtn = h('button', {
+    type: 'button',
+    class: 'wl-sticker-cat-btn active',
+    id: 'btn-stk-tab-fav',
+    title: 'Favori Stickerlarım',
+    'aria-label': 'Favori Stickerlar',
+    onclick: () => { stickerSubTab = 'fav'; renderStickerGrid(); },
+  }, '⭐ Favoriler');
+  const stkTabAllBtn = h('button', {
+    type: 'button',
+    class: 'wl-sticker-cat-btn',
+    id: 'btn-stk-tab-all',
+    title: 'Tüm Kayıtlı Stickerlar',
+    'aria-label': 'Tüm Stickerlar',
+    onclick: () => { stickerSubTab = 'all'; renderStickerGrid(); },
+  }, '📦 Tümü (0)');
+  const stkAddBtn = createStickerUploadButton('btn-sticker-add', '+ Sticker Ekle');
+  const stickerGridBox = h('div', { class: 'wl-sticker-grid', id: 'wl-sticker-grid' });
+  const stickerPane = h('div', { class: 'wl-sticker-pane hidden', id: 'chat-sticker-pane' },
+    h('div', { class: 'wl-sticker-head' },
+      h('div', { class: 'wl-sticker-cats' }, stkTabRecentBtn, stkTabFavBtn, stkTabAllBtn),
+      stkAddBtn),
+    stickerGridBox);
+
+  const wpTabEmojiBtn = h('button', {
+    type: 'button',
+    class: 'wl-wp-tab-btn active',
+    id: 'btn-wp-tab-emoji',
+    onclick: () => switchWpTrayTab('emoji'),
+  }, '😀 Emoji');
+  const wpTabGifBtn = h('button', {
+    type: 'button',
+    class: 'wl-wp-tab-btn',
+    id: 'btn-wp-tab-gif',
+    onclick: () => {
+      emojiPopover.classList.add('hidden');
+      emojiToggleBtn.classList.remove('active');
+      toggleGif();
+    },
+  }, 'GIF');
+  const wpTabStickersBtn = h('button', {
+    type: 'button',
+    class: 'wl-wp-tab-btn',
+    id: 'btn-wp-tab-stickers',
+    onclick: () => switchWpTrayTab('stickers'),
+  }, '🧩 Çıkartmalar');
+
+  const emojiPopover = h('div', { class: 'wl-emoji-popover hidden', id: 'chat-emoji-popover' },
+    emojiPane,
+    stickerPane,
+    h('div', { class: 'wl-wp-tray-tabs' }, wpTabEmojiBtn, wpTabGifBtn, wpTabStickersBtn));
+
+  function syncChatStickerFavButtons(snapSrc) {
+    const targetId = hashStickerId(snapSrc);
+    const saved = isStickerFavorited(snapSrc);
+    list.querySelectorAll('.chat-sticker-fav-btn').forEach((btn) => {
+      if (btn.dataset.stkId === targetId) {
+        btn.classList.toggle('is-saved', saved);
+        btn.textContent = saved ? '★' : '☆';
+        btn.title = saved ? 'Favorilerden çıkar' : 'Stickerı favorilere kaydet';
+      }
+    });
+  }
+
+  async function importStickerFiles(fileList) {
+    const files = Array.from(fileList || []).slice(0, 12);
+    let savedCount = 0;
+    for (const f of files) {
+      const fType = String(f.type || '').trim();
+      if (fType && /^(?:video|audio|text|application\/pdf|application\/zip)/i.test(fType)) continue;
+      if (f.size > 25 * 1024 * 1024) continue;
+      try {
+        const dataUrl = await compressStickerImage(f);
+        if (!dataUrl || dataUrl.length > 225000) continue;
+        await saveSticker(dataUrl, { favorite: true, pack: 'custom', touchUsed: false });
+        syncChatStickerFavButtons(dataUrl);
+        savedCount += 1;
+      } catch (_) {}
+    }
+    if (savedCount > 0) {
+      toast(`⭐ ${savedCount} sticker favorilere kaydedildi`);
+      stickerSubTab = 'fav';
+      if (trayTab !== 'stickers') switchWpTrayTab('stickers');
+      else await renderStickerGrid();
+    } else if (files.length) {
+      toast('⚠️ Görsel sticker olarak işlenemedi — PNG/WebP/JPG/GIF deneyin');
+    }
+  }
+
+  async function renderStickerGrid() {
+    const all = await listStickers();
+    if (destroyed) return;
+    stkTabRecentBtn.classList.toggle('active', stickerSubTab === 'recent');
+    stkTabFavBtn.classList.toggle('active', stickerSubTab === 'fav');
+    stkTabAllBtn.classList.toggle('active', stickerSubTab === 'all');
+    stkTabAllBtn.textContent = `📦 Tümü (${all.length})`;
+    let items;
+    if (stickerSubTab === 'recent') {
+      items = all.filter((x) => x.lastUsedAt > 0).sort((a, b) => b.lastUsedAt - a.lastUsedAt);
+    } else if (stickerSubTab === 'fav') {
+      items = all.filter((x) => x.favorite).sort((a, b) => b.createdAt - a.createdAt);
+    } else {
+      items = [...all].sort((a, b) => Math.max(b.lastUsedAt || 0, b.createdAt || 0) - Math.max(a.lastUsedAt || 0, a.createdAt || 0));
+    }
+    if (!items.length) {
+      const emptyTitle = stickerSubTab === 'recent'
+        ? 'Henüz son kullanılan sticker yok'
+        : (stickerSubTab === 'fav' ? 'Favori stickerların burada görünür' : 'Kayıtlı sticker arşivin boş');
+      stickerGridBox.replaceChildren(
+        h('div', { class: 'wl-sticker-empty' },
+          h('div', { class: 'wl-sticker-empty-title' }, emptyTitle),
+          h('div', { class: 'wl-sticker-empty-hint' }, 'Dosyadan ekle, Ctrl+V ile yapıştır veya sohbetteki bir stickera ☆ dokun.'),
+          createStickerUploadButton('btn-sticker-add-empty', '+ İlk Sticker\'ını Ekle')));
+      return;
+    }
+    stickerGridBox.replaceChildren(...items.map((st) => h('div', { class: 'wl-sticker-tile' },
+      h('button', {
+        type: 'button',
+        class: 'wl-sticker-send-btn',
+        title: 'Stickera tıkla ve gönder',
+        onclick: (e) => {
+          e.stopPropagation();
+          actions.sendChat('', { snapshot: st.dataUrl });
+          touchStickerUsed(st.dataUrl).then(() => {
+            if (stickerSubTab === 'recent' && !emojiPopover.classList.contains('hidden')) renderStickerGrid();
+          }).catch(() => {});
+          if (window.innerWidth <= 768) {
+            emojiPopover.classList.add('hidden');
+            emojiToggleBtn.classList.remove('active');
+          }
+        },
+      }, h('img', { src: st.dataUrl, alt: 'Sticker', loading: 'lazy' })),
+      h('div', { class: 'wl-sticker-tile-actions' },
+        h('button', {
+          type: 'button',
+          class: `wl-stk-act-btn is-fav${st.favorite ? ' active' : ''}`,
+          'aria-label': st.favorite ? 'Favorilerden çıkar' : 'Favorilere ekle',
+          title: st.favorite ? 'Favorilerden çıkar' : 'Favorilere ekle',
+          onclick: async (e) => {
+            e.stopPropagation();
+            const res = await toggleFavoriteSticker(st.id);
+            syncChatStickerFavButtons(st.dataUrl);
+            toast(res.favorite ? '⭐ Sticker favorilere eklendi' : '☆ Favorilerden çıkarıldı');
+            await renderStickerGrid();
+          },
+        }, st.favorite ? '★' : '☆'),
+        h('button', {
+          type: 'button',
+          class: 'wl-stk-act-btn is-del',
+          'aria-label': 'Stickerı sil',
+          title: 'Stickerı sil',
+          onclick: async (e) => {
+            e.stopPropagation();
+            await deleteSticker(st.id);
+            syncChatStickerFavButtons(st.dataUrl);
+            toast('🗑️ Sticker silindi');
+            await renderStickerGrid();
+          },
+        }, '✕')))));
+  }
+
+  function switchWpTrayTab(nextTab) {
+    trayTab = nextTab === 'stickers' ? 'stickers' : 'emoji';
+    emojiPane.classList.toggle('hidden', trayTab !== 'emoji');
+    stickerPane.classList.toggle('hidden', trayTab !== 'stickers');
+    wpTabEmojiBtn.classList.toggle('active', trayTab === 'emoji');
+    wpTabStickersBtn.classList.toggle('active', trayTab === 'stickers');
+    emojiPopover.scrollTop = 0;
+    if (trayTab === 'stickers') {
+      renderStickerGrid().catch(() => {});
+    } else {
+      renderEmojiCats();
+      renderEmojiGrid();
+    }
+  }
+
+  emojiPopover.addEventListener('dragover', (e) => {
+    if (trayTab === 'stickers' && e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files')) {
+      e.preventDefault();
+    }
+  });
+  emojiPopover.addEventListener('drop', (e) => {
+    if (trayTab === 'stickers' && e.dataTransfer?.files?.length) {
+      e.preventDefault();
+      e.stopPropagation();
+      importStickerFiles(e.dataTransfer.files);
+    }
+  });
+  preloadStickersCache().then(() => {
+    list.querySelectorAll('.chat-sticker-fav-btn').forEach((btn) => {
+      const saved = btn.dataset.snapSrc ? isStickerFavorited(btn.dataset.snapSrc) : false;
+      btn.classList.toggle('is-saved', saved);
+      btn.textContent = saved ? '★' : '☆';
+    });
+  }).catch(() => {});
   const syncEmojiHeader = () => {
     emojiModeChatBtn.classList.toggle('active', emojiMode === 'chat');
     emojiModeStageBtn.classList.toggle('active', emojiMode === 'stage');
@@ -1130,20 +1480,34 @@ export function buildChat(ctx) {
   }
   const toggleEmojiPopover = (preferredMode = null) => {
     const opening = emojiPopover.classList.contains('hidden');
-    if (preferredMode && (opening || emojiMode !== preferredMode)) {
+    let switchedTab = false;
+    if (preferredMode === 'stickers' && (opening || trayTab !== 'stickers')) {
+      emojiPopover.classList.remove('hidden');
+      switchWpTrayTab('stickers');
+      switchedTab = true;
+    } else if (preferredMode && preferredMode !== 'stickers' && (opening || emojiMode !== preferredMode || trayTab !== 'emoji')) {
       emojiMode = preferredMode;
       syncEmojiHeader();
       emojiPopover.classList.remove('hidden');
+      switchWpTrayTab('emoji');
+      switchedTab = true;
     } else {
       emojiPopover.classList.toggle('hidden');
     }
     const isOpen = !emojiPopover.classList.contains('hidden');
     emojiToggleBtn.classList.toggle('active', isOpen);
     if (isOpen) {
+      emojiPopover.scrollTop = 0;
       gifPanel.classList.add('hidden');
       closeToolsPopover();
-      renderEmojiCats();
-      renderEmojiGrid();
+      if (!switchedTab) {
+        if (trayTab === 'stickers') {
+          renderStickerGrid().catch(() => {});
+        } else {
+          renderEmojiCats();
+          renderEmojiGrid();
+        }
+      }
     }
   };
   const replyDraftBar = h('div', { class: 'reply-draft-bar hidden', id: 'chat-reply-draft' });
@@ -1494,7 +1858,11 @@ export function buildChat(ctx) {
       const imgFile = Array.from(e.dataTransfer.files).find((f) => f && String(f.type || '').startsWith('image/'));
       if (imgFile) {
         e.preventDefault();
-        sendImageOrStickerFile(imgFile);
+        if (!emojiPopover.classList.contains('hidden') && trayTab === 'stickers') {
+          importStickerFiles([imgFile]);
+        } else {
+          sendImageOrStickerFile(imgFile);
+        }
       }
     }
   });
@@ -1515,7 +1883,11 @@ export function buildChat(ctx) {
     }
     if (imgFile) {
       e.preventDefault();
-      sendImageOrStickerFile(imgFile);
+      if (!emojiPopover.classList.contains('hidden') && trayTab === 'stickers') {
+        importStickerFiles([imgFile]);
+      } else {
+        sendImageOrStickerFile(imgFile);
+      }
     }
   });
   input.addEventListener('dragover', (e) => {
@@ -1525,7 +1897,11 @@ export function buildChat(ctx) {
     const imgFile = Array.from(e.dataTransfer?.files || []).find((f) => f && String(f.type || '').startsWith('image/'));
     if (imgFile) {
       e.preventDefault();
-      sendImageOrStickerFile(imgFile);
+      if (!emojiPopover.classList.contains('hidden') && trayTab === 'stickers') {
+        importStickerFiles([imgFile]);
+      } else {
+        sendImageOrStickerFile(imgFile);
+      }
     }
   });
   input.addEventListener('keydown', (e) => {
@@ -2159,7 +2535,7 @@ export function buildChat(ctx) {
     if (!e.target?.closest?.('.chat-tools-popover, #btn-chat-tools')) {
       closeToolsPopover();
     }
-    if (!e.target?.closest?.('.wl-emoji-popover, #btn-chat-emoji, #btn-bar-more-emoji')) {
+    if (!e.target?.closest?.('.wl-emoji-popover, #btn-chat-emoji, #btn-bar-more-emoji, #btn-chat-tool-sticker, .wl-sticker-file-overlay')) {
       emojiPopover.classList.add('hidden');
       emojiToggleBtn.classList.remove('active');
     }
@@ -2335,18 +2711,57 @@ export function buildChat(ctx) {
     }
   };
 
-  function openChatImageLightbox(src, caption = '') {
+  function openChatImageLightbox(src, caption = '', opts = {}) {
+    try { _activeLightboxClose?.(); } catch (_) {}
     try { document.getElementById('wl-chat-img-lightbox')?.remove(); } catch (_) {}
     const onKey = (ev) => {
       if (ev.key === 'Escape') closeLb();
     };
     const closeLb = () => {
+      if (_activeLightboxClose === closeLb) _activeLightboxClose = null;
       document.removeEventListener('keydown', onKey);
       overlay.remove();
     };
+    _activeLightboxClose = closeLb;
+    const isStk = Boolean(opts?.isSticker || /^data:image\/(?:webp|png|gif);base64,/i.test(src));
+    const saveStkBtn = src.startsWith('data:image/')
+      ? h('button', {
+          type: 'button',
+          id: 'wl-lb-save-sticker',
+          class: 'wl-lb-btn is-wp-save',
+          onclick: async (ev) => {
+            ev.stopPropagation();
+            if (isStk) {
+              const res = await toggleFavoriteSticker(src);
+              syncChatStickerFavButtons(src);
+              saveStkBtn.textContent = res.favorite ? '★ Favorilerde' : '⭐ Favorilere Ekle';
+              toast(res.favorite ? '⭐ Sticker favorilere kaydedildi' : '☆ Favorilerden çıkarıldı');
+            } else {
+              await saveSticker(src, { favorite: true, pack: 'saved', touchUsed: false });
+              syncChatStickerFavButtons(src);
+              saveStkBtn.textContent = '★ Sticker Kaydedildi';
+              toast('⭐ Sticker olarak kaydedildi');
+            }
+            if (trayTab === 'stickers' && !emojiPopover.classList.contains('hidden')) renderStickerGrid();
+          },
+        }, isStk ? (isStickerFavorited(src) ? '★ Favorilerde' : '⭐ Favorilere Ekle') : '🧩 Sticker Yap')
+      : null;
+    const resendStkBtn = isStk
+      ? h('button', {
+          type: 'button',
+          id: 'wl-lb-resend-sticker',
+          class: 'wl-lb-btn',
+          onclick: (ev) => {
+            ev.stopPropagation();
+            actions.sendChat('', { snapshot: src });
+            touchStickerUsed(src).catch(() => {});
+            closeLb();
+          },
+        }, '📤 Gönder')
+      : null;
     const dlLink = h('a', {
       href: src,
-      download: `watchlivo-foto-${Date.now()}.jpg`,
+      download: `watchlivo-${isStk ? 'sticker' : 'foto'}-${Date.now()}.${isStk ? 'webp' : 'jpg'}`,
       target: '_blank',
       rel: 'noopener noreferrer',
       class: 'wl-lb-btn',
@@ -2373,7 +2788,7 @@ export function buildChat(ctx) {
     },
       h('div', { class: 'wl-lb-top' },
         caption ? h('span', { class: 'wl-lb-cap' }, caption) : h('span', { class: 'wl-lb-cap' }, 'Görsel Önizleme'),
-        h('div', { class: 'wl-lb-actions' }, dlLink, closeBtn)),
+        h('div', { class: 'wl-lb-actions' }, saveStkBtn, resendStkBtn, dlLink, closeBtn)),
       h('div', { class: 'wl-lb-stage' }, imgEl));
     document.addEventListener('keydown', onKey);
     document.body.appendChild(overlay);
@@ -2387,14 +2802,33 @@ export function buildChat(ctx) {
     const sec = hasTime ? Math.round(Number(m.videoTime)) : null;
     const authorName = m?.user || m?.author || '';
     const cap = authorName ? `${authorName}${sec !== null ? ` · ${fmtTime(sec)}` : ''}` : '';
+    const favSaved = isSticker ? isStickerFavorited(snapSrc) : false;
+    const stkFavBtn = isSticker
+      ? h('button', {
+          type: 'button',
+          class: `chat-sticker-fav-btn${favSaved ? ' is-saved' : ''}`,
+          'data-stk-id': hashStickerId(snapSrc),
+          'data-snap-src': snapSrc,
+          'aria-label': 'Stickerı favorilere kaydet',
+          title: favSaved ? 'Favorilerden çıkar' : 'Stickerı favorilere kaydet',
+          onclick: async (e) => {
+            e.stopPropagation();
+            const res = await toggleFavoriteSticker(snapSrc);
+            syncChatStickerFavButtons(snapSrc);
+            toast(res.favorite ? '⭐ Sticker favorilere kaydedildi' : '☆ Favorilerden çıkarıldı');
+            if (trayTab === 'stickers' && !emojiPopover.classList.contains('hidden')) renderStickerGrid();
+          },
+        }, favSaved ? '★' : '☆')
+      : null;
     return h('div', {
       class: `chat-snapshot-card is-zoomable${isSticker ? ' is-sticker' : ''}`,
       onclick: (e) => {
         e.stopPropagation();
-        openChatImageLightbox(snapSrc, cap);
+        openChatImageLightbox(snapSrc, cap, { isSticker });
       },
     },
       h('img', { class: 'chat-snapshot-img', src: snapSrc, alt: isSticker ? 'Sticker' : 'Sohbet fotoğrafı', loading: 'lazy', onload: pinBottomOnMediaLoad }),
+      stkFavBtn,
       isSticker ? null : h('span', { class: 'chat-snapshot-zoom-badge', 'aria-hidden': 'true' }, '⤢ Büyüt'),
       sec !== null
         ? h('button', {
@@ -3029,7 +3463,7 @@ export function buildChat(ctx) {
         });
       }
     } else {
-      document.documentElement.style.setProperty('--vvh', '100%');
+      document.documentElement.style.setProperty('--vvh', '100dvh');
       document.documentElement.style.setProperty('--vv-top', '0px');
     }
     document.body.classList.toggle('kb-open', kbOpen);
@@ -3185,14 +3619,24 @@ export function buildChat(ctx) {
       try { listResizeObserver?.disconnect(); } catch (_) {}
       listResizeObserver = null;
       clearTimeout(gifDebounceTimer);
+      clearTimeout(_pickerCancelTimer);
+      _pickerCancelTimer = null;
+      if (_onPickerFocusReturn) {
+        window.removeEventListener('focus', _onPickerFocusReturn);
+        _onPickerFocusReturn = null;
+      }
+      try { photoFileInput?.remove?.(); } catch (_) {}
+      try { _activeLightboxClose?.(); } catch (_) {}
+      _activeLightboxClose = null;
       stopVoiceRecorder(false);
       if (typeof window !== 'undefined') {
         window.__vortexCancelChatVoiceRec = null;
+        window.__wlGalleryPickerActive = false;
       }
       stopActiveVoiceNoteGlobal();
       clearTimeout(typingTimer);
       document.body.classList.remove('kb-open', 'kb-chat-focus', 'kb-portrait');
-      document.documentElement.style.setProperty('--vvh', '100%');
+      document.documentElement.style.setProperty('--vvh', '100dvh');
       document.documentElement.style.setProperty('--vv-top', '0px');
       document.removeEventListener('pointerdown', onDocOutsideTap);
       window.removeEventListener('resize', onWindowOrientationOrResize);

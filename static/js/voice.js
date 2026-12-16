@@ -1,9 +1,9 @@
 // Voice, Camera & P2P DataChannel mesh with perfect negotiation + HTTPS Voice Relay fallback.
-import { toast } from './ui.js?v=20261213_v368';
-import { state, isLeader } from './store.js?v=20261213_v368';
-import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261213_v368';
-import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261213_v368';
-import { SfuVoice } from './voice-sfu.js?v=20261213_v368';
+import { toast } from './ui.js?v=20261216_v402';
+import { state, isLeader } from './store.js?v=20261216_v402';
+import { applyStreamBoost, releaseStreamBoost, ensureIosPlaybackAudioSession } from './players/audio-gain.js?v=20261216_v402';
+import { acquireMicStreamSafe, prepareAudioSessionForMic, downsampleFloat32, encodeWavBytes, uint8ToBase64 } from './voice-note.js?v=20261216_v402';
+import { SfuVoice } from './voice-sfu.js?v=20261216_v402';
 
 // Mesh (P2P) is capped at 8 active mic/cam participants and 12 total peer connections (see
 // _canActivateVoip and peer() below) because P2P cost grows O(n^2). Past this size we hand off
@@ -2488,22 +2488,33 @@ export class Voice {
       toast('Bu odada sesli ve görüntülü sohbet kapalı');
       return false;
     }
+    const callSeq = ++this._callSessionSeq;
     // Rooms past the mesh cap hand off to the SFU (see voice-sfu.js) instead of letting P2P
     // mesh degrade. isAvailable() is false (and this is a no-op) whenever the server has no
     // LIVEKIT_* configured, so unconfigured deployments keep the original mesh-only behavior.
     if (!this._useSfu) {
       const activeParts = (this.getRoom?.()?.participants || []).filter((p) => p && (!p.muted || p.cam || p.screen)).length;
-      if (activeParts >= SFU_HANDOFF_PARTICIPANT_COUNT && await this.sfu.isAvailable()) {
-        this._useSfu = true;
+      if (activeParts >= SFU_HANDOFF_PARTICIPANT_COUNT) {
+        const sfuAvail = await this.sfu.isAvailable();
+        if (this.destroyed || this._callSessionSeq !== callSeq) return false;
+        if (sfuAvail) {
+          this._useSfu = true;
+        }
       }
     }
     if (this._useSfu) {
       this._closeAllPeers();
       const connected = await this.sfu.connect({});
+      if (this.destroyed || this._callSessionSeq !== callSeq) {
+        try { this.sfu?.disconnect?.(); } catch (_) {}
+        this._useSfu = false;
+        return false;
+      }
       if (!connected) this._useSfu = false; // SFU connect failed — fall back to mesh below.
     }
     this._unlockAudioContextsSync(Boolean(withMic));
     await this._waitIceReady(1200);
+    if (this.destroyed || this._callSessionSeq !== callSeq) return false;
     const wantMicNow = Boolean(withMic && !this.micOn && this._canActivateVoip('mic'));
     if (wantMicNow) {
       prepareAudioSessionForMic();
@@ -2514,6 +2525,7 @@ export class Voice {
     let micActivated = false;
     if (wantMicNow) {
       micActivated = Boolean(await this.toggleMic());
+      if (this.destroyed || this._callSessionSeq !== callSeq) return false;
     }
     if (!wantMicNow) {
       ensureIosPlaybackAudioSession(true);
@@ -2521,9 +2533,11 @@ export class Voice {
     this._playCallChime(true);
     if (!micActivated && !this._useSfu) {
       await this._activateCallAudio();
+      if (this.destroyed || this._callSessionSeq !== callSeq) return false;
     }
     if (withCam && !this.camOn && this._canActivateVoip('cam')) {
       await this.toggleCamera();
+      if (this.destroyed || this._callSessionSeq !== callSeq) return false;
     }
     this._emitVoiceState(true);
     this.onStateChange?.();

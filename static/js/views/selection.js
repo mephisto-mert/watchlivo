@@ -1,11 +1,11 @@
 // Rave Selection parity: provider grid + SuperSearch → provider selection view → onPick(media).
-import { h, icons, popup, toast, fill, proxyPosterUrl, healPosterError } from '../ui.js?v=20261213_v368';
-import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsable } from '../providers.js?v=20261213_v368';
-import { api, qs, humanApiError } from '../api.js?v=20261213_v368';
-import { renderSearchKind, renderLinkKind, renderUploadKind, renderDesktopKind, renderCatalogKind, resolveCatalogItem, renderMusicKind, resolveMusicItem, renderDriveKind, renderRaveDjKind, openVizyonModal, openTvSeriesModal as openCatalogTvSeriesModal } from './selection-kinds.js?v=20261213_v368';
-import { fetchAccounts, getAccount, openProviderLoginModal, openNetflixLoginModal, renderSeriesPicker } from '../accounts.js?v=20261213_v368';
-import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261213_v368';
-import { createVoiceSearchButton } from '../voice-note.js?v=20261213_v368';
+import { h, icons, popup, toast, fill, proxyPosterUrl, healPosterError } from '../ui.js?v=20261216_v402';
+import { PROVIDERS, PROVIDER_CATEGORIES, getProvider, parseVideoUrl, providerUsable } from '../providers.js?v=20261216_v402';
+import { api, qs, humanApiError } from '../api.js?v=20261216_v402';
+import { renderSearchKind, renderLinkKind, renderUploadKind, renderDesktopKind, renderCatalogKind, resolveCatalogItem, renderMusicKind, resolveMusicItem, renderDriveKind, renderRaveDjKind, openVizyonModal, openTvSeriesModal as openCatalogTvSeriesModal } from './selection-kinds.js?v=20261216_v402';
+import { fetchAccounts, getAccount, openProviderLoginModal, openNetflixLoginModal, renderSeriesPicker } from '../accounts.js?v=20261216_v402';
+import { profileSetup, syncGoogleYoutubeOAuth } from '../profile.js?v=20261216_v402';
+import { createVoiceSearchButton } from '../voice-note.js?v=20261216_v402';
 import {
   state, subscribe, isCloudAuthenticated, syncCloudUserMedia, pushCloudUserPrefs,
   getWatchHistory, getContinueWatching, clearWatchHistory, removeWatchProgress, saveWatchProgress,
@@ -13,7 +13,7 @@ import {
   getMusicHistory, clearMusicHistory, getAccountStorageScope,
   getYtPrefs, isYtChannelFollowed, toggleYtChannelFollow, isYtVideoLiked, toggleYtVideoLike,
   dismissYtVideo, undoDismissYtVideo, blockYtChannel, fetchPersonalizedYtFeed, invalidateYtFeedCache,
-} from '../store.js?v=20261213_v368';
+} from '../store.js?v=20261216_v402';
 
 function checkProviderAuthGate(itemOrProv, defaultProv) {
   return true;
@@ -169,7 +169,7 @@ export function providerTile(p, onClick) {
     h('span', { class: 'provider-corner-tag' }, cornerTag),
     h('div', { class: 'provider-logo-wrap' },
       p.logo
-        ? h('img', { src: p.logo, alt: p.name, onerror: (e) => { e.target.remove(); } })
+        ? h('img', { src: p.logo, alt: '', 'aria-hidden': 'true', onerror: (e) => { e.target.remove(); } })
         : (p.glyph ? h('span', { class: 'p-icon', style: { background: p.accent || '#27DCC8' }, html: icons[p.glyph] }) : h('span', { style: { fontWeight: '800', fontSize: '.95rem' } }, shortName.slice(0, 2)))),
     h('div', { class: 'provider-meta' },
       h('span', { class: 'ptitle' }, shortName),
@@ -823,7 +823,7 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
 
   function renderGrid() {
     const prevCatScroll = root.querySelector('.provider-cat-bar')?.scrollLeft || 0;
-    const input = h('input', { class: 'wl-search-input', placeholder: 'Film, dizi, anime veya link ara...', value: superQuery, 'aria-label': 'Ara' });
+    const input = h('input', { class: 'wl-search-input', name: 'q', placeholder: 'Film, dizi, anime veya link ara...', value: superQuery, 'aria-label': 'Ara' });
     const results = h('div', { class: 'super-results hidden' });
     const cmdkDropdown = h('div', { class: 'wl-cmdk-dropdown', id: 'wl-cmdk-dropdown', style: { display: 'none' } });
     let cmdkTimer = null;
@@ -1533,15 +1533,6 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
       voiceSearchBtn,
       !compact ? h('kbd', { class: 'wl-search-kbd', title: 'Hızlı Arama (Ctrl+K)', onclick: () => input.focus() }, '⌘K') : null,
       h('button', { type: 'button', class: 'btn primary', onclick: run }, 'Ara'));
-    if (!compact && !document._cmdkOutsideBound) {
-      document._cmdkOutsideBound = true;
-      document.addEventListener('pointerdown', (ev) => {
-        const dd = document.getElementById('wl-cmdk-dropdown');
-        if (!dd || dd.style.display === 'none') return;
-        if (ev.target?.closest?.('.home-search, .wl-cmdk-host, #wl-cmdk-dropdown')) return;
-        dd.style.display = 'none';
-      }, { passive: true });
-    }
 
     const topBar = compact
       ? h('div', {}, searchEl, catBar)
@@ -1920,12 +1911,12 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
   root.pickFromUrl = pickFromUrl;
   root.resolveMedia = resolveMedia;
 
-  function render(presetQuery) {
+  function render(presetQuery, initialCat = '') {
     if (!provider) renderGrid();
-    else renderProvider(provider, presetQuery);
+    else renderProvider(provider, presetQuery, initialCat);
   }
 
-  function renderProvider(p, presetQuery) {
+  function renderProvider(p, presetQuery, initialCat = '') {
     const head = h('div', { class: 'panel-head sel-prov-head', style: { '--prov-accent': p.accent || '#6366f1' } },
       h('button', { class: 'panel-close', 'aria-label': 'Geri', html: icons.back, onclick: () => { provider = null; render(); } }),
       h('div', { class: 'sel-provider-badge', style: { '--prov-accent': p.accent || '#6366f1' } },
@@ -1949,7 +1940,7 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
     else if (p.kind === 'ravedj') renderRaveDjKind(p, body, pickSafe);
     else if (p.kind === 'link') renderLinkKind(p, body, pickFromUrl);
     else if (p.kind === 'upload') renderUploadKind(body, pickSafe);
-    else if (p.kind === 'catalog') renderCatalogKind(p, body, presetQuery, pickSafe, pickFromUrl);
+    else if (p.kind === 'catalog') renderCatalogKind(p, body, presetQuery, pickSafe, pickFromUrl, initialCat);
     else if (p.kind === 'desktop') renderDesktopKind(p, body, pickSafe);
   }
 
@@ -1964,12 +1955,7 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
     const catAliases = { series: 'series', movies: 'movies', anime: 'anime', vizyon: 'vizyon', favs: 'favs' };
     if (catAliases[cleanId]) {
       provider = getProvider('cinema');
-      if (provider) provider._initialCat = catAliases[cleanId];
-      render();
-      setTimeout(() => {
-        const tab = root.querySelector(`.cat-tab-pill[data-cat="${catAliases[cleanId]}"]`);
-        if (tab) tab.click();
-      }, 60);
+      render('', catAliases[cleanId]);
       return;
     }
     provider = getProvider(cleanId) || getProvider(id) || null;
@@ -2159,12 +2145,7 @@ export function createSelection({ onPick, compact = false, initialProvider = nul
   };
   root.openFavorites = () => {
     provider = getProvider('cinema');
-    if (provider) provider._initialCat = 'favs';
-    render();
-    setTimeout(() => {
-      const favTab = root.querySelector('.cat-tab-pill[data-cat="favs"]');
-      if (favTab) favTab.click();
-    }, 60);
+    render('', 'favs');
   };
   root.destroy = () => {
     if (autoRotateTimer) { clearInterval(autoRotateTimer); autoRotateTimer = null; }

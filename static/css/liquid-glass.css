@@ -4,7 +4,7 @@
    ========================================================================== */
 
 :root {
-  --font-app: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-app: 'DM Sans', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
   --sc-bg: #04050f;
@@ -72,11 +72,14 @@ body {
   will-change: transform;
 }
 #app,
-.home-scroll,
-.glass-home-shell,
 .glass-main-window {
   position: relative;
   z-index: 1;
+  background: transparent !important;
+}
+.home-scroll,
+.glass-home-shell {
+  position: relative;
   background: transparent !important;
 }
 body.vortex-fs #app {
@@ -2029,13 +2032,16 @@ button.btn.primary:hover {
     flex-direction: row !important;
     height: 36px !important;
     min-height: 36px !important;
+    min-width: 0 !important;
     padding: 4px 6px !important;
     gap: 4px !important;
+    overflow: hidden !important;
   }
   #home-root > .floating-dock .dock-btn .dock-lbl {
     font-size: 0.68rem !important;
-    overflow: visible !important;
-    text-overflow: clip !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    min-width: 0 !important;
   }
 }
 
@@ -2576,6 +2582,7 @@ button.btn.primary:hover {
 /* Accessible 32px-tall hero slide dot buttons (keeps sleek 3px visual bar) */
 .wl-cinema-hero-dotbtn {
   position: relative !important;
+  min-width: 28px !important;
   height: 32px !important;
   min-height: 32px !important;
   background: transparent !important;
@@ -2641,7 +2648,7 @@ button.btn.primary:hover {
   }
   body.kb-open .popup .wl-dm-messages,
   body.kb-open .popup .dm-messages {
-    min-height: 72px !important;
+    min-height: 0 !important;
     max-height: calc(var(--vvh, 100dvh) - 210px) !important;
   }
   /* Hide bottom dock & hero banner while typing in Home Search so search results sit directly above keyboard */

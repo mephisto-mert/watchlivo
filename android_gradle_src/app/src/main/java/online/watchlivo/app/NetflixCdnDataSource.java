@@ -58,7 +58,7 @@ public final class NetflixCdnDataSource extends BaseDataSource {
     }
 
     private static final class Tls12SSLSocketFactory extends SSLSocketFactory {
-        private static final String[] PREFERRED_TLS = new String[]{"TLSv1.3", "TLSv1.2"};
+        private static final String[] PREFERRED_TLS = new String[]{"TLSv1.2"};
         private final SSLSocketFactory delegate;
 
         Tls12SSLSocketFactory() {

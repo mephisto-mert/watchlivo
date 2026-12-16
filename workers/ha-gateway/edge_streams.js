@@ -7,6 +7,7 @@ import {
   filterM3u8AdDiscontinuities,
   resolveEmbedHtmlToHls,
   resolveTurkishCatalogStream,
+  resolveTurkishDubDeep,
 } from "./edge_extractors.js";
 
 const UA_CHROME = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36";
@@ -71,6 +72,15 @@ export function inferStreamReferer(u) {
   if (u.includes("mntplayer.com")) return "https://vod.mntplayer.com:8443/";
   if (u.includes("pilavyer")) return "https://pilavyerplay.top/";
   if (/ddizimag\d*\./i.test(u)) return "https://ddizimag2.icu/";
+  if (u.includes("cizgimax.online")) return "https://cizgimax.online/";
+  if (u.includes("sibnet.ru")) return "https://video.sibnet.ru/";
+  if (u.includes("cizgivedizi.net")) return "https://cizgivedizi.net/";
+  if (u.includes("turkcecizgifilmarsivi.online")) return "https://turkcecizgifilmarsivi.online/";
+  if (u.includes("streamruby.net") || u.includes("nuvorel.top")) return "https://nuvorel.top/";
+  if (u.includes("pixeldrain.com")) return "https://pixeldrain.com/";
+  if (u.includes("roketdizi.life")) return "https://roketdizi.life/";
+  if (u.includes("webteizle.")) return "https://webteizle.info/";
+  if (u.includes("filmmodu.cafe")) return "https://www.filmmodu.cafe/";
   if (u.includes("imgsapi.pro") || u.includes("ytenconline.xyz") || u.includes("filmmodu.")) return "https://www.filmmodu.one/";
   if (u.includes("dragonballzfans") || u.includes("hexa.su")) return "https://hexa.su/";
   if (u.includes("filmboom")) return "https://filmboom.top/";
@@ -532,6 +542,7 @@ const OFFLOAD_BYPASS_HOSTS = [
   "bright67.", "centralodsseyproud", "5d06cffcf9563c", "gamma.",
   "planetaryodyssey.xyz", "vidzee.wtf", "rezesubs.com",
   "mntplayer.com", "dizipal1.rest", "cizgimax.online", "okcdn.ru", "dzen.ru", "fpgvjbo5k8c8rd.org",
+  "streamruby.net", "nuvorel.top", "pixeldrain.com", "sibnet.ru",
   "drive.usercontent.google.com", "googleusercontent.com",
 ];
 
@@ -553,6 +564,9 @@ function isLocalBypassProxyTarget(targetHost, targetUrl, cleanRef) {
     || String(cleanRef || "").includes("rapidvid.")
     || String(cleanRef || "").includes("byse")
     || String(cleanRef || "").includes("sezonlukdizi.")
+    || String(cleanRef || "").includes("sibnet.ru")
+    || targetHost === "video.cizgivedizi.net"
+    || String(cleanRef || "").includes("cizgivedizi.net")
     || /^s\d+\.[a-z0-9-]+\.shop$/i.test(targetHost);
 }
 
@@ -598,7 +612,8 @@ async function buildSignedProxyPath(targetUrl, ref, ext, env, signCtx = null) {
   const base = useLocal ? "" : OFFLOAD_PROXY_ORIGIN;
   const extEnc = encodeURIComponent(ext || ".ts");
   const refPart = cleanRef ? `&referer=${encodeURIComponent(cleanRef)}` : "";
-  return `${base}/api/rave/stream-proxy?url=${encodeURIComponent(targetUrl)}&sig=${sig}&ext=${extEnc}${refPart}`;
+  const cvdPart = signCtx?.cvdKey ? `&cvd_k=${encodeURIComponent(signCtx.cvdKey)}` : "";
+  return `${base}/api/rave/stream-proxy?url=${encodeURIComponent(targetUrl)}&sig=${sig}&ext=${extEnc}${refPart}${cvdPart}`;
 }
 
 export async function buildSignedStreamPath(targetUrl, ref, extraParams = {}, env = null, signCtx = null) {
@@ -1119,6 +1134,411 @@ async function enrichMissingResolveSubtitles({ tmdbId = "", imdbId = "", mtype =
   }
 }
 
+async function hmacEdgeClientTokenHex(payload, env) {
+  const secret = String(env?.PROXY_SECRET || env?.VORTEX_SECRET || env?.ADMIN_SECRET || "").trim();
+  if (!secret) return "";
+  const key = await importEdgeHmacKey(secret, "sign");
+  if (!key) return "";
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(payload));
+  return Array.from(new Uint8Array(sig)).map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 24);
+}
+
+async function verifyEdgeDubClientToken(token, env) {
+  const parts = String(token || "").trim().split(".");
+  if (parts.length !== 3) return false;
+  const [expStr, jti, sig] = parts;
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || !jti || !sig) return false;
+  if (exp < Math.floor(Date.now() / 1000)) return false;
+  const expected = await hmacEdgeClientTokenHex(`${expStr}.${jti}`, env);
+  if (!expected) return false;
+  return timingSafeEqualStr(sig, expected);
+}
+
+export async function isEdgeDubOriginAllowed(request, env, requireToken = true) {
+  const secSite = (request.headers.get("Sec-Fetch-Site") || "").toLowerCase();
+  if (secSite === "cross-site") return false;
+  const hostAllowed = (h) =>
+    h === "watchlivo.online" || h === "www.watchlivo.online" || h === "localhost" || h === "127.0.0.1";
+  const orig = (request.headers.get("Origin") || "").trim();
+  if (orig) {
+    if (!/^(?:android-app|capacitor|ionic):\/\//i.test(orig)) {
+      try {
+        if (!hostAllowed(new URL(orig).hostname.toLowerCase())) return false;
+      } catch { return false; }
+    }
+  }
+  const ref = (request.headers.get("Referer") || "").trim();
+  if (ref) {
+    if (!/^(?:android-app|capacitor|ionic):\/\//i.test(ref)) {
+      try {
+        if (!hostAllowed(new URL(ref).hostname.toLowerCase())) return false;
+      } catch { return false; }
+    }
+  }
+  const adminSec = String(env?.ADMIN_SECRET || "").trim();
+  const adminHdr = (request.headers.get("X-Admin-Secret") || "").trim();
+  if (adminSec && adminHdr && timingSafeEqualStr(adminHdr, adminSec)) {
+    return true;
+  }
+  const tok = (request.headers.get("X-Watchlivo-Token") || "").trim();
+  if (tok) {
+    return await verifyEdgeDubClientToken(tok, env);
+  }
+  if (requireToken) return false;
+  if (!orig && !ref) {
+    const ua = (request.headers.get("User-Agent") || "").toLowerCase();
+    if (/(?:bot|crawler|spider|scrapy|curl\/|wget\/|python-urllib|python-requests|httpx|aiohttp|go-http-client|dmca|abuse)/i.test(ua)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const _DUB_BLOCKED_CACHE = { ts: 0, set: new Set() };
+export async function isBlockedTmdbDub(tmdbId, mtype, env) {
+  const tid = String(tmdbId || "").trim();
+  if (!tid) return false;
+  const now = Date.now();
+  if (now - _DUB_BLOCKED_CACHE.ts >= 60_000) {
+    let arr = [];
+    if (env?.WATCHLIVO_KV) {
+      try {
+        const v = await env.WATCHLIVO_KV.get("blocked:tmdb_ids", "json");
+        if (Array.isArray(v)) arr = v;
+      } catch {}
+    }
+    _DUB_BLOCKED_CACHE.ts = now;
+    _DUB_BLOCKED_CACHE.set = new Set(arr.map((x) => String(x || "").trim()).filter(Boolean));
+  }
+  const mt = mtype === "tv" ? "tv" : "movie";
+  return _DUB_BLOCKED_CACHE.set.has(tid) || _DUB_BLOCKED_CACHE.set.has(`${mt}:${tid}`);
+}
+
+function parseGenresParam(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return [];
+  if (s.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(s);
+      if (Array.isArray(parsed)) return parsed.map((x) => (typeof x === "object" ? x?.id ?? x?.name : x)).filter(Boolean);
+    } catch {}
+  }
+  return s.split(",").map((x) => x.trim()).filter(Boolean).map((x) => (/^\d+$/.test(x) ? Number(x) : x));
+}
+
+function hasAnimationGenre(genres) {
+  if (!Array.isArray(genres)) return false;
+  return genres.some((g) => {
+    const val = typeof g === "object" ? (g?.id ?? g?.name ?? "") : g;
+    return Number(val) === 16 || /animat|animasyon/i.test(String(val || ""));
+  });
+}
+
+async function fetchTmdbTrMeta(tmdbId, mtype, env, timeoutMs = 1800) {
+  const tid = String(tmdbId || "").trim();
+  if (!/^\d+$/.test(tid)) return null;
+  const mt = mtype === "tv" ? "tv" : "movie";
+  const tmKey = `${mt}:${tid}`;
+  const cachedTm = _TMDB_TR_META_CACHE.get(tmKey);
+  if (cachedTm && cachedTm.exp > Date.now() && Array.isArray(cachedTm.val?.genres) && (mt !== "tv" || Array.isArray(cachedTm.val?.seasonCounts))) {
+    return cachedTm.val;
+  }
+  try {
+    const apiKey = String(env?.TMDB_API_KEY || DEFAULT_TMDB_KEY).trim();
+    const tmResp = await fetch(
+      `https://api.themoviedb.org/3/${mt}/${tid}?api_key=${encodeURIComponent(apiKey)}&language=tr-TR`,
+      { signal: AbortSignal.timeout(timeoutMs) }
+    );
+    if (!tmResp.ok) {
+      tmResp.body?.cancel?.();
+      return cachedTm?.val || null;
+    }
+    const tj = await tmResp.json().catch(() => null);
+    if (!tj || typeof tj !== "object") return null;
+    const genres = Array.isArray(tj?.genres) ? tj.genres.map((g) => Number(g?.id)).filter((n) => Number.isFinite(n) && n > 0) : [];
+    const isAnimation = genres.includes(16);
+    const meta = {
+      trTitle: String(tj?.title || tj?.name || "").trim(),
+      origTitle: String(tj?.original_title || tj?.original_name || "").trim(),
+      origLang: String(tj?.original_language || "").trim().toLowerCase(),
+      year: String(tj?.release_date || tj?.first_air_date || "").slice(0, 4),
+      genres,
+      seasonCounts: Array.isArray(tj?.seasons)
+        ? tj.seasons.filter((x) => Number(x?.season_number) > 0).map((x) => ({ s: Number(x.season_number), n: Number(x.episode_count) || 0 }))
+        : [],
+      isAnimation,
+      isJaOrAnim: tj?.original_language === "ja" || isAnimation,
+    };
+    if (_TMDB_TR_META_CACHE.size > 400) _TMDB_TR_META_CACHE.clear();
+    _TMDB_TR_META_CACHE.set(tmKey, { val: meta, exp: Date.now() + 86400_000 });
+    return meta;
+  } catch {
+    return cachedTm?.val || null;
+  }
+}
+
+function buildDubKvKey({ mtype, tmdbId, title, origTitle, id, s, e }) {
+  const mt = mtype === "tv" ? "tv" : "movie";
+  const slug = String(title || origTitle || id || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64) || "unknown";
+  return `dub_v5:${mt}:${tmdbId || slug}:${s}:${e}`;
+}
+
+function isVercelVidmolyEmbed(rawUrl) {
+  return /^https:\/\/(?:[a-z0-9-]+\.)*(?:vidmoly|vmbox|vmnow|vmpx|vmget)\.[a-z0-9-]+\/(?:embed-|w\/)/i.test(String(rawUrl || "").trim());
+}
+
+async function signResolvedStreams(rawCandList, { tmdbId, id, mtype, s, e, env }) {
+  const isVmpxCand = (u) => /(?:vmpx\.|vidmoly\.|vmbox\.|vmnow\.|vmget\.)/i.test(String(u || ""));
+  const isCfVmpxCand = (u) => /vmpx\./i.test(String(u || "")) && /(?:[?&])asn=(?:132892|13335)\b/i.test(String(u || ""));
+  const hasNonVmpx = rawCandList.some((c) => c?.url && isPublicHttpUrl(c.url) && !isVmpxCand(c.url));
+  const isBrokenCand = (c) => isBrokenStreamSource({ tmdbId: tmdbId || id, mtype, season: s, episode: e, source: c?.source || "" });
+  const candList = (hasNonVmpx ? rawCandList.filter((c) => !isCfVmpxCand(c?.url)) : [...rawCandList])
+    .sort((a, b) => (isBrokenCand(a) ? 10 : 0) - (isBrokenCand(b) ? 10 : 0) || (isVmpxCand(a?.url) ? 1 : 0) - (isVmpxCand(b?.url) ? 1 : 0));
+  const urls = [];
+  const servers = [];
+  const keptRaw = [];
+  for (const cItem of candList) {
+    const rawC = String(cItem?.url || "").trim();
+    if (!rawC || !isPublicHttpUrl(rawC)) continue;
+    const cIsTsHls = Boolean(cItem?.tsHls && Number(cItem.tsHls.totalBytes) > 0);
+    const cIsMp4 = !cIsTsHls && (cItem?.streamType === "mp4" || /\.mp4(\?|$)/i.test(rawC));
+    const cRef = cItem.referer || inferStreamReferer(rawC);
+    const cProxied = cIsTsHls
+      ? await buildSignedStreamPath(rawC, "", {
+          tmdbId: tmdbId || id,
+          mtype,
+          ts_hls: "1",
+          sz: String(cItem.tsHls.totalBytes),
+          dur: String(cItem.tsHls.durSec || 660),
+          ...(cItem.tsHls.patPmtB64 ? { tsp: String(cItem.tsHls.patPmtB64) } : {}),
+          ext: ".m3u8",
+        }, env)
+      : (cIsMp4
+          ? await buildSignedProxyPath(rawC, cRef, ".mp4", env, cItem?.cvdKey ? { cvdKey: cItem.cvdKey } : null)
+          : await buildSignedStreamPath(
+              rawC,
+              cRef,
+              {
+                tmdbId: tmdbId || id,
+                mtype,
+                proxy_segs: "1",
+                ...(isVercelVidmolyEmbed(rawC) ? { vm_v: "1" } : {}),
+                ext: ".m3u8",
+              },
+              env
+            ));
+    if (!urls.includes(cProxied)) {
+      urls.push(cProxied);
+      servers.push({
+        id: `srv-${servers.length + 1}`,
+        label: cItem.label || `📡 Sunucu ${servers.length + 1} · Edge Direct (${cIsMp4 ? "MP4 HD" : "1080p HLS"})`,
+        url: cProxied,
+        streamType: cIsMp4 ? "mp4" : "hls",
+        source: cItem.source || "",
+        audioLangs: Array.isArray(cItem.audioLangs) ? cItem.audioLangs : [],
+        broken: isBrokenCand(cItem),
+      });
+      keptRaw.push({
+        url: rawC,
+        referer: cRef || "",
+        label: cItem.label || "",
+        streamType: cIsMp4 ? "mp4" : "hls",
+        source: cItem.source || "",
+        audioLangs: Array.isArray(cItem.audioLangs) ? cItem.audioLangs : [],
+        ...(cItem?.cvdKey ? { cvdKey: cItem.cvdKey } : {}),
+        ...(cItem.tsHls ? { tsHls: cItem.tsHls } : {}),
+      });
+    }
+  }
+  return { urls, servers, keptRaw };
+}
+
+function buildDubJsonResp(obj, status = 200) {
+  return new Response(JSON.stringify(obj), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store, private",
+      "X-Watchlivo-Origin": "cf-autonomous-edge",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+      "X-Frame-Options": "SAMEORIGIN",
+    },
+  });
+}
+
+export async function handleEdgeResolveDub(url, env, ctx = null) {
+  const id = (url.searchParams.get("id") || "").trim();
+  const rawIdM = id.match(/^tmdb-(?:tv|movie)-(\d+)$/i);
+  const tmdbId = (url.searchParams.get("tmdbId") || (rawIdM ? rawIdM[1] : "")).trim();
+  const imdbId = (url.searchParams.get("imdbId") || url.searchParams.get("imdb_id") || "").trim();
+  const mtype = (url.searchParams.get("type") || url.searchParams.get("mediaType") || url.searchParams.get("mtype") || "movie").trim().toLowerCase() === "tv" ? "tv" : "movie";
+  const s = Math.max(1, Number(url.searchParams.get("season") || url.searchParams.get("s") || 1) || 1);
+  const e = Math.max(1, Number(url.searchParams.get("episode") || url.searchParams.get("e") || 1) || 1);
+  const reqDisplayTitle = (url.searchParams.get("displayTitle") || url.searchParams.get("title") || "").trim();
+  const reqTitle = (url.searchParams.get("title") || reqDisplayTitle).trim();
+  const reqOrigTitle = (url.searchParams.get("originalTitle") || url.searchParams.get("origTitle") || "").trim();
+  const reqYear = (url.searchParams.get("year") || "").trim();
+  const reqOrigLang = (url.searchParams.get("origLang") || "").trim().toLowerCase();
+  const reqGenres = parseGenresParam(url.searchParams.get("genres"));
+  const reqIsAnimParam = url.searchParams.get("isAnimation") === "1" || url.searchParams.get("isAnimation") === "true";
+  const excludeSources = (url.searchParams.get("excludeSources") || "").split(",").map((x) => x.trim()).filter(Boolean);
+  const bypassCache = url.searchParams.get("refresh") === "1";
+
+  const emptyResp = () => buildDubJsonResp({
+    ok: true,
+    found: false,
+    url: "",
+    streamType: "",
+    servers: [],
+    audioTracks: [],
+    subtitleTracks: [],
+    pairedHalf: 0,
+    pairedDurationSec: 0,
+  });
+
+  if (mtype !== "tv" && mtype !== "movie") return emptyResp();
+
+  let tmdbMeta = null;
+  const needsTmdbMeta =
+    /^\d+$/.test(tmdbId) &&
+    (!reqTitle || !reqOrigTitle || !reqOrigLang || !reqGenres.length || (mtype === "tv" && !reqIsAnimParam) || mtype === "tv");
+  if (needsTmdbMeta) {
+    tmdbMeta = await fetchTmdbTrMeta(tmdbId, mtype, env, 2000);
+  }
+
+  const effTrTitle = tmdbMeta?.trTitle || reqDisplayTitle || reqTitle;
+  const effOrigTitle = tmdbMeta?.origTitle || reqOrigTitle || reqTitle;
+  const effOrigLang = String(tmdbMeta?.origLang || reqOrigLang || "").trim().toLowerCase();
+  const effYear = reqYear || tmdbMeta?.year || "";
+  const effGenres = reqGenres.length ? reqGenres : (tmdbMeta?.genres || []);
+  const effIsAnimation = Boolean(reqIsAnimParam || tmdbMeta?.isAnimation || hasAnimationGenre(effGenres));
+
+  const dubKvKey = buildDubKvKey({ mtype, tmdbId, title: effTrTitle || reqTitle, origTitle: effOrigTitle, id, s, e });
+  const exclSet = new Set(excludeSources.map((x) => x.toLowerCase()));
+
+  if (env?.WATCHLIVO_KV && !bypassCache) {
+    try {
+      const cached = await env.WATCHLIVO_KV.get(dubKvKey, "json");
+      if (cached && cached.found === false) {
+        return emptyResp();
+      }
+      if (cached && cached.found === true && Array.isArray(cached.rawStreams) && cached.rawStreams.length) {
+        const usableStreams = exclSet.size
+          ? cached.rawStreams.filter((st) => !exclSet.has(String(st?.source || "").toLowerCase()))
+          : cached.rawStreams;
+        if (usableStreams.length) {
+          const { urls, servers } = await signResolvedStreams(usableStreams, { tmdbId, id, mtype, s, e, env });
+          if (urls.length) {
+            const audioTracks = buildEdgeAudioTracks(servers, urls[0], effOrigLang);
+            for (const sv of servers) delete sv.broken;
+            const trTrack = audioTracks.find((t) => t.id === "tr-dub" && t.url);
+            const chosenUrl = trTrack ? trTrack.url : urls[0];
+            const stripAudQ = (u) => String(u || "").replace(/([?&])aud=[^&]*/gi, (_, sep) => (sep === "?" ? "?" : "")).replace(/\?&/, "?").replace(/[?&]$/, "");
+            const matchedSrv = servers.find((sv) => sv.url === chosenUrl || stripAudQ(sv.url) === stripAudQ(chosenUrl));
+            const chosenStreamType = matchedSrv?.streamType || servers[0].streamType;
+            const primarySubSource = matchedSrv?.source || servers[0]?.source || "";
+            const subtitleTracks = await signSubtitleTracks(formatStreamSubTracks(cached.rawSubs || [], primarySubSource), env);
+            return buildDubJsonResp({
+              ok: true,
+              found: true,
+              url: chosenUrl,
+              streamType: chosenStreamType,
+              servers,
+              audioTracks,
+              subtitleTracks,
+              pairedHalf: Number(cached.pairedHalf || 0) || 0,
+              pairedDurationSec: Number(cached.pairedDurationSec || 0) || 0,
+            });
+          }
+        }
+      }
+    } catch {}
+  }
+
+  const dubRes = await resolveTurkishDubDeep({
+    title: effTrTitle || reqTitle,
+    displayTitle: effTrTitle || reqDisplayTitle || reqTitle,
+    originalTitle: effOrigTitle,
+    trTitle: effTrTitle,
+    year: effYear,
+    mtype,
+    s,
+    e,
+    tmdbId,
+    imdbId,
+    origLang: effOrigLang,
+    genres: effGenres,
+    isAnimation: effIsAnimation,
+    seasonCounts: tmdbMeta?.seasonCounts || [],
+    excludeSources,
+    fetchPublicFn: fetchPublicWithRedirects,
+  });
+
+  if (!dubRes?.url || !isPublicHttpUrl(dubRes.url)) {
+    if (env?.WATCHLIVO_KV && !excludeSources.length) {
+      const putNeg = env.WATCHLIVO_KV.put(dubKvKey, JSON.stringify({ found: false, ts: Date.now() }), { expirationTtl: 1800 }).catch(() => {});
+      if (ctx?.waitUntil) ctx.waitUntil(putNeg);
+      else await putNeg;
+    }
+    return emptyResp();
+  }
+
+  const rawCandList = Array.isArray(dubRes.streams) && dubRes.streams.length
+    ? dubRes.streams
+    : [{ url: dubRes.url, referer: dubRes.referer, label: "", streamType: dubRes.streamType, source: dubRes.source, audioLangs: dubRes.audioLangs }];
+  const { urls, servers, keptRaw } = await signResolvedStreams(rawCandList, { tmdbId, id, mtype, s, e, env });
+  if (!urls.length) return emptyResp();
+
+  const audioTracks = buildEdgeAudioTracks(servers, urls[0], effOrigLang);
+  for (const sv of servers) delete sv.broken;
+  const trTrack = audioTracks.find((t) => t.id === "tr-dub" && t.url);
+  const chosenUrl = trTrack ? trTrack.url : urls[0];
+  const stripAudQ = (u) => String(u || "").replace(/([?&])aud=[^&]*/gi, (_, sep) => (sep === "?" ? "?" : "")).replace(/\?&/, "?").replace(/[?&]$/, "");
+  const matchedSrv = servers.find((sv) => sv.url === chosenUrl || stripAudQ(sv.url) === stripAudQ(chosenUrl));
+  const chosenStreamType = matchedSrv?.streamType || servers[0].streamType;
+  const primarySubSource = matchedSrv?.source || servers[0]?.source || dubRes.source || "";
+  const subtitleTracks = await signSubtitleTracks(formatStreamSubTracks(dubRes.subs || [], primarySubSource), env);
+  const pairedHalf = Number(dubRes.pairedHalf || 0) || 0;
+  const pairedDurationSec = Number(dubRes.pairedDurationSec || 0) || 0;
+
+  if (env?.WATCHLIVO_KV) {
+    const putPos = env.WATCHLIVO_KV.put(
+      dubKvKey,
+      JSON.stringify({
+        found: true,
+        rawStreams: keptRaw,
+        rawSubs: Array.isArray(dubRes.subs) ? dubRes.subs : [],
+        pairedHalf,
+        pairedDurationSec,
+        origLang: effOrigLang,
+        ts: Date.now(),
+      }),
+      { expirationTtl: 14400 }
+    ).catch(() => {});
+    if (ctx?.waitUntil) ctx.waitUntil(putPos);
+    else await putPos;
+  }
+
+  return buildDubJsonResp({
+    ok: true,
+    found: true,
+    url: chosenUrl,
+    streamType: chosenStreamType,
+    servers,
+    audioTracks,
+    subtitleTracks,
+    pairedHalf,
+    pairedDurationSec,
+  });
+}
+
 export async function handleEdgeResolveCatalog(url, env, jsonResp) {
   const id = (url.searchParams.get("id") || "").trim();
   const rawIdM = id.match(/^tmdb-(?:tv|movie)-(\d+)$/i);
@@ -1136,6 +1556,87 @@ export async function handleEdgeResolveCatalog(url, env, jsonResp) {
 
   const isFirstEp = mtype !== "tv" || (s === 1 && e === 1);
   const bypassCache = url.searchParams.get("refresh") === "1";
+  const reqGenres = parseGenresParam(url.searchParams.get("genres"));
+  const reqIsAnimParam = url.searchParams.get("isAnimation") === "1" || url.searchParams.get("isAnimation") === "true";
+  const dubKvKey = buildDubKvKey({ mtype, tmdbId, title: reqTitle, origTitle: reqOrigTitle, id, s, e });
+  let cachedDubHit = null;
+  if (env?.WATCHLIVO_KV && !bypassCache) {
+    try {
+      const cd = await env.WATCHLIVO_KV.get(dubKvKey, "json");
+      if (cd && cd.found === true && Array.isArray(cd.rawStreams) && cd.rawStreams.length) {
+        cachedDubHit = cd;
+      }
+    } catch {}
+  }
+  const finalizeCatalogResp = async (payload) => {
+    const reqAudFin = (url.searchParams.get("aud") || "").trim().toLowerCase();
+    const effOrigLangFin = String(payload.origLang || url.searchParams.get("origLang") || "").trim().toLowerCase();
+    let serversFin = Array.isArray(payload.servers) ? payload.servers.map((sv) => ({ ...sv })) : [];
+    let altUrlsFin = Array.isArray(payload.altUrls) ? [...payload.altUrls] : [];
+    let urlFin = payload.url || "";
+    let streamTypeFin = payload.streamType || "hls";
+    let subsFin = Array.isArray(payload.subtitleTracks) ? [...payload.subtitleTracks] : [];
+    let pairedHalfFin = Number(payload.pairedHalf || 0) || 0;
+    let pairedDurFin = Number(payload.pairedDurationSec || 0) || 0;
+
+    if (cachedDubHit?.rawStreams?.length) {
+      const { urls: dubUrls, servers: dubServers } = await signResolvedStreams(cachedDubHit.rawStreams, { tmdbId, id, mtype, s, e, env });
+      if (dubUrls.length) {
+        const hadTrBefore = serversFin.some((sv) => Array.isArray(sv?.audioLangs) && sv.audioLangs.includes("tr"));
+        const seenSrc = new Set(serversFin.map((sv) => String(sv?.source || "").toLowerCase()).filter(Boolean));
+        const seenUrl = new Set(serversFin.map((sv) => String(sv?.url || "")).filter(Boolean));
+        const addedServers = [];
+        for (const dsv of dubServers) {
+          const dSrc = String(dsv?.source || "").toLowerCase();
+          if ((dSrc && seenSrc.has(dSrc)) || seenUrl.has(dsv.url)) continue;
+          if (dSrc) seenSrc.add(dSrc);
+          seenUrl.add(dsv.url);
+          const cleanSv = { ...dsv };
+          delete cleanSv.broken;
+          addedServers.push(cleanSv);
+          if (!altUrlsFin.includes(cleanSv.url) && cleanSv.url !== urlFin) altUrlsFin.push(cleanSv.url);
+        }
+        if (addedServers.length) {
+          serversFin = [...addedServers, ...serversFin].map((sv, idx) => ({ ...sv, id: `srv-${idx + 1}` }));
+        }
+        const mergedAudio = buildEdgeAudioTracks(serversFin, urlFin || addedServers[0]?.url || "", effOrigLangFin);
+        if (!hadTrBefore && reqAudFin !== "orig" && addedServers.length) {
+          const trTrk = mergedAudio.find((t) => t.id === "tr-dub" && t.url);
+          if (trTrk) {
+            if (urlFin && !altUrlsFin.includes(urlFin)) altUrlsFin.push(urlFin);
+            urlFin = trTrk.url;
+            streamTypeFin = addedServers[0].streamType || streamTypeFin;
+            if (cachedDubHit.pairedHalf) pairedHalfFin = Number(cachedDubHit.pairedHalf) || 0;
+            if (cachedDubHit.pairedDurationSec) pairedDurFin = Number(cachedDubHit.pairedDurationSec) || 0;
+          } else if (!urlFin) {
+            urlFin = addedServers[0].url;
+            streamTypeFin = addedServers[0].streamType || streamTypeFin;
+          }
+        }
+        if (Array.isArray(cachedDubHit.rawSubs) && cachedDubHit.rawSubs.length && !subsFin.some((sb) => String(sb?.lang || "").toLowerCase().startsWith("tr"))) {
+          const extraSubs = await signSubtitleTracks(formatStreamSubTracks(cachedDubHit.rawSubs, addedServers[0]?.source || ""), env);
+          if (extraSubs.length) subsFin = [...extraSubs, ...subsFin];
+        }
+      }
+    }
+
+    const finalAudioTracks = buildEdgeAudioTracks(serversFin, urlFin, effOrigLangFin);
+    const hasTrDub =
+      finalAudioTracks.some((t) => t?.id === "tr-dub" || t?.id === "tr-orig") ||
+      serversFin.some((sv) => Array.isArray(sv?.audioLangs) && sv.audioLangs.includes("tr"));
+    const dubSearchPending = Boolean(!hasTrDub && effOrigLangFin !== "tr" && (mtype === "tv" || mtype === "movie"));
+    return jsonResp({
+      ...payload,
+      url: urlFin,
+      streamType: streamTypeFin,
+      altUrls: altUrlsFin.filter((u) => u && u !== urlFin),
+      servers: serversFin,
+      audioTracks: finalAudioTracks,
+      subtitleTracks: subsFin,
+      ...(pairedHalfFin ? { pairedHalf: pairedHalfFin, pairedDurationSec: pairedDurFin } : {}),
+      dubSearchPending,
+    });
+  };
   const knownAcForTmdb = /^\d+$/.test(tmdbId) ? (ANIMECIX_KNOWN_TMDB[`${mtype === "tv" ? "tv" : "movie"}:${tmdbId}`] || 0) : 0;
   const lookupKeys = [];
   if (id) {
@@ -1378,7 +1879,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
     }
   }
   if (!hit || vaultOnlyFlakyDl) {
-    const buildAnimeResp = (liveAc) => jsonResp({
+    const buildAnimeResp = async (liveAc) => await finalizeCatalogResp({
       id: tmdbId || id,
       provider: "netflix",
       catalogProvider: "anime",
@@ -1415,7 +1916,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
     const liveAc = isAnimeCandidate
       ? await resolveAnimecixLive(id, mtype, s, e, env, reqTitle, reqOrigTitle, tmdbId, bypassCache)
       : null;
-    if (liveAc) return buildAnimeResp(liveAc);
+    if (liveAc) return await buildAnimeResp(liveAc);
 
     let effectiveSourceUrl = offUrl;
     if (!effectiveSourceUrl && mtype === "movie") {
@@ -1526,8 +2027,19 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
               ext: ".m3u8",
             }, env)
           : (cIsMp4
-              ? await buildSignedProxyPath(rawC, cRef, ".mp4", env)
-              : await buildSignedStreamPath(rawC, cRef, { tmdbId: tmdbId || id, mtype, proxy_segs: "1", ext: ".m3u8" }, env));
+              ? await buildSignedProxyPath(rawC, cRef, ".mp4", env, cItem?.cvdKey ? { cvdKey: cItem.cvdKey } : null)
+              : await buildSignedStreamPath(
+                  rawC,
+                  cRef,
+                  {
+                    tmdbId: tmdbId || id,
+                    mtype,
+                    proxy_segs: "1",
+                    ...(isVercelVidmolyEmbed(rawC) ? { vm_v: "1" } : {}),
+                    ext: ".m3u8",
+                  },
+                  env
+                ));
         if (!trUrls.includes(cProxied)) {
           trUrls.push(cProxied);
           trServers.push({
@@ -1612,7 +2124,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
           });
         }
       }
-      return jsonResp({
+      return await finalizeCatalogResp({
         id: tmdbId || id,
         provider: "netflix",
         catalogProvider: "cinema",
@@ -1636,6 +2148,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
         servers: trServers,
         audioTracks: trAudioTracks,
         subtitleTracks: trSubs,
+        ...(trRes.pairedHalf ? { pairedHalf: Number(trRes.pairedHalf) || 0, pairedDurationSec: Number(trRes.pairedDurationSec || 0) || 0 } : {}),
       });
     };
 
@@ -1644,42 +2157,9 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
     let preTmdbMeta = null;
     const needsBilingualPreEnrich =
       /^\d+$/.test(tmdbId) &&
-      (!reqOrigTitle || !reqTitle || !reqOrigLang || reqOrigTitle.toLowerCase() === reqTitle.toLowerCase() || (mtype === "tv" && s > 1));
+      (!reqOrigTitle || !reqTitle || !reqOrigLang || !reqGenres.length || reqOrigTitle.toLowerCase() === reqTitle.toLowerCase() || (mtype === "tv" && s > 1));
     if (needsBilingualPreEnrich) {
-      try {
-        const tmKey = `${mtype}:${tmdbId}`;
-        const cachedTm = _TMDB_TR_META_CACHE.get(tmKey);
-        if (cachedTm && cachedTm.exp > Date.now() && (mtype !== "tv" || s <= 1 || Array.isArray(cachedTm.val?.seasonCounts))) {
-          preTmdbMeta = cachedTm.val;
-        } else {
-          const apiKey = String(env?.TMDB_API_KEY || DEFAULT_TMDB_KEY).trim();
-          const tmResp = await fetch(
-            `https://api.themoviedb.org/3/${mtype}/${tmdbId}?api_key=${encodeURIComponent(apiKey)}&language=tr-TR`,
-            { signal: AbortSignal.timeout(1800) }
-          );
-          if (tmResp.ok) {
-            const tj = await tmResp.json().catch(() => null);
-            if (tj && typeof tj === "object") {
-              preTmdbMeta = {
-                trTitle: String(tj?.title || tj?.name || "").trim(),
-                origTitle: String(tj?.original_title || tj?.original_name || "").trim(),
-                origLang: String(tj?.original_language || "").trim().toLowerCase(),
-                year: String(tj?.release_date || tj?.first_air_date || "").slice(0, 4),
-                seasonCounts: Array.isArray(tj?.seasons)
-                  ? tj.seasons.filter((x) => Number(x?.season_number) > 0).map((x) => ({ s: Number(x.season_number), n: Number(x.episode_count) || 0 }))
-                  : [],
-                isJaOrAnim:
-                  tj?.original_language === "ja" ||
-                  (Array.isArray(tj?.genres) && tj.genres.some((g) => Number(g?.id) === 16)),
-              };
-              if (_TMDB_TR_META_CACHE.size > 400) _TMDB_TR_META_CACHE.clear();
-              _TMDB_TR_META_CACHE.set(tmKey, { val: preTmdbMeta, exp: Date.now() + 86400_000 });
-            }
-          } else {
-            tmResp.body?.cancel?.();
-          }
-        }
-      } catch {}
+      preTmdbMeta = await fetchTmdbTrMeta(tmdbId, mtype, env, 1800);
     }
 
     const effTrTitle = preTmdbMeta?.trTitle || reqTitle;
@@ -1690,11 +2170,14 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       (preTmdbMeta?.trTitle && preTmdbMeta.trTitle.toLowerCase() !== String(reqTitle || "").toLowerCase() ? reqTitle : "");
     const effTrYear = reqYear || preTmdbMeta?.year || "";
     const effOrigLangPre = String(preTmdbMeta?.origLang || reqOrigLang || "").trim().toLowerCase();
+    const effGenresPre = reqGenres.length ? reqGenres : (preTmdbMeta?.genres || []);
+    const effIsAnimPre = Boolean(reqIsAnimParam || preTmdbMeta?.isAnimation || hasAnimationGenre(effGenresPre));
 
     const trLive = await resolveTurkishCatalogStream({
       title: effTrTitle,
       displayTitle: effTrDisplay,
       originalTitle: effTrOrig,
+      trTitle: preTmdbMeta?.trTitle || "",
       sourceUrl: effectiveSourceUrl,
       year: effTrYear,
       mtype,
@@ -1703,6 +2186,8 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       tmdbId,
       imdbId: (url.searchParams.get("imdbId") || url.searchParams.get("imdb_id") || "").trim(),
       origLang: effOrigLangPre,
+      genres: effGenresPre,
+      isAnimation: effIsAnimPre,
       seasonCounts: preTmdbMeta?.seasonCounts || [],
       fetchPublicFn: fetchPublicWithRedirects,
     });
@@ -1711,36 +2196,41 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
 
     if (!hit && /^\d+$/.test(tmdbId)) {
       try {
-        let meta = preTmdbMeta;
-        if (!meta) {
-          const apiKey = String(env?.TMDB_API_KEY || DEFAULT_TMDB_KEY).trim();
-          const tmResp = await fetch(
-            `https://api.themoviedb.org/3/${mtype}/${tmdbId}?api_key=${encodeURIComponent(apiKey)}&language=tr-TR`,
-            { signal: AbortSignal.timeout(2500) }
-          );
-          if (tmResp.ok) {
-            const tj = await tmResp.json().catch(() => null);
-            if (tj && typeof tj === "object") {
-              meta = {
-                trTitle: String(tj?.title || tj?.name || "").trim(),
-                origTitle: String(tj?.original_title || tj?.original_name || "").trim(),
-                year: String(tj?.release_date || tj?.first_air_date || "").slice(0, 4),
-                isJaOrAnim:
-                  tj?.original_language === "ja" ||
-                  (Array.isArray(tj?.genres) && tj.genres.some((g) => Number(g?.id) === 16)),
-              };
-            }
-          } else {
-            tmResp.body?.cancel?.();
-          }
-        }
+        const meta = preTmdbMeta || (await fetchTmdbTrMeta(tmdbId, mtype, env, 2500));
         if (meta && !isAnimeCandidate && meta.isJaOrAnim) {
           const fbAc = await resolveAnimecixLive(id, mtype, s, e, env, meta.trTitle || reqTitle, meta.origTitle || reqOrigTitle, tmdbId, bypassCache);
-          if (fbAc) return buildAnimeResp(fbAc);
+          if (fbAc) return await buildAnimeResp(fbAc);
         }
       } catch {}
     }
     if (!hit) {
+      if (cachedDubHit?.rawStreams?.length) {
+        return await finalizeCatalogResp({
+          id: tmdbId || id,
+          provider: "netflix",
+          catalogProvider: "cinema",
+          tmdbId,
+          imdbId: (url.searchParams.get("imdbId") || url.searchParams.get("imdb_id") || "").trim(),
+          origLang: effOrigLangPre,
+          mediaType: mtype,
+          season: mtype === "tv" ? s : 0,
+          episode: mtype === "tv" ? e : 0,
+          title: effTrDisplay,
+          seriesTitle: effTrDisplay,
+          originalTitle: effTrOrig || reqOrigTitle || reqTitle,
+          year: effTrYear,
+          poster: reqPoster,
+          thumbnail: reqPoster,
+          backdrop: reqPoster,
+          streamType: "hls",
+          url: "",
+          embedUrl: "",
+          altUrls: [],
+          servers: [],
+          audioTracks: [],
+          subtitleTracks: [],
+        });
+      }
       return jsonResp({ ok: false, error: "Bu içerik için doğrudan akış kaynağı şu an bulunamadı." }, 404);
     }
   }
@@ -1774,7 +2264,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
       ? await buildSignedProxyPath(rawU, inferStreamReferer(rawU), ".mp4", env)
       : await buildSignedStreamPath(rawU, "", { tmdbId: tmdbId || id, mtype, proxy_segs: "1", ext: ".m3u8" }, env);
     urls.push({ url: proxied, streamType: isMp4 ? "mp4" : "hls", label: `📡 Sunucu ${i + 1} · Edge Direct (${isMp4 ? "MP4 HD" : "1080p HLS"})`, rawUrl: rawU });
-    servers.push({ id: `srv-${i + 1}`, label: `📡 Sunucu ${i + 1} · Cloudflare 7/24 (${isMp4 ? "MP4 HD" : "1080p HLS"})`, url: proxied, streamType: isMp4 ? "mp4" : "hls", _rawUrl: rawU });
+    servers.push({ id: `srv-${i + 1}`, source: "fansub", label: `📡 Sunucu ${i + 1} · Cloudflare 7/24 (${isMp4 ? "MP4 HD" : "1080p HLS"})`, url: proxied, streamType: isMp4 ? "mp4" : "hls", _rawUrl: rawU });
   }
 
   let subs = await signSubtitleTracks(formatStreamSubTracks(hit.subs || []), env);
@@ -1837,7 +2327,7 @@ async function resolveAnimecixLive(id, mtype, s, e, env, reqTitle = "", reqOrigT
     const trTrk = vaultAudioTracks.find((t) => t.id === "tr-dub" && t.url);
     if (trTrk && trTrk.url) chosenVaultUrl = trTrk.url;
   }
-  return jsonResp({
+  return await finalizeCatalogResp({
     id: tmdbId || id,
     provider: primary.streamType === "embed" ? "embed" : "netflix",
     catalogProvider: "netflix",
@@ -2803,6 +3293,60 @@ async function readNonEmptyHeadChunk(reader) {
   return merged;
 }
 
+const _CVD_AUTH_CACHE = new Map();
+async function resolveCvdAuth(cvdKey, forceRefresh = false) {
+  const k = String(cvdKey || "").trim();
+  if (!k) return null;
+  const cached = _CVD_AUTH_CACHE.get(k);
+  if (!forceRefresh && cached && cached.exp > Date.now()) {
+    return cached;
+  }
+  try {
+    const { resp } = await fetchPublicWithRedirects(
+      `https://video.cizgivedizi.net/yetki.php?k=${encodeURIComponent(k)}`,
+      {
+        "User-Agent": UA_CHROME,
+        Accept: "*/*",
+        "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8",
+        Origin: "https://cizgivedizi.net",
+        Referer: "https://cizgivedizi.net/",
+        "Sec-Fetch-Dest": "empty",
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Site": "same-site",
+      },
+      2,
+      3500
+    );
+    if (!resp || !resp.ok) {
+      resp?.body?.cancel?.();
+      return null;
+    }
+    const opaquePath = String(resp.headers.get("X-CVD-Video-URL") || "").trim();
+    const rawSetCookies = typeof resp.headers.getSetCookie === "function"
+      ? resp.headers.getSetCookie()
+      : String(resp.headers.get("set-cookie") || "").split(/,(?=\s*[A-Za-z0-9_-]+=)/);
+    resp.body?.cancel?.();
+    if (!/^\/[A-Za-z0-9_-]{43}$/.test(opaquePath)) return null;
+    const cookiePairs = [];
+    for (const sc of rawSetCookies) {
+      const nv = String(sc || "").split(";")[0].trim();
+      if (nv && nv.includes("=")) cookiePairs.push(nv);
+    }
+    const cookie = cookiePairs.join("; ");
+    if (!cookie) return null;
+    const entry = {
+      cookie,
+      targetUrl: `https://video.cizgivedizi.net${opaquePath}`,
+      exp: Date.now() + 40_000,
+    };
+    if (_CVD_AUTH_CACHE.size > 200) _CVD_AUTH_CACHE.clear();
+    _CVD_AUTH_CACHE.set(k, entry);
+    return entry;
+  } catch {
+    return null;
+  }
+}
+
 export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
   if (request?.method === "OPTIONS") {
     return new Response(null, {
@@ -2990,6 +3534,21 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
     try { hdrs.set("Origin", new URL(ref).origin); } catch {}
   }
   if (rangeHdr) hdrs.set("Range", rangeHdr);
+  const cvdK = (url.searchParams.get("cvd_k") || "").trim();
+  const isCvdVideo = /^https:\/\/video\.cizgivedizi\.net\//i.test(target) && Boolean(cvdK);
+  let effectiveTarget = target;
+  if (isCvdVideo) {
+    const cvdAuth = await resolveCvdAuth(cvdK, false);
+    if (cvdAuth) {
+      effectiveTarget = cvdAuth.targetUrl;
+      hdrs.set("Cookie", cvdAuth.cookie);
+      hdrs.set("Referer", "https://cizgivedizi.net/");
+      hdrs.delete("Origin");
+      hdrs.set("Sec-Fetch-Dest", "video");
+      hdrs.set("Sec-Fetch-Mode", "no-cors");
+      hdrs.set("Sec-Fetch-Site", "same-site");
+    }
+  }
   let handedOffToCachePut = false;
   const segFirstTimeoutMs = isHlsMediaSeg ? 9000 : 18000;
   const segRetryTimeoutMs = isHlsMediaSeg ? 11000 : 18000;
@@ -2997,11 +3556,20 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
     const cfOpts = (isUnrangedGet && isHlsMediaSeg && !hasSyntheticBr) ? { cacheEverything: true, cacheTtl: 1800 } : undefined;
     let up;
     try {
-      ({ resp: up } = await fetchPublicWithRedirects(target, hdrs, 4, segFirstTimeoutMs, cfOpts, true, reqMethod));
+      ({ resp: up } = await fetchPublicWithRedirects(effectiveTarget, hdrs, 4, segFirstTimeoutMs, cfOpts, true, reqMethod));
     } catch (firstFetchErr) {
       if (!isHlsMediaSeg || String(firstFetchErr?.message || "").includes("Blocked")) throw firstFetchErr;
       await new Promise((r) => setTimeout(r, 220));
-      ({ resp: up } = await fetchPublicWithRedirects(target, hdrs, 4, segRetryTimeoutMs, undefined, true, reqMethod));
+      ({ resp: up } = await fetchPublicWithRedirects(effectiveTarget, hdrs, 4, segRetryTimeoutMs, undefined, true, reqMethod));
+    }
+    if (isCvdVideo && up.status === 403) {
+      up.body?.cancel?.();
+      const freshCvd = await resolveCvdAuth(cvdK, true);
+      if (freshCvd) {
+        effectiveTarget = freshCvd.targetUrl;
+        hdrs.set("Cookie", freshCvd.cookie);
+        ({ resp: up } = await fetchPublicWithRedirects(effectiveTarget, hdrs, 4, segRetryTimeoutMs, undefined, true, reqMethod));
+      }
     }
     const isTransientSegErr = (st) =>
       (isHlsMediaSeg && (st === 429 || (st >= 500 && st <= 504))) ||
@@ -3413,6 +3981,8 @@ const STREAM_SOURCE_NAMES = {
   vidzee: "Vidzee",
   dizipal_rest: "Dizipal",
   cizgimax: "ÇizgiMax",
+  cizgivedizi: "ÇizgiveDizi",
+  turkcecizgi: "TürkçeÇizgi",
   sezonlukdizi: "SezonlukDizi",
   vidmody: "Vidmody",
   vidlink: "Vidlink",

@@ -32,13 +32,13 @@ function getCorsHeaders(request = null) {
 
 const CORS_HEADERS = getCorsHeaders(null);
 
-function jsonResponse(obj, status = 200, extraHeaders = {}) {
+function jsonResponse(obj, status = 200, extraHeaders = {}, request = null) {
   return new Response(JSON.stringify(obj), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
-      ...CORS_HEADERS,
+      ...getCorsHeaders(request),
       ...extraHeaders,
     },
   });
@@ -55,7 +55,7 @@ function isPublicHttpUrl(rawUrl) {
   if (u.username || u.password) return false;
   const host = (u.hostname || "").toLowerCase().replace(/\.$/, "");
   if (
-    /(?:^|\.)(?:1xbet|onebahis|melbet|mostbet|pinup|betwinner|casibom|grandpashabet|stake|meritking|jojobet|betway|bets10|mobilbahis|popads|adsterra|propellerads|exoclick|juicyads|hilltopads|trafficjunky|onclickalgo|acscdn|vidlink|vidsrc|2embed|multiembed|autoembed|smashystream|flixer|vidfast|vidora|rivestream|pstream)\b/i.test(host)
+    /(?:^|\.)(?:1xbet|onebahis|melbet|mostbet|pinup|betwinner|casibom|grandpashabet|stake|meritking|jojobet|betway|bets10|mobilbahis|popads|adsterra|propellerads|exoclick|juicyads|hilltopads|trafficjunky|onclickalgo|acscdn|vidsrc|2embed|multiembed|autoembed|smashystream|flixer|vidfast|vidora|rivestream|pstream)\b/i.test(host)
   ) {
     return false;
   }
@@ -432,7 +432,7 @@ export default {
       if (request.method === "OPTIONS") {
         return new Response(null, {
           status: 204,
-          headers: { ...CORS_HEADERS, "Access-Control-Max-Age": "86400" },
+          headers: { ...getCorsHeaders(request), "Access-Control-Max-Age": "86400" },
         });
       }
       const reqUrl = new URL(request.url);
@@ -561,11 +561,20 @@ export default {
       targetUrl.includes("/r6/s/");
 
     const cache = typeof caches !== "undefined" ? caches.default : null;
-    const cacheKey = cache && isUnrangedGet && isHlsSeg ? new Request(`https://edge-cache.watchlivo.internal/seg?u=${encodeURIComponent(targetUrl)}`, { method: "GET" }) : null;
+    const cacheKey = cache && isUnrangedGet && isHlsSeg
+      ? new Request(`https://edge-cache.watchlivo.internal/seg?u=${encodeURIComponent(targetUrl)}&ref=${encodeURIComponent(ref || "")}&ext=${encodeURIComponent(extHint || "")}`, { method: "GET" })
+      : null;
     if (cacheKey) {
       try {
         const hit = await cache.match(cacheKey);
-        if (hit) return hit;
+        if (hit) {
+          const hitHeaders = new Headers(hit.headers);
+          for (const [k, v] of Object.entries(getCorsHeaders(request))) {
+            if (k.toLowerCase() !== "vary") hitHeaders.set(k, v);
+          }
+          hitHeaders.set("Vary", "Origin, Range");
+          return new Response(hit.body, { status: hit.status, headers: hitHeaders });
+        }
       } catch {}
     }
 
@@ -597,7 +606,7 @@ export default {
     if (!upResp.ok && upResp.status !== 206 && upResp.status !== 416) {
       upResp.body?.cancel?.();
       if (
-        (upResp.status === 403 || upResp.status === 427 || upResp.status === 428) &&
+        (upResp.status === 403 || upResp.status === 428) &&
         env.FALLBACK_ORIGIN &&
         !reqUrl.searchParams.get("cf_fb")
       ) {
@@ -605,7 +614,7 @@ export default {
         fbUrl.searchParams.set("cf_fb", "1");
         return new Response(null, {
           status: 302,
-          headers: { Location: fbUrl.toString(), "Cache-Control": "no-store", ...CORS_HEADERS },
+          headers: { Location: fbUrl.toString(), "Cache-Control": "no-store", ...getCorsHeaders(request) },
         });
       }
       const passthroughStatus = [403, 404, 410, 429].includes(upResp.status) ? upResp.status : 502;
@@ -688,11 +697,13 @@ export default {
     const outHeaders = new Headers();
     outHeaders.set("Content-Type", finalCt);
     outHeaders.set("Accept-Ranges", "bytes");
-    outHeaders.set("Vary", "Range");
     outHeaders.set("X-Content-Type-Options", "nosniff");
     outHeaders.set("Content-Security-Policy", "sandbox");
     outHeaders.set("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges, Content-Type");
-    for (const [k, v] of Object.entries(CORS_HEADERS)) outHeaders.set(k, v);
+    for (const [k, v] of Object.entries(getCorsHeaders(request))) {
+      if (k.toLowerCase() !== "vary") outHeaders.set(k, v);
+    }
+    outHeaders.set("Vary", "Origin, Range");
 
     const upCr = upResp.headers.get("Content-Range") || "";
     const upCl = upResp.headers.get("Content-Length") || "";
@@ -720,7 +731,7 @@ export default {
     const outStatus = [200, 206, 416].includes(upResp.status) ? upResp.status : 200;
     const clBytes = Number(upCl);
 
-    if (cacheKey && outStatus === 200 && Number.isFinite(clBytes) && clBytes > 0 && clBytes <= 15 * 1024 * 1024) {
+    if (cacheKey && outStatus === 200 && Number.isFinite(clBytes) && clBytes > 0 && clBytes <= 4 * 1024 * 1024) {
       const [bodyClient, bodyCache] = streamBody ? streamBody.tee() : [null, null];
       if (bodyCache) {
         const cacheResp = new Response(bodyCache, { status: 200, headers: outHeaders });

@@ -33,8 +33,17 @@ import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DataSpec;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.dash.DashMediaSource;
+import androidx.media3.exoplayer.dash.manifest.DashManifest;
+import androidx.media3.exoplayer.dash.manifest.DashManifestParser;
+import androidx.media3.exoplayer.drm.DefaultDrmSessionManager;
+import androidx.media3.exoplayer.drm.ExoMediaDrm;
+import androidx.media3.exoplayer.drm.FrameworkMediaDrm;
+import androidx.media3.exoplayer.drm.MediaDrmCallback;
+import androidx.media3.exoplayer.drm.MediaDrmCallbackException;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter;
 import androidx.media3.ui.CaptionStyleCompat;
@@ -43,10 +52,12 @@ import androidx.media3.ui.SubtitleView;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.ByteBuffer;
@@ -62,6 +73,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -117,6 +129,7 @@ public class NativeNetflixPlayerView extends FrameLayout {
     private final ProgressBar spinner;
     private final TextView statusText;
     private final LinearLayout errorActionsRow;
+    private final TextView fallbackWebBtn;
 
     private ExoPlayer exoPlayer;
     private PermissionAwarePlayer wrappedPlayer;
@@ -152,6 +165,9 @@ public class NativeNetflixPlayerView extends FrameLayout {
     private volatile int currentServerIdx = 0;
     private volatile String currentExplicitUrl = null;
     private volatile boolean currentIsRemoteSync = false;
+    private volatile boolean nativeMslMode = false;
+    private volatile String activeNetflixCookieHeader = "";
+    private volatile boolean lastErrorNeedsRelogin = false;
 
     @OptIn(markerClass = UnstableApi.class)
     private class PermissionAwarePlayer extends ForwardingPlayer {
@@ -396,7 +412,9 @@ public class NativeNetflixPlayerView extends FrameLayout {
 
         TextView retryBtn = makePillButton(ctx, "Tekrar Dene", Color.parseColor("#E50914"), Color.WHITE);
         retryBtn.setOnClickListener(v -> {
-            if (lastCatalogRequest != null) {
+            if (nativeMslMode && activeMovieId > 0) {
+                loadNetflixOfficialMsl(activeMovieId, activeWatchUrl, activeTitle, activeNetflixCookieHeader, currentIsRemoteSync);
+            } else if (lastCatalogRequest != null) {
                 loadCatalogTitle(lastCatalogRequest);
             } else if (activeMovieId > 0) {
                 loadNetflixTitle(activeMovieId, activeWatchUrl, activeTitle);
@@ -406,6 +424,23 @@ public class NativeNetflixPlayerView extends FrameLayout {
 
         View sp1 = new View(ctx);
         errorActionsRow.addView(sp1, new LinearLayout.LayoutParams(dp(8), 1));
+
+        fallbackWebBtn = makePillButton(ctx, "Web'de Aç", Color.argb(230, 32, 92, 198), Color.WHITE);
+        fallbackWebBtn.setVisibility(View.GONE);
+        fallbackWebBtn.setOnClickListener(v -> {
+            if (lastErrorNeedsRelogin) {
+                stopAndHide();
+                if (syncListener != null) syncListener.onReloginRequested();
+            } else {
+                String targetUrl = activeWatchUrl;
+                stopAndHide();
+                if (syncListener != null) syncListener.onFallbackWebRequested(targetUrl);
+            }
+        });
+        errorActionsRow.addView(fallbackWebBtn);
+
+        View sp2 = new View(ctx);
+        errorActionsRow.addView(sp2, new LinearLayout.LayoutParams(dp(8), 1));
 
         TextView webBtn = makePillButton(ctx, "Geri Dön", Color.argb(220, 42, 42, 52), Color.WHITE);
         webBtn.setOnClickListener(v -> {
@@ -434,7 +469,7 @@ public class NativeNetflixPlayerView extends FrameLayout {
 
     private void syncBarsVisibility() {
         boolean noOverlay = statusOverlay.getVisibility() != View.VISIBLE;
-        boolean showBar = (noOverlay && currentResolution != null && controllerVisible);
+        boolean showBar = (noOverlay && (currentResolution != null || nativeMslMode) && controllerVisible);
         netflixBar.setVisibility(showBar ? View.VISIBLE : View.GONE);
         SubtitleView subView = playerView.getSubtitleView();
         if (subView != null) {
@@ -609,14 +644,243 @@ public class NativeNetflixPlayerView extends FrameLayout {
     public boolean isMuted() { return muted; }
 
     public void loadNetflixTitle(final long movieId, final String watchUrl, final String titleHint) {
-        WatchlivoCatalogResolver.CatalogRequest req = new WatchlivoCatalogResolver.CatalogRequest();
-        req.provider = "netflix";
-        req.netflixMovieId = movieId;
-        req.watchUrl = watchUrl;
-        req.titleHint = titleHint;
-        req.desktopUa = mslClient.getDesktopUa();
-        req.platformCookies = "";
-        loadCatalogTitle(req);
+        loadNetflixOfficialMsl(movieId, watchUrl, titleHint, activeNetflixCookieHeader, false);
+    }
+
+    public void loadNetflixOfficialMsl(
+        final long movieId,
+        final String watchUrl,
+        final String titleHint,
+        final String cookieHeader,
+        final boolean fromRoomSync
+    ) {
+        if (movieId <= 0) return;
+        final int seq = ++loadSeq;
+        notifiedResolveSeq = -1;
+        notifiedInitialSyncSeq = -1;
+        lastCatalogRequest = null;
+        currentResolution = null;
+        nativeMslMode = true;
+        lastErrorNeedsRelogin = false;
+        active = true;
+        activeMovieId = movieId;
+        activeWatchUrl = (watchUrl != null && !watchUrl.isEmpty())
+            ? watchUrl
+            : ("https://www.netflix.com/watch/" + movieId);
+        if (cookieHeader != null) activeNetflixCookieHeader = cookieHeader;
+        String cleanedHint = WatchlivoCatalogResolver.cleanPlatformTitle(titleHint);
+        activeTitle = !cleanedHint.isEmpty() ? cleanedHint : "Netflix";
+        currentIsRemoteSync = fromRoomSync;
+
+        mainHandler.post(() -> {
+            setVisibility(View.VISIBLE);
+            if (syncListener != null) syncListener.onNativePlayerActiveChanged(true);
+            titleLabel.setText(activeTitle);
+            selectedAudioIdx = 0;
+            selectedSubIdx = -1;
+            updateActionBars(null);
+            showLoading("Netflix hesabınla bağlanılıyor...");
+            releaseExoPlayerOnly();
+        });
+
+        netPool.execute(() -> {
+            try {
+                mslClient.setSessionCookies(activeNetflixCookieHeader);
+                org.json.JSONObject manifest = mslClient.fetchLicensedManifest(movieId);
+                if (seq != loadSeq || !active) return;
+                String mpdXml = NetflixDashBuilder.buildMpdXml(manifest);
+                DashManifest dashManifest = new DashManifestParser().parse(
+                    Uri.parse(activeWatchUrl),
+                    new ByteArrayInputStream(mpdXml.getBytes(StandardCharsets.UTF_8))
+                );
+                mainHandler.post(() -> {
+                    if (seq != loadSeq || !active) return;
+                    startExoPlayerWithNetflixMsl(dashManifest, movieId, seq, fromRoomSync);
+                });
+            } catch (Throwable ex) {
+                Log.e(TAG, "Netflix official MSL playback failed movieId=" + movieId, ex);
+                if (seq != loadSeq || !active) return;
+                String errCode = (ex instanceof NetflixMslClient.MslException)
+                    ? ((NetflixMslClient.MslException) ex).code : "";
+                String msg = ex.getMessage() != null ? ex.getMessage() : "";
+                String lowerMsg = msg.toLowerCase(Locale.ROOT);
+                boolean needsLogin = "NO_COOKIES".equals(errCode)
+                    || "205064".equals(errCode)
+                    || "1044".equals(errCode)
+                    || lowerMsg.contains("oturum")
+                    || lowerMsg.contains("cookie")
+                    || lowerMsg.contains("login");
+                lastErrorNeedsRelogin = needsLogin;
+                final String userMsg = needsLogin
+                    ? "Netflix oturumu bulunamadı veya süresi doldu.\nLütfen kendi Netflix hesabınla tekrar giriş yap."
+                    : ("Netflix akışı başlatılamadı" + (!errCode.isEmpty() ? (" (" + errCode + ")") : "") + ".\nTekrar deneyebilir veya Web oynatıcıda açabilirsin.");
+                mainHandler.post(() -> {
+                    if (seq != loadSeq || !active) return;
+                    showError(userMsg);
+                });
+            }
+        });
+    }
+
+    private void startExoPlayerWithNetflixMsl(
+        final DashManifest dashManifest,
+        final long movieId,
+        final int seq,
+        final boolean isRemoteSync
+    ) {
+        if (seq != loadSeq || !active || dashManifest == null) return;
+        releaseExoPlayerOnly();
+        currentIsRemoteSync = isRemoteSync;
+        selectedQualityIdx = -1;
+        showLoading("Netflix Widevine akışı başlatılıyor...");
+
+        MediaDrmCallback drmCallback = new MediaDrmCallback() {
+            @Override
+            public byte[] executeProvisionRequest(UUID uuid, ExoMediaDrm.ProvisionRequest request) throws MediaDrmCallbackException {
+                String defUrl = request.getDefaultUrl();
+                String signed = new String(request.getData(), StandardCharsets.UTF_8);
+                String targetUrl = defUrl + (defUrl.contains("?") ? "&" : "?") + "signedRequest=" + signed;
+                Uri uri = Uri.parse(targetUrl);
+                HttpURLConnection conn = null;
+                try {
+                    conn = (HttpURLConnection) new URL(targetUrl).openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setDoOutput(true);
+                    conn.setConnectTimeout(10000);
+                    conn.setReadTimeout(10000);
+                    conn.setRequestProperty("Content-Type", "application/octet-stream");
+                    try (OutputStream os = conn.getOutputStream()) {
+                        os.write(request.getData());
+                    }
+                    int code = conn.getResponseCode();
+                    if (code < 200 || code >= 300) {
+                        throw new RuntimeException("Provision HTTP " + code);
+                    }
+                    try (InputStream is = conn.getInputStream()) {
+                        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                        byte[] buf = new byte[4096];
+                        int n;
+                        while ((n = is.read(buf)) > 0) baos.write(buf, 0, n);
+                        return baos.toByteArray();
+                    }
+                } catch (Throwable t) {
+                    throw new MediaDrmCallbackException(new DataSpec(uri), uri, Collections.emptyMap(), 0L, t);
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            }
+
+            @Override
+            public byte[] executeKeyRequest(UUID uuid, ExoMediaDrm.KeyRequest request) throws MediaDrmCallbackException {
+                Uri uri = Uri.parse(activeWatchUrl);
+                try {
+                    return mslClient.requestLicense(request.getData(), null);
+                } catch (Throwable t) {
+                    throw new MediaDrmCallbackException(new DataSpec(uri), uri, Collections.emptyMap(), 0L, t);
+                }
+            }
+        };
+
+        DefaultDrmSessionManager drmManager = new DefaultDrmSessionManager.Builder()
+            .setUuidAndExoMediaDrmProvider(C.WIDEVINE_UUID, FrameworkMediaDrm.DEFAULT_PROVIDER)
+            .setMultiSession(true)
+            .build(drmCallback);
+
+        NetflixCdnDataSource.Factory cdnFactory = new NetflixCdnDataSource.Factory(mslClient.getDesktopUa(), 15000, 20000);
+        DashMediaSource mediaSource = new DashMediaSource.Factory(cdnFactory)
+            .setDrmSessionManagerProvider(mediaItem -> drmManager)
+            .createMediaSource(dashManifest);
+
+        DefaultBandwidthMeter bwMeter = new DefaultBandwidthMeter.Builder(getContext())
+            .setInitialBitrateEstimate(15_000_000L)
+            .build();
+
+        exoPlayer = new ExoPlayer.Builder(getContext())
+            .setBandwidthMeter(bwMeter)
+            .build();
+        exoPlayer.setTrackSelectionParameters(
+            new TrackSelectionParameters.Builder(getContext())
+                .setMaxVideoSize(3840, 2160)
+                .setPreferredAudioLanguages("tr", "en")
+                .setPreferredTextLanguages("tr", "en")
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .build()
+        );
+        exoPlayer.setVolume(muted ? 0f : savedVolume);
+
+        exoPlayer.addListener(new Player.Listener() {
+            @Override
+            public void onPlaybackStateChanged(int playbackState) {
+                if (seq != loadSeq || !active) return;
+                if (playbackState == Player.STATE_READY) {
+                    Log.i(TAG, "Netflix MSL ExoPlayer STATE_READY! movieId=" + movieId + " dur=" + (exoPlayer != null ? exoPlayer.getDuration() : -1) + "ms");
+                    hideOverlay();
+                    updateQualityLabel();
+                    updateActionBars(null);
+                    if (notifiedInitialSyncSeq != seq) {
+                        notifiedInitialSyncSeq = seq;
+                        if (syncListener != null) syncListener.onPlayerReadyForInitialSync();
+                    }
+                    if (!currentIsRemoteSync && notifiedResolveSeq != seq) {
+                        notifiedResolveSeq = seq;
+                        if (syncListener != null) {
+                            syncListener.onTitleResolved(activeTitle, activeWatchUrl);
+                        }
+                    }
+                } else if (playbackState == Player.STATE_BUFFERING && statusOverlay.getVisibility() == View.VISIBLE && errorActionsRow.getVisibility() != View.VISIBLE) {
+                    showLoading("Netflix akışı tamponlanıyor...");
+                }
+            }
+
+            @Override
+            public void onIsPlayingChanged(boolean isPlaying) {
+                if (!canControlPlayback || System.currentTimeMillis() < suppressEventUntilMs) return;
+                if (syncListener != null && exoPlayer != null && exoPlayer.getPlaybackState() == Player.STATE_READY) {
+                    syncListener.onPlaybackEvent(isPlaying ? "play" : "pause", getCurrentTimeSec(), !isPlaying);
+                }
+            }
+
+            @Override
+            public void onTracksChanged(Tracks tracks) {
+                if (seq != loadSeq || !active) return;
+                updateQualityLabel();
+            }
+
+            @Override
+            public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
+                if (!canControlPlayback) return;
+                if (reason == Player.DISCONTINUITY_REASON_SEEK && System.currentTimeMillis() >= suppressEventUntilMs) {
+                    if (syncListener != null) {
+                        syncListener.onPlaybackEvent("seek", newPosition.positionMs / 1000.0, isPaused());
+                    }
+                }
+            }
+
+            @Override
+            public void onPlayerError(PlaybackException error) {
+                if (seq != loadSeq || !active) return;
+                Log.e(TAG, "Netflix MSL ExoPlayer error: " + error.getErrorCodeName(), error);
+                lastErrorNeedsRelogin = (error.errorCode == PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED);
+                String msg = (error.errorCode == PlaybackException.ERROR_CODE_DRM_LICENSE_ACQUISITION_FAILED
+                    || error.errorCode == PlaybackException.ERROR_CODE_DRM_PROVISIONING_FAILED
+                    || error.errorCode == PlaybackException.ERROR_CODE_DRM_SCHEME_UNSUPPORTED)
+                    ? "Netflix Widevine DRM lisansı alınamadı.\nTekrar deneyebilir veya tekrar giriş yapabilirsin."
+                    : ("Netflix akışı oynatılamadı (" + error.getErrorCodeName() + ").\nTekrar deneyebilir veya tekrar giriş yapabilirsin.");
+                showError(msg);
+            }
+        });
+
+        wrappedPlayer = new PermissionAwarePlayer(exoPlayer);
+        playerView.setPlayer(wrappedPlayer);
+        View timeBar = playerView.findViewById(androidx.media3.ui.R.id.exo_progress);
+        if (timeBar != null) {
+            timeBar.setEnabled(canControlPlayback);
+            timeBar.setAlpha(canControlPlayback ? 1.0f : 0.65f);
+        }
+
+        exoPlayer.setMediaSource(mediaSource);
+        exoPlayer.prepare();
+        exoPlayer.setPlayWhenReady(true);
     }
 
     public void loadCatalogTitle(final WatchlivoCatalogResolver.CatalogRequest req) {
@@ -624,6 +888,8 @@ public class NativeNetflixPlayerView extends FrameLayout {
         final int seq = ++loadSeq;
         notifiedResolveSeq = -1;
         notifiedInitialSyncSeq = -1;
+        nativeMslMode = false;
+        lastErrorNeedsRelogin = false;
         lastCatalogRequest = req;
         active = true;
         activeMovieId = req.netflixMovieId;
@@ -686,6 +952,8 @@ public class NativeNetflixPlayerView extends FrameLayout {
         final int seq = ++loadSeq;
         notifiedResolveSeq = -1;
         notifiedInitialSyncSeq = -1;
+        nativeMslMode = false;
+        lastErrorNeedsRelogin = false;
         lastCatalogRequest = null;
         active = true;
         activeMovieId = 0;
@@ -990,6 +1258,17 @@ public class NativeNetflixPlayerView extends FrameLayout {
         camToggleBtn.setVisibility(inRoom ? View.VISIBLE : View.GONE);
         roomToolsBtn.setVisibility(inRoom ? View.VISIBLE : View.GONE);
 
+        if (nativeMslMode) {
+            episodesBarBtn.setVisibility(View.GONE);
+            prevEpBarBtn.setVisibility(View.GONE);
+            nextEpBarBtn.setVisibility(View.GONE);
+            audioSubBarBtn.setVisibility(View.VISIBLE);
+            qualityBarBtn.setVisibility(View.VISIBLE);
+            speedBarBtn.setVisibility(canControlPlayback ? View.VISIBLE : View.GONE);
+            syncBarsVisibility();
+            return;
+        }
+
         boolean isTv = (res != null && "tv".equals(res.mediaType));
         boolean canPrev = isTv && canControlPlayback && (res.season > 1 || res.episode > 1);
         episodesBarBtn.setVisibility((isTv && canControlPlayback) ? View.VISIBLE : View.GONE);
@@ -1028,7 +1307,103 @@ public class NativeNetflixPlayerView extends FrameLayout {
         );
     }
 
+    private static String formatNativeTrackLangLabel(String rawLang, String fallback) {
+        if (rawLang == null || rawLang.trim().isEmpty() || "und".equalsIgnoreCase(rawLang.trim())) {
+            return fallback;
+        }
+        try {
+            Locale loc = Locale.forLanguageTag(rawLang.trim());
+            String disp = loc.getDisplayLanguage(new Locale("tr"));
+            if (disp != null && !disp.isEmpty() && !disp.equalsIgnoreCase("und")) {
+                return disp.substring(0, 1).toUpperCase(new Locale("tr")) + disp.substring(1);
+            }
+        } catch (Throwable ignored) {}
+        return rawLang.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private void openNativeMslAudioSubSheet() {
+        if (exoPlayer == null) return;
+        Tracks tracks = exoPlayer.getCurrentTracks();
+        final List<Tracks.Group> audioGroups = new ArrayList<>();
+        final List<Integer> audioTrackIndices = new ArrayList<>();
+        final List<WatchlivoCatalogResolver.AudioOption> audioOpts = new ArrayList<>();
+        int selAud = 0;
+
+        final List<Tracks.Group> textGroups = new ArrayList<>();
+        final List<Integer> textTrackIndices = new ArrayList<>();
+        final List<WatchlivoCatalogResolver.SubtitleOption> subOpts = new ArrayList<>();
+        int selSub = -1;
+
+        for (Tracks.Group g : tracks.getGroups()) {
+            if (g.getType() == C.TRACK_TYPE_AUDIO) {
+                for (int i = 0; i < g.length; i++) {
+                    if (!g.isTrackSupported(i)) continue;
+                    Format f = g.getTrackFormat(i);
+                    String lbl = formatNativeTrackLangLabel(f.language, "Ses " + (audioOpts.size() + 1));
+                    if ((f.roleFlags & C.ROLE_FLAG_DESCRIBES_VIDEO) != 0) lbl += " (Sesli Betimleme)";
+                    if (g.isTrackSelected(i)) selAud = audioOpts.size();
+                    WatchlivoCatalogResolver.AudioOption opt = new WatchlivoCatalogResolver.AudioOption();
+                    opt.id = "nf_aud_" + audioOpts.size();
+                    opt.lang = f.language != null ? f.language : "und";
+                    opt.label = lbl;
+                    audioOpts.add(opt);
+                    audioGroups.add(g);
+                    audioTrackIndices.add(i);
+                }
+            } else if (g.getType() == C.TRACK_TYPE_TEXT) {
+                for (int i = 0; i < g.length; i++) {
+                    if (!g.isTrackSupported(i)) continue;
+                    Format f = g.getTrackFormat(i);
+                    String lbl = formatNativeTrackLangLabel(f.language, "Altyazı " + (subOpts.size() + 1));
+                    if ((f.selectionFlags & C.SELECTION_FLAG_FORCED) != 0) lbl += " (Zorunlu)";
+                    if (g.isTrackSelected(i)) selSub = subOpts.size();
+                    WatchlivoCatalogResolver.SubtitleOption opt = new WatchlivoCatalogResolver.SubtitleOption();
+                    opt.id = "nf_sub_" + subOpts.size();
+                    opt.lang = f.language != null ? f.language : "und";
+                    opt.label = lbl;
+                    opt.synced = true;
+                    subOpts.add(opt);
+                    textGroups.add(g);
+                    textTrackIndices.add(i);
+                }
+            }
+        }
+
+        WatchlivoSheets.showNetflixAudioSubSheet(
+            getContext(),
+            audioOpts,
+            selAud,
+            subOpts,
+            selSub,
+            0.0,
+            audioIdx -> {
+                if (exoPlayer == null || audioIdx < 0 || audioIdx >= audioGroups.size()) return;
+                TrackSelectionParameters.Builder pb = exoPlayer.getTrackSelectionParameters().buildUpon();
+                pb.clearOverridesOfType(C.TRACK_TYPE_AUDIO);
+                pb.setOverrideForType(new TrackSelectionOverride(audioGroups.get(audioIdx).getMediaTrackGroup(), audioTrackIndices.get(audioIdx)));
+                exoPlayer.setTrackSelectionParameters(pb.build());
+            },
+            subIdx -> {
+                if (exoPlayer == null) return;
+                TrackSelectionParameters.Builder pb = exoPlayer.getTrackSelectionParameters().buildUpon();
+                pb.clearOverridesOfType(C.TRACK_TYPE_TEXT);
+                if (subIdx < 0 || subIdx >= textGroups.size()) {
+                    pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true);
+                } else {
+                    pb.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false);
+                    pb.setOverrideForType(new TrackSelectionOverride(textGroups.get(subIdx).getMediaTrackGroup(), textTrackIndices.get(subIdx)));
+                }
+                exoPlayer.setTrackSelectionParameters(pb.build());
+            },
+            delta -> 0.0
+        );
+    }
+
     private void openNetflixAudioSubSheet() {
+        if (nativeMslMode) {
+            openNativeMslAudioSubSheet();
+            return;
+        }
         final WatchlivoCatalogResolver.CatalogResolution res = currentResolution;
         if (res == null) return;
         WatchlivoSheets.showNetflixAudioSubSheet(
@@ -1094,7 +1469,7 @@ public class NativeNetflixPlayerView extends FrameLayout {
 
     private void openNetflixQualityServerSheet() {
         final WatchlivoCatalogResolver.CatalogResolution res = currentResolution;
-        if (res == null) return;
+        if (res == null && !nativeMslMode) return;
         final List<VideoTrackEntry> entries = new ArrayList<>();
         if (exoPlayer != null) {
             for (Tracks.Group g : exoPlayer.getCurrentTracks().getGroups()) {
@@ -1116,12 +1491,14 @@ public class NativeNetflixPlayerView extends FrameLayout {
         }
         List<String> qLabels = new ArrayList<>();
         for (VideoTrackEntry e : entries) qLabels.add(e.label);
+        List<WatchlivoCatalogResolver.StreamServer> serversList = res != null ? res.servers : Collections.emptyList();
+        int activeSrv = res != null ? currentServerIdx : -1;
         WatchlivoSheets.showNetflixQualityServerSheet(
             getContext(),
             qLabels,
             selectedQualityIdx,
-            res.servers,
-            currentServerIdx,
+            serversList,
+            activeSrv,
             new WatchlivoSheets.QualityServerPickListener() {
                 @Override
                 public void onPickQuality(int qIdx) {
@@ -1133,7 +1510,7 @@ public class NativeNetflixPlayerView extends FrameLayout {
                         VideoTrackEntry picked = entries.get(qIdx);
                         pb.setOverrideForType(new TrackSelectionOverride(picked.group.getMediaTrackGroup(), picked.trackIdx));
                     } else {
-                        pb.setMaxVideoSize(1920, 1080);
+                        pb.setMaxVideoSize(nativeMslMode ? 3840 : 1920, nativeMslMode ? 2160 : 1080);
                     }
                     exoPlayer.setTrackSelectionParameters(pb.build());
                     updateQualityLabel();
@@ -1141,7 +1518,7 @@ public class NativeNetflixPlayerView extends FrameLayout {
 
                 @Override
                 public void onPickServer(int srvIdx) {
-                    if (srvIdx < 0 || srvIdx >= res.servers.size() || srvIdx == currentServerIdx) return;
+                    if (res == null || srvIdx < 0 || srvIdx >= res.servers.size() || srvIdx == currentServerIdx) return;
                     long pos = exoPlayer != null ? Math.max(0L, exoPlayer.getCurrentPosition()) : 0L;
                     final int seq = ++loadSeq;
                     notifiedResolveSeq = seq;
@@ -1671,9 +2048,15 @@ public class NativeNetflixPlayerView extends FrameLayout {
     public void stopAndHide() {
         loadSeq++;
         active = false;
+        boolean wasNativeMsl = nativeMslMode;
+        nativeMslMode = false;
+        lastErrorNeedsRelogin = false;
         activeMovieId = 0;
         currentResolution = null;
         currentExplicitUrl = null;
+        if (wasNativeMsl) {
+            netPool.execute(mslClient::releaseLicenseSafe);
+        }
         mainHandler.post(() -> {
             releaseExoPlayerOnly();
             if (reactionLayer != null) reactionLayer.removeAllViews();
@@ -1713,6 +2096,10 @@ public class NativeNetflixPlayerView extends FrameLayout {
         statusOverlay.setVisibility(View.VISIBLE);
         spinner.setVisibility(View.GONE);
         errorActionsRow.setVisibility(View.VISIBLE);
+        if (fallbackWebBtn != null) {
+            fallbackWebBtn.setVisibility(nativeMslMode ? View.VISIBLE : View.GONE);
+            fallbackWebBtn.setText(lastErrorNeedsRelogin ? "Tekrar Giriş Yap" : "Web'de Aç");
+        }
         statusText.setText(msg);
         syncBarsVisibility();
     }

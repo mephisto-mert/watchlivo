@@ -262,12 +262,16 @@ public class NetflixMslClient {
         return s;
     }
 
-    private String resolveTargetEsn(boolean forceFreshRandom) {
-        StringBuilder sb = new StringBuilder("NFCDIE-03-");
+    private String randomEsn(String prefix) {
+        StringBuilder sb = new StringBuilder(prefix != null ? prefix : "NFCDCH-02-");
         for (int i = 0; i < 30; i++) {
             sb.append(ALNUM.charAt(rng.nextInt(ALNUM.length())));
         }
         return sb.toString();
+    }
+
+    private String resolveTargetEsn(boolean forceFreshRandom) {
+        return randomEsn("NFCDIE-03-");
     }
 
     private String buildAndroidEsn() throws MslException {
@@ -667,40 +671,67 @@ public class NetflixMslClient {
             throw new MslException("Netflix oturumu bulunamadı — lütfen Netflix hesabınızla giriş yapın.", "NO_COOKIES");
         }
 
-        JSONObject manifest;
-        boolean preferWidevine = "L1".equalsIgnoreCase(securityLevel) && drmSystemId != null && !drmSystemId.isEmpty();
-        if (preferWidevine) {
-            try {
-                performWidevineKeyHandshake();
-                manifest = fetchManifestInternal(viewableId);
-            } catch (Exception wvEx) {
-                Log.w(TAG, "Widevine CryptoSession mode failed on L1 (" + wvEx.getMessage() + "), falling back to Chrome RSA...");
-                closeWidevineCryptoSession();
-                this.masterToken = null;
-                this.encKeyBytes = null;
-                this.hmacKeyBytes = null;
-                this.cachedUserIdToken = null;
-                ensureHandshake();
-                manifest = fetchManifestInternal(viewableId);
+        JSONObject manifest = null;
+        try {
+            closeWidevineCryptoSession();
+            long nowSec = System.currentTimeMillis() / 1000L;
+            if (esn == null || !esn.startsWith("NFCDCH-02-") || masterToken == null || encKeyBytes == null || hmacKeyBytes == null || masterExpirationSec <= nowSec + 60) {
+                if (!tryRestoreSession() || esn == null || !esn.startsWith("NFCDCH-02-")) {
+                    performRsaKeyHandshakeForEsn(randomEsn("NFCDCH-02-"), false);
+                }
             }
-        } else {
             try {
-                closeWidevineCryptoSession();
-                ensureHandshake();
+                requestOwnerAndProfileUserIdToken(false);
+            } catch (MslException tokEx) {
+                Log.w(TAG, "NFCDCH-02 optional token exchange skipped (" + tokEx.code + "), calling manifest directly with NETFLIXID...");
+                this.cachedUserIdToken = null;
+                this.ownerUserIdToken = null;
+                this.userIdTokenExpSec = 0;
+                this.serviceTokens = new JSONArray();
+            }
+            manifest = fetchManifestInternal(viewableId);
+        } catch (MslException chEx) {
+            if ("NO_COOKIES".equals(chEx.code)) throw chEx;
+            boolean fallbackToEdge = "205032".equals(chEx.code) || "205064".equals(chEx.code) || "7".equals(chEx.code)
+                || "205000".equals(chEx.code) || "103001".equals(chEx.code) || "1044".equals(chEx.code);
+            if (!fallbackToEdge) throw chEx;
+            Log.w(TAG, "NFCDCH-02 RSA flow failed (" + chEx.code + "), falling back to NFCDIE-03 RSA...");
+            this.masterToken = null;
+            this.encKeyBytes = null;
+            this.hmacKeyBytes = null;
+            this.cachedUserIdToken = null;
+            this.ownerUserIdToken = null;
+            this.userIdTokenExpSec = 0;
+            this.serviceTokens = new JSONArray();
+            try {
+                performRsaKeyHandshakeForEsn(randomEsn("NFCDIE-03-"), false);
+                try {
+                    requestOwnerAndProfileUserIdToken(false);
+                } catch (MslException tokEx) {
+                    Log.w(TAG, "NFCDIE-03 optional token exchange skipped (" + tokEx.code + "), calling manifest directly with NETFLIXID...");
+                    this.cachedUserIdToken = null;
+                    this.ownerUserIdToken = null;
+                    this.userIdTokenExpSec = 0;
+                    this.serviceTokens = new JSONArray();
+                }
                 manifest = fetchManifestInternal(viewableId);
             } catch (MslException rsaEx) {
-                boolean retryableWithWv = ("205064".equals(rsaEx.code) || "1044".equals(rsaEx.code) || "7".equals(rsaEx.code))
-                    && drmSystemId != null && !drmSystemId.isEmpty();
-                if (!retryableWithWv) {
-                    throw rsaEx;
-                }
-                Log.w(TAG, "Chrome RSA failed on " + securityLevel + " (" + rsaEx.code + "), trying Android WIDEVINE CryptoSession...");
-                try {
-                    performWidevineKeyHandshake();
-                    manifest = fetchManifestInternal(viewableId);
-                } catch (Exception wvFallbackEx) {
-                    closeWidevineCryptoSession();
-                    Log.w(TAG, "Android WIDEVINE fallback also failed: " + wvFallbackEx.getMessage());
+                boolean retryable = ("205064".equals(rsaEx.code) || "1044".equals(rsaEx.code) || "7".equals(rsaEx.code)
+                    || "205000".equals(rsaEx.code) || "103001".equals(rsaEx.code));
+                if (retryable && websiteEsn != null && websiteEsn.startsWith("NF") && !websiteEsn.equals(esn)) {
+                    Log.w(TAG, "NFCDIE-03 failed (" + rsaEx.code + "), trying website ESN " + websiteEsn.substring(0, Math.min(18, websiteEsn.length())) + "...");
+                    try {
+                        performRsaKeyHandshakeForEsn(websiteEsn, false);
+                        manifest = fetchManifestInternal(viewableId);
+                    } catch (MslException chEx1) {
+                        if ("205064".equals(chEx1.code) || "7".equals(chEx1.code)) {
+                            performRsaKeyHandshakeForEsn(websiteEsn, true);
+                            manifest = fetchManifestInternal(viewableId);
+                        } else {
+                            throw rsaEx;
+                        }
+                    }
+                } else {
                     throw rsaEx;
                 }
             }
@@ -746,6 +777,8 @@ public class NetflixMslClient {
         if (hdcpLevel != null && hdcpLevel.contains("2.2")) hdcpArr.put("2.2");
         else if (hdcpLevel != null && hdcpLevel.contains("1.4")) hdcpArr.put("1.4");
 
+        String platformVer = (!useWidevineCrypto && esn != null && esn.startsWith("NFCDIE-")) ? "134.0.0" : chromeVersion;
+
         JSONObject params = new JSONObject()
             .put("type", "standard")
             .put("manifestVersion", "v2")
@@ -756,13 +789,13 @@ public class NetflixMslClient {
             .put("drmVersion", 25)
             .put("usePsshBox", true)
             .put("isBranching", false)
-            .put("useHttpsStreams", false)
+            .put("useHttpsStreams", true)
             .put("supportsUnequalizedDownloadables", true)
             .put("imageSubtitleHeight", 1080)
             .put("uiVersion", uiVersion)
             .put("uiPlatform", "SHAKTI")
             .put("clientVersion", clientVersion)
-            .put("platform", chromeVersion)
+            .put("platform", platformVer)
             .put("osVersion", "10.0")
             .put("osName", "windows")
             .put("supportsPreReleasePin", true)
@@ -800,13 +833,13 @@ public class NetflixMslClient {
                 .put("drmVersion", 25)
                 .put("usePsshBox", true)
                 .put("isBranching", false)
-                .put("useHttpsStreams", false)
+                .put("useHttpsStreams", true)
                 .put("supportsUnequalizedDownloadables", true)
                 .put("imageSubtitleHeight", 720)
                 .put("uiVersion", uiVersion)
                 .put("uiPlatform", "SHAKTI")
                 .put("clientVersion", clientVersion)
-                .put("platform", chromeVersion)
+                .put("platform", platformVer)
                 .put("osVersion", "10.0")
                 .put("osName", "windows")
                 .put("supportsPreReleasePin", true)
@@ -859,13 +892,14 @@ public class NetflixMslClient {
         }
         lastDrmSessionId = sid;
 
+        String platformVer = (!useWidevineCrypto && esn != null && esn.startsWith("NFCDIE-")) ? "134.0.0" : chromeVersion;
         JSONArray params = new JSONArray().put(new JSONObject()
             .put("drmSessionId", sid)
             .put("clientTime", System.currentTimeMillis() / 1000L)
             .put("challengeBase64", chB64)
             .put("xid", lastXid)
             .put("clientVersion", clientVersion)
-            .put("platform", chromeVersion)
+            .put("platform", platformVer)
             .put("osVersion", "10.0")
             .put("osName", "windows"));
 
@@ -893,8 +927,12 @@ public class NetflixMslClient {
         }
         if (licObj.has("error")) {
             JSONObject err = licObj.optJSONObject("error");
-            throw new MslException(err != null ? err.optString("errorDisplayMessage", err.toString()) : "License error",
-                err != null ? err.optString("bladeRunnerCode", "LIC_ERR") : "LIC_ERR");
+            String msg = err != null ? err.optString("errorDisplayMessage", err.toString()) : "License error";
+            String code = err != null ? err.optString("bladeRunnerCode", "LIC_ERR") : "LIC_ERR";
+            Log.e(TAG, "Netflix license rejected mode=" + (useWidevineCrypto ? "WIDEVINE_CRYPTOSESSION" : "CHROME_RSA")
+                + " esn=" + (esn != null && esn.length() > 14 ? esn.substring(0, 14) : esn)
+                + " code=" + code + " msg=" + msg);
+            throw new MslException(msg, code);
         }
         JSONObject links = licObj.optJSONObject("links");
         if (links != null && links.optJSONObject("releaseLicense") != null) {
@@ -952,7 +990,7 @@ public class NetflixMslClient {
 
     private String createReqParams(String reqName) {
         try {
-            if (useWidevineCrypto) {
+            if (useWidevineCrypto || (esn != null && esn.startsWith("NFCDCH-"))) {
                 return "?reqAttempt=1"
                     + "&reqName=" + URLEncoder.encode(reqName, "UTF-8")
                     + "&clienttype=akira"
@@ -992,9 +1030,11 @@ public class NetflixMslClient {
             try {
                 return executeChunkedRequestWithMode(endpoint, reqData, "USER_ID_TOKEN", false, false, true);
             } catch (MslException me) {
-                Log.w(TAG, "Cached USER_ID_TOKEN rejected (" + me.code + "), falling back to NETFLIXID...");
+                Log.w(TAG, "Cached USER_ID_TOKEN rejected (" + me.code + "), clearing uid & serviceTokens and falling back to NETFLIXID...");
                 cachedUserIdToken = null;
+                ownerUserIdToken = null;
                 userIdTokenExpSec = 0;
+                serviceTokens = new JSONArray();
             }
         }
 
@@ -1047,7 +1087,15 @@ public class NetflixMslClient {
     }
 
     private void requestOwnerAndProfileUserIdToken(boolean urlDecodeCookies) throws Exception {
+        requestOwnerAndProfileUserIdToken(urlDecodeCookies, false);
+    }
+
+    private void requestOwnerAndProfileUserIdToken(boolean urlDecodeCookies, boolean attachBrowserHeaders) throws Exception {
         ensureHandshake();
+        long nowSec = System.currentTimeMillis() / 1000L;
+        if (cachedUserIdToken != null && userIdTokenExpSec > nowSec + 300) {
+            return;
+        }
         String nfId = urlDecodeCookies ? safeUrlDecode(netflixIdCookie) : netflixIdCookie;
         String secNfId = urlDecodeCookies ? safeUrlDecode(secureNetflixIdCookie) : secureNetflixIdCookie;
         JSONObject ownerAuth = new JSONObject()
@@ -1055,7 +1103,7 @@ public class NetflixMslClient {
             .put("authdata", new JSONObject()
                 .put("netflixid", nfId)
                 .put("securenetflixid", secNfId));
-        JSONObject extractedOwnerToken = sendTokenExchangeHeader(ownerAuth);
+        JSONObject extractedOwnerToken = sendTokenExchangeHeader(ownerAuth, attachBrowserHeaders);
         if (extractedOwnerToken == null) {
             throw new MslException("Owner useridtoken missing in MSL response", "NO_OWNER_UID");
         }
@@ -1070,7 +1118,7 @@ public class NetflixMslClient {
                     .put("authdata", new JSONObject()
                         .put("useridtoken", extractedOwnerToken)
                         .put("profileguid", profileGuid));
-                JSONObject profileToken = sendTokenExchangeHeader(switchAuth);
+                JSONObject profileToken = sendTokenExchangeHeader(switchAuth, attachBrowserHeaders);
                 if (profileToken != null) {
                     targetUserToken = profileToken;
                     Log.i(TAG, "Acquired profile useridtoken via SWITCH_PROFILE");
@@ -1090,21 +1138,38 @@ public class NetflixMslClient {
     }
 
     private JSONObject sendTokenExchangeHeader(JSONObject userAuthData) throws Exception {
+        return sendTokenExchangeHeader(userAuthData, false);
+    }
+
+    private JSONObject sendTokenExchangeHeader(JSONObject userAuthData, boolean attachBrowserHeaders) throws Exception {
         currentMessageId = (currentMessageId <= 0) ? nextMessageId() : (currentMessageId + 1);
         long msgId = currentMessageId;
+        if (!useWidevineCrypto && rsaKeyPair == null) {
+            KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA");
+            kpg.initialize(2048, rng);
+            this.rsaKeyPair = kpg.generateKeyPair();
+        }
         JSONObject headerData = new JSONObject()
             .put("sender", esn)
-            .put("renewable", true)
-            .put("nonreplayable", false)
+            .put("renewable", !useWidevineCrypto)
             .put("capabilities", new JSONObject()
-                .put("compressionalgos", new JSONArray().put("GZIP"))
+                .put("compressionalgos", new JSONArray().put(""))
                 .put("languages", new JSONArray().put("tr-TR")))
-            .put("timestamp", System.currentTimeMillis() / 1000L)
             .put("messageid", msgId)
             .put("userauthdata", userAuthData);
-        if (serviceTokens != null && serviceTokens.length() > 0) {
-            headerData.put("servicetokens", serviceTokens);
+        if (!useWidevineCrypto && rsaKeyPair != null) {
+            String pubB64 = Base64.encodeToString(rsaKeyPair.getPublic().getEncoded(), Base64.NO_WRAP);
+            headerData.put("keyrequestdata", new JSONArray().put(new JSONObject()
+                .put("scheme", "ASYMMETRIC_WRAPPED")
+                .put("keydata", new JSONObject()
+                    .put("publickey", pubB64)
+                    .put("mechanism", "JWK_RSA")
+                    .put("keypairid", "rsaKeypairId"))));
         }
+
+        Log.i(TAG, "sendTokenExchangeHeader scheme=" + userAuthData.optString("scheme")
+            + " esn=" + (esn != null && esn.length() > 14 ? esn.substring(0, 14) : esn)
+            + "... browserHdrs=" + attachBrowserHeaders + " wv=" + useWidevineCrypto);
 
         String headerEnv = encryptEnvelope(headerData.toString());
         JSONObject signedHeader = new JSONObject()
@@ -1122,13 +1187,28 @@ public class NetflixMslClient {
             .put("payload", Base64.encodeToString(payloadEnv.getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP))
             .put("signature", signMessage(payloadEnv));
 
-        String endpoint = useWidevineCrypto ? ENDPOINT_MANIFEST_V2 : ENDPOINT_MANIFEST_V1;
-        String respStr = httpPostMsl(endpoint, signedHeader.toString() + signedPayload.toString());
+        String endpoint = ENDPOINT_MANIFEST_V1;
+        String respStr = httpPostMsl(endpoint, signedHeader.toString() + signedPayload.toString(), attachBrowserHeaders);
         List<JSONObject> parts = splitJsonObjects(respStr);
         if (parts.isEmpty()) throw new MslException("Empty MSL token response", "EMPTY_TOK_RESP");
         JSONObject respHeader = parts.get(0);
         checkMslError(respHeader);
         JSONObject rhObj = decryptResponseHeader(respHeader);
+        if (rhObj != null && rhObj.has("keyresponsedata") && !useWidevineCrypto) {
+            JSONObject krd = rhObj.getJSONObject("keyresponsedata");
+            if (krd.has("mastertoken")) {
+                this.masterToken = krd.getJSONObject("mastertoken");
+                JSONObject td = new JSONObject(new String(Base64.decode(this.masterToken.getString("tokendata"), Base64.DEFAULT), StandardCharsets.UTF_8));
+                this.masterExpirationSec = td.optLong("expiration", this.masterExpirationSec);
+                this.masterSeqNum = td.optLong("sequencenumber", this.masterSeqNum);
+            }
+            if (krd.has("keydata")) {
+                JSONObject kd = krd.getJSONObject("keydata");
+                this.encKeyBytes = unwrapJwkKey(kd.getString("encryptionkey"));
+                this.hmacKeyBytes = unwrapJwkKey(kd.getString("hmackey"));
+            }
+            this.nonReplayableId = 0;
+        }
         applyResponseHeaderUpdates(respHeader, rhObj);
         return (rhObj != null && rhObj.has("useridtoken")) ? rhObj.getJSONObject("useridtoken") : null;
     }
@@ -1433,16 +1513,22 @@ public class NetflixMslClient {
                 c.setConnectTimeout(10000);
                 c.setReadTimeout(15000);
                 c.setDoOutput(true);
-                c.setRequestProperty("User-Agent", useWidevineCrypto
-                    ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+                boolean useChromeProfile = useWidevineCrypto || (esn != null && esn.startsWith("NFCDCH-"));
+                String chromeMaj = "134";
+                if (chromeVersion != null && !chromeVersion.isEmpty()) {
+                    int dot = chromeVersion.indexOf('.');
+                    chromeMaj = dot > 0 ? chromeVersion.substring(0, dot) : chromeVersion;
+                }
+                c.setRequestProperty("User-Agent", useChromeProfile
+                    ? desktopUa
                     : "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0");
                 c.setRequestProperty("Content-Type", "text/plain");
                 c.setRequestProperty("Accept", "*/*");
                 if (attachBrowserHeaders) {
                     c.setRequestProperty("Origin", "https://www.netflix.com");
                     c.setRequestProperty("Referer", "https://www.netflix.com/");
-                    c.setRequestProperty("Sec-Ch-Ua", useWidevineCrypto
-                        ? "\"Chromium\";v=\"134\", \"Not:A-Brand\";v=\"24\", \"Google Chrome\";v=\"134\""
+                    c.setRequestProperty("Sec-Ch-Ua", useChromeProfile
+                        ? "\"Chromium\";v=\"" + chromeMaj + "\", \"Not:A-Brand\";v=\"24\", \"Google Chrome\";v=\"" + chromeMaj + "\""
                         : "\"Chromium\";v=\"134\", \"Not:A-Brand\";v=\"24\", \"Microsoft Edge\";v=\"134\"");
                     c.setRequestProperty("Sec-Ch-Ua-Mobile", "?0");
                     c.setRequestProperty("Sec-Ch-Ua-Platform", "\"Windows\"");

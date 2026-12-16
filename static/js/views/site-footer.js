@@ -1,7 +1,7 @@
 // Watchlivo Institutional Footer, On-Page SEO Hub, FAQ Accordion, Legal Modals & Contact/DMCA Engine (v125)
-import { h, popup, toast, openDownloadModal, sanitizeHtmlFragment } from '../ui.js?v=20261213_v368';
-import { api, isEdgeUnavailable, humanApiError } from '../api.js?v=20261213_v368';
-import { state } from '../store.js?v=20261213_v368';
+import { h, popup, toast, openDownloadModal, sanitizeHtmlFragment } from '../ui.js?v=20261216_v402';
+import { api, isEdgeUnavailable, humanApiError } from '../api.js?v=20261216_v402';
+import { state } from '../store.js?v=20261216_v402';
 
 export const OFFICIAL_CONTACT_EMAIL = 'jokallame0@gmail.com';
 
@@ -204,6 +204,7 @@ export function openLegalModal(initialTab = 'about') {
 
   const clearModalRouteUrl = () => {
     try {
+      window.__wlResetRouteModalKey?.();
       if (/^\/(?:about|privacy|terms|dmca|cookies|contact|stats)\/?$/i.test(location.pathname)) {
         history.replaceState({}, '', '/');
       }
@@ -283,6 +284,7 @@ export function openContactModal(initialType = 'request') {
     content: formWrap,
     onClose: () => {
       try {
+        window.__wlResetRouteModalKey?.();
         if (/^\/(?:about|privacy|terms|dmca|cookies|contact|stats)\/?$/i.test(location.pathname)) {
           history.replaceState({}, '', '/');
         }
@@ -358,6 +360,7 @@ export function openStatsModal() {
     content: box,
     onClose: () => {
       try {
+        window.__wlResetRouteModalKey?.();
         if (/^\/(?:about|privacy|terms|dmca|cookies|contact|stats)\/?$/i.test(location.pathname)) {
           history.replaceState({}, '', '/');
         }
@@ -517,7 +520,7 @@ export function renderSiteFooterSection({ onSelectCategory, onScrollToTv, onRand
       h('div', { class: 'wl-footer-cols' },
         h('div', { class: 'wl-footer-col brand-col' },
           h('div', { class: 'wl-footer-brand' },
-            h('img', { src: '/static/watchlivo-logo.svg?v=20261213_v368', alt: 'Watchlivo', class: 'wl-footer-logo', width: '28', height: '28' }),
+            h('img', { src: '/static/watchlivo-logo.svg?v=20261216_v402', alt: '', 'aria-hidden': 'true', class: 'wl-footer-logo', width: '28', height: '28' }),
             h('span', { class: 'wl-footer-wordmark' }, 'WATCHLIVO')),
           h('p', { class: 'wl-footer-brand-desc' },
             'Arkadaşlarınla aynı anda, tek kare gecikmesiz birlikte sinema, dizi, anime, canlı TV ve müzik odaları.'),
@@ -540,7 +543,7 @@ export function renderSiteFooterSection({ onSelectCategory, onScrollToTv, onRand
               }, 'Kopyala')))),
 
         h('div', { class: 'wl-footer-col' },
-          h('h4', { class: 'wl-footer-heading' }, 'Keşfet & Kategoriler'),
+          h('h3', { class: 'wl-footer-heading' }, 'Keşfet & Kategoriler'),
           h('ul', { class: 'wl-footer-links' },
             h('li', {}, h('button', { type: 'button', class: 'wl-footer-link-btn', onclick: () => onSelectCategory?.('movie') }, '🎬 Vizyon & Trend Filmler')),
             h('li', {}, h('button', { type: 'button', class: 'wl-footer-link-btn', onclick: () => onSelectCategory?.('series') }, '📺 Popüler Diziler & Yeni Bölümler')),
@@ -550,7 +553,7 @@ export function renderSiteFooterSection({ onSelectCategory, onScrollToTv, onRand
             h('li', {}, h('a', { href: '/r/cinema-club', class: 'wl-footer-link-btn' }, '🍿 7/24 Sinema Kulübü Odası')))),
 
         h('div', { class: 'wl-footer-col' },
-          h('h4', { class: 'wl-footer-heading' }, 'Kurumsal & Yasal'),
+          h('h3', { class: 'wl-footer-heading' }, 'Kurumsal & Yasal'),
           h('ul', { class: 'wl-footer-links' },
             h('li', {}, h('button', { type: 'button', class: 'wl-footer-link-btn', id: 'wl-btn-about', onclick: () => openLegalModal('about') }, 'ℹ️ Hakkımızda')),
             h('li', {}, h('button', { type: 'button', class: 'wl-footer-link-btn', id: 'wl-btn-privacy', onclick: () => openLegalModal('privacy') }, '🔒 Gizlilik Politikası & KVKK')),
@@ -560,7 +563,7 @@ export function renderSiteFooterSection({ onSelectCategory, onScrollToTv, onRand
             h('li', {}, h('a', { href: '/sitemap.xml', target: '_blank', class: 'wl-footer-link-btn' }, '🗺️ Site Haritası (Sitemap)')))),
 
         h('div', { class: 'wl-footer-col' },
-          h('h4', { class: 'wl-footer-heading' }, 'İletişim, İstek & Uygulama'),
+          h('h3', { class: 'wl-footer-heading' }, 'İletişim, İstek & Uygulama'),
           h('div', { class: 'wl-footer-cta-stack' },
             h('button', {
               type: 'button',

@@ -168,7 +168,7 @@ export function buildHlsAbrConfig({ isMobileScreen = false, isAndroidWebView = f
     abrEwmaSlowVoD: net.isSlow ? 8.0 : 7.0,
     abrEwmaFastLive: 2.0,
     abrEwmaSlowLive: 7.0,
-    abrBandWidthFactor: net.isVerySlow ? 0.70 : (net.isSlow || isMobileScreen ? 0.78 : 0.85),
+    abrBandWidthFactor: net.isVerySlow ? 0.68 : (net.isSlow || isMobileScreen ? 0.72 : 0.84),
     abrBandWidthUpFactor: net.isVerySlow ? 0.50 : (net.isSlow || isMobileScreen ? 0.58 : 0.66),
     abrMaxWithRealBitrate: true,
     autoLevelCapping: -1,
@@ -188,14 +188,14 @@ export function buildHlsAbrConfig({ isMobileScreen = false, isAndroidWebView = f
     maxStarvationDelay: 4,
     maxLoadingDelay: 4,
     // v306 + v319 + v357: Balanced MSE buffer caps & tight frag timeout so long movies never evict or freeze.
-    fragLoadingTimeOut: net.isVerySlow ? 12000 : (net.isSlow ? 14000 : 16000),
+    fragLoadingTimeOut: net.isVerySlow ? 14000 : (net.isSlow ? 16000 : 18000),
     fragLoadingMaxRetry: 4,
     fragLoadingRetryDelay: 450,
     fragLoadingMaxRetryTimeout: 6000,
     fragLoadPolicy: {
       default: {
-        maxTimeToFirstByteMs: net.isVerySlow ? 10500 : 12000,
-        maxLoadTimeMs: net.isVerySlow ? 14000 : (net.isSlow ? 16000 : 18000),
+        maxTimeToFirstByteMs: net.isVerySlow ? 11000 : 12500,
+        maxLoadTimeMs: net.isVerySlow ? 16000 : (net.isSlow ? 18000 : 20000),
         timeoutRetry: { maxNumRetry: 4, retryDelayMs: 450, maxRetryDelayMs: 4000 },
         errorRetry: { maxNumRetry: 4, retryDelayMs: 450, maxRetryDelayMs: 4000 },
       },
@@ -344,6 +344,7 @@ export class AdaptiveQualityController {
   getAutoLevelCapping() {
     if (this.manualLocked || this.capPos < 0 || !this.ladder[this.capPos]) return -1;
     if (!this.isAscendingHlsOrder()) return -1;
+    if (this.capPos >= this.ladder.length - 1) return -1;
     return this.ladder[this.capPos].hlsIndex;
   }
 
@@ -426,7 +427,7 @@ export class AdaptiveQualityController {
       targetHlsIndex: target.hlsIndex,
       height: target.effHeight,
       tag: target.tag,
-      abortCurrent: Boolean(bufAheadSec < 1.2 || reason === 'timeout'),
+      abortCurrent: Boolean(reason === 'timeout'),
     };
     this.onAutoChange?.(evt);
     return evt;

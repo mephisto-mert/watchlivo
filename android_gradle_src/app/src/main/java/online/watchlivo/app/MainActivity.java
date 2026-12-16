@@ -63,6 +63,7 @@ import androidx.credentials.GetCredentialResponse;
 import androidx.credentials.exceptions.GetCredentialException;
 import androidx.webkit.UserAgentMetadata;
 import androidx.webkit.WebSettingsCompat;
+import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption;
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential;
@@ -119,6 +120,8 @@ public class MainActivity extends Activity {
     private volatile String mobileChromeUa = "";
     private volatile UserAgentMetadata defaultUaMetadata = null;
     private volatile UserAgentMetadata desktopUaMetadata = null;
+    private static final String DESKTOP_EDGE_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0";
+    private volatile UserAgentMetadata desktopEdgeUaMetadata = null;
     private volatile String lastSyncedTitle = "";
     private volatile String lastSyncedPoster = "";
     private volatile String nfSessionEmail = "";
@@ -219,9 +222,14 @@ public class MainActivity extends Activity {
     private volatile long lastRemoteApplyMs = 0;
     private volatile long lastHeartbeatMs = 0;
     private volatile long lastNativeEventSyncMs = 0;
+    private volatile long lastWebViewRateSyncMs = 0;
+    private volatile long lastHookInjectMs = 0;
+    private volatile String lastWebViewNavUrl = "";
     private final Set<String> seenReactionIds = ConcurrentHashMap.newKeySet();
 
     private volatile String pendingDeepLinkRoom = "";
+    private volatile String pendingRoomWatchUrl = "";
+    private volatile String pendingRoomWatchProvider = "";
     private volatile JSONObject lastSyncedPrefs = null;
     private ValueCallback<Uri[]> filePathCallback;
 
@@ -253,33 +261,48 @@ public class MainActivity extends Activity {
         return "((__wlNonce) => {" +
         "if (window.__wlHookReady) return; window.__wlHookReady = true;" +
         "let __wlSuppressUntil = 0;" +
+        "window.__wlSubState = null;" +
+        "window.addEventListener('message', (ev) => {" +
+        "try{" +
+        "const d = ev && ev.data;" +
+        "if (!d || d.__wlSub !== 1) return;" +
+        "window.__wlSubState = { hasVideo: Boolean(d.hasVideo), isLive: Boolean(d.isLive), paused: Boolean(d.paused), currentTime: Number(d.currentTime || 0), duration: Number(d.duration || 0), playbackRate: Number(d.playbackRate || 1), muted: Boolean(d.muted), ts: Date.now() };" +
+        "if (d.ev && Date.now() >= __wlSuppressUntil && d.hasVideo && !d.isLive) {" +
+        "window.WatchlivoPlatform && window.WatchlivoPlatform.onVideoEvent(__wlNonce, String(d.ev), Number(d.currentTime || 0), Boolean(d.paused));" +
+        "}" +
+        "}catch(_){}" +
+        "});" +
         "function getNf(){try{const vp=window.netflix?.appContext?.state?.playerApp?.getAPI?.()?.videoPlayer;if(!vp)return null;const ids=vp.getAllPlayerSessionIds?.()||[];const w=ids.find(i=>String(i).startsWith('watch-'))||ids[0];return w?vp.getVideoPlayerBySessionId(w):null;}catch(_){return null;}}" +
-        "function queryAllMedia(root,out){if(!root)return;try{root.querySelectorAll('video,audio').forEach(el=>out.push(el));root.querySelectorAll('*').forEach(el=>{if(el.shadowRoot)queryAllMedia(el.shadowRoot,out);});}catch(_){}}" +
+        "function queryAllMedia(root,out){if(!root)return;try{root.querySelectorAll('video,audio').forEach(el=>out.push(el));root.querySelectorAll('iframe').forEach(fr=>{try{if(fr.contentDocument)queryAllMedia(fr.contentDocument,out);}catch(_){}});root.querySelectorAll('*').forEach(el=>{if(el.shadowRoot)queryAllMedia(el.shadowRoot,out);});}catch(_){}}" +
         "function isYouTubeAd(){try{if(!/(^|\\.)youtube\\.com$/i.test(location.hostname||''))return false;const p=document.querySelector('.html5-video-player');return !!(p&&(p.classList.contains('ad-showing')||p.classList.contains('ad-interrupting')));}catch(_){return false;}}" +
         "function isNetflixPreview(){try{return /(^|\\.)netflix\\.com$/i.test(location.hostname||'')&&!/^\\/watch\\//i.test(location.pathname||'');}catch(_){return false;}}" +
-        "function findV(){if(isNetflixPreview())return null;const all=[];queryAllMedia(document,all);const vs=all.filter(x=>x.tagName==='VIDEO');const isSc=/(^|\\.)soundcloud\\.com$/i.test(location.hostname||'');const pool=vs.length?vs:(isSc?all:[]);const best=pool.find(x=>!x.paused&&x.readyState>0&&((Number.isFinite(x.duration)&&x.duration>10)||x.duration===Infinity))||pool.find(x=>!x.paused&&x.readyState>0)||pool.find(x=>Number.isFinite(x.duration)&&x.duration>10)||pool[0]||null;if(best&&!best.__wlEvBound){best.__wlEvBound=true;const emit=(evName)=>{try{if(Date.now()<__wlSuppressUntil||isYouTubeAd()||isNetflixPreview())return;const st=window.__wlGetVideoState();if(!st||!st.hasVideo||st.isLive)return;window.WatchlivoPlatform&&window.WatchlivoPlatform.onVideoEvent(__wlNonce,evName,Number(st.currentTime||0),Boolean(st.paused));}catch(_){}};best.addEventListener('play',()=>emit('play'));best.addEventListener('pause',()=>emit('pause'));best.addEventListener('seeked',()=>emit('seek'));}return best;}" +
-        "function getTitle(){const nf=document.querySelector('[data-uia=\"video-title\"]');if(nf){const p=Array.from(nf.querySelectorAll('h4,span')).map(x=>(x.textContent||'').trim()).filter(Boolean);const j=[...new Set(p)].join(' · ')||(nf.textContent||'').trim();if(j)return j;}const yt=document.querySelector('h1.ytd-watch-metadata,h2.slim-video-information-title');if(yt&&yt.textContent.trim())return yt.textContent.trim();return document.title||'';}" +
+        "function findV(){if(isNetflixPreview())return null;const all=[];queryAllMedia(document,all);const vs=all.filter(x=>x.tagName==='VIDEO');const isSc=/(^|\\.)soundcloud\\.com$/i.test(location.hostname||'');const pool=vs.length?vs:(isSc?all:[]);const best=pool.find(x=>!x.paused&&x.readyState>0&&((Number.isFinite(x.duration)&&x.duration>10)||x.duration===Infinity))||pool.find(x=>!x.paused&&x.readyState>0)||pool.find(x=>Number.isFinite(x.duration)&&x.duration>10)||pool[0]||null;if(best&&!best.__wlEvBound){best.__wlEvBound=true;const emit=(evName)=>{try{if(Date.now()<__wlSuppressUntil||isYouTubeAd()||isNetflixPreview())return;const st=window.__wlGetVideoState();if(!st||!st.hasVideo||st.isLive)return;window.WatchlivoPlatform&&window.WatchlivoPlatform.onVideoEvent(__wlNonce,evName,Number(st.currentTime||0),Boolean(st.paused));}catch(_){}};best.addEventListener('play',()=>emit('play'));best.addEventListener('pause',()=>emit('pause'));best.addEventListener('seeked',()=>emit('seek'));best.addEventListener('ratechange',()=>emit('rate'));}return best;}" +
+        "if(!window.__wlSpaScan){window.__wlSpaScan=setInterval(()=>{try{findV();}catch(_){}},750);}" +
+        "function getTitle(){const nf=document.querySelector('[data-uia=\"video-title\"]');if(nf){const p=Array.from(nf.querySelectorAll('h4,span')).map(x=>(x.textContent||'').trim()).filter(Boolean);const j=[...new Set(p)].join(' · ')||(nf.textContent||'').trim();if(j)return j;}const yt=document.querySelector('h1.ytd-watch-metadata,h2.slim-video-information-title');if(yt&&yt.textContent.trim())return yt.textContent.trim();const pv=document.querySelector('.atvwebplayersdk-title-text,[data-automation-id=\"title\"],[data-testid*=\"title\"]');if(pv&&pv.textContent.trim())return pv.textContent.trim();const gd=document.querySelector('[data-tooltip][role=\"heading\"],.ndfHFb-c4YZDc-Wrql6b-V1ur5d');if(gd&&gd.textContent.trim())return gd.textContent.trim();return document.title||'';}" +
         "function getPoster(){try{const u=location.href||'';const ytm=u.match(/(?:youtube\\.com\\/(?:watch\\?(?:[^#]*&)?v=|shorts\\/|live\\/)|youtu\\.be\\/)([a-zA-Z0-9_-]{11})/);if(ytm)return 'https://i.ytimg.com/vi/'+ytm[1]+'/hqdefault.jpg';const twm=u.match(/twitch\\.tv\\/([a-zA-Z0-9_]{2,32})\\/?(?:\\?|$)/);if(twm&&!/^(directory|videos|login|settings|search)$/i.test(twm[1]))return 'https://static-cdn.jtvnw.net/previews-ttv/live_user_'+twm[1].toLowerCase()+'-440x248.jpg';const nfm=u.match(/netflix\\.com\\/watch\\/(\\d+)/);if(nfm&&window.netflix?.falcorCache?.videos?.[nfm[1]]){const vv=window.netflix.falcorCache.videos[nfm[1]];const art=vv?.storyArt?.value?.url||vv?.boxarts?.['_342x192']?.jpg?.value?.url||vv?.interestingMoment?.['_342x192']?.jpg?.value?.url||'';if(art)return art.replace(/^https?:\\/\\/occ-[^/]+\\.nflxso\\.net/i,'https://occ.a.nflxso.net');}const og=document.querySelector('meta[property=\"og:image\"],meta[name=\"twitter:image\"]')?.getAttribute('content')||'';if(/^https?:\\/\\//i.test(og))return og.replace(/^https?:\\/\\/occ-[^/]+\\.nflxso\\.net/i,'https://occ.a.nflxso.net');const v=findV();if(v&&v.poster&&/^https?:\\/\\//i.test(v.poster))return v.poster;if(/(^|\\.)netflix\\.com$/i.test(location.hostname||'')){const im=Array.from(document.querySelectorAll('img[src*=\"nflxso.net\"]')).find(x=>x.naturalWidth>=240&&!/avatar|profile/i.test(x.src));if(im)return im.src.replace(/^https?:\\/\\/occ-[^/]+\\.nflxso\\.net/i,'https://occ.a.nflxso.net');}}catch(_){}return '';}" +
         "window.__wlFloatReaction=(emoji,sender)=>{try{let h=document.getElementById('__wl-react-layer');if(!h){h=document.createElement('div');h.id='__wl-react-layer';h.style.cssText='position:fixed;inset:0;pointer-events:none;z-index:2147483646;overflow:hidden;';const s=document.createElement('style');s.textContent='@keyframes __wlRx{0%{opacity:0;transform:translateY(0) scale(.65)}16%{opacity:1;transform:translateY(-34px) scale(1.18)}85%{opacity:.92;transform:translateY(-190px) scale(1.04)}100%{opacity:0;transform:translateY(-260px) scale(.9)}}';h.appendChild(s);(document.body||document.documentElement).appendChild(h);}const el=document.createElement('div');el.style.cssText='position:absolute;bottom:42px;right:'+(8+Math.random()*22).toFixed(1)+'%;display:flex;flex-direction:column;align-items:center;animation:__wlRx 2.1s ease-out forwards;';const sp=document.createElement('span');sp.textContent=String(emoji||'🔥');sp.style.fontSize='34px';el.appendChild(sp);if(sender){const lb=document.createElement('span');lb.textContent=String(sender).slice(0,14);lb.style.cssText='font:700 10px sans-serif;color:#fff;background:rgba(0,0,0,.72);padding:2px 6px;border-radius:99px;';el.appendChild(lb);}h.appendChild(el);setTimeout(()=>el.remove(),2200);}catch(_){}};" +
-        "window.__wlGetVideoState=()=>{const t=getTitle(),poster=getPoster();if(isYouTubeAd()||isNetflixPreview())return{hasVideo:false,isAd:isYouTubeAd(),title:t,poster,url:location.href};const v=findV(),nf=getNf();if(!v&&!nf)return{hasVideo:false,title:t,poster,url:location.href};const cur=nf&&nf.getCurrentTime?Number(nf.getCurrentTime()||0)/1000:Number(v?.currentTime||0);const rawDur=nf&&nf.getDuration?Number(nf.getDuration()||0)/1000:Number(v?.duration||0);const isLive=(v&&v.duration===Infinity)||/(^|\\.)(twitch\\.tv|pluto\\.tv)$/i.test(location.hostname||'');const dur=Number.isFinite(rawDur)?rawDur:0;const paused=nf&&nf.isPaused?Boolean(nf.isPaused()):Boolean(v?.paused);const muted=nf&&nf.isMuted?Boolean(nf.isMuted()):Boolean(v?.muted);return{hasVideo:true,isLive,paused,currentTime:cur,duration:dur,playbackRate:Number(v?.playbackRate||1),muted,title:t,poster,url:location.href};};" +
-        "window.__wlControlVideo=(a,val)=>{if(isYouTubeAd())return{ok:false};const v=findV(),nf=getNf();if(!v&&!nf)return{ok:false};__wlSuppressUntil=Date.now()+900;const isNf=/(^|\\.)netflix\\.com$/i.test(location.hostname||'');if(nf){try{if(a==='play')nf.play?.();else if(a==='pause')nf.pause?.();else if(a==='toggle'){if(nf.isPaused?.())nf.play?.();else nf.pause?.();}else if(a==='seek'&&typeof val==='number')nf.seek?.(Math.max(0,Math.round(val*1000)));else if(a==='skip'&&typeof val==='number'){const cm=Number(nf.getCurrentTime?.()||((v?.currentTime||0)*1000));nf.seek?.(Math.max(0,Math.round(cm+val*1000)));}else if(a==='mute'){const nx=!Boolean((nf.isMuted?.())||(v?v.muted:false));try{nf.setMuted?.(nx);}catch(_){}if(v)v.muted=nx;}else if(a==='volume'&&typeof val==='number'){const lv=Math.max(0,Math.min(1,val));try{nf.setVolume?.(lv);}catch(_){}if(v)v.volume=lv;}}catch(_){}return{ok:true};}if(isNf){if(a==='mute'&&v)v.muted=!v.muted;return{ok:true};}if(a==='play')v.play().catch(()=>{});else if(a==='pause')v.pause();else if(a==='toggle'){if(v.paused)v.play().catch(()=>{});else v.pause();}else if(a==='seek'&&typeof val==='number')v.currentTime=Math.max(0,val);else if(a==='skip'&&typeof val==='number')v.currentTime=Math.max(0,(v.currentTime||0)+val);else if(a==='mute')v.muted=!v.muted;else if(a==='volume'&&typeof val==='number')v.volume=Math.max(0,Math.min(1,val));return{ok:true};};" +
+        "window.__wlGetVideoState=()=>{const t=getTitle(),poster=getPoster();if(isYouTubeAd()||isNetflixPreview())return{hasVideo:false,isAd:isYouTubeAd(),title:t,poster,url:location.href};const v=findV(),nf=getNf();if(!v&&!nf){const sub=window.__wlSubState;if(sub&&sub.hasVideo&&(Date.now()-sub.ts)<3500){return{hasVideo:true,isLive:sub.isLive,paused:sub.paused,currentTime:sub.currentTime,duration:sub.duration,playbackRate:sub.playbackRate||1,muted:sub.muted,title:t,poster,url:location.href};}return{hasVideo:false,title:t,poster,url:location.href};}const cur=nf&&nf.getCurrentTime?Number(nf.getCurrentTime()||0)/1000:Number(v?.currentTime||0);const rawDur=nf&&nf.getDuration?Number(nf.getDuration()||0)/1000:Number(v?.duration||0);const isLive=(v&&v.duration===Infinity)||/(^|\\.)(twitch\\.tv|pluto\\.tv)$/i.test(location.hostname||'');const dur=Number.isFinite(rawDur)?rawDur:0;const paused=nf&&nf.isPaused?Boolean(nf.isPaused()):Boolean(v?.paused);const muted=nf&&nf.isMuted?Boolean(nf.isMuted()):Boolean(v?.muted);return{hasVideo:true,isLive,paused,currentTime:cur,duration:dur,playbackRate:Number(v?.playbackRate||1),muted,title:t,poster,url:location.href};};" +
+        "window.__wlControlVideo=(a,val)=>{if(isYouTubeAd())return{ok:false};const v=findV(),nf=getNf();__wlSuppressUntil=Date.now()+900;if(!v&&!nf){try{document.querySelectorAll('iframe').forEach(fr=>{try{fr.contentWindow&&fr.contentWindow.postMessage({__wlSubCmd:1,a,val},'*');}catch(_){}});}catch(_){}return{ok:Boolean(window.__wlSubState&&window.__wlSubState.hasVideo)};}const isNf=/(^|\\.)netflix\\.com$/i.test(location.hostname||'');if(nf){try{if(a==='play')nf.play?.();else if(a==='pause')nf.pause?.();else if(a==='toggle'){if(nf.isPaused?.())nf.play?.();else nf.pause?.();}else if(a==='seek'&&typeof val==='number')nf.seek?.(Math.max(0,Math.round(val*1000)));else if(a==='skip'&&typeof val==='number'){const cm=Number(nf.getCurrentTime?.()||((v?.currentTime||0)*1000));nf.seek?.(Math.max(0,Math.round(cm+val*1000)));}else if(a==='rate'&&typeof val==='number'){const r=Math.max(0.5,Math.min(2.0,val));if(v&&Math.abs((v.playbackRate||1)-r)>0.01)v.playbackRate=r;}else if(a==='mute'){const nx=!Boolean((nf.isMuted?.())||(v?v.muted:false));try{nf.setMuted?.(nx);}catch(_){}if(v)v.muted=nx;}else if(a==='volume'&&typeof val==='number'){const lv=Math.max(0,Math.min(1,val));try{nf.setVolume?.(lv);}catch(_){}if(v)v.volume=lv;}}catch(_){}return{ok:true};}if(isNf){if(a==='play'&&v)v.play().catch(()=>{});else if(a==='pause'&&v)v.pause();else if(a==='toggle'&&v){if(v.paused)v.play().catch(()=>{});else v.pause();}else if(a==='rate'&&v&&typeof val==='number'){const r=Math.max(0.5,Math.min(2.0,val));if(Math.abs((v.playbackRate||1)-r)>0.01)v.playbackRate=r;}else if(a==='mute'&&v)v.muted=!v.muted;else if(a==='volume'&&v&&typeof val==='number')v.volume=Math.max(0,Math.min(1,val));return{ok:true};}if(a==='play')v.play().catch(()=>{});else if(a==='pause')v.pause();else if(a==='toggle'){if(v.paused)v.play().catch(()=>{});else v.pause();}else if(a==='seek'&&typeof val==='number')v.currentTime=Math.max(0,val);else if(a==='skip'&&typeof val==='number')v.currentTime=Math.max(0,(v.currentTime||0)+val);else if(a==='rate'&&typeof val==='number'){const r=Math.max(0.5,Math.min(2.0,val));if(Math.abs((v.playbackRate||1)-r)>0.01)v.playbackRate=r;}else if(a==='mute')v.muted=!v.muted;else if(a==='volume'&&typeof val==='number')v.volume=Math.max(0,Math.min(1,val));return{ok:true};};" +
         "if(/(^|\\.)netflix\\.com$/i.test(location.hostname||'')){" +
-        "const __wlExtractNfMeta=(id,el)=>{let t='',mt='',s=0,e=0,y='',p='';try{const vids=window.netflix?.falcorCache?.videos;const fc=vids?.[id];if(fc){const ancId=fc?.ancestor?.value?.[1]||fc?.summary?.value?.ancestorId||'';const anc=(ancId&&vids?.[ancId])?vids[ancId]:null;t=(anc?.title?.value||anc?.summary?.value?.title||fc?.title?.value||fc?.summary?.value?.title||'');const typ=(fc?.summary?.value?.type||anc?.summary?.value?.type||'').toLowerCase();if(typ==='show'||typ==='episode'||anc)mt='tv';else if(typ==='movie')mt='movie';s=Number(fc?.episodeInfo?.season?.value||fc?.seasonNumber?.value||fc?.summary?.value?.season||0)||0;e=Number(fc?.episodeInfo?.episode?.value||fc?.episodeNumber?.value||fc?.summary?.value?.episode||0)||0;y=String(anc?.releaseYear?.value||fc?.releaseYear?.value||'');p=anc?.storyArt?.value?.url||fc?.storyArt?.value?.url||anc?.boxarts?.['_342x192']?.jpg?.value?.url||fc?.boxarts?.['_342x192']?.jpg?.value?.url||fc?.interestingMoment?.['_342x192']?.jpg?.value?.url||'';}}catch(_){}if(el){const card=el.closest('[data-uia*=\"title\"],.title-card,.previewModal--container,.episodeSelector-container');const modalTitle=document.querySelector('.previewModal--player-titleTreatment-logo,.previewModal--section-header,.titleModal-title');const mtTxt=modalTitle?.getAttribute('alt')||modalTitle?.textContent?.trim()||'';if(!t&&mtTxt)t=mtTxt;if(!t){const h=card?.querySelector('img[alt],[aria-label],.titleCard-title_text,h3,h4');t=h?.getAttribute('alt')||h?.getAttribute('aria-label')||h?.textContent?.trim()||'';}if(!e){const idxEl=card?.querySelector('.titleCard-title_index');if(idxEl){const epN=parseInt((idxEl.textContent||'').trim(),10);if(epN>0){e=epN;mt='tv';}}}if(!s){const sEl=document.querySelector('.episodeSelector-dropdown button,.season-label');const sm=(sEl?.textContent||'').match(/(\\d+)/);if(sm)s=parseInt(sm[1],10)||0;}if(!p){const im=card?.querySelector('img[src*=\"nflxso.net\"]');if(im)p=im.src;}}if(!t){const m=document.querySelector('.previewModal--player-titleTreatment-logo,.titleCard-title_text');t=m?.getAttribute('alt')||m?.textContent?.trim()||'';}if(p)p=p.replace(/^https?:\\/\\/occ-[^/]+\\.nflxso\\.net/i,'https://occ.a.nflxso.net');return{t:String(t||'').trim(),mt,s,e,y,p:String(p||'').trim()};};" +
-        "document.addEventListener('click',(ev)=>{try{const a=ev.target&&ev.target.closest?ev.target.closest('a[href*=\"/watch/\"]'):null;if(!a)return;const href=a.href||a.getAttribute('href')||'';const m=href.match(/\\/watch\\/(\\d+)/);if(!m)return;ev.preventDefault();ev.stopImmediatePropagation();const meta=__wlExtractNfMeta(m[1],a);window.WatchlivoPlatform&&window.WatchlivoPlatform.onCatalogWatch(__wlNonce,'netflix',m[1],'https://www.netflix.com/watch/'+m[1],meta.t,meta.mt,meta.s,meta.e,meta.y,meta.p);}catch(_){}},true);" +
-        "const __wlWrapHist=(fn)=>function(s,ti,u){try{if(u){const m=String(u).match(/\\/watch\\/(\\d+)/);if(m){const meta=__wlExtractNfMeta(m[1],null);window.WatchlivoPlatform&&window.WatchlivoPlatform.onCatalogWatch(__wlNonce,'netflix',m[1],'https://www.netflix.com/watch/'+m[1],meta.t,meta.mt,meta.s,meta.e,meta.y,meta.p);return;}}}catch(_){}return fn.apply(this,arguments);};" +
+        "const __wlExtractNfMeta=(id,el)=>{let t='',p='';try{const vids=window.netflix?.falcorCache?.videos;const fc=vids?.[id];if(fc){const ancId=fc?.ancestor?.value?.[1]||fc?.summary?.value?.ancestorId||'';const anc=(ancId&&vids?.[ancId])?vids[ancId]:null;t=(anc?.title?.value||anc?.summary?.value?.title||fc?.title?.value||fc?.summary?.value?.title||'');p=anc?.storyArt?.value?.url||fc?.storyArt?.value?.url||anc?.boxarts?.['_342x192']?.jpg?.value?.url||fc?.boxarts?.['_342x192']?.jpg?.value?.url||fc?.interestingMoment?.['_342x192']?.jpg?.value?.url||'';}}catch(_){}if(el){const card=el.closest('[data-uia*=\"title\"],.title-card,.previewModal--container,.episodeSelector-container');const modalTitle=document.querySelector('.previewModal--player-titleTreatment-logo,.previewModal--section-header,.titleModal-title');const mtTxt=modalTitle?.getAttribute('alt')||modalTitle?.textContent?.trim()||'';if(!t&&mtTxt)t=mtTxt;if(!t){const h=card?.querySelector('img[alt],[aria-label],.titleCard-title_text,h3,h4');t=h?.getAttribute('alt')||h?.getAttribute('aria-label')||h?.textContent?.trim()||'';}if(!p){const im=card?.querySelector('img[src*=\"nflxso.net\"]');if(im)p=im.src;}}if(!t){const m=document.querySelector('.previewModal--player-titleTreatment-logo,.titleCard-title_text,.billboard-row .title-logo,.billboard-title img[alt],[data-uia*=\"billboard\"] img[alt],.billboard-row img.title-logo,.billboard-row .fallback-text,.hero-image-wrapper img[alt]');t=m?.getAttribute('alt')||m?.textContent?.trim()||'';}if(p)p=p.replace(/^https?:\\/\\/occ-[^/]+\\.nflxso\\.net/i,'https://occ.a.nflxso.net');return{t:String(t||'').trim(),p:String(p||'').trim()};};" +
+        "document.addEventListener('click',(ev)=>{try{const a=ev.target&&ev.target.closest?ev.target.closest('a[href*=\"/watch/\"]'):null;if(!a)return;const href=a.href||a.getAttribute('href')||'';const m=href.match(/\\/watch\\/(\\d+)/);if(!m)return;ev.preventDefault();ev.stopImmediatePropagation();const meta=__wlExtractNfMeta(m[1],a);window.WatchlivoPlatform&&window.WatchlivoPlatform.onNetflixWatch(__wlNonce,m[1],'https://www.netflix.com/watch/'+m[1],meta.t,meta.p);}catch(_){}},true);" +
+        "const __wlWrapHist=(fn)=>function(s,ti,u){try{if(u){const m=String(u).match(/\\/watch\\/(\\d+)/);if(m){const meta=__wlExtractNfMeta(m[1],null);window.WatchlivoPlatform&&window.WatchlivoPlatform.onNetflixWatch(__wlNonce,m[1],'https://www.netflix.com/watch/'+m[1],meta.t,meta.p);return;}}}catch(_){}return fn.apply(this,arguments);};" +
         "try{history.pushState=__wlWrapHist(history.pushState);history.replaceState=__wlWrapHist(history.replaceState);}catch(_){}" +
         "const __wlSyncNfCtx=()=>{try{const rc=window.netflix?.reactContext?.models;let esn=rc?.esnAccessor?.data?.esn||rc?.inapp?.data?.esn||rc?.esnGeneratorModel?.data?.esn||rc?.memberContext?.data?.esn||'';if(!esn){for(const sc of document.scripts){const m=(sc.textContent||'').match(/\"esn\"\\s*:\\s*\"(NF[A-Z0-9-]{12,80})\"/);if(m){esn=m[1];break;}}}const bId=rc?.serverDefs?.data?.BUILD_IDENTIFIER||rc?.abContext?.data?.headers?.['X-Netflix.uiVersion']||'';const uiV=rc?.serverDefs?.data?.uiVersion||rc?.serverDefs?.data?.SHAKTI_VERSION||(bId?'shakti-'+bId:'');const clV=rc?.playerModel?.data?.config?.core?.assets?.version||'';const brV=rc?.browserInfo?.data?.version||'';if(esn||uiV||clV){window.WatchlivoPlatform&&window.WatchlivoPlatform.onNetflixContext(__wlNonce,String(esn),String(uiV),String(bId),String(clV),String(brV));}const pGuid=rc?.userInfo?.data?.guid||rc?.memberContext?.data?.userInfo?.guid||'';if(pGuid){window.WatchlivoPlatform&&window.WatchlivoPlatform.onNetflixProfile(__wlNonce,String(pGuid));}}catch(_){}};" +
         "__wlSyncNfCtx();setTimeout(__wlSyncNfCtx,1500);" +
         "}" +
-        "else if(/(^|\\.)(disneyplus\\.com|primevideo\\.com|amazon\\.com|amazon\\.com\\.tr|max\\.com|hbomax\\.com|crunchyroll\\.com)$/i.test(location.hostname||'')){" +
-        "const __wlDetectCatProv=()=>{const h=(location.hostname||'').toLowerCase();if(h.includes('disneyplus.'))return 'disney';if(h.includes('primevideo.')||h.includes('amazon.'))return 'prime';if(h.includes('max.'))return 'max';if(h.includes('crunchyroll.'))return 'crunchyroll';return 'web';};" +
-        "const __wlIsCatWatch=(u)=>/disneyplus\\.com\\/(?:[a-z-]+\\/)?(?:video|play)\\/|primevideo\\.com\\/(?:.*\\/)?watch|amazon\\.[^/]+\\/(?:gp\\/video\\/)?watch|(?:play\\.)?(?:hbo)?max\\.com\\/video\\/watch\\/|crunchyroll\\.com\\/(?:[a-z-]+\\/)?watch\\//i.test(String(u||''));" +
-        "const __wlExtractCatMeta=(el)=>{let t='';const card=el&&el.closest?el.closest('[data-testid],article,section,.dv-dp-node-playback,.playback-header'):null;const h=card?.querySelector('h1,h2,[data-testid*=\"title\"]')||document.querySelector('h1,[data-testid*=\"hero-title\"],meta[property=\"og:title\"]');t=h?.getAttribute? (h.getAttribute('content')||h.textContent||''):(h?.textContent||'');if(!t)t=document.title||'';const p=document.querySelector('meta[property=\"og:image\"]')?.getAttribute('content')||'';return{t:String(t||'').trim(),mt:'',s:0,e:0,y:'',p:String(p||'').trim()};};" +
-        "document.addEventListener('click',(ev)=>{try{const a=ev.target&&ev.target.closest?ev.target.closest('a[href]'):null;if(!a)return;const href=a.href||'';if(!__wlIsCatWatch(href))return;ev.preventDefault();ev.stopImmediatePropagation();const meta=__wlExtractCatMeta(a);window.WatchlivoPlatform&&window.WatchlivoPlatform.onCatalogWatch(__wlNonce,__wlDetectCatProv(),'',href,meta.t,meta.mt,meta.s,meta.e,meta.y,meta.p);}catch(_){}},true);" +
-        "const __wlWrapCatHist=(fn)=>function(s,ti,u){try{if(u){const abs=new URL(String(u),location.href).href;if(__wlIsCatWatch(abs)){const meta=__wlExtractCatMeta(null);window.WatchlivoPlatform&&window.WatchlivoPlatform.onCatalogWatch(__wlNonce,__wlDetectCatProv(),'',abs,meta.t,meta.mt,meta.s,meta.e,meta.y,meta.p);return;}}}catch(_){}return fn.apply(this,arguments);};" +
-        "try{history.pushState=__wlWrapCatHist(history.pushState);history.replaceState=__wlWrapCatHist(history.replaceState);}catch(_){}" +
-        "}" +
         "})(" + quotedNonce + ");";
+    }
+
+    private static String buildSubFrameVideoBridgeJs() {
+        return "(() => {" +
+        "if (window === window.top || window.__wlSubReady) return; window.__wlSubReady = true;" +
+        "let __wlSuppressUntil = 0;" +
+        "function qAll(root,out){if(!root)return;try{root.querySelectorAll('video').forEach(el=>out.push(el));root.querySelectorAll('*').forEach(el=>{if(el.shadowRoot)qAll(el.shadowRoot,out);});}catch(_){}}" +
+        "function pick(){const vs=[];qAll(document,vs);const b=vs.find(x=>!x.paused&&x.readyState>0)||vs.find(x=>Number.isFinite(x.duration)&&x.duration>5)||vs[0]||null;if(b&&!b.__wlSubBound){b.__wlSubBound=true;const post=(evName)=>{try{window.top.postMessage({__wlSub:1,ev:Date.now()<__wlSuppressUntil?'':evName,hasVideo:true,isLive:b.duration===Infinity,paused:Boolean(b.paused),currentTime:Number(b.currentTime||0),duration:Number.isFinite(b.duration)?Number(b.duration):0,playbackRate:Number(b.playbackRate||1),muted:Boolean(b.muted)},'*');}catch(_){}};b.addEventListener('play',()=>post('play'));b.addEventListener('pause',()=>post('pause'));b.addEventListener('seeked',()=>post('seek'));}return b;}" +
+        "setInterval(()=>{try{const b=pick();if(!b)return;window.top.postMessage({__wlSub:1,ev:'',hasVideo:true,isLive:b.duration===Infinity,paused:Boolean(b.paused),currentTime:Number(b.currentTime||0),duration:Number.isFinite(b.duration)?Number(b.duration):0,playbackRate:Number(b.playbackRate||1),muted:Boolean(b.muted)},'*');}catch(_){}},600);" +
+        "window.addEventListener('message',(ev)=>{try{const d=ev&&ev.data;if(!d||d.__wlSubCmd!==1)return;const b=pick();if(!b)return;__wlSuppressUntil=Date.now()+900;const a=d.a,val=d.val;if(a==='play')b.play().catch(()=>{});else if(a==='pause')b.pause();else if(a==='toggle'){if(b.paused)b.play().catch(()=>{});else b.pause();}else if(a==='seek'&&typeof val==='number')b.currentTime=Math.max(0,val);else if(a==='skip'&&typeof val==='number')b.currentTime=Math.max(0,(b.currentTime||0)+val);else if(a==='rate'&&typeof val==='number'){const r=Math.max(0.5,Math.min(2.0,val));if(Math.abs((b.playbackRate||1)-r)>0.01)b.playbackRate=r;}else if(a==='mute')b.muted=!b.muted;else if(a==='volume'&&typeof val==='number')b.volume=Math.max(0,Math.min(1,val));}catch(_){}});" +
+        "})();";
     }
 
     // There was previously no crash reporting at all on Android: an uncaught exception just
@@ -1075,19 +1098,50 @@ public class MainActivity extends Activity {
                     .setModel("")
                     .setWow64(false)
                     .build();
+                desktopEdgeUaMetadata = new UserAgentMetadata.Builder()
+                    .setBrandVersionList(Arrays.asList(
+                        new UserAgentMetadata.BrandVersion.Builder()
+                            .setBrand("Chromium").setMajorVersion("134").setFullVersion("134.0.0.0").build(),
+                        new UserAgentMetadata.BrandVersion.Builder()
+                            .setBrand("Not:A-Brand").setMajorVersion("24").setFullVersion("24.0.0.0").build(),
+                        new UserAgentMetadata.BrandVersion.Builder()
+                            .setBrand("Microsoft Edge").setMajorVersion("134").setFullVersion("134.0.0.0").build()
+                    ))
+                    .setFullVersion("134.0.0.0")
+                    .setPlatform("Windows")
+                    .setPlatformVersion("15.0.0")
+                    .setArchitecture("x86")
+                    .setBitness(64)
+                    .setMobile(false)
+                    .setModel("")
+                    .setWow64(false)
+                    .build();
             }
         } catch (Throwable ignored) {}
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true);
+        wv.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        wv.getSettings().setJavaScriptCanOpenWindowsAutomatically(true);
 
         wv.addJavascriptInterface(new PlatformEventBridge(), "WatchlivoPlatform");
+        try {
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                WebViewCompat.addDocumentStartJavaScript(wv, buildSubFrameVideoBridgeJs(), Collections.singleton("*"));
+            }
+        } catch (Throwable ignored) {}
 
         wv.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onPermissionRequest(final PermissionRequest request) {
                 mainHandler.post(() -> {
                     try {
-                        // Grant Widevine DRM (RESOURCE_PROTECTED_MEDIA_ID) for Netflix, Disney+, Prime, Max, Crunchyroll
+                        Uri origin = request.getOrigin();
+                        String originHost = (origin != null && origin.getHost() != null) ? origin.getHost().toLowerCase(Locale.ROOT) : "";
+                        if (hostMatches(originHost, "netflix.com")) {
+                            request.deny();
+                            return;
+                        }
+                        // Grant Widevine DRM (RESOURCE_PROTECTED_MEDIA_ID) for Disney+, Prime, Max, Crunchyroll
                         for (String r : request.getResources()) {
                             if (PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID.equals(r)) {
                                 request.grant(new String[]{PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID});
@@ -1145,23 +1199,13 @@ public class MainActivity extends Activity {
                     view.loadUrl("https://" + s.substring(7));
                     return true;
                 }
-                // Route Netflix/Disney+/Prime/Max/Crunchyroll watch URLs through Watchlivo 40K Catalog -> Media3 ExoPlayer!
                 long nfId = extractNetflixWatchId(s);
                 if (nfId > 0 && System.currentTimeMillis() > skipNativeNetflixUntilMs) {
                     if (!roomId.isEmpty() && !canControlPlayback()) {
                         postToUi(makeObj("type", "toast", "text", "Yalnızca oda kurucusu veya yetkili kişiler içerik değiştirebilir"));
                         return true;
                     }
-                    launchCatalogPlayer("netflix", nfId, s, view.getTitle(), "", 0, 0, "", "", false);
-                    return true;
-                }
-                if (isCatalogWatchUrl(s) && System.currentTimeMillis() > skipNativeNetflixUntilMs) {
-                    if (!roomId.isEmpty() && !canControlPlayback()) {
-                        postToUi(makeObj("type", "toast", "text", "Yalnızca oda kurucusu veya yetkili kişiler içerik değiştirebilir"));
-                        return true;
-                    }
-                    String catProv = detectProviderFromUrl(s, activePlatform);
-                    launchCatalogPlayer(catProv, 0L, s, view.getTitle(), "", 0, 0, "", "", false);
+                    launchNativeNetflixOfficial(nfId, s, view.getTitle(), "", false);
                     return true;
                 }
                 return false;
@@ -1177,17 +1221,8 @@ public class MainActivity extends Activity {
                         postToUi(makeObj("type", "toast", "text", "Yalnızca oda kurucusu veya yetkili kişiler içerik değiştirebilir"));
                         return;
                     }
-                    launchCatalogPlayer("netflix", nfId, url, view.getTitle(), "", 0, 0, "", "", false);
+                    launchNativeNetflixOfficial(nfId, url, view.getTitle(), "", false);
                     return;
-                }
-                if (isCatalogWatchUrl(url) && System.currentTimeMillis() > skipNativeNetflixUntilMs) {
-                    view.stopLoading();
-                    if (!roomId.isEmpty() && !canControlPlayback()) {
-                        postToUi(makeObj("type", "toast", "text", "Yalnızca oda kurucusu veya yetkili kişiler içerik değiştirebilir"));
-                        return;
-                    }
-                    String catProv = detectProviderFromUrl(url, activePlatform);
-                    launchCatalogPlayer(catProv, 0L, url, view.getTitle(), "", 0, 0, "", "", false);
                 }
             }
 
@@ -1210,6 +1245,11 @@ public class MainActivity extends Activity {
                 }
                 // Netflix ISP poster & profile avatar CDN rescue (occ-*.nflxso.net -> occ.a.nflxso.net)
                 String h = (u != null && u.getHost() != null) ? u.getHost().toLowerCase(Locale.ROOT) : "";
+                String fullPath = (u != null && u.getPath() != null) ? u.getPath().toLowerCase(Locale.ROOT) : "";
+                if ((hostMatches(h, "netflix.com") && (fullPath.contains("/nq/msl_v1/") || fullPath.contains("/msl/playapi/") || fullPath.contains("/msl/")))
+                    || ((hostMatches(h, "nflxext.com") || hostMatches(h, "nflxso.net") || hostMatches(h, "netflix.com")) && fullPath.contains("cadmium-playercore"))) {
+                    return new WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", null, new ByteArrayInputStream(new byte[0]));
+                }
                 if (h.startsWith("occ-") && h.endsWith(".nflxso.net")) {
                     try {
                         Map<String, String> cors = new HashMap<>();
@@ -1259,6 +1299,23 @@ public class MainActivity extends Activity {
                             lastPlatformBrowseUrl = url;
                         }
                     }
+                    postToUi(makeObj("type", "accounts_updated", "data", buildAccountsStatus()));
+                    if (!pendingRoomWatchUrl.isEmpty() && !pendingRoomWatchProvider.isEmpty()
+                        && activePlatform.equalsIgnoreCase(pendingRoomWatchProvider)
+                        && hasPlatformAuthCookies(pendingRoomWatchProvider)) {
+                        String uLower = url.toLowerCase(Locale.ROOT);
+                        boolean isAuthPage = uLower.contains("/login") || uLower.contains("/signin")
+                            || uLower.contains("accounts.google.com") || uLower.contains("sso.crunchyroll.com")
+                            || uLower.contains("/ap/signin");
+                        if (!isAuthPage) {
+                            String resumeUrl = pendingRoomWatchUrl;
+                            String resumeProv = pendingRoomWatchProvider;
+                            pendingRoomWatchUrl = "";
+                            pendingRoomWatchProvider = "";
+                            loadPlatformUrl(resumeUrl, resumeProv, true);
+                            return;
+                        }
+                    }
                     String title = view.getTitle() != null ? view.getTitle() : "";
                     postToUi(makeObj("type", "platform_nav", "provider", activePlatform, "url", isLocalPlayer ? "" : url, "title", title));
                     if (!isLocalPlayer && isWatchUrl(url) && !url.equals(lastAutoRoomUrl)) {
@@ -1293,8 +1350,114 @@ public class MainActivity extends Activity {
         return 0L;
     }
 
+    private boolean hasPlatformAuthCookies(String provider) {
+        if (provider == null || provider.isEmpty()) return false;
+        String[] spec = PLATFORM_HOME_LOGIN.get(provider.toLowerCase(Locale.ROOT));
+        if (spec == null || spec.length < 4 || spec[2].isEmpty() || spec[3].isEmpty()) return false;
+        CookieManager cm = CookieManager.getInstance();
+        StringBuilder merged = new StringBuilder();
+        String c1 = cm.getCookie("https://" + spec[2] + "/");
+        if (c1 != null) merged.append(c1).append("; ");
+        String c2 = cm.getCookie("https://www." + spec[2] + "/");
+        if (c2 != null) merged.append(c2);
+        String raw = merged.toString();
+        if (raw.trim().isEmpty()) return false;
+        Set<String> names = new HashSet<>();
+        for (String part : raw.split(";")) {
+            String tr = part.trim();
+            int eq = tr.indexOf('=');
+            if (eq > 0) {
+                String nm = tr.substring(0, eq).trim();
+                String val = tr.substring(eq + 1).trim();
+                if (!nm.isEmpty() && !val.isEmpty()) names.add(nm);
+            }
+        }
+        for (String key : spec[3].split(",")) {
+            if (!key.trim().isEmpty() && names.contains(key.trim())) return true;
+        }
+        return false;
+    }
+
+    private String getNetflixFullCookieHeader() {
+        CookieManager cm = CookieManager.getInstance();
+        Map<String, String> map = new java.util.LinkedHashMap<>();
+        for (String origin : new String[]{"https://www.netflix.com/", "https://netflix.com/"}) {
+            String raw = cm.getCookie(origin);
+            if (raw == null || raw.isEmpty()) continue;
+            for (String part : raw.split(";")) {
+                String tr = part.trim();
+                int eq = tr.indexOf('=');
+                if (eq > 0) {
+                    String nm = tr.substring(0, eq).trim();
+                    String val = tr.substring(eq + 1).trim();
+                    if (!nm.isEmpty() && !val.isEmpty()) map.put(nm, val);
+                }
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, String> en : map.entrySet()) {
+            if (sb.length() > 0) sb.append("; ");
+            sb.append(en.getKey()).append('=').append(en.getValue());
+        }
+        return sb.toString();
+    }
+
+    private void launchNativeNetflixOfficial(final long movieId, final String watchUrl, final String rawTitle, final String poster, final boolean fromRoomSync) {
+        if (destroyed || nativeNetflixPlayer == null || movieId <= 0) return;
+        if (!fromRoomSync && !roomId.isEmpty() && !canControlPlayback()) {
+            postToUi(makeObj("type", "toast", "text", "Yalnızca oda kurucusu veya yetkili kişiler içerik değiştirebilir"));
+            return;
+        }
+        final String fUrl = (watchUrl != null && !watchUrl.isEmpty())
+            ? watchUrl
+            : ("https://www.netflix.com/watch/" + movieId);
+        if (!hasPlatformAuthCookies("netflix")) {
+            pendingRoomWatchUrl = fUrl;
+            pendingRoomWatchProvider = "netflix";
+            postToUi(makeObj("type", "toast", "text", "Netflix hesabınla giriş yap — girişten sonra içerik otomatik açılıp odaya senkronize olacak."));
+            mainHandler.post(() -> {
+                skipNativeNetflixUntilMs = System.currentTimeMillis() + 3000;
+                if (nativeNetflixPlayer.isActive()) nativeNetflixPlayer.stopAndHide();
+                if (platformWebView != null) {
+                    activePlatform = "netflix";
+                    platformWebView.loadUrl("https://www.netflix.com/login");
+                }
+            });
+            return;
+        }
+        pendingRoomWatchUrl = "";
+        pendingRoomWatchProvider = "";
+        lastResolvedCatalogMedia = null;
+        final String cookieHeader = getNetflixFullCookieHeader();
+        final String clean = WatchlivoCatalogResolver.cleanPlatformTitle(rawTitle);
+        if (poster != null && !poster.isEmpty()) lastSyncedPoster = poster;
+        mainHandler.post(() -> {
+            if (destroyed || nativeNetflixPlayer == null) return;
+            activePlatform = "netflix";
+            if (platformWebView != null) {
+                try {
+                    String curWvUrl = platformWebView.getUrl();
+                    if (curWvUrl != null && curWvUrl.startsWith("http") && !curWvUrl.startsWith(UI_ORIGIN) && !isCatalogWatchUrl(curWvUrl)) {
+                        lastPlatformBrowseUrl = curWvUrl;
+                    }
+                    platformWebView.stopLoading();
+                    platformWebView.evaluateJavascript("document.querySelectorAll('video,audio').forEach(e=>{try{e.pause();e.muted=true;e.removeAttribute('src');e.load();}catch(_){}})", null);
+                    if (curWvUrl != null && extractNetflixWatchId(curWvUrl) > 0) {
+                        String backBrowse = (lastPlatformBrowseUrl != null && !lastPlatformBrowseUrl.isEmpty()) ? lastPlatformBrowseUrl : "https://www.netflix.com/browse";
+                        Map<String, String> nfHeaders = new HashMap<>();
+                        nfHeaders.put("Sec-Ch-Ua", "\"Chromium\";v=\"134\", \"Not:A-Brand\";v=\"24\", \"Microsoft Edge\";v=\"134\"");
+                        nfHeaders.put("Sec-Ch-Ua-Mobile", "?0");
+                        nfHeaders.put("Sec-Ch-Ua-Platform", "\"Windows\"");
+                        platformWebView.loadUrl(backBrowse, nfHeaders);
+                    }
+                } catch (Throwable ignored) {}
+            }
+            nativeNetflixPlayer.loadNetflixOfficialMsl(movieId, fUrl, clean, cookieHeader, fromRoomSync);
+        });
+    }
+
     private void launchNativeNetflix(final long movieId, final String watchUrl, final String rawTitle, final String poster) {
-        launchCatalogPlayer("netflix", movieId, watchUrl, rawTitle, "", 0, 0, "", poster, false);
+        launchNativeNetflixOfficial(movieId, watchUrl, rawTitle, poster, false);
     }
 
     private void launchCatalogPlayer(
@@ -1327,6 +1490,14 @@ public class MainActivity extends Activity {
                     }
                     platformWebView.stopLoading();
                     platformWebView.evaluateJavascript("document.querySelectorAll('video,audio').forEach(e=>{try{e.pause();e.muted=true;e.removeAttribute('src');e.load();}catch(_){}})", null);
+                    if (curWvUrl != null && extractNetflixWatchId(curWvUrl) > 0) {
+                        String backBrowse = (lastPlatformBrowseUrl != null && !lastPlatformBrowseUrl.isEmpty()) ? lastPlatformBrowseUrl : "https://www.netflix.com/browse";
+                        Map<String, String> nfHeaders = new HashMap<>();
+                        nfHeaders.put("Sec-Ch-Ua", "\"Chromium\";v=\"134\", \"Not:A-Brand\";v=\"24\", \"Microsoft Edge\";v=\"134\"");
+                        nfHeaders.put("Sec-Ch-Ua-Mobile", "?0");
+                        nfHeaders.put("Sec-Ch-Ua-Platform", "\"Windows\"");
+                        platformWebView.loadUrl(backBrowse, nfHeaders);
+                    }
                     if (curWvUrl != null && isCatalogWatchUrl(curWvUrl)) {
                         String[] spec = PLATFORM_HOME_LOGIN.get(prov);
                         String browseBack = !lastPlatformBrowseUrl.isEmpty() ? lastPlatformBrowseUrl
@@ -1375,12 +1546,24 @@ public class MainActivity extends Activity {
                 }
             } catch (Exception ignored) {}
             if (mid <= 0) mid = extractNetflixWatchId(watchUrl);
+            if ("netflix".equalsIgnoreCase(provider) && mid > 0) {
+                launchNativeNetflixOfficial(mid, watchUrl, title, poster, false);
+                return;
+            }
             launchCatalogPlayer(provider, mid, watchUrl, title, mediaType, season, episode, year, poster, false);
         }
 
         @JavascriptInterface
         public void onNetflixWatch(String nonce, String movieIdStr, String watchUrl, String title, String poster) {
-            onCatalogWatch(nonce, "netflix", movieIdStr, watchUrl, title, "", 0, 0, "", poster);
+            if (!bridgeNonce.equals(nonce)) return;
+            long mid = 0L;
+            try {
+                if (movieIdStr != null && !movieIdStr.trim().isEmpty()) {
+                    mid = Long.parseLong(movieIdStr.trim());
+                }
+            } catch (Exception ignored) {}
+            if (mid <= 0) mid = extractNetflixWatchId(watchUrl);
+            launchNativeNetflixOfficial(mid, watchUrl, title, poster, false);
         }
 
         @JavascriptInterface
@@ -1464,7 +1647,17 @@ public class MainActivity extends Activity {
                     }
                 } else if (stageVisible && !modalOverlayActive && platformWebView != null) {
                     platformWebView.evaluateJavascript("window.__wlGetVideoState && window.__wlGetVideoState()", raw -> {
-                        if (destroyed || raw == null || raw.equals("null") || !raw.startsWith("{")) return;
+                        if (destroyed) return;
+                        if (raw == null || raw.equals("null")) {
+                            String curWvUrl = platformWebView.getUrl();
+                            long nowMs = System.currentTimeMillis();
+                            if (curWvUrl != null && curWvUrl.startsWith("http") && !curWvUrl.startsWith(UI_ORIGIN) && nowMs - lastHookInjectMs > 3000) {
+                                lastHookInjectMs = nowMs;
+                                platformWebView.evaluateJavascript(buildPlatformHookJs(bridgeNonce), null);
+                            }
+                            return;
+                        }
+                        if (!raw.startsWith("{")) return;
                         try {
                             JSONObject v = new JSONObject(raw);
                             boolean hasVideo = v.optBoolean("hasVideo", false);
@@ -1477,6 +1670,16 @@ public class MainActivity extends Activity {
                             String url = v.optString("url", "");
                             boolean isInternalPlayer = url.startsWith(UI_ORIGIN);
                             String cleanT = title.replaceAll("\\s*[-|–]\\s*(Netflix|YouTube|Disney\\+|Prime Video|Crunchyroll).*$", "").trim();
+                            if (!isInternalPlayer && url.startsWith("http") && !url.equals(lastWebViewNavUrl)) {
+                                lastWebViewNavUrl = url;
+                                activePlatform = detectProviderFromUrl(url, activePlatform);
+                                postToUi(makeObj("type", "platform_nav", "provider", activePlatform, "url", url, "title", !cleanT.isEmpty() ? cleanT : title));
+                                long pollNfId = extractNetflixWatchId(url);
+                                if (pollNfId > 0 && System.currentTimeMillis() > skipNativeNetflixUntilMs) {
+                                    launchNativeNetflixOfficial(pollNfId, url, !cleanT.isEmpty() ? cleanT : title, poster, false);
+                                    return;
+                                }
+                            }
                             if (!cleanT.isEmpty() && !isGenericTitle(cleanT)) {
                                 postToUi(makeObj("type", "room_title_update", "title", cleanT));
                                 postToChat(makeObj("type", "room_title_update", "title", cleanT));
@@ -1496,15 +1699,19 @@ public class MainActivity extends Activity {
                                     });
                                 }
                             }
+                            if (!roomId.isEmpty() && !canControlPlayback() && lastRoomMedia != null) {
+                                applyRemoteDrift(lastRoomMedia, false);
+                            }
                             if (hasVideo && !paused && !isInternalPlayer && (dur > 12 || isLive) && !url.isEmpty() && !url.equals(lastAutoRoomUrl)) {
                                 lastAutoRoomUrl = url;
                                 triggerAutoWatch(url, title, poster);
                             }
                             if (hasVideo && !isLive && !roomId.isEmpty() && canControlPlayback() && !isInternalPlayer && isWatchUrl(url) && System.currentTimeMillis() - lastHeartbeatMs > 3500) {
                                 lastHeartbeatMs = System.currentTimeMillis();
+                                final double pRate = v.optDouble("playbackRate", 1.0);
                                 netPool.execute(() -> {
                                     try {
-                                        sendRoomSyncAction(new JSONObject().put("type", "heartbeat").put("currentTime", cur).put("playing", !paused).put("rate", 1));
+                                        sendRoomSyncAction(new JSONObject().put("type", "heartbeat").put("currentTime", cur).put("playing", !paused).put("rate", pRate > 0 ? pRate : 1.0));
                                     } catch (Exception ignored) {}
                                 });
                             }
@@ -1880,7 +2087,7 @@ public class MainActivity extends Activity {
                     postToUi(makeObj("type", "toast", "text", "Yerel/özel ağ adreslerine erişim engellendi"));
                     break;
                 }
-                final boolean isJoinWatchLaunch = openChat && (isCatalogWatchUrl(url) || isWatchlivoCatalogUrl(url));
+                final boolean isJoinWatchLaunch = openChat && (isWatchUrl(url) || isCatalogWatchUrl(url) || isWatchlivoCatalogUrl(url));
                 if (!roomId.isEmpty() && !canControlPlayback() && !isJoinWatchLaunch) {
                     postToUi(makeObj("type", "toast", "text", "Yalnızca oda kurucusu veya yetkili kişiler içerik değiştirebilir"));
                     break;
@@ -1929,6 +2136,15 @@ public class MainActivity extends Activity {
                     postToChat(makeObj("type", "movie_detected", "provider", activePlatform, "title", title, "url", streamUrl));
                     break;
                 }
+                if (!streamUrl.isEmpty() && isOfficialPlatformUrl(streamUrl)) {
+                    final String detected = detectProviderFromUrl(streamUrl, !prov.isEmpty() ? prov : activePlatform);
+                    activePlatform = detected;
+                    stageVisible = true; modalOverlayActive = false; theaterMode = false; urlBarExpanded = false; chatVisible = true;
+                    updateLayoutState();
+                    postToUi(makeObj("type", "chat_state", "open", true));
+                    mainHandler.post(() -> loadPlatformUrl(streamUrl, detected, fromRoomSync));
+                    break;
+                }
                 if (!streamUrl.isEmpty() && isSafeExternalHttpUrl(streamUrl)) {
                     activePlatform = "local";
                     stageVisible = true; modalOverlayActive = false; theaterMode = false; urlBarExpanded = false; chatVisible = true;
@@ -1953,6 +2169,7 @@ public class MainActivity extends Activity {
             }
             case "close_stage":
                 stageVisible = false; chatVisible = false; theaterMode = false; urlBarExpanded = false; modalOverlayActive = false;
+                pendingRoomWatchUrl = ""; pendingRoomWatchProvider = "";
                 leaveRoomAsync();
                 updateLayoutState();
                 postToUi(makeObj("type", "urlbar_state", "open", false));
@@ -2454,6 +2671,7 @@ public class MainActivity extends Activity {
         stopRoomWebSocket();
         WatchlivoMediaService.stop(this);
         roomId = ""; roomTitle = ""; roomClientId = ""; roomClientToken = ""; roomSyncToken = ""; roomRev = 0; lobbyPendingNotified = false;
+        pendingRoomWatchUrl = ""; pendingRoomWatchProvider = "";
         roomIsHost = false; roomIsCoHost = false; roomPlayMode = "leader"; roomVoipMode = "all"; roomHostId = "";
         lastRoomSnapshot = null; lastRoomMedia = null;
         clockSamples = 0; clockOffsetSec = 0.0; bestClockRttSec = Double.POSITIVE_INFINITY; lastHardSeekMs = 0;
@@ -2672,11 +2890,12 @@ public class MainActivity extends Activity {
                     String rPoster = normalizeWatchlivoUrl(media.optString("poster", media.optString("thumbnail", "")));
                     String rStreamType = media.optString("streamType", "");
                     String rLower = rUrl.toLowerCase(Locale.ROOT);
-                    boolean isWlCatalog = isWatchlivoCatalogUrl(rUrl) || !media.optString("tmdbId", "").isEmpty()
+                    boolean isOfficialUrl = isOfficialPlatformUrl(rUrl);
+                    boolean isWlCatalog = isWatchlivoCatalogUrl(rUrl) || (!isOfficialUrl && (!media.optString("tmdbId", "").isEmpty()
                         || "watchlivo".equalsIgnoreCase(catProv) || "cinema".equalsIgnoreCase(catProv)
-                        || "watchlivo".equalsIgnoreCase(prov) || "cinema".equalsIgnoreCase(prov) || "dizipal".equalsIgnoreCase(prov);
-                    boolean isDirectStream = "local".equalsIgnoreCase(prov) || "m3u".equalsIgnoreCase(prov)
-                        || "hls".equalsIgnoreCase(rStreamType) || rLower.contains(".m3u8") || rLower.endsWith(".mp4") || rLower.endsWith(".webm");
+                        || "watchlivo".equalsIgnoreCase(prov) || "cinema".equalsIgnoreCase(prov) || "dizipal".equalsIgnoreCase(prov)));
+                    boolean isDirectStream = !isOfficialUrl && ("local".equalsIgnoreCase(prov) || "m3u".equalsIgnoreCase(prov)
+                        || "hls".equalsIgnoreCase(rStreamType) || rLower.contains(".m3u8") || rLower.endsWith(".mp4") || rLower.endsWith(".webm"));
                     if (isWlCatalog && nativeNetflixPlayer != null) {
                         activePlatform = !prov.isEmpty() ? prov : "watchlivo";
                         final String fp = activePlatform;
@@ -2742,7 +2961,7 @@ public class MainActivity extends Activity {
                 return;
             }
             if (platformWebView == null) return;
-            final double threshold = preciseSync ? 1.8 : 3.2;
+            final double hardThreshold = preciseSync ? 2.2 : 3.2;
             platformWebView.evaluateJavascript("window.__wlGetVideoState && window.__wlGetVideoState()", raw -> {
                 if (raw == null || !raw.startsWith("{")) return;
                 try {
@@ -2750,9 +2969,29 @@ public class MainActivity extends Activity {
                     if (!lv.optBoolean("hasVideo", false) || lv.optBoolean("isLive", false)) return;
                     boolean lPaused = lv.optBoolean("paused", true);
                     double lTime = lv.optDouble("currentTime", 0);
-                    if (rPlaying && lPaused) { lastRemoteApplyMs = System.currentTimeMillis(); platformWebView.evaluateJavascript("window.__wlControlVideo('play',null)", null); }
-                    else if (!rPlaying && !lPaused) { lastRemoteApplyMs = System.currentTimeMillis(); platformWebView.evaluateJavascript("window.__wlControlVideo('pause',null)", null); }
-                    if (forceImmediateSeek || Math.abs(rTime - lTime) > threshold) { lastRemoteApplyMs = System.currentTimeMillis(); platformWebView.evaluateJavascript("window.__wlControlVideo('seek'," + rTime + ")", null); }
+                    double lRate = lv.optDouble("playbackRate", 1.0);
+                    if (rPlaying && lPaused) {
+                        lastRemoteApplyMs = System.currentTimeMillis();
+                        platformWebView.evaluateJavascript("window.__wlControlVideo('play',null)", null);
+                    } else if (!rPlaying && !lPaused) {
+                        lastRemoteApplyMs = System.currentTimeMillis();
+                        platformWebView.evaluateJavascript("window.__wlControlVideo('pause',null)", null);
+                    }
+                    double drift = rTime - lTime;
+                    double absDrift = Math.abs(drift);
+                    long curMs = System.currentTimeMillis();
+                    if (forceImmediateSeek || (!rPlaying && absDrift > 0.6) || (absDrift > hardThreshold && curMs - lastHardSeekMs > 1200)) {
+                        lastRemoteApplyMs = curMs;
+                        lastHardSeekMs = curMs;
+                        platformWebView.evaluateJavascript("window.__wlControlVideo('seek'," + rTime + ");window.__wlControlVideo('rate'," + targetRate + ");", null);
+                    } else if (rPlaying && absDrift > 0.35 && curMs - lastWebViewRateSyncMs > 700) {
+                        lastWebViewRateSyncMs = curMs;
+                        float nudge = drift > 0 ? Math.min(2.0f, targetRate * 1.06f) : Math.max(0.5f, targetRate * 0.94f);
+                        platformWebView.evaluateJavascript("window.__wlControlVideo('rate'," + nudge + ")", null);
+                    } else if (Math.abs(lRate - targetRate) > 0.02 && curMs - lastWebViewRateSyncMs > 700) {
+                        lastWebViewRateSyncMs = curMs;
+                        platformWebView.evaluateJavascript("window.__wlControlVideo('rate'," + targetRate + ")", null);
+                    }
                 } catch (Exception ignored) {}
             });
         });
@@ -3522,6 +3761,27 @@ public class MainActivity extends Activity {
         loadPlatformUrl(rawUrl, provider, false);
     }
 
+    private static boolean isOfficialPlatformUrl(String url) {
+        if (url == null || url.isEmpty()) return false;
+        String p = detectProviderFromUrl(url, "");
+        return "netflix".equals(p) || "disney".equals(p) || "prime".equals(p) || "max".equals(p)
+            || "crunchyroll".equals(p) || "youtube".equals(p) || "twitch".equals(p)
+            || "drive".equals(p) || "gphotos".equals(p) || "pluto".equals(p)
+            || "tubi".equals(p) || "soundcloud".equals(p) || "vimeo".equals(p)
+            || "vk".equals(p) || "rutube".equals(p) || "x".equals(p);
+    }
+
+    private static String getPlatformDisplayName(String prov) {
+        if ("netflix".equalsIgnoreCase(prov)) return "Netflix";
+        if ("disney".equalsIgnoreCase(prov)) return "Disney+";
+        if ("prime".equalsIgnoreCase(prov)) return "Prime Video";
+        if ("max".equalsIgnoreCase(prov) || "hbo".equalsIgnoreCase(prov)) return "Max";
+        if ("crunchyroll".equalsIgnoreCase(prov)) return "Crunchyroll";
+        if ("drive".equalsIgnoreCase(prov)) return "Google Drive";
+        if ("gphotos".equalsIgnoreCase(prov)) return "Google Photos";
+        return "Platform";
+    }
+
     private void loadPlatformUrl(String rawUrl, String provider, boolean fromRoomSync) {
         if (destroyed || platformWebView == null || rawUrl == null) return;
         String url = normalizeWatchlivoUrl(rawUrl);
@@ -3534,14 +3794,17 @@ public class MainActivity extends Activity {
         long nfId = extractNetflixWatchId(url);
         if (nfId > 0 && System.currentTimeMillis() > skipNativeNetflixUntilMs) {
             if (fromRoomSync) lastSyncedRoomMediaUrl = url;
-            launchCatalogPlayer("netflix", nfId, url, "", "", 0, 0, "", "", fromRoomSync);
+            launchNativeNetflixOfficial(nfId, url, roomTitle, lastSyncedPoster, fromRoomSync);
             return;
         }
-        if (isCatalogWatchUrl(url) && System.currentTimeMillis() > skipNativeNetflixUntilMs) {
-            if (fromRoomSync) lastSyncedRoomMediaUrl = url;
-            String catProv = detectProviderFromUrl(url, provider);
-            launchCatalogPlayer(catProv, 0L, url, roomTitle, "", 0, 0, "", "", fromRoomSync);
-            return;
+        String detectedProv = detectProviderFromUrl(url, provider);
+        if (fromRoomSync && isWatchUrl(url)
+            && ("disney".equals(detectedProv) || "prime".equals(detectedProv) || "max".equals(detectedProv)
+                || "crunchyroll".equals(detectedProv) || "drive".equals(detectedProv))
+            && !hasPlatformAuthCookies(detectedProv)) {
+            pendingRoomWatchUrl = url;
+            pendingRoomWatchProvider = detectedProv;
+            postToUi(makeObj("type", "toast", "text", "Bu içerik için kendi " + getPlatformDisplayName(detectedProv) + " hesabınla giriş yap — giriş sonrası otomatik senkronize olacak."));
         }
         if (nativeNetflixPlayer != null && nativeNetflixPlayer.isActive()) {
             nativeNetflixPlayer.stopAndHide();
@@ -3549,21 +3812,21 @@ public class MainActivity extends Activity {
         if (url.startsWith("http") && !url.startsWith(UI_ORIGIN) && !isCatalogWatchUrl(url) && !isWatchUrl(url)) {
             lastPlatformBrowseUrl = url;
         }
+        boolean isNetflixTarget = "netflix".equalsIgnoreCase(provider) || url.toLowerCase(Locale.ROOT).contains("netflix.com");
         boolean desktop = shouldUseDesktopMode(provider, url);
         WebSettings ws = platformWebView.getSettings();
-        String desiredUa = desktop ? desktopChromeUa : (!mobileChromeUa.isEmpty() ? mobileChromeUa : ws.getUserAgentString());
+        String desiredUa = isNetflixTarget ? DESKTOP_EDGE_UA : (desktop ? desktopChromeUa : (!mobileChromeUa.isEmpty() ? mobileChromeUa : ws.getUserAgentString()));
         if (desiredUa != null && !desiredUa.equals(ws.getUserAgentString())) {
             ws.setUserAgentString(desiredUa);
         }
         try {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
-                UserAgentMetadata targetMeta = desktop ? desktopUaMetadata : defaultUaMetadata;
+                UserAgentMetadata targetMeta = isNetflixTarget ? desktopEdgeUaMetadata : (desktop ? desktopUaMetadata : defaultUaMetadata);
                 if (targetMeta != null) {
                     WebSettingsCompat.setUserAgentMetadata(ws, targetMeta);
                 }
             }
         } catch (Throwable ignored) {}
-        boolean isNetflixTarget = "netflix".equalsIgnoreCase(provider) || url.toLowerCase(Locale.ROOT).contains("netflix.com");
         if (isNetflixTarget) {
             try {
                 CookieManager cm = CookieManager.getInstance();
@@ -3571,7 +3834,11 @@ public class MainActivity extends Activity {
                 cm.setCookie(".netflix.com", "hasSeenCookieDisclosure=true; path=/");
                 cm.flush();
             } catch (Throwable ignored) {}
-            platformWebView.loadUrl(url);
+            Map<String, String> nfHeaders = new HashMap<>();
+            nfHeaders.put("Sec-Ch-Ua", "\"Chromium\";v=\"134\", \"Not:A-Brand\";v=\"24\", \"Microsoft Edge\";v=\"134\"");
+            nfHeaders.put("Sec-Ch-Ua-Mobile", "?0");
+            nfHeaders.put("Sec-Ch-Ua-Platform", "\"Windows\"");
+            platformWebView.loadUrl(url, nfHeaders);
             return;
         }
         platformWebView.loadUrl(url);
@@ -3621,7 +3888,7 @@ public class MainActivity extends Activity {
             || rx(u, "play\\.(hbo)?max\\.com/(video/watch|player)/")
             || rx(u, "crunchyroll\\.com/([a-z-]+/)?watch/")
             || rx(u, "(youtube\\.com/(watch\\?([^#]*&)?v=|shorts/|live/)|youtu\\.be/[a-z0-9_-]{6,})")
-            || rx(u, "drive\\.google\\.com/(u/\\d+/)?file/d/")
+            || rx(u, "drive\\.google\\.com/(u/\\d+/)?(file/d/|open\\?id=)")
             || rx(u, "photos\\.google\\.com/(u/\\d+/)?photo/")
             || rx(u, "tubitv\\.com/(movies|tv-shows|live)/")
             || rx(u, "pluto\\.tv/([a-z-]+/)?(live-tv/[^/]+|on-demand/(movies|series)/[^/]+)")

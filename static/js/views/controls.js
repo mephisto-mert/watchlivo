@@ -1,19 +1,19 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261213_v368';
-import { api, qs as buildQs } from '../api.js?v=20261213_v368';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261213_v368';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261213_v368';
-import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261213_v368';
-import { getProvider } from '../providers.js?v=20261213_v368';
-import { expectedPosition } from '../sync.js?v=20261213_v368';
-import { thumbFor } from './lobby.js?v=20261213_v368';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261213_v368';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261213_v368';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261213_v368';
-import { avatar } from '../profile.js?v=20261213_v368';
-import { unlockSfxAudio } from './chat.js?v=20261213_v368';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261216_v402';
+import { api, qs as buildQs } from '../api.js?v=20261216_v402';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261216_v402';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261216_v402';
+import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261216_v402';
+import { getProvider } from '../providers.js?v=20261216_v402';
+import { expectedPosition } from '../sync.js?v=20261216_v402';
+import { thumbFor } from './lobby.js?v=20261216_v402';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261216_v402';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261216_v402';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261216_v402';
+import { avatar } from '../profile.js?v=20261216_v402';
+import { unlockSfxAudio } from './chat.js?v=20261216_v402';
 
-import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261213_v368';
+import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261216_v402';
 
 const SN_ICONS = {
   fit: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M7 9h3M7 9v3M17 15h-3M17 15v-3"/></svg>',
@@ -1942,6 +1942,7 @@ export function buildControls(frame, ctx) {
       && errorBox.classList.contains('hidden')
       && unmute.classList.contains('hidden')
       && !host.autoplayBlocked
+      && !host.isPiP?.()
       && (host.loading || host.adapter?.wantPlaying !== false)
     ) {
       // v304: Never leave the stage as a blank dark backdrop without a visible loading indicator while frames are still decoding/buffering.
@@ -2738,10 +2739,23 @@ export function buildControls(frame, ctx) {
             ]);
     const curAudioId = host.adapter?.getSelectedAudioId?.() || 'orig';
     const curAudioObj = audioTracks.find((t) => t.id === curAudioId) || audioTracks[0];
-    const rawServers = Array.isArray(m.servers) && m.servers.length
-      ? m.servers.map((s, idx) => (typeof s === 'string'
-          ? { id: `srv-${idx + 1}`, label: `📡 Sunucu ${idx + 1}`, url: s }
-          : s)).filter((s) => s && s.url)
+    const mergedSrvCandidates = [];
+    const seenSrvClean = new Set();
+    for (const rawS of [
+      ...(Array.isArray(m.servers) ? m.servers : []),
+      ...(Array.isArray(host.adapter?.media?.servers) ? host.adapter.media.servers : []),
+    ]) {
+      const srvObj = typeof rawS === 'string'
+        ? { id: `srv-${mergedSrvCandidates.length + 1}`, label: `📡 Sunucu ${mergedSrvCandidates.length + 1}`, url: rawS }
+        : rawS;
+      if (!srvObj || !srvObj.url) continue;
+      const cleanU = cleanSrvUrl(srvObj.url);
+      if (cleanU && seenSrvClean.has(cleanU)) continue;
+      if (cleanU) seenSrvClean.add(cleanU);
+      mergedSrvCandidates.push(srvObj);
+    }
+    const rawServers = mergedSrvCandidates.length
+      ? mergedSrvCandidates
       : Array.from(new Set([m.url, ...(m.altUrls || [])].map((u) => cleanSrvUrl(u)).filter(Boolean))).map((u, idx) => ({
           id: `srv-${idx + 1}`,
           label: `📡 Sunucu ${idx + 1} · ${u.includes('ref=fhd') ? 'FullHD (1080p)' : u.includes('ref=pv') ? 'Pilavyer (HD)' : u.includes('ref=ve') ? 'VidFast (1080p)' : u.includes('ref=dl') ? 'DiziLife (1080p)' : 'Alternatif Yayın (HD)'}`,
@@ -3330,9 +3344,7 @@ export function buildControls(frame, ctx) {
               const nextLow = !isLowBandwidthMode();
               setLowBandwidthMode(nextLow);
               pushCloudUserPrefs({ dataSaver: nextLow });
-              if (host.adapter?.abr) host.adapter.abr.lowBwMode = nextLow;
-              if (nextLow && host.adapter?.hls?.levels?.length > 1) host.adapter.hls.autoLevelCapping = 0;
-              else if (!nextLow && host.adapter?.hls) host.adapter.hls.autoLevelCapping = -1;
+              host.adapter?.setLowBandwidthPref?.(nextLow);
               showOverlay(nextLow ? '📶 Veri Tasarrufu Modu: Açık (Düşük Veri)' : '📶 Veri Tasarrufu Modu: Kapalı (Oto HD)', 1900);
               renderMenuView('effects');
             },
@@ -3663,6 +3675,8 @@ export function buildControls(frame, ctx) {
     if (nativeFs) {
       clearTimeout(iosFsFallbackTimer);
       iosFsFallbackTimer = null;
+      closeMenu();
+      closeNfModal();
       frame.dataset.fsMode = 'native';
       frame.dataset.fsNativeActive = '1';
     } else if (frame.dataset.fsMode === 'native' && frame.dataset.fsNativeActive === '1') {
@@ -3676,10 +3690,14 @@ export function buildControls(frame, ctx) {
     fsBtn.classList.toggle('on', isFullscreenActive());
     window.__wlSyncViewport?.();
     onViewportChange();
+    applySubPrefsStyle();
+    host.adapter?.subs?.onTimeUpdate?.(position(), true);
   }
   function onIosEndFs() {
     clearTimeout(iosFsFallbackTimer);
     iosFsFallbackTimer = null;
+    const vEnd = host.adapter?.video || frame.querySelector('video:not(.cam-bubble video):not(.wl-ios-pip-standby)');
+    try { host.adapter?.subs?.syncNativeTrackToElement?.(vEnd, false); } catch (_) {}
     frame.classList.remove('fullscreen');
     document.body.classList.remove('vortex-fs');
     frame.dataset.fsMode = '';
@@ -3716,6 +3734,7 @@ export function buildControls(frame, ctx) {
       if (v?.webkitDisplayingFullscreen) {
         try { (v.webkitExitFullscreen || v.webkitExitFullScreen)?.call(v); } catch (e) { /* ignore */ }
       }
+      try { host.adapter?.subs?.syncNativeTrackToElement?.(v, false); } catch (_) {}
       try { screen.orientation?.unlock?.(); } catch (e) { /* ignore */ }
       window.__wlSyncViewport?.();
       onViewportChange();
@@ -3731,6 +3750,9 @@ export function buildControls(frame, ctx) {
     const iosNativeFs = v && (v.webkitEnterFullscreen || v.webkitEnterFullScreen);
 
     const applyCssFsFallback = () => {
+      closeMenu();
+      closeNfModal();
+      try { host.adapter?.subs?.syncNativeTrackToElement?.(v, false); } catch (_) {}
       try {
         const ae = document.activeElement;
         if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) ae.blur?.();
@@ -3741,9 +3763,12 @@ export function buildControls(frame, ctx) {
       frame.dataset.fsMode = 'css';
       frame.dataset.fsNativeActive = '';
       fsBtn.classList.add('on');
-      try { screen.orientation?.lock?.('landscape').catch(() => {}); } catch (e) { /* ignore */ }
+      try { window.scrollTo(0, 1); window.scrollTo(0, 0); } catch (_) {}
+      try { screen.orientation?.lock?.('landscape')?.catch?.(() => {}); } catch (e) { /* ignore */ }
       window.__wlSyncViewport?.();
       onViewportChange();
+      applySubPrefsStyle();
+      host.adapter?.subs?.onTimeUpdate?.(position(), true);
       revealControls(3200);
     };
 
@@ -3790,13 +3815,13 @@ export function buildControls(frame, ctx) {
     if (isIphone || !reqFs) {
       if (enterIosNativeVideoFs()) {
         closeMenu();
-      closeNfModal();
+        closeNfModal();
         document.body.classList.remove('kb-open', 'kb-chat-focus', 'kb-portrait');
         return;
       }
       if (!reqFs) {
         closeMenu();
-      closeNfModal();
+        closeNfModal();
         applyCssFsFallback();
         return;
       }
@@ -3839,6 +3864,8 @@ export function buildControls(frame, ctx) {
     frame.dataset.fsMode = 'native';
     frame.dataset.fsNativeActive = '';
     fsBtn.classList.add('on');
+    applySubPrefsStyle();
+    host.adapter?.subs?.onTimeUpdate?.(position(), true);
     revealControls(3200);
 
     Promise.resolve(rawFsRet).then(() => {
@@ -3870,12 +3897,7 @@ export function buildControls(frame, ctx) {
         document.body.classList.remove('vortex-fs');
         if (enterIosNativeVideoFs()) return;
       }
-      frame.classList.add('fullscreen');
-      document.body.classList.add('vortex-fs');
-      frame.dataset.fsMode = 'css';
-      frame.dataset.fsNativeActive = '';
-      window.__wlSyncViewport?.();
-      onViewportChange();
+      applyCssFsFallback();
     });
   }
 
@@ -4599,7 +4621,18 @@ export function buildControls(frame, ctx) {
         pipBtn.classList.toggle('on', Boolean(arg));
         return;
       }
+      if (ev === 'dub-found') {
+        if (host.adapter) host.adapter._pendingDubFoundToast = false;
+        toast('🇹🇷 Türkçe Dublaj bulundu');
+        if (!menu.classList.contains('hidden')) renderMenuView(currentMenuView);
+        update();
+        return;
+      }
       if (ev === 'tracks-changed') {
+        if (host.adapter?._pendingDubFoundToast) {
+          host.adapter._pendingDubFoundToast = false;
+          toast('🇹🇷 Türkçe Dublaj bulundu');
+        }
         if (!menu.classList.contains('hidden')) renderMenuView(currentMenuView);
         update();
         return;

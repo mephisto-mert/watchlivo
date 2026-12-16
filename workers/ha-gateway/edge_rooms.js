@@ -664,7 +664,7 @@ function isHostOrCreator(rm, cid) {
   return Boolean(cid && (cid === rm.host_id || cid === rm.creatorCid));
 }
 
-function checkLobbyModeGate(rm, cid, uname, isExistingOrCreator) {
+function checkLobbyModeGate(rm, cid, uname, isExistingOrCreator, uid = "") {
   if (!rm || rm.curated || !rm.lobbyMode || isExistingOrCreator) {
     return { blocked: false, added: false };
   }
@@ -673,19 +673,29 @@ function checkLobbyModeGate(rm, cid, uname, isExistingOrCreator) {
     return { blocked: false, added: false };
   }
   const cleanName = String(uname || "Misafir").trim().slice(0, 40) || "Misafir";
-  const rejTs = Number(rm.rejectedKnocks?.[cid] || 0);
+  const cleanUid = String(uid || "").trim().slice(0, 64);
+  const rejTs = Number(rm.rejectedKnocks?.[cid] || (cleanUid ? rm.rejectedKnocks?.[`uid:${cleanUid}`] : 0) || 0);
   if (rejTs > 0 && (nowSec() - rejTs) < 600) {
     return { blocked: true, rejected: true, added: false, username: cleanName };
   }
   const knocks = Array.isArray(rm.pendingKnocks) ? rm.pendingKnocks : [];
-  const existingIdx = knocks.findIndex((k) => k && k.cid === cid);
+  const now = nowSec();
+  const existingIdx = knocks.findIndex((k) => {
+    if (!k) return false;
+    if (k.cid === cid) return true;
+    if (cleanUid && k.uid && k.uid === cleanUid) return true;
+    if (!cleanUid && cleanName !== "Misafir" && k.username === cleanName && (now - Number(k.ts || 0)) < 300) return true;
+    return false;
+  });
   let added = false;
   let changed = false;
   if (existingIdx >= 0) {
-    if (knocks[existingIdx].username !== cleanName) changed = true;
-    knocks[existingIdx] = { cid, username: cleanName, ts: nowSec() };
+    if (knocks[existingIdx].cid !== cid || knocks[existingIdx].username !== cleanName || (cleanUid && knocks[existingIdx].uid !== cleanUid)) {
+      changed = true;
+    }
+    knocks[existingIdx] = { cid, username: cleanName, ...(cleanUid ? { uid: cleanUid } : {}), ts: now };
   } else {
-    knocks.push({ cid, username: cleanName, ts: nowSec() });
+    knocks.push({ cid, username: cleanName, ...(cleanUid ? { uid: cleanUid } : {}), ts: now });
     added = true;
     changed = true;
   }
@@ -2782,7 +2792,7 @@ export class WatchlivoRoomDO {
           cid = `h_${makeHexNonce(4)}`;
         } while (isCidOccupiedOrReferenced(rm, cid));
       }
-      const wsKnock = checkLobbyModeGate(rm, cid, u.searchParams.get("username") || u.searchParams.get("name"), isExistingOrCreator);
+      const wsKnock = checkLobbyModeGate(rm, cid, u.searchParams.get("username") || u.searchParams.get("name"), isExistingOrCreator, blockUid);
       if (wsKnock.blocked) {
         if (wsKnock.rejected) {
           return Response.json({ ok: false, error: "lobby_rejected", rejected: true, message: "Giriş isteğiniz oda sahibi tarafından reddedildi." }, { status: 403 });

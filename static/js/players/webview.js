@@ -164,7 +164,7 @@ export class WebviewAdapter {
       width:100%;height:100%;display:flex;flex-direction:column;align-items:center;
       justify-content:center;padding:24px;box-sizing:border-box;
       background:radial-gradient(ellipse at top, #001f54 0%, #080914 70%, #030408 100%);
-      color:#f8fafc;font-family:Inter,system-ui,-apple-system,sans-serif;text-align:center;
+      color:#f8fafc;font-family:'DM Sans',system-ui,-apple-system,sans-serif;text-align:center;
       position:relative;overflow:hidden;
     `;
 

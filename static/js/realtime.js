@@ -1,8 +1,8 @@
 // Realtime transport: WebSocket first (Rave mesh socket parity), HTTP polling fallback + P2P DataChannel/BroadcastChannel bridge.
-import { clock } from './sync.js?v=20261213_v368';
-import { api } from './api.js?v=20261213_v368';
-import { state } from './store.js?v=20261213_v368';
-import { isRoomMediaPlaying, normalizeRoomMediaState } from './store.js?v=20261213_v368';
+import { clock } from './sync.js?v=20261216_v402';
+import { api } from './api.js?v=20261216_v402';
+import { state } from './store.js?v=20261216_v402';
+import { isRoomMediaPlaying, normalizeRoomMediaState } from './store.js?v=20261216_v402';
 
 const COUNTRY = ((navigator.language || '').split('-')[1] || '').toUpperCase().slice(0, 2);
 
@@ -65,6 +65,10 @@ export class MeshConnection {
       if (!this.clientId && guestSeedCid) {
         this.clientId = guestSeedCid;
       }
+      if (!this.clientId) {
+        this.clientId = 'h_' + Math.random().toString(36).slice(2, 10);
+      }
+      try { sessionStorage.setItem('vortex_cid', this.clientId); } catch (_) {}
       for (const k of Object.keys(localStorage)) {
         if (!k.startsWith('vortex_rejoin_') || k === rejoinKey) continue;
         try {
@@ -274,6 +278,12 @@ export class MeshConnection {
     clearTimeout(this.wsUpgradeTimer);
     clearTimeout(this.pollTimer);
     clearInterval(this.pollTimer);
+    if (this._inFlightAborts?.size) {
+      for (const ctl of this._inFlightAborts) {
+        try { ctl.abort(); } catch (_) {}
+      }
+      this._inFlightAborts.clear();
+    }
     if (this.ws) {
       const prevWs = this.ws;
       this.ws = null;
@@ -342,6 +352,7 @@ export class MeshConnection {
       if (!data || typeof data !== 'object' || Array.isArray(data)) return;
       if (data.type === 'pong' && data.t0Epoch) clock.sample(Number(data.t0Epoch), Number(data.serverTime));
       if (data.type === 'init') {
+        this.lastRev = Math.max(this.lastRev, Number(data.room?.rev || 0));
         const initSrvNow = Number(data.serverTime || data.room?.serverNow || data.room?.media?.serverNow || 0);
         if (initSrvNow > 0) clock.seedServerNow(initSrvNow);
         if (data.room?.syncToken) {
@@ -351,6 +362,8 @@ export class MeshConnection {
         this._rememberToken(data.clientToken, data.clientId);
         this._persistRejoinSnapshot();
         this._markRoomEventsSeen(data.room);
+      } else if (data.type === 'room_state') {
+        this.lastRev = Math.max(this.lastRev, Number(data.room?.rev || 0));
       }
       if (data.type === 'password_required') this.close();
       if (data.id) {
@@ -365,6 +378,11 @@ export class MeshConnection {
       clearInterval(this.pingTimer);
       clearTimeout(this.wsRetryTimer);
       if (this.closed) return;
+      if (ev?.code === 4008 || ev?.reason === 'kicked') {
+        this.close(false);
+        this.onMessage?.({ type: 'kicked', roomId: this.roomId });
+        return;
+      }
       if (ev?.code === 4010 || ev?.reason === 'room_closed') {
         this.close(false);
         this.onMessage?.({ type: 'room_closed', roomId: this.roomId, roomClosed: true });
@@ -582,7 +600,7 @@ export class MeshConnection {
       } finally {
         this._inFlightAborts.delete(reqAbort);
       }
-      if (this.closed) return false;
+      if (this.closed || this.mode === 'ws') return false;
       this.httpFailCount = 0;
       this._lastPollOkAt = Date.now();
       if (res?.roomClosed) {
@@ -815,7 +833,7 @@ export class MeshConnection {
       }
       return true;
     } catch (e) {
-      if (this.closed) return false;
+      if (this.closed || this.mode === 'ws' || e?.name === 'AbortError') return false;
       if (e.data?.error === 'kicked' || (e.status === 403 && e.data?.error === 'kicked')) {
         this.close(false);
         this.onMessage?.({ type: 'kicked', roomId: this.roomId });

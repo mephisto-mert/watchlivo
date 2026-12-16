@@ -1,5 +1,5 @@
 // Minimal reactive store (mirrors Rave's redux slices: self, view, mesh, selection, uiPrefs/theme schemas).
-import { api, getEdgeToken, refreshEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261213_v368';
+import { api, getEdgeToken, refreshEdgeToken, isEdgeUnavailable, humanApiError } from './api.js?v=20261216_v402';
 const _STORE_SINGLETON = (typeof window !== 'undefined' && window.__wlStoreSingleton) || null;
 const listeners = _STORE_SINGLETON ? _STORE_SINGLETON.listeners : new Set();
 const UI_PREFS_KEY = 'vortex_ui_prefs_v1';
@@ -173,7 +173,8 @@ export function set(patch) {
     }
     const nextScope = getAccountStorageScope();
     if (nextScope !== _activeAccountScope) {
-      if (prevScope && prevScope.startsWith('guest_') && nextScope.startsWith('acct_')) {
+      if (prevScope && prevScope.startsWith('guest_') && prevScope !== nextScope && (nextScope.startsWith('acct_') || nextScope.startsWith('guest_'))) {
+        const isAcctUpgrade = nextScope.startsWith('acct_');
         const guestUid = (prevSelf?.isGuest ? (prevSelf.uid || prevSelf.id) : '') || prevScope.replace(/^guest_/, '');
         const guestToken = (prevSelf?.isGuest ? prevSelf.guestToken : '') || (() => {
           try { return JSON.parse(sessionStorage.getItem('vortex_temp_guest_v1') || 'null')?.guestToken || ''; } catch (_) { return ''; }
@@ -337,7 +338,7 @@ export function set(patch) {
           localStorage.removeItem(gSnapKey);
 
           const nextUid = String(state.self?.uid || state.self?.id || '').trim().toLowerCase();
-          if (nextUid) {
+          if (isAcctUpgrade && nextUid) {
             const gAccKey = 'vortex_accounts_v7:guest';
             const aAccKey = `vortex_accounts_v7:${nextUid}`;
             const gAcc = safeJson(localStorage.getItem(gAccKey), null);
@@ -347,9 +348,11 @@ export function set(patch) {
             }
             localStorage.removeItem(gAccKey);
           }
-          try { sessionStorage.removeItem('vortex_temp_guest_v1'); } catch (_) {}
+          if (isAcctUpgrade) {
+            try { sessionStorage.removeItem('vortex_temp_guest_v1'); } catch (_) {}
+          }
         } catch (_) {}
-        if (guestUid && guestUid.startsWith('guest_') && isCloudAuthenticated() && typeof fetch === 'function') {
+        if (isAcctUpgrade && guestUid && guestUid.startsWith('guest_') && isCloudAuthenticated() && typeof fetch === 'function') {
           fetch('/api/rave/social/claim-guest', {
             method: 'POST',
             credentials: 'same-origin',
@@ -499,6 +502,7 @@ export const canSelectVideo = () => {
 
 const CLOUD_UID_KEY = 'vortex_cloud_uid_v1';
 let _lastCloudSyncAt = 0;
+let _cloudSyncInFlight = null;
 const _lastCloudProgPush = new Map();
 
 export function purgeLegacySharedHistoryKeys() {
@@ -702,6 +706,7 @@ export function applyCloudUserPrefs(prefs) {
 }
 
 export async function syncCloudUserMedia(force = false) {
+  if (_cloudSyncInFlight) return _cloudSyncInFlight;
   if (typeof fetch !== 'function' || !isCloudAuthenticated()) return { historyChanged: false, favsChanged: false, musicChanged: false };
   const now = Date.now();
   if (!force && now - _lastCloudSyncAt < 8000) return { historyChanged: false, favsChanged: false, musicChanged: false };
@@ -709,6 +714,7 @@ export async function syncCloudUserMedia(force = false) {
   const startScope = getAccountStorageScope();
   const startUid = getCloudUid();
   if (!startUid) return { historyChanged: false, favsChanged: false, musicChanged: false };
+  _cloudSyncInFlight = (async () => {
   let historyChanged = false;
   let favsChanged = false;
   let musicChanged = false;
@@ -1052,6 +1058,10 @@ export async function syncCloudUserMedia(force = false) {
     if (historyChanged || favsChanged || musicChanged || ytPrefsChanged || prefsChanged) set({ cloudSyncedAt: Date.now(), ytPrefsUpdated: Date.now() });
   } catch (e) { /* ignore */ }
   return { historyChanged, favsChanged, musicChanged };
+  })().finally(() => {
+    _cloudSyncInFlight = null;
+  });
+  return _cloudSyncInFlight;
 }
 
 export function getWatchHistory() {
@@ -1767,6 +1777,8 @@ export async function sendRoomInvite(targetOrPayload = {}, actionArg = 'send') {
 
 export async function pushPresenceHeartbeat(override = {}) {
   if (typeof fetch !== 'function' || !state.self) return null;
+  const authHdrs = _authHdrs();
+  if (!authHdrs.Authorization) return null;
   const s = state.self;
   const m = state.mesh;
   const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
@@ -1785,7 +1797,7 @@ export async function pushPresenceHeartbeat(override = {}) {
       method: 'POST',
       credentials: 'same-origin',
       keepalive: true,
-      headers: { 'Content-Type': 'application/json', ..._authHdrs() },
+      headers: { 'Content-Type': 'application/json', ...authHdrs },
       body: JSON.stringify({
         uid: _socialUidParam(),
         name: s.name || 'İzleyici',

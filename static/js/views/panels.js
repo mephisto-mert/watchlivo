@@ -1,17 +1,17 @@
 // Side panels for Rave mesh/view: MeshList · Settings · Vote · Friends(Invite) · Globe · Participants.
-import { h, icons, toast, confirmPopup, fill, openThemeModal, handleWindowsAppDownload } from '../ui.js?v=20261213_v368';
+import { h, icons, toast, confirmPopup, fill, openThemeModal, handleWindowsAppDownload } from '../ui.js?v=20261216_v402';
 import {
   state, setUiPref, subscribe, isLeader, isHostOnly, isFriend,
   getWatchHistory, getMusicHistory,
   syncSocialState, sendFriendRequest, updateFriendAction, sendRoomInvite,
-} from '../store.js?v=20261213_v368';
-import { avatar } from '../profile.js?v=20261213_v368';
-import { clock } from '../sync.js?v=20261213_v368';
-import { fetchRooms, meshThumb, thumbFor, openFriendsManagerModal, openRoomInviteModal } from './lobby.js?v=20261213_v368';
-import { copyInvite, inviteUrl } from './chat.js?v=20261213_v368';
-import { parseVideoUrl, getProvider } from '../providers.js?v=20261213_v368';
-import { resolveMedia } from './selection.js?v=20261213_v368';
-import { resolveMusicItem, resolveCatalogItem } from './selection-kinds.js?v=20261213_v368';
+} from '../store.js?v=20261216_v402';
+import { avatar } from '../profile.js?v=20261216_v402';
+import { clock } from '../sync.js?v=20261216_v402';
+import { fetchRooms, meshThumb, thumbFor, openFriendsManagerModal, openRoomInviteModal } from './lobby.js?v=20261216_v402';
+import { copyInvite, inviteUrl } from './chat.js?v=20261216_v402';
+import { parseVideoUrl, getProvider } from '../providers.js?v=20261216_v402';
+import { resolveMedia } from './selection.js?v=20261216_v402';
+import { resolveMusicItem, resolveCatalogItem } from './selection-kinds.js?v=20261216_v402';
 
 const seg = (options, current, onPick, disabled) => h('div', { class: 'seg' }, options.map(([k, label, desc]) =>
   h('button', { class: current === k ? 'on' : '', disabled: disabled ? true : null, 'data-value': k, onclick: () => onPick(k) }, label, desc ? h('small', {}, desc) : null)));
@@ -57,6 +57,7 @@ function Settings(ctx) {
   const pwInput = h('input', {
     class: 'input',
     type: 'password',
+    autocomplete: 'new-password',
     'aria-label': 'Oda şifresi',
     placeholder: 'Şifre yok',
     onchange: (e) => {
@@ -147,7 +148,7 @@ function Settings(ctx) {
     h('div', { class: 'settings-group' }, h('h4', {}, 'Gizlilik'), privacySeg),
     h('div', { class: 'settings-group' }, h('h4', {}, 'Oynatma'), playModeSeg),
     h('div', { class: 'settings-group' }, h('h4', {}, 'Ses'), voipModeSeg),
-    h('div', { class: 'settings-group' }, h('h4', {}, 'Oda şifresi'), pwInput, clearPwBtn),
+    h('div', { class: 'settings-group' }, h('h4', {}, 'Oda şifresi'), h('form', { onsubmit: (e) => e.preventDefault(), style: { display: 'contents' } }, pwInput, clearPwBtn)),
     h('div', { class: 'settings-group' },
       h('h4', {}, 'Görünüm & Tema'),
       h('button', { type: 'button', class: 'btn primary', style: { width: '100%' }, onclick: () => openThemeModal() }, '🎨 Görünüm & Tema Ayarları')),
@@ -192,6 +193,7 @@ function Vote(ctx) {
   const removeQueueItem = (i, id) => (ctx.actions.removeQueueItem || ctx.actions.removeQueue)?.(i, id);
   const urlInput = h('input', {
     class: 'input',
+    name: 'queue-url',
     placeholder: 'YouTube, MP4, M3U8, Kick bağlantısı yapıştır...',
     'aria-label': 'Sıraya video bağlantısı ekle',
     style: { flex: '1', fontSize: '.78rem', padding: '7px 10px' },

@@ -2897,7 +2897,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
 
   // 2. Robots.txt, Dynamic Social Preview OG (/r/<id>), Edge Bot Cloaker & SPA HTML routes
   if (safePath === "/robots.txt") {
-    return new Response("User-agent: *\nDisallow: /\n", {
+    return new Response("User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /ws/\nSitemap: https://watchlivo.online/sitemap.xml\n", {
       status: 200,
       headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=86400" },
     });
@@ -3540,8 +3540,13 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     return edgeJson(res);
   }
   if (safePath === "/api/rave/report-broken-source" && request.method === "POST") {
-    if (request.headers.get("Origin") && !(await isEdgeOriginAllowed(request, env, false))) {
+    if ((request.headers.get("Origin") || request.headers.get("Referer")) && !(await isEdgeOriginAllowed(request, env, false))) {
       return edgeJson({ ok: false, error: "Forbidden" }, 403);
+    }
+    const rbsIp = (request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown").split(",")[0].trim();
+    const rbsRl = await bumpAuthRateLimit(env, `rbs:${(await sha256Hex(rbsIp)).slice(0, 16)}:${Math.floor(Date.now() / 60000)}`, _authRateLimitMap, 15);
+    if (rbsRl.limited) {
+      return edgeJson({ ok: false, error: "Çok sık istek gönderiyorsunuz. Lütfen biraz bekleyin." }, 429);
     }
     let body = {};
     try { body = await request.json(); } catch {}
@@ -4160,13 +4165,15 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     }
     const bypassResCache = url.searchParams.get("refresh") === "1";
     const resEdgeCache = (typeof caches !== "undefined" && caches?.default) ? caches.default : null;
-    const resCacheId = reqTid || rawReqId || (url.searchParams.get("title") || "").trim().toLowerCase().slice(0, 64);
+    const resCacheTitle = (url.searchParams.get("title") || "").trim().toLowerCase().replace(/\s+/g, " ").slice(0, 120);
+    const resCacheSrc = (url.searchParams.get("sourceUrl") || url.searchParams.get("url") || "").trim().toLowerCase().slice(0, 240);
+    const resCacheId = reqTid || rawReqId || resCacheTitle.slice(0, 64);
     const resCacheS = Number(url.searchParams.get("season") || url.searchParams.get("s") || 1) || 1;
     const resCacheE = Number(url.searchParams.get("episode") || url.searchParams.get("e") || 1) || 1;
     const resCacheAud = (url.searchParams.get("aud") || "").trim().toLowerCase();
     const resCacheOrigin = (url.hostname === "watchlivo.online" || url.hostname === "www.watchlivo.online") ? "https://watchlivo.online" : `${url.protocol}//${url.host}`;
-    const resCacheKey = (resEdgeCache && resCacheId)
-      ? new Request(`${resCacheOrigin}/__wl_edge_cache__/${EDGE_RES_CACHE_VER}/res?mt=${reqMt}&id=${encodeURIComponent(resCacheId)}&s=${resCacheS}&e=${resCacheE}&a=${encodeURIComponent(resCacheAud)}`, { method: "GET" })
+    const resCacheKey = (resEdgeCache && (resCacheId || resCacheSrc))
+      ? new Request(`${resCacheOrigin}/__wl_edge_cache__/${EDGE_RES_CACHE_VER}/res?mt=${reqMt}&id=${encodeURIComponent(resCacheId)}&s=${resCacheS}&e=${resCacheE}&a=${encodeURIComponent(resCacheAud)}&su=${encodeURIComponent(resCacheSrc)}&t=${encodeURIComponent(resCacheTitle)}`, { method: "GET" })
       : null;
     if (resCacheKey && !bypassResCache) {
       try {
@@ -4213,6 +4220,14 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     return await handleEdgeSubtitle(url, env, ctx);
   }
   if (safePath === "/api/rave/subtitles") {
+    if (request.headers.get("Origin") && !(await isEdgeOriginAllowed(request, env, false))) {
+      return edgeJson({ ok: false, error: "Forbidden" }, 403);
+    }
+    const subIp = (request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown").split(",")[0].trim();
+    const subRl = await bumpAuthRateLimit(env, `sub:${(await sha256Hex(subIp)).slice(0, 16)}:${Math.floor(Date.now() / 60000)}`, _authRateLimitMap, 90);
+    if (subRl.limited) {
+      return edgeJson({ ok: false, error: "Çok sık altyazı isteği gönderiyorsunuz. Lütfen biraz bekleyin." }, 429);
+    }
     const rawTidParam = (url.searchParams.get("tmdbId") || url.searchParams.get("tmdb_id") || url.searchParams.get("tid") || url.searchParams.get("id") || "").trim().slice(0, 48);
     const tidPrefixM = rawTidParam.match(/^(?:tmdb-(tv|movie)-)?(\d+)$/i);
     let tid = tidPrefixM ? tidPrefixM[2] : "";
@@ -4230,7 +4245,8 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       if (!bypassSubCache && env?.WATCHLIVO_KV) {
         const cachedYt = await env.WATCHLIVO_KV.get(ytSubKey, "json").catch(() => null);
         if (cachedYt && Array.isArray(cachedYt.subtitleTracks) && cachedYt.subtitleTracks.length) {
-          return edgeJson(cachedYt);
+          const signedCachedYt = await signSubtitleTracks(cachedYt.subtitleTracks, env);
+          return edgeJson({ ...cachedYt, subtitleTracks: signedCachedYt, subtitles: signedCachedYt });
         }
       }
       const fetchYtPlayerCaptions = async (clientCtx) => {
@@ -4332,7 +4348,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
     };
     const reqDurSec = Number(url.searchParams.get("duration") || url.searchParams.get("dur") || 0) || 0;
     const durBucket = reqDurSec >= 300 ? `:d${Math.round(reqDurSec / 30)}` : "";
-    const subKey = `subs:v5:${mtype}:${tid || imdbId || normalizeSearchText(reqTitleSub).slice(0, 32)}:${s}:${e}${durBucket}`;
+    const subKey = `subs:v7:${mtype}:${tid || imdbId || normalizeSearchText(reqTitleSub).slice(0, 32)}:${s}:${e}${durBucket}`;
     if (!bypassSubCache && (tid || imdbId) && env?.WATCHLIVO_KV) {
       const cachedSubs = await env.WATCHLIVO_KV.get(subKey, "json").catch(() => null);
       if (cachedSubs && Array.isArray(cachedSubs.subtitleTracks) && cachedSubs.subtitleTracks.length) {
@@ -4550,7 +4566,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
 
     // Parallel probe on top 4 TR + top 4 EN tracks to reject dead/corrupt/Tamil-mojibake/wrong-episode/trailer uploads, penalize 25fps PAL, CD1 splits, forced subs & betting spam, & reclassify mislabeled files
     const probeTargets = [
-      ...trList.slice(0, 4),
+      ...trList.slice(0, 5),
       ...enList.slice(0, 4),
     ];
     const minFullCues = mtype === "tv" ? 20 : 45;
@@ -4634,9 +4650,17 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       .filter((c) => !c.dead && !c.isTrailerStub && Number(c.cueCount || 0) >= minFullCues && Number(c.lastEndSec || 0) >= 300)
       .map((c) => c.lastEndSec)
       .sort((a, b) => a - b);
-    const refSpanSec = reqDurSec >= 300
-      ? reqDurSec
-      : (fullSpans.length >= 2 ? fullSpans[Math.floor(fullSpans.length * 0.4)] : (fullSpans[0] || 0));
+    let refSpanSec = reqDurSec >= 300 ? reqDurSec : 0;
+    if (refSpanSec < 300 && fullSpans.length) {
+      if (fullSpans.length >= 2) {
+        const medSpan = fullSpans[Math.floor(fullSpans.length / 2)];
+        const validSpans = fullSpans.filter((x) => x >= medSpan * 0.78 && x <= medSpan * 1.12);
+        const pool = validSpans.length ? validSpans : fullSpans;
+        refSpanSec = pool[Math.floor((pool.length - 1) * 0.72)];
+      } else {
+        refSpanSec = fullSpans[0] || 0;
+      }
+    }
     if (refSpanSec >= 300) {
       for (const c of selected) {
         if (c.dead || c.isTrailerStub || !c.lastEndSec || c.lastEndSec < 240) continue;
@@ -4647,10 +4671,11 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
           c.score -= 85; // Forced foreign-dialogue-only track on a full-length movie (e.g. Avatar Na'vi-only)
         } else if (ratio < 0.85 || ratio > 1.15) {
           c.score -= 48; // Wrong cut / wrong episode / wrong movie duration
+          if (refSpanSec >= 1800 && ratio < 0.82) c.isWrongCut = true;
         } else if (reqDurSec >= 300 && (c.lastEndSec > reqDurSec + 8 || ratio > 1.015)) {
           c.score -= 35; // Longer than actual video (e.g. includes unplayed TV recap / pre-roll shifting cues late)
-        } else if (refSpanSec >= 2400 && ((reqDurSec >= 300 && ratio < 0.962 && ratio >= 0.915) || (reqDurSec < 300 && ratio >= 0.953 && ratio <= 0.966))) {
-          c.score -= 22; // Likely 25fps PAL speedup (~0.959x) relative to 23.976fps reference
+        } else if (refSpanSec >= 900 && ((reqDurSec >= 300 && ratio >= 0.915 && ratio < 0.962) || (reqDurSec < 300 && ratio >= 0.942 && ratio <= 0.966))) {
+          c.score -= 26; // Likely 25fps PAL speedup (~0.959x) relative to 23.976fps reference
         } else if (ratio >= 0.965 && ratio <= 1.012) {
           c.score += 10; // Strong match to reference runtime
         }
@@ -4678,14 +4703,14 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
       }
     }
 
-    // Drop trailer stubs ONLY when at least one full-length subtitle exists in the same language
-    const hasFullByLang = {};
+    // Drop trailer stubs & wrong-cut splits ONLY when at least one valid full-length subtitle exists in the same language
+    const hasValidFullByLang = {};
     for (const c of selected) {
-      if (!c.dead && !c.isTrailerStub && Number(c.cueCount || 0) >= minFullCues) {
-        hasFullByLang[c.lang] = true;
+      if (!c.dead && !c.isTrailerStub && !c.isWrongCut && Number(c.cueCount || 0) >= minFullCues) {
+        hasValidFullByLang[c.lang] = true;
       }
     }
-    const liveSelected = selected.filter((c) => !c.dead && !(c.isTrailerStub && hasFullByLang[c.lang]));
+    const liveSelected = selected.filter((c) => !c.dead && !((c.isTrailerStub || c.isWrongCut) && hasValidFullByLang[c.lang]));
     const rankLang = (l) => (l === "tr" ? 0 : (l === "en" ? 1 : 2));
     liveSelected.sort((a, b) => (rankLang(a.lang) - rankLang(b.lang)) || (b.score - a.score));
 
@@ -4719,6 +4744,7 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
         source: c.source,
         ...(c.lastEndSec ? { spanSec: Math.round(c.lastEndSec) } : {}),
         ...(typeof c.firstCueSec === "number" && c.firstCueSec >= 0 ? { firstCueSec: Math.round(c.firstCueSec) } : {}),
+        ...(c.cueCount ? { cueCount: c.cueCount } : {}),
       };
     });
 
@@ -4738,6 +4764,9 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
           label: "🇹🇷 Türkçe (Otomatik Çeviri)",
           url: `/api/rave/subtitle.vtt?url=${encodeURIComponent(rawSrcUrl)}&lang=tr&translate=tr&mt=${encodeURIComponent(mtype)}`,
           source: "auto-translate",
+          ...(srcSub?.spanSec ? { spanSec: srcSub.spanSec } : {}),
+          ...(typeof srcSub?.firstCueSec === "number" ? { firstCueSec: srcSub.firstCueSec } : {}),
+          ...(srcSub?.cueCount ? { cueCount: srcSub.cueCount } : {}),
         });
       }
     }
@@ -7265,6 +7294,14 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
   }
 
   if (safePath === "/api/rave/extract-video") {
+    if (request.headers.get("Origin") && !(await isEdgeOriginAllowed(request, env, false))) {
+      return edgeJson({ ok: false, error: "Forbidden" }, 403);
+    }
+    const extIp = (request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown").split(",")[0].trim();
+    const extRl = await bumpAuthRateLimit(env, `extv:${(await sha256Hex(extIp)).slice(0, 16)}:${Math.floor(Date.now() / 60000)}`, _authRateLimitMap, 30);
+    if (extRl.limited) {
+      return edgeJson({ ok: false, error: "Çok sık medya çözümleme isteği gönderiyorsunuz. Lütfen biraz bekleyin." }, 429);
+    }
     const b = request.method === "POST" ? await request.json().catch(() => ({})) : {};
     const rawU = String(url.searchParams.get("url") || b?.url || "").trim().slice(0, 2000);
     const title = cleanStr(url.searchParams.get("title") || b?.title, 150);
@@ -7451,6 +7488,14 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
   }
 
   if (safePath === "/api/rave/playlist") {
+    if (request.headers.get("Origin") && !(await isEdgeOriginAllowed(request, env, false))) {
+      return edgeJson({ ok: false, error: "Forbidden" }, 403);
+    }
+    const plIp = (request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown").split(",")[0].trim();
+    const plRl = await bumpAuthRateLimit(env, `pl:${(await sha256Hex(plIp)).slice(0, 16)}:${Math.floor(Date.now() / 60000)}`, _authRateLimitMap, 30);
+    if (plRl.limited) {
+      return edgeJson({ ok: false, error: "Çok sık oynatma listesi isteği gönderiyorsunuz. Lütfen biraz bekleyin." }, 429);
+    }
     const raw = cleanStr(url.searchParams.get("url") || url.searchParams.get("list"), 600);
     const m = raw.match(/(?:[?&]list=|^)((?:PL|UU|FL|OLAK|RD)[A-Za-z0-9_-]{8,120})/);
     const listId = m ? m[1] : "";
@@ -7569,6 +7614,14 @@ export async function handleAutonomousEdge(request, url, safePath, env, ctx = nu
   }
 
   if (safePath === "/api/rave/gdrive-folder") {
+    if (request.headers.get("Origin") && !(await isEdgeOriginAllowed(request, env, false))) {
+      return edgeJson({ ok: false, error: "Forbidden" }, 403);
+    }
+    const gdIp = (request.headers.get("CF-Connecting-IP") || request.headers.get("X-Forwarded-For") || "unknown").split(",")[0].trim();
+    const gdRl = await bumpAuthRateLimit(env, `gd:${(await sha256Hex(gdIp)).slice(0, 16)}:${Math.floor(Date.now() / 60000)}`, _authRateLimitMap, 30);
+    if (gdRl.limited) {
+      return edgeJson({ ok: false, error: "Çok sık Google Drive isteği gönderiyorsunuz. Lütfen biraz bekleyin." }, 429);
+    }
     const rawUrl = cleanStr(url.searchParams.get("url"), 1000);
     if (!rawUrl) return edgeJson({ ok: false, error: "Google Drive klasör veya dosya bağlantısı girin." }, 400);
     const signDrive = async (dlU) => {
