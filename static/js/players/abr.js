@@ -177,7 +177,7 @@ export function buildHlsAbrConfig({ isMobileScreen = false, isAndroidWebView = f
     backBufferLength: isIosWk ? 4 : (isMobileScreen ? 6 : 10),
     maxBufferSize: isIosWk ? 36_000_000 : ((isMobileScreen ? 60 : 120) * 1000 * 1000),
     maxBufferHole: 1.5,
-    maxAudioFramesDrift: 5,
+    maxAudioFramesDrift: 2,
     stretchShortVideoTrack: false,
     forceKeyFrameOnDiscontinuity: true,
     progressive: false,

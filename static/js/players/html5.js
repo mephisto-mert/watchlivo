@@ -1,11 +1,11 @@
 // HTML5 <video> adapter for direct files (.mp4/.webm), uploads and HLS (.m3u8 via hls.js / native iOS AVPlayer).
-import { SubtitleDubController } from './subtitles.js?v=20261216_v406';
-import { api } from '../api.js?v=20261216_v406';
-import { expectedPosition } from '../sync.js?v=20261216_v406';
-import { state, isRoomMediaPlaying } from '../store.js?v=20261216_v406';
-import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261216_v406';
-import { ensureHlsJs } from './hls-loader.js?v=20261216_v406';
-import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261216_v406';
+import { SubtitleDubController } from './subtitles.js?v=20261216_v407';
+import { api } from '../api.js?v=20261216_v407';
+import { expectedPosition } from '../sync.js?v=20261216_v407';
+import { state, isRoomMediaPlaying } from '../store.js?v=20261216_v407';
+import { applyElementVolume, canControlElementVolume, ensureIosPlaybackAudioSession, getSharedAudioContext, hasWebAudioGraph, isIosWebKit, isMediaElementBoundToWebAudio, releaseMediaBoost, resumeSharedAudioContext, setElementBassCutDb } from './audio-gain.js?v=20261216_v407';
+import { ensureHlsJs } from './hls-loader.js?v=20261216_v407';
+import { AdaptiveQualityController, buildHlsAbrConfig, formatHeightTag, getNetworkSnapshot, isLowBandwidthMode, setLowBandwidthMode, withEdgeAbrParams } from './abr.js?v=20261216_v407';
 
 function isAutoPipEnabledForDevice() {
   try {
@@ -1922,7 +1922,7 @@ export class Html5Adapter {
               this._lastSeamStallPos = cur;
               const hlsStallState = String(this.hls?.streamController?.state || '');
               const hlsSilentMs = nowMs - (this._hlsLastActivityAt || 0);
-              const loaderStuck = hlsStallState !== 'FRAG_LOADING' || hlsSilentMs > 6500;
+              const loaderStuck = hlsStallState !== 'FRAG_LOADING' || hlsSilentMs > 9500;
               if (bufAheadSeam < 0.15 && loaderStuck && nowMs - (this._lastSeamKickAt || 0) > 5000) {
                 this._lastSeamKickAt = nowMs;
                 try { this.hls.startLoad(cur + 0.15); } catch (_) {}
@@ -2490,15 +2490,13 @@ export class Html5Adapter {
               audBytesAdvancing = true;
             }
           }
-          // HLS.js audio track & SourceBuffer guard: protect BOTH separate-audio AND muxed MPEG-TS streams!
+          // HLS.js separate-audio track guard: catch BOTH missing/empty audio SourceBuffer AND silent audio decoder stalls!
           let hlsAudioStarved = false;
-          if (this.hls) {
-            if (Array.isArray(this.hls.audioTracks) && this.hls.audioTracks.length > 0) {
+          if (this.hls && Array.isArray(this.hls.audioTracks) && this.hls.audioTracks.length > 0) {
+            if (typeof this.hls.audioTrack !== 'number' || this.hls.audioTrack < 0) {
+              try { this.subs?._applyHlsAudioSelection?.(false); } catch (_) {}
               if (typeof this.hls.audioTrack !== 'number' || this.hls.audioTrack < 0) {
-                try { this.subs?._applyHlsAudioSelection?.(false); } catch (_) {}
-                if (typeof this.hls.audioTrack !== 'number' || this.hls.audioTrack < 0) {
-                  try { this.hls.audioTrack = 0; } catch (_) {}
-                }
+                try { this.hls.audioTrack = 0; } catch (_) {}
               }
             }
             try {
@@ -2508,7 +2506,7 @@ export class Html5Adapter {
                 let audCoversNow = false;
                 if (audRanges && audRanges.length > 0) {
                   for (let bi = 0; bi < audRanges.length; bi += 1) {
-                    if (audRanges.start(bi) - 0.35 <= curT && audRanges.end(bi) + 0.35 >= curT) {
+                    if (audRanges.start(bi) - 1.2 <= curT && audRanges.end(bi) + 1.2 >= curT) {
                       audCoversNow = true;
                       break;
                     }
@@ -2534,13 +2532,13 @@ export class Html5Adapter {
             && v.volume > 0
             && curT > 3.0
             && this._audioSilentStartPos >= 0
-            && (curT - this._audioSilentStartPos) >= 5.0
+            && (curT - this._audioSilentStartPos) >= 12.0
             && !audBytesAdvancing
-            && (hlsAudioStarved || (this._audStarveTicks || 0) >= 2 || (curT - this._audioSilentStartPos) >= 7.5)
+            && (hlsAudioStarved || (this._audStarveTicks || 0) >= 2 || (curT - this._audioSilentStartPos) >= 18.0)
           );
           const triggerAudioRecovery = () => {
             const nowMs = Date.now();
-            if (this._lastAudioRecoverAt && nowMs - this._lastAudioRecoverAt <= 6000) return;
+            if (this._lastAudioRecoverAt && nowMs - this._lastAudioRecoverAt <= 12000) return;
             this._lastAudioRecoverAt = nowMs;
             this._audioFreezeStartPos = curT;
             this._audioSilentStartPos = curT;
@@ -2551,35 +2549,15 @@ export class Html5Adapter {
               if (hasWebAudioGraph(v)) resumeSharedAudioContext();
               if (this.hls) {
                 if (strike === 0) {
-                  // Stage 1: Jump over any audio SourceBuffer gap or flush stalled audio buffer & reload at curT.
-                  const audJump = findBufferedJumpAhead(this.hls.bufferController?.sourceBuffer?.audio?.buffered, curT, 4.5);
-                  if (audJump > curT) {
-                    const safeAudT = clampSafeSeek(audJump);
-                    this._authorizeInternalSeek(safeAudT);
-                    v.currentTime = safeAudT;
-                    this.hls.startLoad(safeAudT);
-                  } else {
-                    try {
-                      if (window.Hls?.Events?.BUFFER_FLUSHING) {
-                        this.hls.trigger(window.Hls.Events.BUFFER_FLUSHING, {
-                          startOffset: Math.max(0, curT - 0.5),
-                          endOffset: curT + 1.5,
-                          type: 'audio',
-                        });
-                      }
-                    } catch (_) {}
-                    this.hls.startLoad(curT);
-                    const microT = clampSafeSeek(curT + 0.08);
-                    this._authorizeInternalSeek(microT);
-                    v.currentTime = microT;
-                  }
+                  // Stage 1: Reload HLS audio/main loader at current position without jumping video GOP.
+                  this.hls.startLoad(curT);
                 } else if (strike === 1) {
-                  // Stage 2: Full MSE media recovery at curT + authorized micro-nudge.
+                  // Stage 2: Full MSE media recovery at curT (only micro-nudge if decoder actually stalled).
                   this.hls.recoverMediaError();
                   this.hls.startLoad(curT);
-                  const microT = clampSafeSeek(curT + 0.15);
-                  this._authorizeInternalSeek(microT);
-                  v.currentTime = microT;
+                  if (v.readyState < 3) {
+                    v.currentTime = clampSafeSeek(curT + 0.15);
+                  }
                 } else if (strike === 2) {
                   // Stage 3: Only swapAudioCodec if audio never decoded; if it was working, cleanly reload stream at curT.
                   if (!this._audioSeenDecodedBytes) {
@@ -2590,7 +2568,7 @@ export class Html5Adapter {
                     this._authorizeInternalSeek(nextA);
                     v.currentTime = nextA;
                   } else if (this.currentUrl) {
-                    loadCandidateUrl(this.currentUrl, null, curT);
+                    loadCandidateUrl(this.currentUrl);
                   }
                 } else {
                   // Stage 4: Clean MSE teardown & reload / alt server at curT
@@ -2723,8 +2701,8 @@ export class Html5Adapter {
         if (v.paused && v.readyState >= 2) {
           this.tryPlay();
         }
-        // v306 + v406: Jump single missing/evicted 4-10s segment gaps (up to 11.5s) as early as first stall!
-        if (!isStuckSeek && consecutiveMidStalls >= 1 && !this.isBuffered(curT + 0.25) && Date.now() - (this._lastGapJumpAt || 0) > 6000) {
+        // v306: Jump single missing/evicted 4-10s segment gaps (up to 11.5s) as early as ~4s stall!
+        if (!isStuckSeek && consecutiveMidStalls >= 2 && !this.isBuffered(curT + 0.25) && Date.now() - (this._lastGapJumpAt || 0) > 6000) {
           const jumpT = findBufferedJumpAhead(v.buffered, curT, 11.5);
           if (jumpT > curT) {
             this._lastGapJumpAt = Date.now();
@@ -2744,18 +2722,18 @@ export class Html5Adapter {
             } else if (this.useNativeHls) {
               this._handleNativeHlsStall('stall');
             }
-            // v308 + v399 + v406: Close 0.30..0.80s dead zone; micro-nudge hls.js when >= 0.45s buffered ahead.
-            if (this.hls && !isStuckSeek && bufNow >= 0.45) {
+            // v308 + v399: Only micro-nudge hls.js when data is buffered ahead; never micro-seek Native HLS at 4s.
+            if (this.hls && !isStuckSeek && bufNow >= 0.8) {
               const nudgeT = clampSafeSeek(curT + 0.35);
               this._authorizeInternalSeek(nudgeT);
               v.currentTime = nudgeT;
               if (this.wantPlaying && v.paused) this.tryPlay();
             }
-            // v307 + v319 + v399 + v406: Abort & retry load if seek is stuck (>6.5s) or buffer < 0.45s with idle/silent HLS loader (>6.5s silent).
+            // v307 + v319 + v399: Only abort & retry load if seek is stuck (>9s) or buffer ran dry with idle/silent HLS loader (>9.5s silent).
             if (this.hls) {
               const hlsState2 = String(this.hls.streamController?.state || '');
               const hlsSilent2 = Date.now() - (this._hlsLastActivityAt || 0);
-              if ((isStuckSeek && hlsSilent2 > 6500) || (!isStuckSeek && bufNow < 0.45 && (hlsState2 === 'IDLE' || hlsSilent2 > 6500))) {
+              if ((isStuckSeek && hlsSilent2 > 9000) || (!isStuckSeek && bufNow < 0.3 && (hlsState2 === 'IDLE' || hlsSilent2 > 9500))) {
                 this._lastHlsKickAt = Date.now();
                 this.hls.stopLoad?.();
                 this.hls.startLoad(clampSafeSeek(curT + 0.15));
@@ -2769,17 +2747,15 @@ export class Html5Adapter {
               const hlsSilent3 = Date.now() - (this._hlsLastActivityAt || 0);
               const curLvl = this.hls.currentLevel >= 0 ? this.hls.currentLevel : (this.hls.nextAutoLevel ?? this.hls.loadLevel ?? 0);
               if (this.hls.levels?.length > 1 && this.abr) {
-                this._applyAbrDecision(this.abr.handleStall({ reason: hlsSilent3 > 6500 ? 'timeout' : 'stall', bufAheadSec: bufNow, currentHlsLevel: curLvl }));
+                this._applyAbrDecision(this.abr.handleStall({ reason: hlsSilent3 > 9500 ? 'timeout' : 'stall', bufAheadSec: bufNow, currentHlsLevel: curLvl }));
               } else if (this.hls.levels?.length > 1 && curLvl > 0) {
                 this.hls.nextAutoLevel = this.abr?.getLowestLevelIndex?.() ?? 0;
               }
-              if (bufNow < 0.45 && (hlsState3 === 'IDLE' || hlsSilent3 > 6500)) {
+              if (bufNow < 0.3 && (hlsState3 === 'IDLE' || hlsSilent3 > 9500)) {
                 this.hls.startLoad(clampSafeSeek(curT + 0.25));
               }
-              if (bufNow >= 0.45) {
-                const next3 = clampSafeSeek(curT + 0.5);
-                this._authorizeInternalSeek(next3);
-                v.currentTime = next3;
+              if (bufNow >= 0.8) {
+                v.currentTime = clampSafeSeek(curT + 0.5);
                 if (this.wantPlaying && v.paused) this.tryPlay();
               }
             }
@@ -2793,8 +2769,8 @@ export class Html5Adapter {
                 if (this.hls.levels?.length > 1) this.hls.nextAutoLevel = this.abr?.getLowestLevelIndex?.() ?? 0;
                 const hlsState = String(this.hls.streamController?.state || '');
                 const hlsSilentMs = nowMs - (this._hlsLastActivityAt || 0);
-                // v307 + v399 + v406: Abort wedged FRAG_LOADING sockets silent > 6.5s instead of interrupting slower CDN segments.
-                if (hlsState !== 'FRAG_LOADING' || hlsSilentMs > 6500 || isStuckSeek) {
+                // v307 + v399: Abort wedged FRAG_LOADING sockets silent > 9.5s instead of interrupting slower CDN segments.
+                if (hlsState !== 'FRAG_LOADING' || hlsSilentMs > 9500 || isStuckSeek) {
                   this.hls.stopLoad?.();
                   this.hls.startLoad(clampSafeSeek(curT + 0.5));
                 }
