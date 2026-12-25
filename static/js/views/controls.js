@@ -1,19 +1,19 @@
 // Player overlay (Rave VideoPlayerControlsFC + MeshVideoPlayer pre-message/error states).
-import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261216_v407';
-import { api, qs as buildQs } from '../api.js?v=20261216_v407';
-import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261216_v407';
-import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261216_v407';
-import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261216_v407';
-import { getProvider } from '../providers.js?v=20261216_v407';
-import { expectedPosition } from '../sync.js?v=20261216_v407';
-import { thumbFor } from './lobby.js?v=20261216_v407';
-import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261216_v407';
-import { resolveCatalogItem } from './selection-kinds.js?v=20261216_v407';
-import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261216_v407';
-import { avatar } from '../profile.js?v=20261216_v407';
-import { unlockSfxAudio } from './chat.js?v=20261216_v407';
+import { h, icons, fmtTime, fill, popup, toast } from '../ui.js?v=20261225_v410';
+import { api, qs as buildQs } from '../api.js?v=20261225_v410';
+import { state, isLeader, isHostOnly, canSelectVideo, setView, setUiPref, saveWatchProgress, isRoomMediaPlaying, pushCloudUserPrefs } from '../store.js?v=20261225_v410';
+import { resumeSharedAudioContext, ensureIosPlaybackAudioSession, setElementNightMode, getElementAnalyser } from '../players/audio-gain.js?v=20261225_v410';
+import { isLowBandwidthMode, setLowBandwidthMode } from '../players/abr.js?v=20261225_v410';
+import { getProvider } from '../providers.js?v=20261225_v410';
+import { expectedPosition } from '../sync.js?v=20261225_v410';
+import { thumbFor } from './lobby.js?v=20261225_v410';
+import { renderSeriesPicker, launchProviderWindow } from '../accounts.js?v=20261225_v410';
+import { resolveCatalogItem } from './selection-kinds.js?v=20261225_v410';
+import { getSubPrefs, setSubPrefs, normalizeClientSubLang } from '../players/subtitles.js?v=20261225_v410';
+import { avatar } from '../profile.js?v=20261225_v410';
+import { unlockSfxAudio } from './chat.js?v=20261225_v410';
 
-import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261216_v407';
+import { VIDEO_FILTERS, toProxiedPoster, formatOpenInProvider } from './controls-helpers.js?v=20261225_v410';
 
 const SN_ICONS = {
   fit: '<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"></rect><path d="M7 9h3M7 9v3M17 15h-3M17 15v-3"/></svg>',
@@ -1924,9 +1924,13 @@ export function buildControls(frame, ctx) {
       smoothMediaSig = mSig;
       smoothPos = rawPos;
     }
+    const recentSeekActive = Boolean(
+      (host.adapter?.lastSeekAt && Date.now() - host.adapter.lastSeekAt < 12000)
+      || (ctx?.lastSeekAt && Date.now() - ctx.lastSeekAt < 12000)
+    );
     const isStalledOrSeeking = Boolean(host.loading || vAct?.seeking || host.adapter?.isBuffering?.() || (vAct && vAct.readyState < 3 && !vAct.paused));
     let p = rawPos;
-    if (!scrubbing && isStalledOrSeeking && rawPos < smoothPos && (smoothPos - rawPos) < 25) {
+    if (!scrubbing && !recentSeekActive && isStalledOrSeeking && rawPos < smoothPos && (smoothPos - rawPos) < 25) {
       p = smoothPos;
     } else {
       smoothPos = rawPos;

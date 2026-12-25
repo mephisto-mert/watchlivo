@@ -1008,22 +1008,23 @@ function titlesMatchScore(candRaw, reqTitles, reqYear = "") {
   return best;
 }
 
-async function postWebteizleForm(path, bodyStr, referer, timeoutMs = 4500, fetchPublicFn = null) {
+async function postWebteizleForm(path, bodyStr, referer, timeoutMs = 4500, _fetchPublicFn = null) {
   const u = new URL(`https://webteizle.info${path}`);
   const hostKey = u.hostname.toLowerCase();
   if (!WT_ALLOWED_HOST_RE.test(hostKey)) return "";
   if (Number(_EXTRACTOR_HOST_OPEN_UNTIL.get(hostKey) || 0) > Date.now()) return null;
-  const doFetch = typeof fetchPublicFn === "function" ? fetchPublicFn : fetch;
   try {
-    const r = await doFetch(u.toString(), {
+    const r = await fetch(u.toString(), {
       method: "POST",
       headers: {
         "User-Agent": UA_EDGE,
         "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
         "X-Requested-With": "XMLHttpRequest",
         Referer: referer,
+        Origin: "https://webteizle.info",
       },
       body: bodyStr,
+      redirect: "manual",
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!r.ok) {
@@ -1077,8 +1078,21 @@ async function extractWebteizleMovie({ title, displayTitle, originalTitle, year 
     if (!searchQueries.includes(clean)) searchQueries.push(clean);
   }
   for (const clean of [...fullTitles]) {
-    const pre = clean.split(/[:\-–—]/)[0].trim();
-    if (pre.length >= 4 && !searchQueries.includes(pre)) searchQueries.push(pre);
+    if (clean.includes(":")) {
+      const parts = clean.split(":");
+      const pre = parts[0].trim();
+      const post = parts.slice(1).join(":").trim();
+      if (pre.length >= 4 && !searchQueries.includes(pre)) searchQueries.push(pre);
+      if (post.length >= 4 && !searchQueries.includes(post)) searchQueries.push(post);
+    }
+    if (/[\-–—]/.test(clean)) {
+      const segs = clean.split(/[\-–—]/).map((s) => s.trim()).filter((s) => s.length >= 4);
+      for (const seg of segs) {
+        if (!searchQueries.includes(seg)) searchQueries.push(seg);
+        const noArt = seg.replace(/^(?:the|a|an)\s+/i, "").trim();
+        if (noArt.length >= 4 && !searchQueries.includes(noArt)) searchQueries.push(noArt);
+      }
+    }
     const firstWord = clean.split(/\s+/)[0].trim();
     if (firstWord.length >= 4 && !searchQueries.includes(firstWord)) searchQueries.push(firstWord);
   }
@@ -1086,9 +1100,12 @@ async function extractWebteizleMovie({ title, displayTitle, originalTitle, year 
 
   let pickedPath = "";
   let bestScore = -1;
-  for (const q of searchQueries.slice(0, 4)) {
-    const raw = await postWebteizleForm("/ajax/arama.asp", `q=${encodeURIComponent(q)}`, "https://webteizle.info/", 4500, fetchPublicFn);
-    if (raw === null) break;
+  const searchRaws = await Promise.all(
+    searchQueries.slice(0, 5).map((q) =>
+      postWebteizleForm("/ajax/arama.asp", `q=${encodeURIComponent(q)}`, "https://webteizle.info/", 3800, fetchPublicFn).catch(() => null)
+    )
+  );
+  for (const raw of searchRaws) {
     if (!raw) continue;
     let items = [];
     try {
@@ -1110,7 +1127,6 @@ async function extractWebteizleMovie({ title, displayTitle, originalTitle, year 
         pickedPath = u;
       }
     }
-    if (bestScore >= 95) break;
   }
   if (!pickedPath || bestScore < 40) return null;
 
@@ -1140,28 +1156,28 @@ async function extractWebteizleMovie({ title, displayTitle, originalTitle, year 
   const resolvedStreams = [];
   const seenStreamPaths = new Set();
   let primarySubs = [];
-  for (const wl of watchLinks) {
+  await Promise.all(watchLinks.map(async (wl) => {
     const izUrl = `https://webteizle.info${wl}`;
-    const izHtml = await fetchTextSafe(izUrl, { "User-Agent": UA_EDGE, Referer: "https://webteizle.info/" }, fetchPublicFn, 4500);
+    const izHtml = await fetchTextSafe(izUrl, { "User-Agent": UA_EDGE, Referer: "https://webteizle.info/" }, fetchPublicFn, 3800);
     const idM = izHtml.match(/data-id=["'](\d+)["']/i);
-    if (!idM) continue;
+    if (!idM) return;
     const isDub = wl.includes("/dublaj/");
     const activeDilM = izHtml.match(/active[^>]{0,80}data-dil=["']?(\d+)["']?|data-dil=["']?(\d+)["']?[^>]{0,80}active/i);
     const dilVal = isDub ? "0" : (activeDilM?.[1] || activeDilM?.[2] || "1");
-    const altRaw = await postWebteizleForm("/ajax/dataAlternatif3.asp", `filmid=${idM[1]}&dil=${dilVal}&s=&b=&bot=0`, izUrl, 4500, fetchPublicFn);
+    const altRaw = await postWebteizleForm("/ajax/dataAlternatif3.asp", `filmid=${idM[1]}&dil=${dilVal}&s=&b=&bot=0`, izUrl, 3800, fetchPublicFn);
     let alts = [];
     try {
       alts = JSON.parse(altRaw)?.data || [];
     } catch {
-      continue;
+      return;
     }
     const candidates = [
-      { alt: alts.find((a) => /filemoon/i.test(String(a?.baslik || ""))), kind: "filemoon" },
       { alt: alts.find((a) => /vidmoly/i.test(String(a?.baslik || ""))), kind: "vidmoly" },
+      { alt: alts.find((a) => /filemoon/i.test(String(a?.baslik || ""))), kind: "filemoon" },
     ].filter((c) => c.alt?.id);
-    for (const cand of candidates) {
-      const embRaw = await postWebteizleForm("/ajax/dataEmbed.asp", `id=${cand.alt.id}`, izUrl, 4500, fetchPublicFn);
-      if (!embRaw) continue;
+    await Promise.all(candidates.map(async (cand) => {
+      const embRaw = await postWebteizleForm("/ajax/dataEmbed.asp", `id=${cand.alt.id}`, izUrl, 3800, fetchPublicFn);
+      if (!embRaw) return;
       let embedTarget = "";
       if (cand.kind === "vidmoly") {
         const vmId =
@@ -1176,7 +1192,21 @@ async function extractWebteizleMovie({ title, displayTitle, originalTitle, year 
         if (fmFullM?.[0]) embedTarget = fmFullM[0];
         else if (fmId) embedTarget = `https://filemoon.sx/e/${fmId}`;
       }
-      if (!embedTarget) continue;
+      if (!embedTarget) return;
+      if (cand.kind === "vidmoly") {
+        const vmEmbed = await verifyVidmolyViaVercel(embedTarget, "webteizle", fetchPublicFn);
+        if (vmEmbed && !resolvedStreams.some((x) => x.url === vmEmbed)) {
+          resolvedStreams.push({
+            url: vmEmbed,
+            referer: "https://vidmoly.biz/",
+            label: isDub ? "📡 Webteizle · Türkçe Dublaj · VidMoly" : "📡 Webteizle · Türkçe Altyazılı · VidMoly",
+            audioLangs: isDub ? ["tr"] : ["orig"],
+            source: "webteizle",
+            tag: "hls_wt_vm",
+          });
+        }
+        return;
+      }
       const res = await resolveEmbedHtmlToHls(embedTarget, fetchPublicFn);
       let pathKey = res?.url || "";
       try {
@@ -1209,8 +1239,8 @@ async function extractWebteizleMovie({ title, displayTitle, originalTitle, year 
         });
         if (!primarySubs.length && res.subs?.length) primarySubs = res.subs;
       }
-    }
-  }
+    }));
+  }));
   if (!resolvedStreams.length) return null;
   resolvedStreams.sort((a, b) => {
     const aVm = isVmpxOrVidmolyUrl(a.url) ? 1 : 0;
@@ -2087,7 +2117,7 @@ export function inferStreamSubSource(st) {
   if (tag === "hls_wt_vm" || /webteizle|filemoon|byse/.test(u) || lbl.includes("webteizle") || lbl.includes("filemoon")) return "hls_filemoon";
   if (tag === "hls_vidzee" || /planetaryodyssey\.xyz|vidzee\.wtf/.test(u) || lbl.includes("vidzee")) return "vidzee";
   if (tag === "hls_dizipal_rest" || /vod\.mntplayer\.com|dizipal1\.rest/.test(u) || lbl.includes("dizipal")) return "dizipal_rest";
-  if (tag === "mp4_cizgivedizi" || /video\.cizgivedizi\.net|cizgivedizi\.net/.test(u) || lbl.includes("çizgivedizi") || lbl.includes("cizgivedizi")) return "cizgivedizi";
+  if (tag === "mp4_cizgivedizi" || /video\.cizgivedizi\.(?:org|net)|cizgivedizi\.(?:org|net)/.test(u) || lbl.includes("çizgivedizi") || lbl.includes("cizgivedizi")) return "cizgivedizi";
   if (tag === "hls_turkcecizgi" || tag === "mp4_turkcecizgi" || /turkcecizgifilmarsivi\.online/.test(u) || lbl.includes("türkçeçizgi") || lbl.includes("turkcecizgi")) return "turkcecizgi";
   if (tag === "hls_cizgimax" || /cizgimax\.online|okcdn\.ru|drive\.usercontent\.google\.com/.test(u) || lbl.includes("çizgimax") || lbl.includes("cizgimax")) return "cizgimax";
   if (tag === "hls_kanald" || /duhnet\.tv|kanald\.com\.tr/.test(u)) return "kanald_hls";
@@ -2183,7 +2213,7 @@ export function mergeResolvedResults(resultList) {
     else if (/ksdpictures\.site/.test(u)) hostRank = 0.5;
     else if (/okcdn\.ru/.test(u)) hostRank = 0.8;
     else if (/sprintcdn|r66nv9ed|owphbf24|filemoon|byse|cdnimg|rapidvid/.test(u)) hostRank = 1;
-    else if (st.source === "cizgivedizi" || /video\.cizgivedizi\.net/.test(u)) hostRank = 2.5;
+    else if (st.source === "cizgivedizi" || /video\.cizgivedizi\.(?:org|net)/.test(u)) hostRank = 2.5;
     else if (/makesomthingup|centralodsseyproud|\/r6\//.test(u)) hostRank = 4.5;
     else if (/tau-video|irtau1/.test(u)) hostRank = 2;
     else if (/imgsapi\.pro|pilavyer/.test(u)) hostRank = 3;
@@ -2221,7 +2251,7 @@ export function mergeResolvedResults(resultList) {
   };
 }
 
-async function extractFilmmoduMovie({ title, displayTitle, originalTitle, year }, fetchPublicFn) {
+async function extractFilmmoduMovie({ title, displayTitle, originalTitle, year, imdbId = "" }, fetchPublicFn) {
   const FM_ORIGIN = "https://www.filmmodu.one";
   const reqTitles = [originalTitle, title, displayTitle]
     .map((x) => String(x || "").replace(/\(\d{4}\)/g, "").trim())
@@ -2248,13 +2278,17 @@ async function extractFilmmoduMovie({ title, displayTitle, originalTitle, year }
     if (sl && sl.length >= 2 && !directSlugs.includes(sl)) directSlugs.push(sl);
   }
   const directUrls = [];
+  const cleanImdb = String(imdbId || "").trim().toLowerCase();
+  if (/^tt\d{5,10}$/.test(cleanImdb)) {
+    directUrls.push(`${FM_ORIGIN}/${cleanImdb}-film-izle`);
+  }
   for (const sl of directSlugs.slice(0, 2)) {
     directUrls.push(`${FM_ORIGIN}/${sl}-hd-film-izle`, `${FM_ORIGIN}/${sl}-film-izle`);
   }
   if (directUrls.length) {
     const reqYPre = year && /^\d{4}/.test(String(year)) ? Number(String(year).slice(0, 4)) : 0;
     const directHits = await Promise.all(
-      directUrls.slice(0, 4).map(async (du) => {
+      directUrls.slice(0, 5).map(async (du) => {
         const h = await fetchTextSafe(
           du,
           { "User-Agent": UA_EDGE, Referer: `${FM_ORIGIN}/`, "Accept-Language": "tr-TR,tr;q=0.9" },
@@ -3747,6 +3781,39 @@ export async function extractVidzee({ tmdbId = "", mtype, s, e }, fetchPublicFn)
   );
   if (!m3Txt || !m3Txt.includes("#EXTM3U")) return null;
 
+  // Guard against dead Vidzee streams (e.g. planetaryodyssey.xyz serving 72-byte RIFF/WEBP placeholder images instead of TS)
+  let deadVidzeeStream = false;
+  if (/planetaryodyssey\.xyz/i.test(streamUrl)) {
+    try {
+      const firstLine = m3Txt.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith("#"));
+      if (firstLine) {
+        const subM3Url = new URL(firstLine, streamUrl).toString();
+        const subM3 = subM3Url.includes(".m3u8") || subM3Url.includes("/seg/")
+          ? await fetchTextSafe(subM3Url, { "User-Agent": UA_EDGE, Origin: VZ_PLAYER, Referer: `${VZ_PLAYER}/`, Accept: "*/*" }, fetchPublicFn, 2500)
+          : m3Txt;
+        const segLine = (subM3 && subM3.includes("#EXTM3U") ? subM3 : m3Txt).split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.startsWith("#"));
+        if (segLine) {
+          const segUrl = new URL(segLine, subM3Url).toString();
+          const { resp: segR } = await fetchPublicFn(
+            segUrl,
+            { "User-Agent": UA_EDGE, Origin: VZ_PLAYER, Referer: `${VZ_PLAYER}/`, Range: "bytes=0-255" },
+            0,
+            2500
+          );
+          if (segR) {
+            const segCt = String(segR.headers.get("content-type") || "").toLowerCase();
+            const segLen = Number(segR.headers.get("content-length") || 0);
+            const buf = new Uint8Array(await segR.arrayBuffer().catch(() => new ArrayBuffer(0)));
+            const isWebp = buf.length >= 12 && buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 && buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50;
+            if (isWebp || (segCt.startsWith("image/") && buf.length < 512) || (segLen > 0 && segLen < 512)) {
+              deadVidzeeStream = true;
+            }
+          }
+        }
+      }
+    } catch {}
+  }
+
   const subs = [];
   if (subsRaw) {
     try {
@@ -3779,6 +3846,18 @@ export async function extractVidzee({ tmdbId = "", mtype, s, e }, fetchPublicFn)
         });
       }
     } catch {}
+  }
+
+  if (deadVidzeeStream) {
+    if (!subs.length) return null;
+    return {
+      url: "",
+      referer: `${VZ_PLAYER}/`,
+      subs,
+      streams: [],
+      tag: "hls_vidzee",
+      source: "vidzee",
+    };
   }
 
   const vzAudio = detectM3u8AudioLangs(m3Txt);
@@ -5159,7 +5238,7 @@ export async function resolveTurkishCatalogStream({
   excludeSources = [],
   fetchPublicFn,
 }) {
-  const budget = createBudgetedFetcher(fetchPublicFn, 42);
+  const budget = createBudgetedFetcher(fetchPublicFn, 56);
   const fetchBudgeted = budget.fetchBudgeted;
   const effIsAnim = isAnimationLike(isAnimation, genres);
   const excl = buildExcludeSet(excludeSources);
@@ -5193,29 +5272,31 @@ export async function resolveTurkishCatalogStream({
             runIf("turkcecizgi", () => extractTurkceCizgi({ ...tInfo, year, mtype: "movie", s, e }, fetchBudgeted)),
             isDirectSc ? Promise.resolve(scDirect) : runIf("sinemacc", () => extractSinemaccMovie({ ...tInfo, sourceUrl: src, year }, fetchBudgeted)),
             runIf("vidmody", () => extractVidmody({ imdbId, tmdbId, mtype: "movie", s, e }, fetchBudgeted)),
-            runIf("filmmodu", () => extractFilmmoduMovie({ ...tInfo, year }, fetchBudgeted)),
+            runIf("filmmodu", () => extractFilmmoduMovie({ ...tInfo, year, imdbId }, fetchBudgeted)),
             runIf("dizipal_rest", () => extractDizipalRest({ ...tInfo, origLang, year, mtype: "movie", s, e }, fetchBudgeted)),
             runIf("vidzee", () => extractVidzee({ tmdbId, mtype: "movie", s, e }, fetchBudgeted)),
+            runIf("vixsrc", () => extractVixsrc({ tmdbId, mtype: "movie", s, e }, fetchBudgeted)),
             isDirectFhd ? extractFullhdMoviePage(src, fetchBudgeted) : Promise.resolve(null),
             isDirectHdfc ? extractHdfcPage(src, mtype, s, e, fetchBudgeted) : Promise.resolve(null),
           ]
         : [
             isDirectSc ? Promise.resolve(scDirect) : runIf("sinemacc", () => extractSinemaccMovie({ ...tInfo, sourceUrl: src, year }, fetchBudgeted)),
             runIf("vidmody", () => extractVidmody({ imdbId, tmdbId, mtype: "movie", s, e }, fetchBudgeted)),
-            runIf("filmmodu", () => extractFilmmoduMovie({ ...tInfo, year }, fetchBudgeted)),
+            runIf("filmmodu", () => extractFilmmoduMovie({ ...tInfo, year, imdbId }, fetchBudgeted)),
             runIf("dizipal_rest", () => extractDizipalRest({ ...tInfo, origLang, year, mtype: "movie", s, e }, fetchBudgeted)),
             runIf("fhd_embed", () => extractFullhdSearchMovie({ ...tInfo, year }, fetchBudgeted)),
             runIf("vidzee", () => extractVidzee({ tmdbId, mtype: "movie", s, e }, fetchBudgeted)),
+            runIf("vixsrc", () => extractVixsrc({ tmdbId, mtype: "movie", s, e }, fetchBudgeted)),
             isDirectFhd ? extractFullhdMoviePage(src, fetchBudgeted) : Promise.resolve(null),
             isDirectHdfc ? extractHdfcPage(src, mtype, s, e, fetchBudgeted) : Promise.resolve(null),
           ];
 
-      const wave1Vals = await settleWithFastClean(wave1Tasks, 650, 3800);
+      const wave1Vals = await settleWithFastClean(wave1Tasks, 1500, 4200);
       const firstMerged = mergeResolvedResults(wave1Vals);
       const hasCleanStream = Boolean(firstMerged?.streams?.some((st) => !isVmpxOrVidmolyUrl(st?.url)));
       const hasNonVidzeeMovie = Boolean(firstMerged?.streams?.some((st) => st?.source && st.source !== "vidzee" && !isVmpxOrVidmolyUrl(st?.url)));
       const wave1Cov = getStreamAudioCoverage(firstMerged?.streams || []);
-      if (firstMerged?.url && hasCleanStream && hasNonVidzeeMovie && wave1Cov.hasTr) return firstMerged;
+      if (firstMerged?.url && hasCleanStream && hasNonVidzeeMovie && wave1Cov.hasTr && (firstMerged?.streams?.length || 0) >= 2) return firstMerged;
 
       const wave2Tasks = effIsAnim
         ? [
@@ -5235,7 +5316,7 @@ export async function resolveTurkishCatalogStream({
             runIf("vidlink", () => extractVidlink({ tmdbId, mtype: "movie", s, e }, fetchBudgeted)),
           ];
 
-      const wave2Vals = await settleWithFastClean(wave2Tasks, 1200, 2200);
+      const wave2Vals = await settleWithFastClean(wave2Tasks, 1600, 3400);
       const secondMerged = mergeResolvedResults([firstMerged, ...wave2Vals]);
       return secondMerged?.url ? secondMerged : null;
     };
@@ -5260,6 +5341,7 @@ export async function resolveTurkishCatalogStream({
             runIf("diziyou_net", () => extractDiziyouNet({ ...tInfo, year, s, e }, fetchBudgeted)),
             runIf("dizipal_rest", () => extractDizipalRest({ ...tInfo, origLang, year, mtype: "tv", s, e }, fetchBudgeted)),
             runIf("vidzee", () => extractVidzee({ tmdbId, mtype: "tv", s, e }, fetchBudgeted)),
+            runIf("vixsrc", () => extractVixsrc({ tmdbId, mtype: "tv", s, e }, fetchBudgeted)),
           ];
 
       const wave1Vals = await settleWithFastClean(wave1Tasks, 600, 4200);
@@ -5275,6 +5357,7 @@ export async function resolveTurkishCatalogStream({
             runIf("dl_embed", () => extractDizilife({ ...tInfo, sourceUrl: src, year, mtype: "tv", s, e }, fetchBudgeted)),
             runIf("sezonlukdizi", () => extractSezonlukDizi({ ...tInfo, year, s, e }, fetchBudgeted)),
             runIf("vidzee", () => extractVidzee({ tmdbId, mtype: "tv", s, e }, fetchBudgeted)),
+            runIf("vixsrc", () => extractVixsrc({ tmdbId, mtype: "tv", s, e }, fetchBudgeted)),
           ]
         : [
             runIf("dizibox", () => extractDiziboxEpisode({ ...tInfo, sourceUrl: src, year, s, e }, fetchBudgeted)),
@@ -5285,7 +5368,7 @@ export async function resolveTurkishCatalogStream({
             runIf("vidlink", () => extractVidlink({ tmdbId, mtype: "tv", s, e }, fetchBudgeted)),
           ];
 
-      const wave2Vals = await settleWithFastClean(wave2Tasks, 1200, 2200);
+      const wave2Vals = await settleWithFastClean(wave2Tasks, 1600, 3400);
       const secondMerged = mergeResolvedResults([firstMerged, ...wave2Vals]);
       return secondMerged?.url ? secondMerged : null;
     };
@@ -5365,7 +5448,7 @@ export async function resolveTurkishDubDeep({
   fetchPublicFn,
 }) {
   if (mtype !== "tv" && mtype !== "movie") return null;
-  const budget = createBudgetedFetcher(fetchPublicFn, 42);
+  const budget = createBudgetedFetcher(fetchPublicFn, 56);
   const fetchBudgeted = budget.fetchBudgeted;
   const effIsAnim = isAnimationLike(isAnimation, genres);
   const excl = buildExcludeSet(excludeSources);

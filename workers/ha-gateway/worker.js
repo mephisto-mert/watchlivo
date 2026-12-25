@@ -14,7 +14,7 @@ export { WatchlivoRoomDO } from "./edge_rooms.js";
 const DEFAULT_SECONDARY_ORIGIN = "https://watchlivo-origin-eu.onrender.com";
 const DEFAULT_STREAM_PROXY_ORIGIN = "https://watchlivo-stream-proxy.watchlivo-edge.workers.dev";
 const VERCEL_VM_ORIGIN = "https://rave-web-platform.vercel.app";
-const VM_BRIDGE_HOST_RE = /(?:^|\.)(?:vidmoly|vmeas|vmpx|vmbox|vmnow|vmget)\.[a-z0-9-]+$/i;
+const VM_BRIDGE_HOST_RE = /(?:^|\.)(?:vidmoly|vmeas|vmpx|vmbox|vmnow|vmget|vmptp|vmcdn)\.[a-z0-9-]+$/i;
 
 function decodeB64UrlStr(raw) {
   let b64 = String(raw || "").trim().replace(/-/g, "+").replace(/_/g, "/");
@@ -763,7 +763,7 @@ export default {
             rawHost = new URL(rawTarget).hostname.toLowerCase();
           } catch {}
           if (rawHost) {
-            bypassWorker = rawHost === "video.cizgivedizi.net" || rawHost.endsWith(".shop") || BYPASS_WORKER_HOSTS.some((h) => {
+            bypassWorker = rawHost === "video.cizgivedizi.org" || rawHost === "video.cizgivedizi.net" || rawHost.endsWith(".shop") || BYPASS_WORKER_HOSTS.some((h) => {
               const pat = String(h || "").toLowerCase();
               if (!pat) return false;
               return pat.endsWith(".") ? rawHost.includes(pat) : (rawHost === pat || rawHost.endsWith(`.${pat}`) || rawHost.includes(pat));
@@ -774,6 +774,7 @@ export default {
             !bypassWorker &&
             (rawTarget.includes("/sheila_") ||
               rawTarget.includes("/file/tau-video/") ||
+              reqRef.includes("cizgivedizi.org") ||
               reqRef.includes("cizgivedizi.net") ||
               reqRef.includes("sibnet.ru") ||
               reqRef.includes("rapidvid.org") ||

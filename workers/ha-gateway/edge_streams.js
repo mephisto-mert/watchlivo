@@ -74,7 +74,7 @@ export function inferStreamReferer(u) {
   if (/ddizimag\d*\./i.test(u)) return "https://ddizimag2.icu/";
   if (u.includes("cizgimax.online")) return "https://cizgimax.online/";
   if (u.includes("sibnet.ru")) return "https://video.sibnet.ru/";
-  if (u.includes("cizgivedizi.net")) return "https://cizgivedizi.net/";
+  if (u.includes("cizgivedizi.org") || u.includes("cizgivedizi.net")) return "https://cizgivedizi.org/";
   if (u.includes("turkcecizgifilmarsivi.online")) return "https://turkcecizgifilmarsivi.online/";
   if (u.includes("streamruby.net") || u.includes("nuvorel.top")) return "https://nuvorel.top/";
   if (u.includes("pixeldrain.com")) return "https://pixeldrain.com/";
@@ -565,7 +565,9 @@ function isLocalBypassProxyTarget(targetHost, targetUrl, cleanRef) {
     || String(cleanRef || "").includes("byse")
     || String(cleanRef || "").includes("sezonlukdizi.")
     || String(cleanRef || "").includes("sibnet.ru")
+    || targetHost === "video.cizgivedizi.org"
     || targetHost === "video.cizgivedizi.net"
+    || String(cleanRef || "").includes("cizgivedizi.org")
     || String(cleanRef || "").includes("cizgivedizi.net")
     || /^s\d+\.[a-z0-9-]+\.shop$/i.test(targetHost);
 }
@@ -3246,6 +3248,10 @@ export function detectCloakedMediaInfo(buf, extHint = "", hasRange = false) {
       }
     }
   }
+  // Reject genuine RIFF/WEBP images (e.g. Vidzee planetaryodyssey.xyz 72-byte WebP placeholders) when no TS sync bytes were found.
+  if (buf.length >= 12 && buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 && buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50) {
+    return { mime: "", stripOffset: 0 };
+  }
   // Allow encrypted AES-128 HLS segments/keys or audio/mid-file Range MP4 chunks if clearly binary and NOT HTML/JS/SVG
   const lowExt = String(extHint || "").toLowerCase();
   const headTxt = new TextDecoder("utf-8", { fatal: false }).decode(buf.subarray(0, Math.min(buf.length, 96))).trimStart();
@@ -3305,13 +3311,13 @@ async function resolveCvdAuth(cvdKey, forceRefresh = false) {
   }
   try {
     const { resp } = await fetchPublicWithRedirects(
-      `https://video.cizgivedizi.net/yetki.php?k=${encodeURIComponent(k)}`,
+      `https://video.cizgivedizi.org/yetki.php?k=${encodeURIComponent(k)}`,
       {
         "User-Agent": UA_CHROME,
         Accept: "*/*",
         "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8",
-        Origin: "https://cizgivedizi.net",
-        Referer: "https://cizgivedizi.net/",
+        Origin: "https://cizgivedizi.org",
+        Referer: "https://cizgivedizi.org/",
         "Sec-Fetch-Dest": "empty",
         "Sec-Fetch-Mode": "cors",
         "Sec-Fetch-Site": "same-site",
@@ -3338,7 +3344,7 @@ async function resolveCvdAuth(cvdKey, forceRefresh = false) {
     if (!cookie) return null;
     const entry = {
       cookie,
-      targetUrl: `https://video.cizgivedizi.net${opaquePath}`,
+      targetUrl: `https://video.cizgivedizi.org${opaquePath}`,
       exp: Date.now() + 40_000,
     };
     if (_CVD_AUTH_CACHE.size > 200) _CVD_AUTH_CACHE.clear();
@@ -3537,14 +3543,14 @@ export async function handleEdgeStreamProxy(request, url, env, ctx = null) {
   }
   if (rangeHdr) hdrs.set("Range", rangeHdr);
   const cvdK = (url.searchParams.get("cvd_k") || "").trim();
-  const isCvdVideo = /^https:\/\/video\.cizgivedizi\.net\//i.test(target) && Boolean(cvdK);
+  const isCvdVideo = /^https:\/\/video\.cizgivedizi\.(?:org|net)\//i.test(target) && Boolean(cvdK);
   let effectiveTarget = target;
   if (isCvdVideo) {
     const cvdAuth = await resolveCvdAuth(cvdK, false);
     if (cvdAuth) {
       effectiveTarget = cvdAuth.targetUrl;
       hdrs.set("Cookie", cvdAuth.cookie);
-      hdrs.set("Referer", "https://cizgivedizi.net/");
+      hdrs.set("Referer", "https://cizgivedizi.org/");
       hdrs.delete("Origin");
       hdrs.set("Sec-Fetch-Dest", "video");
       hdrs.set("Sec-Fetch-Mode", "no-cors");

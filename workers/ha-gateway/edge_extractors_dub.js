@@ -4,8 +4,8 @@
  * - turkcecizgifilmarsivi.online -> /api/movies/suggest + /api/episodes/{id}
  */
 
-const CVD_ORIGIN = "https://cizgivedizi.net";
-const CVD_VIDEO_ORIGIN = "https://video.cizgivedizi.net";
+const CVD_ORIGIN = "https://cizgivedizi.org";
+const CVD_VIDEO_ORIGIN = "https://video.cizgivedizi.org";
 const TC_ORIGIN = "https://turkcecizgifilmarsivi.online";
 
 // Fast-path known show code + slug pairs on cizgivedizi.net to skip catalog fetch on popular cartoons.
@@ -145,7 +145,7 @@ async function getCvdCatalog(fetchPublicFn, deps) {
   if (!html) return _cvdCatalogCache || [];
   const entries = [];
   const seen = new Set();
-  for (const m of html.matchAll(/<a\b[^>]*href=["'](?:https?:\/\/cizgivedizi\.net)?\/dizi\/([a-z0-9_-]+)\/([a-z0-9_-]+)(?:\/[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi)) {
+  for (const m of html.matchAll(/<a\b[^>]*href=["'](?:https?:\/\/cizgivedizi\.(?:org|net))?\/dizi\/([a-z0-9_-]+)\/([a-z0-9_-]+)(?:\/[^"']*)?["'][^>]*>([\s\S]*?)<\/a>/gi)) {
     const code = String(m[1] || "").trim();
     const slug = String(m[2] || "").trim();
     if (!code || !slug) continue;
@@ -434,7 +434,7 @@ export async function extractTurkceCizgiImpl(
   const isUsableSource = (src) => {
     const t = String(src?.type || "").toLowerCase();
     const u = String(src?.url || "").toLowerCase();
-    if (/nuvorel\.top|streamruby|rubystm|rubyvid|abstream\.to/i.test(u)) return false;
+    if (/abstream\.to/i.test(u)) return false;
     if (/pixeldrain\.com\/(?:u|api\/file)\//i.test(u)) return true;
     return !t || t === "embed";
   };
@@ -445,6 +445,7 @@ export async function extractTurkceCizgiImpl(
     if (n.includes("pixeldrain") || /pixeldrain\.com/.test(u)) return 1;
     if (/ok\.ru/.test(u)) return 2;
     if (n.includes("vidmoly") || /vidmoly/.test(u)) return 3;
+    if (n.includes("streamruby") || /nuvorel\.top|streamruby|rubystm|rubyvid/.test(u)) return 4;
     return 5;
   };
   const seenSrcKeys = new Set();
@@ -546,6 +547,32 @@ export async function extractTurkceCizgiImpl(
           url: vmEmbed,
           referer: "https://vidmoly.biz/",
           label: "📡 TürkçeÇizgi · VidMoly · Türkçe Dublaj (HD HLS)",
+          audioLangs: ["tr"],
+          source: "turkcecizgi",
+          tag: "hls_turkcecizgi",
+        };
+      }
+      if (/(?:^|\.)(?:nuvorel\.top|streamruby\.[a-z0-9-]+|rubystm\.[a-z0-9-]+|rubyvid\.[a-z0-9-]+)$/i.test(u.hostname)) {
+        const srHtml = await deps.fetchTextSafe(
+          embedUrl,
+          { "User-Agent": deps.UA_EDGE, Referer: `${TC_ORIGIN}/`, Accept: "text/html,application/xhtml+xml,*/*;q=0.8" },
+          fetchPublicFn,
+          3500
+        );
+        const m3M = srHtml?.match(/https?:\/\/[^"'\s\\]+\.m3u8[^"'\s\\]*/i);
+        if (!m3M?.[0]) return null;
+        const m3Url = m3M[0].replace(/\\\//g, "/").trim();
+        const m3Txt = await deps.fetchTextSafe(
+          m3Url,
+          { "User-Agent": deps.UA_EDGE, Referer: `${u.origin}/`, Accept: "*/*" },
+          fetchPublicFn,
+          3000
+        );
+        if (!m3Txt || !m3Txt.includes("#EXTM3U")) return null;
+        return {
+          url: m3Url,
+          referer: `${u.origin}/`,
+          label: "📡 TürkçeÇizgi · StreamRuby · Türkçe Dublaj (HD HLS)",
           audioLangs: ["tr"],
           source: "turkcecizgi",
           tag: "hls_turkcecizgi",
